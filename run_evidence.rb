@@ -16,8 +16,8 @@ def remember_check(s)
   state=ExecutionPolicy.verification_state(i['verification'])
   i['check_state']=state
   return unless state=='passed' && i['cycle'].to_i<i['max_cycles'].to_i
-  s['last_pass']=JSON.parse(JSON.generate(s.slice('files','rendered','verification_log').merge(
-    'info'=>i.slice('cycle','artifacts','verification','independent_review','review_digest'))))
+  s['last_pass']=JSON.parse(JSON.generate(s.slice('files','rendered','verification_log','platform_images','visual_samples','screen_hashes').merge(
+    'info'=>i.slice('cycle','artifacts','verification','independent_review','review_digest','platform_checks','layout'))))
 end
 
 def result_snapshot(s)

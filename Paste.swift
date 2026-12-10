@@ -165,18 +165,22 @@ struct SourceFolder {
     let names: [String]
     init(_ folder: URL) throws {
         let root = folder.resolvingSymlinksInPath().standardizedFileURL
-        let keys: Set<URLResourceKey> = [.isDirectoryKey,.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey]
+        let keys: Set<URLResourceKey> = [.isPackageKey,.isDirectoryKey,.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey]
         guard let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles,.skipsPackageDescendants]) else { throw CocoaError(.fileReadNoPermission) }
+            options: [.skipsHiddenFiles]) else { throw CocoaError(.fileReadNoPermission) }
         var sources = [String:String](), size = 0
-        let extensions = Set("rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto".split(separator:" ").map(String.init))
+        let extensions = Set("rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake".split(separator:" ").map(String.init))
         for case let url as URL in items {
             let name = url.lastPathComponent
             let info = try url.resourceValues(forKeys: keys)
+            if info.isDirectory == true && url.pathExtension.lowercased() != "xcodeproj" && (info.isPackage == true || ["app","framework","bundle","xcarchive","xcassets","xcuserdata","xcworkspace"].contains(url.pathExtension.lowercased())) {
+                items.skipDescendants()
+                continue
+            }
             guard info.isSymbolicLink != true, name.range(of: #"^[a-zA-Z0-9_][a-zA-Z0-9_.@+-]*$"#, options:.regularExpression) != nil,
-                name.lowercased().range(of: #"secret|credential|password|private[_-]?key|token|^(vendor|node_modules|dist|build|coverage|fixtures_private|package-lock.json|pnpm-lock.yaml|yarn.lock)$"#,options:.regularExpression) == nil
+                name.lowercased().range(of: #"secret|credential|password|private[_-]?key|token|^(vendor|node_modules|dist|build|coverage|fixtures_private|google-services.json|package-lock.json|pnpm-lock.yaml|yarn.lock)$"#,options:.regularExpression) == nil
             else { items.skipDescendants(); continue }
-            guard info.isRegularFile == true, extensions.contains(url.pathExtension.lowercased()) || ["Gemfile","Dockerfile","Makefile"].contains(name) else { continue }
+            guard info.isRegularFile == true, extensions.contains(url.pathExtension.lowercased()) || ["Gemfile","Dockerfile","Makefile","Info.plist","go.mod","go.sum"].contains(name) else { continue }
             let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
             guard resolved.hasPrefix(root.path + "/") else { continue }
             let relative = String(resolved.dropFirst(root.path.count+1))

@@ -51,6 +51,15 @@ if mode == 'plan'
   exit
 end
 
+if mode == 'screen'
+  id,index=ARGV[1],ARGV[2]
+  abort unless id && RUN_PATTERN.match?(id) && index && index.match?(/\A(?:[0-9]|1[01])\z/)
+  state=snapshot(id)
+  STDOUT.binmode
+  STDOUT.write(PlatformChecks.image(state,File.join(BASE,'runs',id),index.to_i))
+  exit
+end
+
 if mode == 'capabilities'
   begin
     input=STDIN.read(524289)
@@ -195,7 +204,7 @@ if mode=='detail'
   files=s['finished'] ? published_files(id).map{|item|item.reject{|key,_|key==:path}} : []
   reasons.unshift(i['agent_summary']) if i['agent_summary']
   approval=RunPermission.pending(s)
-  puts JSON.generate(id:id,approval:approval,agent:s['kind']=='agent',files:files,version:m['version'],finished:s['finished'],archived:m['archived'],approvedAt:m['approved_at'],parent:s['parent_run'],child:m['child'],originalLabel:LABELS.fetch(status,status),name:display_value(s['project']||s['kind'])[0,60],label:(m['approved_at'] ? '사용자 승인 완료' : LABELS.fetch(status,status)),phase:phase,cycle:i['cycle']||1,max:i['max_cycles']||1,
+  puts JSON.generate(id:id,platformChecks:i['platform_checks'],screenNames:Array(s['platform_images']).map{|r|r[1]},approval:approval,agent:s['kind']=='agent',files:files,version:m['version'],finished:s['finished'],archived:m['archived'],approvedAt:m['approved_at'],parent:s['parent_run'],child:m['child'],originalLabel:LABELS.fetch(status,status),name:display_value(s['project']||s['kind'])[0,60],label:(m['approved_at'] ? '사용자 승인 완료' : LABELS.fetch(status,status)),phase:phase,cycle:i['cycle']||1,max:i['max_cycles']||1,
     elapsed:elapsed(i['started_utc'],i['finished_utc']),started:Time.iso8601(i['started_utc']).localtime.strftime('%Y-%m-%d %H:%M'),
     reason:reasons.join("\n"),verification:v.start_with?('not run') ? '미실행' : display_value(v),
     review:{true=>'완료',false=>'미완료',nil=>'판정 전'}[i['independent_review']],stages:stages,result:File.directory?(path) ? path : nil,

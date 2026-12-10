@@ -43,6 +43,10 @@ struct DetailBody: View {
                     if d.agent != true && !d.review.isEmpty { row("독립 검토", d.review) }
                 }
             }
+            if let checks = d.platformChecks, !checks.isEmpty {
+                Divider()
+                PlatformReport(id: d.id, results: checks, screens: d.screenNames ?? [])
+            }
             if !d.stages.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 0) {
