@@ -52,12 +52,21 @@ def main():
             source.write_text(FILES["Sources/LayoutFixture/Panel.swift"] + """
 import AppKit
 @main struct Smoke { @MainActor static func main() {
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
+// Hosted Intel VMs can abort in Metal when creating a bitmap. Exercise
+// AppKit layout there and additionally render bitmaps on a graphics-capable Mac.
+let headless = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+if !headless { NSApplication.shared.setActivationPolicy(.accessory) }
 for width in [320,390,768] {
     for scheme in [ColorScheme.light, .dark] {
         let view = Panel().frame(width:CGFloat(width),height:90).environment(\\.colorScheme,scheme)
-        guard let image=ImageRenderer(content:view).cgImage, image.width == width, image.height == 90 else { exit(1) }
+        let host = NSHostingView(rootView:view)
+        let size = host.fittingSize
+        guard size == NSSize(width:CGFloat(width),height:90) else { exit(1) }
+        host.setFrameSize(size)
+        host.layoutSubtreeIfNeeded()
+        if !headless {
+            guard let image=ImageRenderer(content:view).cgImage, image.width == width, image.height == 90 else { exit(1) }
+        }
         print("PASS",width,scheme)
     }
 }
