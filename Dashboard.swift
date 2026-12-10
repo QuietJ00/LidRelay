@@ -38,7 +38,7 @@ func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((Fil
     if body != nil {p.standardInput=input} else {p.standardInput=FileHandle.nullDevice}
     p.standardOutput=out;p.standardError=err
     do {try p.run()} catch {return(nil,"실행기 시작 실패")}
-    let timeout = ["submit", "download"].contains(mode) ? 1800 : (mode == "plan" ? 1850 : (mode == "projects" && body.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] }?["install"] != nil ? 930 : (mode == "jobs" ? 18 : 42)))
+    let timeout = ["submit", "download", "upgrade zip"].contains(mode) ? 1800 : (mode == "plan" ? 1850 : (mode == "projects" && body.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] }?["install"] != nil ? 930 : (mode == "jobs" ? 18 : 42)))
     DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(timeout)) { [weak p] in
         if let p, p.isRunning { p.terminate() }
     }

@@ -49,7 +49,7 @@ def submit(data, stream=None):
     permission=data.get('permission','manual')
     if permission not in ('manual','auto','turbo'): raise ValueError('권한 설정을 확인하세요.')
     bundle=None
-    if kind=='auto' and (options or permission!='manual' or data.get('folderID') or data.get('parentID') or any(f['name'].endswith('.mp-source.txt') for f in files)):
+    if kind=='auto' and (permission!='manual' or data.get('folderID') or data.get('parentID') or any(f['name'].endswith('.mp-source.txt') for f in files)):
         command=[str(BASE/'doc-runtime/bin/python'),'-I','-B',str(BASE/'ref-process.py'),'agent','Agent',request,'--automatic','--profile',profile]
     elif kind == 'agent':
         command[2]='agent'

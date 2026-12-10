@@ -5,6 +5,8 @@
 
 ## English
 
+[Workspace guide · goals, debate, search, branching and updates](docs/workspace.md#english)
+
 [Review plans and test across platforms](docs/verification.md)
 
 [Skills, subagents, browser checks and MCP setup](docs/tools.md)
@@ -30,6 +32,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+[작업실 안내 · 목표, 토론, 검색, 분기, 업데이트](docs/workspace.md#한국어)
 
 [실행 계획 검토와 플랫폼별 테스트](docs/verification.md#한국어)
 

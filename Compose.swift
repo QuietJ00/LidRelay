@@ -253,7 +253,8 @@ struct ComposeView: View {
         guard canSend else { return }
         if queuing { draft.permission = .manual }
         if draft.permission == .turbo && !PermissionMode.confirmTurbo() { return }
-        if let reviewed { draft.text = reviewed; draft.options = options }
+        if let reviewed { draft.text = reviewed }
+        draft.options = reviewed == nil ? nil : options
         if draft.forkID != nil {
             var config = draft.options ?? WorkOptions()
             config.fork = true

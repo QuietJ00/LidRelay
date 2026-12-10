@@ -39,6 +39,11 @@ class MissionTest < Minitest::Test
     assert_nil Mission.report(@state)['items'][0]['evidence']
     assert_raises(ArgumentError){Mission.configure(@state,{'goals'=>['']})}
   end
+  def test_unverified_tool_output
+    @state['kind']='agent'
+    @state['steps']=[{'result'=>{'exit'=>0,'output'=>'func count()'}}]
+    assert_equal ['Count'],Mission.evaluate(@state,{'goalEvidence'=>['func count()']})
+  end
   def test_debate_and_limits
     @state['mission']['debate']=true
     2.times { assert_includes Mission.context(@state,@job),'critique-' }

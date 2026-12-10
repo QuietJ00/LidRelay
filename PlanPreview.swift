@@ -98,7 +98,7 @@ struct PlanReview: View {
                 Spacer()
                 let remaining = answers.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
                 if !steps.isEmpty {
-                    Text(remaining > 0 ? "\(steps.count)단계 · 질문 \(remaining)개 남음" : "\(steps.count)단계")
+                    Text(String(format: tr(remaining > 0 ? "%lld단계 · 질문 %lld개 남음" : "%lld단계"), steps.count, remaining))
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -170,7 +170,7 @@ struct PlanReview: View {
             }
             Divider()
             HStack {
-                Text(config.debate ? "제안과 반론에 최대 6회 추가 호출" : "계획 생성 1회 · 실행 시 기본 1~4회 예상\n도구·재검토·하위 분석 별도")
+                Text(tr(config.debate ? "제안과 반론에 최대 6회 추가 호출" : "계획 생성 1회 · 실행 시 기본 1~4회 예상\n도구·재검토·하위 분석 별도"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)

@@ -4,7 +4,7 @@ module Discovery
     q=query.to_s.strip.downcase
     return [] unless q.size.between?(2,120) && !SECRET.match?(q)
     hits=[]
-    db['runs'].keys.sort.reverse_each do |id|
+    db['runs'].keys.sort.last(500).reverse_each do |id|
       thread=db['threads'][db['runs'][id]]
       next unless thread && !thread['trashed_at']
       begin
@@ -32,8 +32,12 @@ module Discovery
   # Suggestions remain local to this project until explicitly saved.
   def knowledge(ids)
     rows=[]
-    ids.reverse_each do |id|
-      s=snapshot(id)
+    ids.last(100).reverse_each do |id|
+      begin
+        s=snapshot(id)
+      rescue JSON::ParserError, SystemCallError, RuntimeError
+        next
+      end
       next unless s['finished']
       last=Array(s['history']).last(4)
       candidates={'설계'=>last.flat_map{|h|Array(h['decisions'])},

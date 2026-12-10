@@ -82,7 +82,7 @@ module Mission
     return extra if m['items'].empty?
     extra+="\nUser acceptance criteria, in order. Keep all original requirements. Verify each separately. "+JSON.generate(m['items'].map{|g|g['title']})
     if s['kind']=='agent'
-      extra+="\nFor development or documents use the appropriate handoff. Never repeat an external operation. On finish include goalEvidence as an array of exact excerpts from successful tool results, one per criterion in order, empty string if unsupported."
+      extra+="\nFor development or documents use the appropriate handoff. Never repeat an external operation. Direct tool results alone cannot verify criteria. Report unresolved goals for human review."
     elsif s['next']==3
       extra+="\nInclude goalEvidence as an array in the final JSON. For each criterion in order give an exact nontrivial excerpt (8 to 180 characters) from the current candidate files supporting it, or an empty string if not met. Request revision for missing criteria. Never claim tests without real results."
     end
@@ -94,8 +94,8 @@ module Mission
     return [] unless m && !m['items'].empty?
     i=s['info']
     agent=s['kind']=='agent'
-    sources=agent ? Array(s['steps']).select{|x|x.dig('result','exit')==0}.map{|x|x.dig('result','output').to_s} : s.fetch('files',{}).values
-    verified=agent || (i['independent_review']==true && i['verification'].to_s.start_with?('passed:') &&
+    sources=s.fetch('files',{}).values
+    verified=!agent && (i['independent_review']==true && i['verification'].to_s.start_with?('passed:') &&
       Array(i['platform_checks']).all?{|r|r['status']=='passed'} && Array(i['review_fixes']).empty?)
     missing=[]
     m['items'].each_with_index do |goal,index|

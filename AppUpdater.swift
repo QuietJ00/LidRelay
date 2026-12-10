@@ -20,6 +20,7 @@ struct UpdateRecord: Codable {
     @Published var busy = false
     @Published var status = ""
     private var staged: URL?
+    private var executableHash = ""
     private var manualInstall = false
     private nonisolated static let root = "https://github.com/QuietJ00/LidRelay/releases/latest/download/"
     enum Issue: Error { case invalid, unavailable }
@@ -43,7 +44,7 @@ struct UpdateRecord: Codable {
         #endif
     }
 
-    private nonisolated static func prepare(_ id:String, _ target:URL, _ build:Int) async throws -> URL? {
+    private nonisolated static func prepare(_ id:String, _ target:URL, _ build:Int) async throws -> (URL, String)? {
         guard let metadata = try await get(id,archive:false) else { throw Issue.unavailable }
         let info = try JSONDecoder().decode(UpdateRecord.self,from:metadata)
         guard info.valid(for:id,current:0) else { throw Issue.invalid }
@@ -66,12 +67,13 @@ struct UpdateRecord: Codable {
             try run("/usr/bin/ditto",["-x","-k",zip.path,temp.path])
             try fm.removeItem(at:zip)
             let candidate = temp.appendingPathComponent(target.lastPathComponent)
-            guard candidate.resolvingSymlinksInPath() == candidate.standardizedFileURL,
+            guard candidate.resolvingSymlinksInPath().path == candidate.standardizedFileURL.path,
                   let plist = NSDictionary(contentsOf:candidate.appendingPathComponent("Contents/Info.plist")),
                   plist["CFBundleIdentifier"] as? String == id,
                   plist["CFBundleVersion"] as? String == String(info.build) else { throw Issue.invalid }
             try run("/usr/bin/codesign",["--verify","--deep","--strict",candidate.path])
-            return candidate
+            let binary = try Data(contentsOf:candidate.appendingPathComponent("Contents/MacOS/LidRelay"))
+            return (candidate, SHA256.hash(data:binary).map { String(format:"%02x",$0) }.joined())
         } catch {
             try? fm.removeItem(at:temp)
             throw error
@@ -85,7 +87,7 @@ struct UpdateRecord: Codable {
         Task {
             defer { busy = false }
             do {
-                guard let candidate = try await Self.prepare(id,Bundle.main.bundleURL,build) else {
+                guard let (candidate, digest) = try await Self.prepare(id,Bundle.main.bundleURL,build) else {
                     status = tr("최신 버전입니다.")
                     return
                 }
@@ -100,6 +102,11 @@ struct UpdateRecord: Codable {
                         return
                     }
                 }
+                if !manual && !UserDefaults.standard.bool(forKey:"automaticUpdates") {
+                    try? FileManager.default.removeItem(at:candidate.deletingLastPathComponent())
+                    return
+                }
+                executableHash = digest
                 staged = candidate
                 manualInstall = manual
                 status = tr("설치 준비 완료 · 앱 종료 시 적용")
@@ -120,7 +127,7 @@ struct UpdateRecord: Codable {
               let helper = Bundle.main.url(forAuxiliaryExecutable:"InstallUpdate") else { return }
         let p = Process()
         p.executableURL = helper
-        p.arguments = [staged.path, Bundle.main.bundleURL.path, id, String(ProcessInfo.processInfo.processIdentifier)]
+        p.arguments = [staged.path, Bundle.main.bundleURL.path, id, String(ProcessInfo.processInfo.processIdentifier), executableHash]
         try? p.run()
     }
 }

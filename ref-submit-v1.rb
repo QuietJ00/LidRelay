@@ -141,6 +141,7 @@ def receive_reference_job
     PlatformChecks.inherit_images(state,job,parent) unless parent.empty?
     if fork
       state['forked_from']=state.delete('parent_run') || parent
+      state['info'].delete('parent_run')
     else
       state.delete('forked_from')
     end

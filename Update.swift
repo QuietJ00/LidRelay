@@ -1,5 +1,7 @@
 import AppKit
 import Darwin
+import CryptoKit
+guard [4,6].contains(CommandLine.arguments.count) else { exit(1) }
 let fm = FileManager.default
 let source = URL(fileURLWithPath: CommandLine.arguments[1])
 let target = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -17,14 +19,27 @@ func build(_ url: URL) -> Int {
     else { fail("LidRelay 설치본을 확인할 수 없습니다. 교체를 중단합니다.") }
     return n
 }
-let duringExit = CommandLine.arguments.count == 5
+let duringExit = CommandLine.arguments.count == 6
 if duringExit {
     guard let pid = Int32(CommandLine.arguments[4]), pid > 1, getppid() == pid || getppid() == 1,
           source.deletingLastPathComponent().lastPathComponent.hasPrefix(".lr-"),
-          source.deletingLastPathComponent().deletingLastPathComponent() == target.deletingLastPathComponent()
+          source.deletingLastPathComponent().deletingLastPathComponent().path == target.deletingLastPathComponent().path
         else { fail("Invalid update stage") }
     for _ in 0..<120 where kill(pid,0) == 0 { Thread.sleep(forTimeInterval:0.1) }
     guard kill(pid,0) != 0 else { fail("App is still active") }
+}
+// Bind the staged code (including the signature sealing its resources) to the signed download.
+if duringExit {
+    let check = Process()
+    check.executableURL = URL(fileURLWithPath:"/usr/bin/codesign")
+    check.arguments = ["--verify","--strict","--deep",source.path]
+    try check.run()
+    check.waitUntilExit()
+    let exe = source.appendingPathComponent("Contents/MacOS/LidRelay")
+    guard check.terminationStatus == 0, exe.resolvingSymlinksInPath().path == exe.standardizedFileURL.path,
+          let data = try? Data(contentsOf:exe),
+          SHA256.hash(data:data).map({ String(format:"%02x",$0) }).joined() == CommandLine.arguments[5],
+          build(target) < build(source) else { fail("Staged update changed") }
 }
 let newBuild = build(source)
 let existing = fm.fileExists(atPath: target.path)
