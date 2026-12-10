@@ -1,0 +1,683 @@
+"""Private reference extraction on the 실행 Mac."""
+import tempfile, atexit, codecs
+import argparse, base64, hashlib, io, json, os, re, stat, subprocess, sys, tarfile, zipfile, gzip, warnings, unicodedata
+from pathlib import Path, PurePosixPath
+from defusedxml import ElementTree as ET
+from PIL import Image, ImageOps
+import pillow_heif
+
+pillow_heif.register_heif_opener()
+Image.MAX_IMAGE_PIXELS = 40000000
+warnings.simplefilter("error", Image.DecompressionBombWarning)
+os.umask(0o077)
+Mi = 1024**2
+bad = re.compile(
+    r"(^|/)(\.[^/]*|node_modules|vendor|dist|build|target|__pycache__|coverage|id_(rsa|dsa|ecdsa|ed25519).*|.*(?:secret|credential|password|private[-_]?key|api[-_]?key|token|cookie|keychain).*|.*\.(?:pem|p12|pfx|key|keystore|kdbx|mobileprovision|env|sqlite|db))(/|$)",
+    re.I,
+)
+secret = re.compile(
+    r'-----BEGIN [ A-Z]*PRIVATE KEY|(?:sk-|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w-]{18,}|(?:password|passwd|api[-_]?key|access[-_]?token|client[-_]?secret)["\x27 ]*[:=]\s*["\x27]?[^\s"\x27]{5,}|Bearer\s+[\w.=-]{10,}|://[^/\s:]+:[^/\s]+@|\b\d{6}-[1-4]\d{6}\b',
+    re.I,
+)
+
+
+def check(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def safe(n):
+    return (
+        n
+        and not n.startswith("/")
+        and not re.search(r"[\\\x00-\x1f\x7f]", n)
+        and not bad.search(n)
+        and ".." not in PurePosixPath(n).parts
+        and not secret.search(n)
+    )
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def natural(n):
+    return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", n)]
+
+
+def xml(b):
+    return ET.fromstring(b, forbid_dtd=True)
+
+
+def tag(e):
+    return e.tag.split("}")[-1]
+
+
+def flatten(root):
+    return "\n".join(
+        "".join(
+            (v.text or "")
+            if tag(v) == "t"
+            else "\t"
+            if tag(v) == "tab"
+            else "\n"
+            if tag(v) == "br"
+            else ""
+            for v in p.iter()
+        )
+        for p in root.iter()
+        if tag(p) in ("p", "paragraph")
+    )
+
+
+def pages(spec, count):
+    if not spec:
+        return list(range(1, count + 1))
+    nums = []
+    for item in spec.split(","):
+        check(re.fullmatch(r"\d+(-\d+)?", item), "페이지 예시 1-3,5")
+        v = list(map(int, item.split("-")))
+        check(1 <= v[0] <= v[-1] <= count, "PDF 페이지 범위 오류")
+        nums.extend(range(v[0], v[-1] + 1))
+        check(len(nums) <= 100000, "지정한 범위가 너무 큽니다")
+    return sorted(set(nums))
+
+
+class Packet:
+    def __init__(self):
+        self.spool=tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent,prefix="extract-")
+        atexit.register(self.spool.cleanup)
+        self.items = []
+        self.skip = []
+        self.images = []
+        self.total = 0
+        self.count = 0
+        self.expanded = 0
+
+    def image(self, im, loc):
+        check(
+            len(self.images) < 12,
+            "이미지/페이지 최대 12개. --ref-pages 또는 --text-only 사용",
+        )
+        im.thumbnail((1800, 1800))
+        im = ImageOps.exif_transpose(im).convert("RGBA")
+        rgb = Image.new("RGB", im.size, "white")
+        rgb.paste(im, mask=im.getchannel("A"))
+        f = io.BytesIO()
+        rgb.save(f, "JPEG", quality=91)
+        b = f.getvalue()
+        self.images.append(
+            dict(
+                id="V%d" % (len(self.images) + 1),
+                source=loc,
+                sha256=sha(b),
+                data=base64.b64encode(b).decode(),
+            )
+        )
+
+    def file(self, p, n, spec=None, lines=None):
+        if (
+            not safe(n)
+            or p.is_symlink()
+            or p.name.lower().endswith(
+                (".app", ".bundle", ".framework", ".photoslibrary")
+            )
+        ):
+            self.skip.append("숨김/민감 경로 또는 링크")
+            return
+        if p.is_dir():
+            for sub in sorted(p.iterdir()):
+                self.file(sub, n + "/" + sub.name)
+            return
+        check(p.is_file(), "일반 파일만 선택 가능")
+        self.total += p.stat().st_size
+        check(self.total <= 512 * Mi, "선택한 파일 합계 512 MiB 초과")
+        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+            if not spec and not lines and p.stat().st_size > 4*Mi and p.suffix.lower() in (".txt",".csv",".tsv",".md",".json",".jsonl",".py",".js",".ts",".swift",".log",".xml",".html",".sql"):
+                idx="R%d"%(len(self.items)+1)
+                dec=codecs.getincrementaldecoder("utf-8-sig")()
+                digest=hashlib.sha256()
+                raw=hashlib.sha256()
+                tail=""
+                size=0
+                self.count+=1
+                check(self.count<=3000 and len(n.encode())<=500,"파일 또는 경로 한도 초과")
+                with (Path(self.spool.name)/idx).open("xb") as out:
+                    while True:
+                        b=f.read(Mi)
+                        raw.update(b)
+                        v=dec.decode(b,final=not b)
+                        check(not re.search(r"[\x00-\x08\x0e-\x1f]",v) and not secret.search(tail+v),"바이너리 또는 민감정보 의심")
+                        tail=(tail+v)[-8192:]
+                        chunk=v.encode()
+                        size+=len(chunk)
+                        check(size<=512*Mi,"텍스트 한도 초과")
+                        digest.update(chunk)
+                        out.write(chunk)
+                        if not b:break
+                self.items.append(dict(id=idx,name=n,mode="text",sha256=raw.hexdigest(),text="",stored=digest.hexdigest(),size=size))
+                return
+            b = f.read(512 * Mi + 1)
+            check(len(b)<=512*Mi,"첨부 크기 초과")
+        self.add(n, b, spec, 0, lines)
+
+    def add(self, n, b, spec=None, depth=0, lines=None):
+        self.count += 1
+        check(self.count <= 3000, "최대 3000개 파일")
+        if not safe(n) or "/.git/" in n:
+            self.skip.append("민감 또는 안전하지 않은 경로")
+            return
+        n = unicodedata.normalize("NFC", n)
+        check(len(n.encode()) <= 500, "경로가 너무 깁니다")
+        ext = Path(n).suffix.lower()
+        stream = io.BytesIO(b)
+        idx = "R%d" % (len(self.items) + 1)
+        start = len(self.images)
+        mode = "text"
+        parts = []
+
+        def put(loc, v):
+            if v and v.strip():
+                if len(v) > 64*Mi or len(parts) > 30000:
+                    raise ValueError(
+                        "파일이 큽니다. --ref-lines 또는 --ref-pages를 사용하세요"
+                    )
+                parts.append((loc, v))
+
+        def pic(im, loc):
+            if not args.text_only:
+                self.image(im, idx + " " + loc)
+                check(
+                    sum(len(v["data"]) for v in self.images) <= 31 * Mi,
+                    "이미지 용량 초과",
+                )
+
+        check(not spec or b"%PDF-" in b[:1024], "--ref-pages에는 PDF만 지정하세요")
+        if lines:
+            v = b.decode("utf-8-sig").splitlines(keepends=True)
+            check(len(v) > 0 and all("\0" not in l for l in v), "UTF-8 텍스트 전용")
+            selected = pages(lines, len(v))
+            check(len(selected) <= 20000, "줄 수 초과")
+            mode = "lines"
+            for k in selected:
+                put("L" + str(k), v[k - 1])
+        elif b[:5] == b"%PDF-" or ext == ".pdf":
+            import pypdfium2 as pdf
+
+            doc = pdf.PdfDocument(b)
+            mode = "PDF"
+            sel = pages(spec, len(doc))
+            check(len(sel)<=1000,"--ref-pages로 최대 1000페이지 선택")
+            if not args.text_only and len(sel)+start>12:
+                print("긴 PDF는 텍스트로 색인하고 텍스트가 없는 페이지를 우선 이미지로 첨부합니다.")
+            for k in sel:
+                page = doc[k - 1]
+                loc = "p." + str(k)
+                txt = page.get_textpage().get_text_bounded()
+                put(loc, txt)
+                if not args.text_only and (len(sel)+start<=12 or not txt.strip()):
+                    w, h = page.get_size()
+                    pic(page.render(scale=min(2.2, 1800 / max(w, h))).to_pil(), loc)
+                elif not txt.strip():
+                    self.skip.append(n + " " + loc + " 텍스트 없음")
+            doc.close()
+        elif ext in (
+            ".docx",
+            ".pptx",
+            ".xlsx",
+            ".hwpx",
+            ".odt",
+            ".ods",
+            ".odp",
+            ".epub",
+            ".zip",
+            ".docm",
+            ".xlsm",
+            ".pptm",
+        ) or b.startswith(b"PK\x03\x04"):
+            z = zipfile.ZipFile(stream)
+            entries = z.infolist()
+            check(len(entries) <= 10000, "압축 항목 수 초과")
+            self.expanded += sum(i.file_size for i in entries)
+            check(self.expanded <= 512 * Mi, "압축 해제 한도 초과")
+            check(
+                not any(i.flag_bits & 1 for i in entries),
+                "암호화 ZIP은 지원하지 않습니다",
+            )
+            names = sorted(z.namelist(), key=natural)
+            if (
+                "word/document.xml" in names
+                or "ppt/presentation.xml" in names
+                or any(re.match("Contents/section[0-9]+.xml", x) for x in names)
+            ):
+                mode = "document-text+media"
+                for x in names:
+                    if re.fullmatch(
+                        r"word/(document|header\d+|footer\d+|footnotes|endnotes).xml|ppt/slides/slide\d+.xml|Contents/section\d+.xml",
+                        x,
+                    ):
+                        put(x, flatten(xml(z.read(x))))
+            elif "xl/workbook.xml" in names:
+                import openpyxl
+
+                mode = "cells+formulas"
+                book = openpyxl.load_workbook(
+                    stream, read_only=True, data_only=False, keep_links=False
+                )
+                for sheet in book:
+                    sheet.reset_dimensions()
+                    for row in sheet.iter_rows():
+                        put(
+                            sheet.title,
+                            " | ".join(
+                                f"{c.coordinate}{'' if c.data_type == 'f' else '='}{c.value}"
+                                for c in row
+                                if c.value is not None
+                            ),
+                        )
+                        check(len(parts) < 30000, "시트가 너무 큽니다")
+                book.close()
+            elif "content.xml" in names or ext == ".epub":
+                mode = "document-text"
+                for x in names:
+                    if x == "content.xml" or x.endswith(".xhtml"):
+                        put(x, " ".join(xml(z.read(x)).itertext()))
+            else:
+                check(depth == 0, "중첩 압축은 제외 후 다시 시도하세요")
+                for i in entries:
+                    if i.is_dir():
+                        continue
+                    if not safe(i.filename) or stat.S_ISLNK(i.external_attr >> 16):
+                        self.skip.append("ZIP 링크/제외 경로")
+                        continue
+                    self.add(n + "/" + i.filename, z.read(i), None, 1)
+                return
+            for x in names:
+                if (
+                    re.match(
+                        r"^(word/media|ppt/media|xl/media|BinData|Pictures)/.*\.(png|jpg|jpeg|webp|bmp|gif)$",
+                        x,
+                        re.I,
+                    )
+                    and not args.text_only
+                ):
+                    pic(Image.open(io.BytesIO(z.read(x))), x)
+        elif ext in (".tar", ".tgz", ".gz", ".bz2", ".xz"):
+            check(not depth, "중첩 압축 제한")
+            import bz2, lzma
+
+            read = {
+                ".gz": gzip.open,
+                ".tgz": gzip.open,
+                ".xz": lzma.open,
+                ".bz2": bz2.open,
+            }.get(ext)
+            raw = read(stream, "rb").read(64 * Mi + 1) if read else b
+            check(len(raw) <= 64 * Mi, "압축 해제 한도 초과")
+            if (
+                ext in (".tar", ".tgz")
+                or raw[257:262] == b"ustar"
+                or n.lower().endswith((".tar.gz", ".tar.xz", ".tar.bz2"))
+            ):
+                with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+                    for t in tar:
+                        if t.isdir():
+                            continue
+                        name = t.name.removeprefix("./")
+                        if not t.isfile() or not safe(name):
+                            self.skip.append("TAR 링크/제외 경로")
+                            continue
+                        self.expanded += t.size
+                        check(self.expanded <= 512 * Mi, "압축 해제 한도 초과")
+                        self.add(n + "/" + name, tar.extractfile(t).read(), None, 1)
+            else:
+                self.add(n.rsplit(".", 1)[0], raw, None, 1)
+            return
+        elif ext == ".xls":
+            import xlrd
+
+            mode = "cached-cells"
+            for sheet in xlrd.open_workbook(file_contents=b).sheets():
+                for r in range(sheet.nrows):
+                    put(sheet.name + " row " + str(r + 1), str(sheet.row_values(r)))
+        elif ext == ".hwp":
+            import olefile, zlib
+
+            mode = "HWP5-text"
+            with olefile.OleFileIO(stream) as ole:
+                flags = int.from_bytes(
+                    ole.openstream("FileHeader").read(40)[36:40], "little"
+                )
+                check(not flags & 6, "암호/배포용 HWP 제외")
+                for path in sorted(ole.listdir(), key=lambda p: natural("/".join(p))):
+                    if path[0] != "BodyText":
+                        continue
+                    buf = ole.openstream(path).read()
+                    if flags & 1:
+                        dec = zlib.decompressobj(-15)
+                        buf = dec.decompress(buf, 8 * Mi)
+                        check(dec.eof, "HWP 압축 한도")
+                    j = 0
+                    while j + 4 <= len(buf):
+                        h = int.from_bytes(buf[j : j + 4], "little")
+                        j += 4
+                        size = h >> 20
+                        if size == 4095:
+                            size = int.from_bytes(buf[j : j + 4], "little")
+                            j += 4
+                        if h & 1023 == 67:
+                            put(
+                                path[-1],
+                                re.sub(
+                                    "[\x00-\x1f]",
+                                    " ",
+                                    buf[j : j + size].decode("utf-16le", "replace"),
+                                ),
+                            )
+                        j += size
+        elif ext in (".doc", ".rtf", ".ppt"):
+            mode = "legacy-text"
+            if ext == ".ppt":
+                import olefile, struct
+
+                with olefile.OleFileIO(stream) as o:
+                    buf = o.openstream("PowerPoint Document").read()
+                j = 0
+                while j + 8 <= len(buf):
+                    ver, typ, size = struct.unpack_from("<HHI", buf, j)
+                    j += 8
+                    if ver & 15 == 15:
+                        continue
+                    if typ in (4000, 4008):
+                        put(
+                            "record " + str(j),
+                            buf[j : j + size].decode(
+                                "utf-16le" if typ == 4000 else "cp1252", "replace"
+                            ),
+                        )
+                    j += size
+            else:
+                proc = subprocess.run(
+                    [
+                        "/usr/bin/textutil",
+                        "-convert",
+                        "txt",
+                        "-noload",
+                        "-nostore",
+                        "-stdin",
+                        "-stdout",
+                        "-format",
+                        ext[1:],
+                    ],
+                    input=b,
+                    capture_output=True,
+                    timeout=20,
+                    check=True,
+                )
+                put("body", proc.stdout.decode())
+        elif ext in (
+            ".jpg",
+            ".jpeg",
+            ".png",
+            ".heif",
+            ".heic",
+            ".tif",
+            ".tiff",
+            ".bmp",
+            ".webp",
+            ".gif",
+            ".avif",
+            ".ico",
+        ) or b.startswith((b"\x89PNG", b"\xff\xd8")):
+            mode = "image"
+            if not args.text_only:
+                im = Image.open(stream)
+                if getattr(im, "n_frames", 1) > 1:
+                    self.skip.append(n + " 첫 프레임만 처리")
+                pic(im, "image")
+        elif ext == ".ipynb":
+            mode = "notebook-source"
+            for i, c in enumerate(json.loads(b)["cells"]):
+                put("cell " + str(i + 1), "".join(c["source"]))
+        else:
+            enc = "utf-16" if b.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+            try:
+                v = b.decode(enc)
+            except UnicodeError:
+                try:
+                    v = (
+                        b.decode("cp949")
+                        if ext in (".txt", ".csv", ".tsv", ".md", ".srt")
+                        else ""
+                    )
+                except UnicodeError:
+                    v = ""
+            if not re.search("[\x00-\x08\x0e-\x1f]", v):
+                put("", v)
+        txt = "\n".join(("[" + k + "]\n" if k else "") + v for k, v in parts)
+        if not txt and len(self.images) == start:
+            self.skip.append(n + " 읽을 내용 없음/미지원")
+            return
+        check(not secret.search(txt), f"{idx} 민감정보 의심. 전송 중단")
+        self.items.append(dict(id=idx, name=n, mode=mode, sha256=sha(b), text=txt))
+
+
+def main():
+    global args
+    p = argparse.ArgumentParser(
+        prog="lidrelay",
+        description="실행 Mac 전용. --ref @파일명 은 비공개 inbox, 나머지는 현재 경로 기준. submit은 ~/LidRelay-Projects 기준.",
+    )
+    p.add_argument("command", choices=["submit","run","document","agent"])
+    p.add_argument("--formats")
+    p.add_argument("--automatic",action="store_true")
+    p.add_argument("--keep-layout", action="store_true", help="PPTX 원본의 텍스트만 수정")
+    p.add_argument("project")
+    p.add_argument("request")
+    p.add_argument("--ref", action="append", default=[], metavar="FILE_OR_DIR")
+    p.add_argument(
+        "--ref-lines",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("UTF8_FILE", "1-50,70"),
+    )
+    p.add_argument(
+        "--ref-pages", action="append", nargs=2, default=[], metavar=("PDF", "1-3,5")
+    )
+    p.add_argument("--auto-resume",action="store_true")
+    p.add_argument("--max-wait",metavar="12h")
+    p.add_argument("--verify-web",action="store_true",help="신뢰하는 npm 프로젝트만 테스트 및 빌드")
+    p.add_argument("--scope", action="append", default=[])
+    p.add_argument(
+        "--profile", choices=["economy", "balanced", "deep"], default="balanced"
+    )
+    p.add_argument(
+        "--new", action="store_true", help="실행 Mac ~/LidRelay-Projects에 새 Git 프로젝트 생성"
+    )
+    p.add_argument("--text-only", action="store_true", help="사진·페이지 이미지 제외")
+    p.add_argument("--preview", action="store_true", help="실행 Mac에서 목록만 확인, 모델 호출 없음")
+    p.add_argument(
+        "--yes", action="store_true", help="표시된 자료의 클라우드 전송에 동의"
+    )
+    args = p.parse_intermixed_args()
+    if args.command=="document":
+        check(args.formats and not (args.scope or args.verify_web or args.new),"문서 옵션 오류")
+        print("문서 출력 ·",args.formats.upper())
+    else:
+        check(args.formats is None,"개발 명령에서는 --formats 사용 불가")
+    if args.command=="agent":
+        check(not (args.scope or args.new or args.verify_web or args.keep_layout), "자율 실행 옵션을 확인하세요.")
+        print("자동 선택 · 요청과 참고 자료를 확인한 뒤 실행 방식을 결정합니다." if args.automatic else "자율 실행 · 격리된 작업 폴더 · 외부 요청은 승인 후 실행")
+    if args.max_wait:
+        m=re.fullmatch(r"([1-9][0-9]{0,6})([smhd])",args.max_wait)
+        check(args.auto_resume and m and int(m[1])*dict(s=1,m=60,h=3600,d=86400)[m[2]]<=604800,"--auto-resume --max-wait 12h 형식, 최대 7일")
+    if args.command == "run":
+        check(not args.new, "--new는 submit 전용입니다")
+        args.project = str(Path(args.project).resolve())
+    check(not secret.search(args.request), "요청에 민감정보 의심")
+    check(
+        args.request.strip() and len(args.request.encode()) <= 30000,
+        "요청은 1~30000바이트",
+    )
+    check(not any(ord(c) < 32 for c in args.project), "프로젝트 이름 오류")
+    check(not (args.new and args.verify_web), "기존 npm 프로젝트에서만 --verify-web 사용 가능")
+    if args.verify_web:print("검토 후 임시 복사본에서 기존 npm test/build 명령을 실행합니다.")
+    slide_packet = {}
+    if args.keep_layout:
+        check(args.command=="document" and args.formats=="pptx" and len(args.ref)==1
+              and not args.ref_pages and not args.ref_lines,
+              "--keep-layout에는 --ref로 PPTX 한 개를 지정하세요.")
+    pack = Packet()
+    for f, spec, lines in (
+        [(x, None, None) for x in args.ref]
+        + [(x, y, None) for x, y in args.ref_pages]
+        + [(x, None, y) for x, y in args.ref_lines]
+    ):
+        if f.startswith("@"):
+            rel = Path(f[1:])
+            check(rel.parts and not rel.is_absolute() and ".." not in rel.parts, "잘못된 inbox 경로")
+            v = Path(__file__).resolve().parent / "inbox" / rel
+        else:
+            v = Path(f).expanduser()
+        if not v.is_absolute():
+            v = Path.cwd() / v
+        check(
+            not v.is_symlink()
+            and not any(
+                q.is_symlink()
+                for q in v.parents
+                if q not in (Path("/tmp"), Path("/var"))
+            ),
+            "심볼릭 링크 대신 실제 경로를 선택하세요",
+        )
+        check(not (spec or lines) or v.is_file(), "--ref-pages는 PDF 파일 전용")
+        check(
+            v.resolve()
+            not in (
+                Path("/"),
+                Path.home(),
+                Path.home() / "Downloads",
+                Path.home() / "Documents",
+                Path.home() / "Desktop",
+            )
+            and v.name not in ("", ".", ".."),
+            "전체 홈, 다운로드, 문서, 데스크탑은 선택할 수 없습니다",
+        )
+        automatic_deck = (args.automatic and args.command=="agent" and len(args.ref)==1 and
+                          not args.ref_pages and not args.ref_lines and v.suffix.lower()==".pptx" and v.is_file())
+        if args.keep_layout or automatic_deck:
+            check(v.is_file() and safe(v.name) and v.suffix.lower()==".pptx" and v.stat().st_size<=512*Mi,
+                  "일반 PPTX 파일 한 개를 지정하세요 (최대 512MiB).")
+            root = Path(__file__).resolve().parent
+            result = subprocess.run([str(root/"doc-runtime/bin/python"),"-I","-B",
+                                     str(root/"ppt-edit.py"),"extract",str(v)],
+                                    capture_output=True,timeout=45)
+            check(result.returncode==0,"PPTX 텍스트 추출 실패 · 원본 형식과 크기를 확인하세요.")
+            slide_packet = json.loads(result.stdout)
+            runs = slide_packet["slide_runs"]
+            check(runs and not any(secret.search(value) for value in runs.values()) and
+                  not secret.search("".join(runs.values())), "편집 가능한 텍스트가 없거나 민감정보 의심")
+            large_deck=len(result.stdout)>64000
+            if large_deck:
+                slide_packet["slide_runs"]={}
+                slide_packet["indexed_slides"]=True
+            slide_packet["slide_path"]=str(v)
+            if automatic_deck or large_deck:
+                text="\n".join(json.dumps([key,value],ensure_ascii=False) for key,value in runs.items()) if large_deck else "\n".join(runs.values())
+                pack.items.append(dict(id="R1",name=v.name,mode="pptx",text=text,sha256=slide_packet["slide_source"]))
+                print("PPTX · 원본 편집 또는 다른 형식으로 활용",v.name)
+            else:
+                print("원본 유지 · PPTX 텍스트만 편집",v.name,len(runs),"개 구간")
+            print("세 서비스에는 슬라이드 본문 텍스트를 전달합니다. 원본은 작업 폴더에 보관합니다.")
+        else:
+            pack.file(v, v.name, spec, lines)
+    for s in pack.skip[:20]:
+        print("제외:", s)
+    if pack.skip:
+        print("제외/부분 처리:", len(pack.skip))
+    check(
+        slide_packet or pack.items or not (args.ref or args.ref_pages or args.ref_lines),
+        "전달 가능한 자료가 없습니다",
+    )
+    for e in pack.items:
+        print(
+            e["id"],
+            e["name"],
+            e["mode"],
+            e.get("size",len(e["text"].encode())),
+            "bytes",
+            e["sha256"][:12],
+        )
+    for e in pack.images:
+        print(e["id"], e["source"], "JPEG")
+    # Keep extracts on disk. Only metadata crosses the worker pipe.
+    indexed=slide_packet.get("indexed_slides",False) or any("stored" in e for e in pack.items) or sum(len(e["text"].encode()) for e in pack.items)>32000 or len(pack.items)>60
+    if indexed:
+        for e in pack.items:
+            if "stored" in e:continue
+            blob=e["text"].encode()
+            (Path(pack.spool.name)/e["id"]).write_bytes(blob)
+            e.update(text="",stored=sha(blob),size=len(blob))
+        check(sum(e["size"] for e in pack.items)<=512*Mi,"추출 텍스트 512MiB 초과")
+        print("분할 검색 · 실행 Mac에 추출문 저장, 필요한 구간만 모델에 전달")
+    obj = dict(
+        spool=Path(pack.spool.name).name if indexed else None,
+        version=1,
+        **({"agent":True,"automatic":args.automatic} if args.command=="agent" else {}),
+        **slide_packet,
+        **({"document_formats":args.formats.split(",")} if args.command=="document" else {}),
+        project=args.project,
+        new=args.new,
+        request=args.request,
+        profile=args.profile,
+        auto_resume=args.auto_resume, max_wait=args.max_wait,
+        verify_web=args.verify_web,
+        scopes=args.scope,
+        items=pack.items,
+        images=pack.images,
+        omitted=len(pack.skip),
+    )
+    body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+    check(len(body)<=40*Mi,"이미지 및 메타데이터 전송량 초과")
+    print("실행 Mac:", args.project, args.profile, "전송량:", len(body), "bytes")
+    if not slide_packet:
+        print(
+            "Claude·Codex·Antigravity: 요청, 소스, 파일명, 발췌 및 분석 결과 공유. 큰 자료는 모델별 검색과 발췌로 전달, 이미지는 Codex에만 제공. 결과에는 인용이 포함될 수 있습니다."
+        )
+        print(
+            "원본은 Git과 결과 공유에 복사하지 않습니다. 표/서식 등 변환 손실 가능. 이미지 속 개인정보는 직접 확인하세요."
+        )
+    if args.text_only:
+        print("텍스트 전용: 모든 시각 정보 제외")
+    if args.preview:
+        return
+    if pack.skip and args.yes:
+        raise ValueError("제외 항목이 있어 무인 전송 중단. --yes 없이 확인하세요")
+    if not args.yes and input(
+        "세 서비스에 위 범위로 전송하시겠습니까? [y/N] "
+    ).strip().lower() not in ("y", "yes"):
+        return
+    sys.stdout.flush()
+    data = (sha(body) + "\n").encode() + body
+    sys.exit(
+        subprocess.run(
+            ["/usr/bin/ruby", str(Path(__file__).resolve().with_name("ref-submit-v1.rb"))],
+            input=data,
+        ).returncode
+    )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Exception, KeyboardInterrupt) as ex:
+        print(
+            "중단:",
+            type(ex).__name__,
+            str(ex)[:180]
+            if isinstance(ex, (ValueError, OSError))
+            else "파일 형식/암호/연결을 확인하세요",
+            file=sys.stderr,
+        )
+        sys.exit(2)

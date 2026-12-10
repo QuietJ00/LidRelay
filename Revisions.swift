@@ -1,0 +1,300 @@
+import AppKit
+import ImageIO
+import PDFKit
+import SwiftUI
+
+struct RevisionRef: Codable, Equatable {
+    let run: String, key: String, sha: String, name: String, version: Int
+}
+struct RevisionItem: Identifiable {
+    let ref: RevisionRef
+    let files: [PublishedFile]
+    let index: Int
+    let parent: String?
+    var id: String { ref.run + "-" + String(index) + "-" + ref.sha }
+    var label: String { "v\(ref.version)" }
+    static func list(_ turns: [Turn], key: String) -> [RevisionItem] {
+        var result: [RevisionItem] = []
+        for t in turns {
+            for (index, file) in t.files.enumerated() where file.key == key {
+                result.append(
+                    RevisionItem(
+                        ref: RevisionRef(
+                            run: t.id, key: key, sha: file.sha, name: file.name, version: result.count + 1),
+                        files: t.files, index: index, parent: t.parent))
+            }
+        }
+        return result
+    }
+}
+
+extension PreviewBoard {
+    func openVersion(_ run: String, _ index: Int, turns: [Turn]) {
+        guard let t = turns.first(where: { $0.id == run }), t.files.indices.contains(index) else { return }
+        result(t.files, runID: run, index: index)
+        if let key = t.files[index].key {
+            current.version = RevisionItem.list(turns, key: key).first { $0.ref.run == run && $0.index == index }
+        }
+    }
+    func closeResults() {
+        for i in tabs.indices.reversed() where tabs[i].origin != nil { close(i) }
+    }
+}
+
+struct RevisionPanel<Content: View>: View {
+    @ObservedObject var tab: PreviewTab
+    @ObservedObject var board: PreviewBoard
+    @ObservedObject var model: Studio
+    let sending: Bool
+    @ViewBuilder let content: () -> Content
+    @PanelState private var against = ""
+    @ObservedObject private var transfers = FileDownloads.shared
+    var body: some View {
+        if let selected = tab.version {
+            let versions = RevisionItem.list(model.turns, key: selected.ref.key)
+            let others = versions.filter { $0.id != selected.id }
+            let previous =
+                others.first { $0.id == against } ?? others.first { $0.ref.run == selected.parent } ?? others.last {
+                    $0.ref.version < selected.ref.version
+                } ?? others.first
+            HStack(spacing: 12) {
+                if !others.isEmpty {
+                    Menu {
+                        ForEach(versions.reversed()) { v in
+                            Button(v.label + " · " + v.ref.name) {
+                                board.openVersion(v.ref.run, v.index, turns: model.turns)
+                            }
+                        }
+                    } label: {
+                        Label(selected.label, systemImage: "clock.arrow.circlepath")
+                    }.menuStyle(.borderlessButton).fixedSize()
+                    Button {
+                        tab.comparing.toggle()
+                    } label: {
+                        Label(tab.comparing ? "비교 닫기" : "비교", systemImage: "rectangle.split.2x1")
+                    }.disabled(tab.loading || tab.local == nil)
+                } else {
+                    Text(selected.label).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 2)
+                Button {
+                    model.draft.reference = selected.ref
+                    model.draft.save()
+                    board.expanded = false
+                } label: {
+                    Label("이어서 수정", systemImage: "arrow.triangle.branch")
+                }.disabled(sending || !model.queue.isEmpty || model.current?.finished != true || tab.local == nil)
+                    .help("이 버전을 초안에 지정합니다. 보내기 전까지 실행하지 않습니다.")
+                ChangeMenu(item:selected).id(selected.id)
+                Button {
+                    transfers.start([selected.index], files: selected.files, runID: selected.ref.run)
+                } label: {
+                    Image(systemName: "arrow.down.to.line").frame(width: 22, height: 24)
+                }.disabled(transfers.active.contains(selected.ref.run)).help("현재 버전 다운로드")
+            }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 14).frame(height: 36)
+            Divider()
+            if let error = transfers.errors[selected.ref.run] { Text(error).font(.caption).foregroundStyle(.orange) }
+            if tab.comparing, let previous, let local = tab.local {
+                HStack {
+                    Menu("기준 " + previous.label) {
+                        ForEach(others) { v in Button(v.label + " · " + v.ref.name) { against = v.id } }
+                    }.fixedSize().menuStyle(.borderlessButton)
+                    Image(systemName: "arrow.right")
+                    Text("수정 대상 " + selected.label)
+                    Spacer()
+                }.font(.caption).padding(.horizontal, 14).frame(height: 32)
+                Comparison(before: previous, after: selected, current: local).id(previous.id)
+            } else {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+struct CompareError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+final class CompareCache {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LidRelay-compare-" + UUID().uuidString)
+    init() throws {
+        try FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    }
+    deinit { try? FileManager.default.removeItem(at: dir) }
+    func pages(_ url: URL) throws -> URL {
+        guard url.pathExtension.lowercased() == "pptx" else { return url }
+        let out = dir.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+        let fm = FileManager.default
+        let paths = [
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            fm.homeDirectoryForCurrentUser.appendingPathComponent(
+                ".cache/codex-runtimes/codex-primary-runtime/dependencies/native/libreoffice-headless/libreoffice/LibreOfficeDev.app/Contents/MacOS/soffice"
+            ).path,
+        ]
+        guard let bin = paths.first(where: fm.isExecutableFile(atPath:)) else {
+            throw CompareError(message: "슬라이드 비교에는 LibreOffice가 필요합니다. 버전 메뉴에서 개별 미리보기를 열 수 있습니다.")
+        }
+        let input = out.appendingPathComponent("slides.pptx")
+        try fm.copyItem(at: url, to: input)
+        let profile = out.appendingPathComponent("profile")
+        let user = profile.appendingPathComponent("user")
+        try fm.createDirectory(at: user, withIntermediateDirectories: true)
+        try
+            #"<oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item></oor:items>"#
+            .write(to: user.appendingPathComponent("registrymodifications.xcu"), atomically: true, encoding: .utf8)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        p.arguments = [
+            "-p", "(version 1)(allow default)(deny network*)", bin, "-env:UserInstallation=" + profile.absoluteString,
+            "--headless", "--norestore", "--convert-to", "pdf", "--outdir", out.path, input.path,
+        ]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.environment = ["HOME": out.path, "TMPDIR": out.path + "/", "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+        try p.run()
+        let limit = Date().addingTimeInterval(45)
+        while p.isRunning && Date() < limit && !Task.isCancelled { Thread.sleep(forTimeInterval: 0.1) }
+        if p.isRunning {
+            p.terminate()
+            throw CompareError(message: "슬라이드 비교를 중단했습니다.")
+        }
+        let pdf = out.appendingPathComponent("slides.pdf")
+        guard p.terminationStatus == 0 && fm.fileExists(atPath: pdf.path) else {
+            throw CompareError(message: "슬라이드 렌더링에 실패했습니다. 개별 미리보기를 이용하세요.")
+        }
+        return pdf
+    }
+}
+
+struct Comparison: View {
+    let before: RevisionItem, after: RevisionItem, current: URL
+    @PanelState private var cache: CompareCache?
+    @PanelState private var page = 0
+    @PanelState private var side = 1
+    @PanelState private var documents: [PDFDocument] = []
+    @PanelState private var images: [NSImage?] = []
+    @PanelState private var difference: String?
+    @PanelState private var issue: String?
+    var labels: [String] { [before.label, after.label] }
+    var body: some View {
+        VStack(spacing: 6) {
+            if let issue {
+                Spacer()
+                Text(issue).foregroundStyle(.secondary).padding()
+                Spacer()
+            } else if let difference {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(difference).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(14)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if !images.isEmpty {
+                if let count = documents.map(\.pageCount).max() {
+                    HStack {
+                        Button {
+                            page -= 1
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }.disabled(page == 0)
+                        Text("\(page+1) / \(count)").monospacedDigit()
+                        Button {
+                            page += 1
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }.disabled(page + 1 >= count)
+                    }.font(.caption).onChange(of: page) { _, _ in renderPage() }
+                }
+                GeometryReader { geo in
+                    VStack {
+                        if geo.size.width < 620 {
+                            Picker("버전", selection: $side) {
+                                Text(labels[0]).tag(0)
+                                Text(labels[1]).tag(1)
+                            }.labelsHidden().pickerStyle(.segmented).frame(width: 138)
+                        }
+                        HStack(spacing: 10) {
+                            ForEach(0..<2, id: \.self) { i in
+                                if geo.size.width >= 620 || side == i {
+                                    VStack {
+                                        if geo.size.width >= 620 {
+                                            Text(labels[i]).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        if let im = images[i] {
+                                            Image(nsImage: im).resizable().scaledToFit()
+                                        } else {
+                                            Text("해당 페이지 없음").foregroundStyle(.secondary)
+                                        }
+                                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                            }
+                        }
+                    }.padding(10)
+                }
+            } else {
+                Spacer()
+                ProgressView().controlSize(.small)
+                Spacer()
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).task { await load() }
+    }
+    private func renderPage() {
+        images = documents.map { doc in
+            page < doc.pageCount
+                ? doc.page(at: page)?.thumbnail(of: CGSize(width: 1400, height: 1400), for: .mediaBox) : nil
+        }
+    }
+    private func load() async {
+        do {
+            if before.ref.sha == after.ref.sha {
+                difference = "두 버전의 파일 내용이 같습니다."
+                return
+            }
+            let localCache = try CompareCache()
+            let work = Task.detached(priority: .userInitiated) { () throws -> ([URL], String?) in
+                let old = try ResultTransfer.download(
+                    before.files[before.index], runID: before.ref.run, index: before.index,
+                    destination: localCache.dir)
+                try Task.checkCancellation()
+                let urls = [old, current]
+                let ext = current.pathExtension.lowercased()
+                if ["pptx", "pdf"].contains(ext) { return (try urls.map(localCache.pages), nil) }
+                if ["png", "jpg", "jpeg", "heic", "webp", "tiff", "bmp"].contains(ext) { return (urls, nil) }
+                guard max(before.files[before.index].bytes, after.files[after.index].bytes) <= 2_000_000,
+                    let a = try? String(contentsOf: old, encoding: .utf8),
+                    let b = try? String(contentsOf: current, encoding: .utf8)
+                else { throw CompareError(message: "이 형식 또는 크기는 버전 메뉴에서 각각 열어 확인하세요.") }
+                return ([], compareLines(a, b))
+            }
+            let (urls, diff) = try await withTaskCancellationHandler(
+                operation: { try await work.value }, onCancel: { work.cancel() })
+            try Task.checkCancellation()
+            cache = localCache
+            if let diff {
+                difference = diff
+                return
+            }
+            if urls.first?.pathExtension.lowercased() == "pdf" {
+                documents = urls.compactMap { PDFDocument(url: $0) }
+                guard documents.count == 2 && documents.allSatisfy({ $0.pageCount > 0 }) else {
+                    throw CompareError(message: "문서가 잠겼거나 열 수 없습니다.")
+                }
+                renderPage()
+            } else {
+                images = urls.map { url in
+                    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                        let cg = CGImageSourceCreateThumbnailAtIndex(
+                            src, 0,
+                            [
+                                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                kCGImageSourceCreateThumbnailWithTransform: true,
+                                kCGImageSourceThumbnailMaxPixelSize: 1600,
+                            ] as CFDictionary)
+                    else { return nil }
+                    return NSImage(cgImage: cg, size: .zero)
+                }
+            }
+        } catch { issue = error.localizedDescription }
+    }
+}

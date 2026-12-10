@@ -1,0 +1,492 @@
+import AppKit
+import SwiftUI
+
+struct Submission: Encodable {
+    struct Attachment: Encodable {
+        let name: String
+        let url: URL
+        let bytes: Int
+        enum CodingKeys: String, CodingKey { case name, bytes }
+        func stream(_ pipe: FileHandle, didWrite: (Int) -> Void = { _ in }) throws {
+            let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { throw Issue(detail: "첨부를 열 수 없습니다.") }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? file.close() }
+            var statInfo = stat()
+            guard fstat(fd, &statInfo) == 0, statInfo.st_mode & S_IFMT == S_IFREG, statInfo.st_size == bytes else {
+                throw Issue(detail: "첨부가 변경됐습니다.")
+            }
+            var count = bytes
+            while count > 0 {
+                guard let chunk = try file.read(upToCount: min(1024 * 1024, count)), !chunk.isEmpty else {
+                    throw Issue(detail: "첨부 읽기가 중단됐습니다.")
+                }
+                try pipe.write(contentsOf: chunk)
+                count -= chunk.count
+                didWrite(chunk.count)
+            }
+            guard try file.read(upToCount: 1)?.isEmpty ?? true else { throw Issue(detail: "첨부가 변경됐습니다.") }
+        }
+    }
+    let text: String
+    let profile: String
+    let format: String
+    let autoResume: Bool
+    let files: [Attachment]
+    let preview: Bool
+    var folderID: String? = nil
+    var parentID: String? = nil
+    var requestID: String? = nil
+    var reference: RevisionRef? = nil
+    var permission: PermissionMode = .manual
+
+    private func createRepository() throws -> Receipt {
+        guard files.isEmpty, format == "auto" else {
+            throw Issue(detail: "결과물을 자동 선택으로 설정하고 첨부 파일을 해제하세요.")
+        }
+        guard let script = Bundle.main.url(forResource: "GitHubRepo", withExtension: "rb") else {
+            throw Issue(detail: "저장소 생성 도구를 찾을 수 없습니다.")
+        }
+        let process = Process()
+        let input = Pipe()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ruby")
+        process.arguments = [script.path]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = output
+        let payload = try JSONEncoder().encode(self)
+        try process.run()
+        try input.fileHandleForWriting.write(contentsOf: payload)
+        try input.fileHandleForWriting.close()
+        let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw Issue(detail: result == "요청 형식을 확인하세요." ? "예시  깃허브에 비공개 레포 my-project 만들어줘" : result)
+        }
+        return Receipt(id: nil, message: "비공개 저장소 생성 완료", repository: result, state: nil)
+    }
+
+    func send(progress: @escaping @Sendable (Int) -> Void = { _ in }) throws -> Receipt {
+        if requestID == nil, parentID == nil, folderID == nil, format != "agent",
+            text.range(
+                of:
+                    #"^\s*(깃허브|github)(에)?\s+(테스트용\s+)?비공개\s+(레포(지토리)?|저장소)(를)?\s*([A-Za-z0-9_.'"-]+(을|를)?\s+)?(생성|만들)(해|어)?\s*(줘|주세요)?[.!]?\s*$"#,
+                options: [.regularExpression, .caseInsensitive]) != nil
+        {
+            return try createRepository()
+        }
+        var header = Data("MP2 ".utf8)
+        header.append(try JSONEncoder().encode(self))
+        header.append(10)
+        let (data, problem) = fetch(
+            "submit", body: header,
+            upload: { pipe in
+                let total = files.reduce(0) { $0 + $1.bytes }
+                var sent = 0
+                var previous = -1
+                for attachment in files {
+                    try attachment.stream(pipe) { n in
+                        sent += n
+                        let percent = 100 * sent / max(1, total)
+                        if percent != previous {
+                            previous = percent
+                            progress(percent)
+                        }
+                    }
+                }
+            })
+        guard let data else {
+            throw Issue(detail: (problem ?? "연결 오류") + " · 재전송 전 작업 목록을 확인하세요.")
+        }
+        return try JSONDecoder().decode(Receipt.self, from: data)
+    }
+
+    static func read(_ urls: [URL]) throws -> [Attachment] {
+        var remaining = 512 * 1024 * 1024
+        return try urls.map { url in
+            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard info.isRegularFile == true, info.isSymbolicLink != true else {
+                throw Issue(detail: "일반 파일을 선택하세요.  " + url.lastPathComponent)
+            }
+            guard let size = info.fileSize, size <= remaining else {
+                throw Issue(detail: "첨부 파일의 합계 용량은 최대 512MiB입니다.")
+            }
+            remaining -= size
+            guard remaining >= 0 else { throw Issue(detail: "첨부 용량을 확인하세요.") }
+            return Attachment(name: url.lastPathComponent, url: url, bytes: size)
+        }
+    }
+    struct Issue: LocalizedError {
+        let detail: String
+        var errorDescription: String? { detail }
+    }
+    struct Receipt: Decodable {
+        let id: String?
+        let message: String
+        let repository: String?
+        let state: String?
+    }
+}
+
+struct ComposeView: View {
+    let store: Store
+    @ObservedObject var model: Studio
+    @ObservedObject var draft: Studio.Draft
+    var previewFile: ((URL) -> Void)? = nil
+    private var text: String {
+        get { draft.text }
+        nonmutating set { draft.text = newValue }
+    }
+    private var files: [URL] {
+        get { draft.files }
+        nonmutating set { draft.files = newValue }
+    }
+    private var profile: String {
+        get { draft.profile }
+        nonmutating set { draft.profile = newValue }
+    }
+    private var autoResume: Bool { draft.resume }
+    @PanelState private var immediate = true
+    private var queuing: Bool { model.current?.finished == false || !model.queue.isEmpty }
+    @PanelState private var sending = false
+    @PanelState private var progress = 0
+    @PanelState private var targeted = false
+    @PanelState private var inputWidth: CGFloat = 480
+    @PanelState private var measuredHeight: CGFloat = 0
+    private var requestBytes: Int { text.utf8.count }
+    private func measure() {
+        let font = NSFont.systemFont(ofSize: 15)
+        let size = NSSize(width: max(180, inputWidth - 35), height: 185)
+        let sample = String(text.prefix(1800)) + " "
+        let bounds = (sample as NSString).boundingRect(
+            with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+        measuredHeight = ceil(bounds.height) + 29
+    }
+    private var editorHeight: CGFloat {
+        let initial: CGFloat = model.selected == nil ? 98 : 62
+        let maxHeight: CGFloat = model.selected == nil ? 167 : 127
+        return min(maxHeight, max(initial, measuredHeight))
+    }
+    @PanelState private var message = ""
+    @PanelState private var receipt: String?
+    @PanelState private var repository: URL?
+    @PanelState private var typing = false
+    private func paste(_ board: NSPasteboard) {
+        guard !sending, draft.pending == nil else { return }
+        defer { draft.pasted.prune(files) }
+        do { attach(try draft.pasted.extract(board)) } catch { message = "클립보드에서 파일을 읽지 못했습니다." }
+    }
+
+    private func attach(_ urls: [URL]) {
+        guard !sending, draft.pending == nil else { return }
+        if let folder = urls.first(where: { $0.hasDirectoryPath }) {
+            guard model.selected == nil, urls.count == 1, !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else {
+                message = "새 작업에 소스 폴더 하나를 별도로 첨부하세요."
+                return
+            }
+            let owner = draft
+            message = "소스 파일 확인 중…"
+            Task {
+                do {
+                    let source = try await Task.detached(priority:.userInitiated) { try SourceFolder(folder) }.value
+                    guard owner === draft, model.selected == nil, !sending, draft.pending == nil else { return }
+                    let alert = NSAlert()
+                    alert.messageText = "\(folder.lastPathComponent) · 소스 \(source.names.count)개 첨부"
+                    alert.informativeText = "아래 파일의 현재 사본을 사용합니다. 전송 전에 민감한 자료가 없는지 확인하세요. 숨김 파일과 빌드 결과 등은 제외됩니다."
+                    let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:320,height:140))
+                    let list = NSTextView(frame:scroll.bounds)
+                    list.isEditable = false
+                    list.string = source.names.joined(separator:"\n")
+                    scroll.documentView = list
+                    scroll.hasVerticalScroller = true
+                    alert.accessoryView = scroll
+                    alert.addButton(withTitle:"첨부")
+                    alert.addButton(withTitle:"취소")
+                    message = ""
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    let url = DraftShelf.root.appendingPathComponent("소스-\(UUID().uuidString.prefix(8)).mp-source.txt")
+                    try source.payload.write(to:url,options:.withoutOverwriting)
+                    attach([url])
+                    if files.contains(url) { draft.pasted.restore([url]) } else { try? FileManager.default.removeItem(at:url) }
+                } catch { message = "소스 파일과 권한, 민감정보를 확인하세요. 최대 2,000개 · 12 MiB" }
+            }
+            return
+        }
+        var updated = files
+        for url in urls where url.isFileURL && !updated.contains(url) { updated.append(url) }
+        guard updated.count <= 12 else {
+            message = "최대 12개까지 첨부할 수 있습니다."
+            return
+        }
+        receipt = nil
+        do { _ = try Submission.read(updated) } catch {
+            message = error.localizedDescription
+            return
+        }
+        files = updated
+        message = ""
+    }
+
+    private func choose() {
+        let picker = NSOpenPanel()
+        picker.allowsMultipleSelection = true
+        picker.canChooseDirectories = model.selected == nil
+        picker.prompt = "첨부"
+        if picker.runModal() == .OK { attach(picker.urls) }
+    }
+
+    private func submit() {
+        guard canSend else { return }
+        if queuing { draft.permission = .manual }
+        if draft.permission == .turbo && !PermissionMode.confirmTurbo() { return }
+        progress = 0
+        repository = nil
+        sending = true
+        model.sending = true
+        message = ""
+        receipt = nil
+        draft.parent = model.current?.id
+        draft.folder = model.folder.isEmpty ? nil : model.folder
+        draft.waitFor =
+            queuing
+            ? (files.isEmpty ? (immediate && model.current?.finished == false ? "steer" : "after") : "files") : nil
+        draft.pending = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        guard draft.save() else {
+            draft.pending = nil
+            sending = false
+            model.sending = false
+            return
+        }
+        Task {
+            defer {
+                sending = false
+                model.sending = false
+            }
+            if let id = await model.deliver(
+                draft, probe: false, progress: { n in DispatchQueue.main.async { progress = n } })
+            {
+                receipt = id
+                store.refreshAfterChange()
+                await model.refresh(show: id.isEmpty ? nil : id)
+            }
+        }
+    }
+
+    private var canSend: Bool {
+        (draft.reference == nil || !queuing) && !sending && !model.sending && draft.invalid.isEmpty
+            && draft.pending == nil
+            && requestBytes <= (queuing && files.isEmpty ? 12000 : 30000)
+            && (model.selected == nil || model.current != nil)
+            && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var attachments: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 7) {
+                ForEach(files, id: \.self) { url in
+                    HStack(spacing: 7) {
+                        Image(systemName: draft.invalid.contains(url) ? "exclamationmark.triangle" : "doc").font(
+                            .system(size: 13)
+                        ).foregroundStyle(draft.invalid.contains(url) ? Color.orange : Color.secondary)
+                        Button {
+                            if draft.invalid.contains(url) {
+                                let panel = NSOpenPanel()
+                                if panel.runModal() == .OK, let next = panel.url, let i = files.firstIndex(of: url) {
+                                    var list = files
+                                    list.remove(at: i)
+                                    if !list.contains(next) { list.insert(next, at: i) }
+                                    do { _ = try Submission.read(list) } catch {
+                                        message = error.localizedDescription
+                                        return
+                                    }
+                                    if next == url { draft.stamps[i] = DraftShelf.stamp(next) }
+                                    files = list
+                                    draft.checkFiles()
+                                    draft.problem = ""
+                                }
+                            } else {
+                                previewFile?(url)
+                            }
+                        } label: {
+                            Text(url.lastPathComponent).font(.system(size: 12, weight: .medium))
+                                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 154).help(url.lastPathComponent)
+                        }.buttonStyle(.plain).help("옆에서 미리보기")
+                        Button {
+                            files.removeAll { $0 == url }
+                            message = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+                                .frame(width: 18, height: 23)
+                        }.buttonStyle(.plain).help("첨부 해제").accessibilityLabel(url.lastPathComponent + " 첨부 해제")
+                    }.padding(.leading, 10).padding(.trailing, 6).frame(height: 31)
+                        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }.padding(.horizontal, 14)
+        }.scrollBounceBehavior(.basedOnSize).frame(height: 39)
+    }
+
+    private var editor: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(
+                        targeted
+                            ? "여기에 파일을 놓으세요"
+                            : model.selected == nil
+                                ? "작업 내용을 입력하거나 파일을 놓으세요"
+                                : (model.current?.finished == true ? "이어서 요청할 내용을 입력하세요" : "진행 중인 작업에 추가로 요청하세요")
+                    )
+                    .foregroundStyle(.secondary).padding(.leading, 17).padding(.top, 16)
+                    .allowsHitTesting(false)
+                }
+                RequestEditor(text: $draft.text, typing: $typing, draft: draft, receive: paste)
+                    .padding(.horizontal, 12).padding(.top, 15).padding(.bottom, 8)
+            }.font(.system(size: 15)).frame(height: editorHeight)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.onChange(of: geo.size.width, initial: true) { _, w in
+                            inputWidth = w
+                            measure()
+                        }
+                    })
+            if let ref = draft.reference {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.branch")
+                    Text("v\(ref.version) · " + ref.name).lineLimit(1).truncationMode(.middle)
+                    Button {
+                        draft.reference = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }.buttonStyle(.plain).help("버전 지정 해제")
+                    Spacer()
+                }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 17).padding(.vertical, 3)
+            }
+            if !files.isEmpty { attachments }
+            HStack(spacing: 10) {
+                if queuing && files.isEmpty {
+                    Button(action: choose) { Image(systemName: "paperclip") }.buttonStyle(.plain).help("완료 후 첨부")
+                    QueueBar(model: model, immediate: $immediate)
+                } else {
+                    Button(action: choose) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "paperclip").font(.system(size: 13, weight: .medium))
+                            if inputWidth > 410 { Text(files.isEmpty ? "파일 첨부" : "첨부 \(files.count)개") }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).keyboardShortcut("o", modifiers: .command)
+                        .help("파일 선택 (⌘O)").accessibilityLabel("파일 첨부")
+                }
+                if !queuing || !files.isEmpty { Spacer(minLength: 4) }
+                if sending {
+                    Text(files.isEmpty || progress == 100 ? "접수 중" : "전송 중 \(progress)%")
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                } else if !queuing && requestBytes > 27000 {
+                    Text("\(requestBytes) / 30,000 B").monospacedDigit().font(.caption2)
+                        .foregroundStyle(requestBytes > 30000 ? Color.red : .secondary)
+                }
+                if !queuing {
+                    if !sending && requestBytes <= 27000 {
+                        PermissionPicker(mode:$draft.permission,compact:inputWidth < 390)
+                            .disabled(draft.pending != nil)
+                    }
+                    Menu {
+                        Picker("프로필", selection: $draft.profile) {
+                            Label("Eco", systemImage: "leaf").tag("economy")
+                            Label("Balance", systemImage: "circle.lefthalf.filled").tag("balanced")
+                            Label("Deep", systemImage: "square.3.layers.3d").tag("deep")
+                        }.pickerStyle(.inline)
+                        Divider()
+                        Toggle("사용량 초기화 후 자동 재개", isOn: $draft.resume)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(
+                                systemName: profile == "balanced"
+                                    ? "circle.lefthalf.filled" : profile == "deep" ? "square.3.layers.3d" : "leaf")
+                            Text(profile == "balanced" ? "Balance" : profile == "deep" ? "Deep" : "Eco")
+                            if autoResume { Image(systemName: "arrow.clockwise") }
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                        }.frame(height: 26).contentShape(Rectangle())
+                    }.buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().help("프로필과 자동 재개")
+                }
+                Button(action: submit) {
+                    ZStack {
+                        Circle().fill(Color.primary.opacity(canSend ? 1 : 0.11))
+                        if sending {
+                            ProgressView().controlSize(.mini).accessibilityLabel("전송 중")
+                        } else {
+                            Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(
+                                canSend ? Color(nsColor: .windowBackgroundColor) : Color.secondary)
+                        }
+                    }.frame(width: 30, height: 30)
+                }.buttonStyle(.plain).disabled(!canSend).keyboardShortcut(.return, modifiers: .command).help(
+                    "보내기 (⌘↩)"
+                ).accessibilityLabel("보내기")
+            }.font(.system(size: 12, weight: .medium))
+                .padding(.leading, 17).padding(.trailing, 12).frame(height: 48)
+        }
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18).stroke(
+                targeted ? Color.accentColor : Color.primary.opacity(typing ? 0.21 : 0.14),
+                lineWidth: targeted ? 2 : 1)
+        )
+        .shadow(color: .black.opacity(0.045), radius: 6, y: 2)
+        .dropDestination(for: URL.self) { urls, _ in
+            attach(urls)
+            return !urls.isEmpty
+        } isTargeted: {
+            targeted = $0
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            editor.disabled(draft.pending != nil || model.sending)
+            if draft.pending != nil {
+                HStack {
+                    Text(draft.waitFor == "files" ? "작업 완료 후 연결 시 전송" : "접수 확인 대기 · 연결 시 재확인").foregroundStyle(
+                        .secondary)
+                    Spacer()
+                    Button("대기 취소") { draft.cancelPending() }.help("이 기기의 재시도만 취소합니다. 이미 접수된 작업은 계속됩니다.")
+                }.font(.caption).padding(.top, 6).disabled(model.sending)
+            } else if queuing && !files.isEmpty {
+                Text("보내면 현재 작업 완료 후 이 Mac에서 전송합니다.").font(.caption).foregroundStyle(.secondary)
+            } else if queuing && requestBytes > 12000 {
+                Text("대기 요청은 첨부 없이 텍스트 12KB까지 가능합니다.").font(.caption).foregroundStyle(.orange)
+            }
+
+            if !draft.invalid.isEmpty { Text("변경되거나 사라진 파일을 눌러 다시 선택하세요.").font(.caption).foregroundStyle(.orange) }
+            if !draft.problem.isEmpty { Text(draft.problem).font(.caption).foregroundStyle(.orange) }
+            if !message.isEmpty && receipt == nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let repository {
+                        Link("비공개 저장소 열기 · " + repository.lastPathComponent, destination: repository)
+                    } else {
+                        Label(message, systemImage: "exclamationmark.circle")
+                            .font(.callout).foregroundStyle(.orange)
+                    }
+
+                }.padding(.top, 8)
+            }
+
+            if !queuing && requestBytes > 30000 {
+                Text("요청은 30,000바이트까지 보낼 수 있습니다. 긴 내용은 파일로 첨부하세요.").font(.caption).foregroundStyle(.red).padding(
+                    .top, 8)
+            }
+        }.padding(.top, 7).padding(.bottom, 22)
+            .frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
+            .disabled(sending).onAppear {
+                draft.checkFiles()
+                measure()
+            }
+            .onChange(of: text) { _, _ in
+                measure()
+                if !text.isEmpty {
+                    receipt = nil
+                    repository = nil
+                    message = ""
+                }
+            }
+    }
+}

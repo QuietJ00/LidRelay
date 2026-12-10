@@ -1,0 +1,269 @@
+import Foundation
+import SwiftUI
+
+enum DraftShelf {
+    static let root: URL = {
+        #if RENDER_TESTS
+            let url = URL(
+                fileURLWithPath: ProcessInfo.processInfo.environment["LIDRELAY_TEST_ROOT"] ?? NSTemporaryDirectory()
+                    + UUID().uuidString)
+        #else
+            let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent(Endpoint.storage + "/Drafts")
+        #endif
+        try? FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return url
+    }()
+    static func path(_ key: String) -> URL {
+        root.appendingPathComponent(
+            Data(key.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_") + ".json")
+    }
+    static func stamp(_ url: URL) -> String {
+        var value = stat()
+        guard url.isFileURL, lstat(url.path, &value) == 0, (value.st_mode & S_IFMT) == S_IFREG else { return "" }
+        return
+            "\(value.st_dev):\(value.st_ino):\(value.st_size):\(value.st_mtimespec.tv_sec):\(value.st_mtimespec.tv_nsec)"
+    }
+    struct Record: Codable {
+        var key: String, text: String, files: [URL], stamps: [String], profile: String, resume: Bool, cursor: Int
+        var permission: PermissionMode? = nil
+        var reference: RevisionRef?
+        var pending: String?, parent: String?, folder: String?, waitFor: String?
+    }
+    static func records() -> [Record] {
+        let paths = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return paths.filter { $0.pathExtension == "json" }.compactMap { url in
+            guard let r = try? JSONDecoder().decode(Record.self, from: Data(contentsOf: url)),
+                path(r.key).lastPathComponent == url.lastPathComponent
+            else { return nil }
+            return r
+        }
+    }
+}
+
+extension Studio {
+    final class Draft: ObservableObject {
+        var key: String
+        let pasted = PasteFiles()
+        @Published var text = "" { didSet { schedule() } }
+        @Published var files: [URL] = [] {
+            didSet {
+                let keep = Dictionary(zip(oldValue, stamps), uniquingKeysWith: { a, _ in a })
+                stamps = files.map { keep[$0] ?? DraftShelf.stamp($0) }
+                invalid.formIntersection(files)
+                pasted.restore(files)
+                if save() { pasted.prune(files) }
+            }
+        }
+        @Published var permission: PermissionMode = .manual { didSet { schedule() } }
+        @Published var profile: String { didSet { schedule() } }
+        @Published var resume = false { didSet { schedule() } }
+        @Published var reference: RevisionRef? { didSet { schedule() } }
+        @Published var pending: String?
+        @Published var problem = ""
+        @Published var invalid = Set<URL>()
+        func checkFiles() {
+            invalid = Set(
+                files.enumerated().compactMap { i, url in
+                    !stamps.indices.contains(i) || stamps[i].isEmpty || DraftShelf.stamp(url) != stamps[i] ? url : nil
+                })
+        }
+        var cursor = 0 { didSet { if cursor != oldValue { schedule() } } }
+        var stamps: [String] = [], parent: String?, folder: String?, waitFor: String?
+        var hasContent: Bool { !text.isEmpty || !files.isEmpty || reference != nil }
+        var onFirstSave: (() -> Void)?
+        private var work: DispatchWorkItem?
+        init(key: String = "", profile: String = "balanced", record: DraftShelf.Record? = nil) {
+            self.key = key
+            self.profile = record?.profile ?? profile
+            if let r = record {
+                text = r.text
+                files = r.files
+                stamps = r.stamps
+                resume = r.resume
+                cursor = r.cursor
+                permission = r.permission ?? .manual
+                reference = r.reference
+                pending = r.pending
+                parent = r.parent
+                folder = r.folder
+                waitFor = r.waitFor
+                pasted.restore(files)
+            }
+        }
+        func schedule() {
+            work?.cancel()
+            let item = DispatchWorkItem { [weak self] in self?.save() }
+            work = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
+        }
+        @discardableResult func save() -> Bool {
+            work?.cancel()
+            let url = DraftShelf.path(key)
+            do {
+                if !hasContent && pending == nil {
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        try FileManager.default.removeItem(at: url)
+                    }
+                } else {
+                    let record = DraftShelf.Record(
+                        key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
+                        cursor: cursor, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
+                        waitFor: waitFor)
+                    let fresh = !FileManager.default.fileExists(atPath: url.path)
+                    try JSONEncoder().encode(record).write(to: url, options: .atomic)
+                    if fresh { onFirstSave?() }
+                }
+                return true
+            } catch {
+                problem = "초안을 저장할 수 없습니다."
+                return false
+            }
+        }
+        func validate() throws {
+            for (i, url) in files.enumerated() {
+                guard stamps.indices.contains(i), !stamps[i].isEmpty, DraftShelf.stamp(url) == stamps[i] else {
+                    throw Submission.Issue(detail: url.lastPathComponent + " 파일이 바뀌었거나 없습니다. 제거 후 다시 첨부하세요.")
+                }
+            }
+        }
+        func cancelPending() {
+            pending = nil
+            waitFor = nil
+            parent = nil
+            folder = nil
+            problem = ""
+            save()
+        }
+        func clear() {
+            cancelPending()
+            permission = .manual
+            reference = nil
+            text = ""
+            cursor = 0
+            files = []
+            save()
+        }
+    }
+}
+
+extension Studio {
+    func drain() async {
+        guard !sending else { return }
+        for item in Array(drafts.values) where item.pending != nil {
+            guard !sending else { return }
+            sending = true
+            let result = await deliver(item, probe: true)
+            sending = false
+            if let result {
+                await refresh(show: result.isEmpty || item.key != draftKey ? nil : result, quiet: true)
+                break
+            }
+        }
+    }
+    func deliver(_ item: Draft, probe: Bool, progress: @escaping @Sendable (Int) -> Void = { _ in }) async -> String?
+    {
+        guard let key = item.pending else { return nil }
+        item.problem = ""
+        if let mode = item.waitFor, mode != "files", let parent = item.parent {
+            do {
+                _ = try await libraryCall([
+                    "action": "enqueue", "thread": item.key, "request": key, "parent": parent, "text": item.text,
+                    "mode": mode, "profile": item.profile, "resume": item.resume ? "1" : "0",
+                ])
+                item.clear()
+                return ""
+            } catch {
+                item.problem = error.localizedDescription
+                return nil
+            }
+        }
+        if item.waitFor == "files" {
+            guard let job = latest.first(where: { $0.thread == item.key }), job.finished else { return nil }
+            do {
+                let check = try await libraryCall([
+                    "action": "sync", "thread": item.key, "revision": revisionForQueue,
+                    "stamp": stampForQueue(item.key),
+                ])
+                guard item.pending == key, check.queue?.isEmpty == true else { return nil }
+            } catch { return nil }
+            guard job.folder == (item.folder ?? ""),
+                !["failed", "interrupted", "needs_user", "awaiting_action"].contains(job.status)
+            else {
+                item.problem = "이전 작업과 프로젝트를 확인하세요."
+                return nil
+            }
+            item.parent = job.id
+            item.waitFor = nil
+            guard item.save() else { return nil }
+        }
+        do {
+            if probe {
+                let result = try await Task.detached {
+                    try Submission(
+                        text: "", profile: "balanced", format: "receipt", autoResume: false, files: [],
+                        preview: false, requestID: key
+                    ).send()
+                }.value
+                guard item.pending == key else { return nil }
+                if let id = result.id {
+                    item.clear()
+                    return id
+                }
+                guard result.state == "absent" else {
+                    item.problem = result.message
+                    return nil
+                }
+            }
+            try item.validate()
+            let submission = Submission(
+                text: item.text, profile: item.profile, format: "auto", autoResume: item.resume,
+                files: try Submission.read(item.files), preview: false, folderID: item.folder, parentID: item.parent,
+                requestID: key, reference: item.reference, permission: item.permission)
+            let result = try await Task.detached { try submission.send(progress: progress) }.value
+            if let id = result.id {
+                item.clear()
+                return id
+            }
+            if result.state != "pending" { item.cancelPending() }
+            item.problem = result.message
+        } catch {
+            item.checkFiles()
+            item.problem = error.localizedDescription
+        }
+        return nil
+    }
+}
+
+// Retain only navigation metadata needed for offline drafts. Never cache model replies here.
+struct DraftNavigation: Codable {
+    var selected: String?
+    var folder: String
+    var folders: [ProjectFolder]
+    var jobs: [Conversation]
+    static var url: URL { DraftShelf.root.appendingPathComponent("navigation.cache") }
+}
+extension Studio {
+    func saveNavigation() {
+        let kept = latest.filter { drafts[$0.thread]?.hasContent == true }
+        let value = DraftNavigation(selected: selected, folder: folder, folders: folders, jobs: kept)
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        if (try? Data(contentsOf: DraftNavigation.url)) != data {
+            try? data.write(to: DraftNavigation.url, options: .atomic)
+        }
+    }
+    func restoreNavigation() {
+        guard let data = try? Data(contentsOf: DraftNavigation.url),
+            let saved = try? JSONDecoder().decode(DraftNavigation.self, from: data)
+        else { return }
+        folders = saved.folders
+        jobs = saved.jobs
+        if let selected = saved.selected, saved.jobs.contains(where: { $0.thread == selected }) {
+            self.selected = selected
+            folder = saved.folder
+        } else if saved.selected == nil {
+            folder = saved.folder
+        }
+    }
+}

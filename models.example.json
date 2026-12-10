@@ -1,0 +1,44 @@
+{
+  "economy": {
+    "CLAUDE": [
+      "default",
+      "low"
+    ],
+    "CODEX": [
+      "default",
+      "low"
+    ],
+    "ANTIGRAVITY": [
+      "default",
+      "low"
+    ]
+  },
+  "balanced": {
+    "CLAUDE": [
+      "default",
+      "medium"
+    ],
+    "CODEX": [
+      "default",
+      "medium"
+    ],
+    "ANTIGRAVITY": [
+      "default",
+      "medium"
+    ]
+  },
+  "deep": {
+    "CLAUDE": [
+      "default",
+      "high"
+    ],
+    "CODEX": [
+      "default",
+      "high"
+    ],
+    "ANTIGRAVITY": [
+      "default",
+      "high"
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+for file in *.rb; do /usr/bin/ruby -c "$file" >/dev/null; done
+for file in *.sh Icon/*.sh; do bash -n "$file"; done
+python3 - <<'PY'
+import ast
+from pathlib import Path
+for path in Path('.').glob('*.py'):
+    ast.parse(path.read_text(), filename=str(path))
+PY
+/usr/bin/ruby test_model_settings.rb
+/usr/bin/ruby status-test.rb
+/usr/bin/ruby regress.rb
+/usr/bin/ruby execution_policy.rb
+/usr/bin/ruby studio.rb --test-requests
+python3 receipt_test.py
+bash build.sh local --check
+bash build.sh remote --check

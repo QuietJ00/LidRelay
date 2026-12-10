@@ -1,0 +1,17 @@
+*.app/
+.DS_Store
+.build/
+__pycache__/
+*.pyc
+*.log
+*.zip
+.env
+.env.*
+*.pem
+*.key
+models.json
+runs/
+inbox/
+doc-runtime/
+projects.json
+studio-library/

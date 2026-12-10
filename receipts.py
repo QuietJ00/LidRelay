@@ -1,0 +1,59 @@
+"""Private submission journal. A disconnected client can probe without resending files."""
+import fcntl
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+from contextlib import contextmanager
+
+BASE = Path(__file__).resolve().parent
+ROOT = BASE / 'receipts'
+
+def write(path, value):
+    with tempfile.NamedTemporaryFile(mode='w', dir=ROOT, delete=False) as stream:
+        json.dump(value, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
+
+@contextmanager
+def journal(key):
+    if not isinstance(key, str) or not re.fullmatch('[0-9a-fA-F-]{32,64}', key):
+        raise ValueError('요청 ID가 잘못되었습니다.')
+    ROOT.mkdir(mode=0o700, exist_ok=True)
+    path = ROOT / key
+    with (ROOT / (key+'.lock')).open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield path
+
+def previous(path):
+    if not path.exists():
+        return {'state':'absent','message':'아직 등록되지 않았습니다.'}
+    value = json.loads(path.read_text())
+    if 'id' not in value:
+        marker = path.with_suffix('.run')
+        if marker.exists():
+            run = marker.read_text().strip()
+            if re.fullmatch(r'dev-\d{8}-\d{6}-[a-f0-9]{6}',run) and (BASE/'runs'/run/'checkpoint.json').is_file():
+                value.update(id=run,state='accepted',message='접수 기록을 복구했습니다. 실행 상태를 확인하세요.')
+                write(path,value)
+    return value
+
+def once(key, fingerprint, launch):
+    with journal(key) as path:
+        old = previous(path)
+        if old['state'] != 'absent':
+            if old.get('digest') != fingerprint:
+                raise ValueError('기존 요청과 입력이 다릅니다. 새 요청으로 보내세요.')
+            return old
+        write(path,dict(state='pending',digest=fingerprint,message='접수 확인 중입니다. 작업 목록을 확인하세요.'))
+        try:
+            result = launch(key)
+        except ValueError:
+            if not path.with_suffix('.run').exists():
+                path.unlink()
+            raise
+        if result.get('id'):
+            write(path,dict(result,state='accepted',digest=fingerprint))
+        return result

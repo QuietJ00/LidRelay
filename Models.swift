@@ -1,0 +1,27 @@
+import Foundation
+
+struct RunStage: Decodable {
+    let name: String, cycle: Int, provider: String, model: String, status: String, duration: String, retries: Int
+}
+struct PublishedFile: Decodable {
+    var baseSHA: String? = nil
+    var key: String? = nil
+    let name: String
+    let bytes: Int
+    let sha: String
+}
+struct PendingRequest: Decodable {
+    var mode: String? = nil
+    var impact: String? = nil
+    let description: String
+    let nonce: String
+}
+struct RunDetail: Decodable {
+    let approval: PendingRequest?
+    let agent: Bool?
+    let files: [PublishedFile]?
+    let id: String, name: String, label: String, phase: String, cycle: Int, max: Int, elapsed: String, started: String
+    let approvedAt: String?, archived: Bool?, finished: Bool?, version: Int?, originalLabel: String?, parent: String?,
+        child: String?
+    let reason: String, verification: String, review: String, stages: [RunStage], result: String?, wake: String?
+}

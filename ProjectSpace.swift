@@ -1,0 +1,175 @@
+import SwiftUI
+
+struct SharedAsset: Decodable, Identifiable {
+    let id: String, name: String, bytes: Int
+}
+struct MemorySuggestion: Decodable, Identifiable {
+    let id:String, text:String, sources:[String]
+}
+struct ProjectProfile: Decodable {
+    var dismissed: [String]? = nil
+    var version = "", instructions = "", memory = ""
+    var assets: [SharedAsset] = []
+}
+enum ProjectTransport {
+    struct Packet: Encodable {
+        let format = "library"
+        let method: String, folderID: String, version: String, instructions: String, memory: String
+        let dismissed: [String], keep: [String]
+        let files: [Submission.Attachment]
+    }
+    static func exchange(_ key: String, _ save: ProjectProfile? = nil, _ urls: [URL] = []) async throws
+        -> ProjectProfile
+    {
+        try await Task.detached(priority: .userInitiated) {
+            let p = save ?? ProjectProfile()
+            let packet = Packet(
+                method: save == nil ? "read" : "save", folderID: key, version: p.version,
+                instructions: p.instructions, memory: p.memory, dismissed: p.dismissed ?? [], keep: p.assets.map(\.id),
+                files: try Submission.read(urls))
+            var header = Data("MP2 ".utf8)
+            header.append(try JSONEncoder().encode(packet))
+            header.append(10)
+            let (data, error) = fetch(
+                "submit", body: header, upload: { pipe in for f in packet.files { try f.stream(pipe) } })
+            guard let data else { throw Submission.Issue(detail: error ?? "연결을 확인하세요.") }
+            if let receipt = try? JSONDecoder().decode(Submission.Receipt.self, from: data) {
+                throw Submission.Issue(detail: receipt.message)
+            }
+            return try JSONDecoder().decode(ProjectProfile.self, from: data)
+        }.value
+    }
+}
+struct ProjectSpace: View {
+    let folder: ProjectFolder
+    @Environment(\.dismiss) private var dismiss
+    @PanelState var profile = ProjectProfile()
+    @PanelState var suggestions: [MemorySuggestion] = []
+    @PanelState private var uploads: [URL] = []
+    @PanelState var section = 0
+    @PanelState private var issue = ""
+    @PanelState var ready = false
+    @PanelState private var busy = false
+    private func pick() {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.canChooseDirectories = false
+        if p.runModal() == .OK { for url in p.urls where !uploads.contains(url) { uploads.append(url) } }
+    }
+    private func editor(_ title: String, _ text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.callout).foregroundStyle(.secondary)
+            TextEditor(text: text).font(.body).scrollContentBackground(.hidden).padding(7).frame(minHeight: 105)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+        }
+    }
+    private func row(_ title: String, _ tag: String, remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc").foregroundStyle(.secondary)
+            Text(title).lineLimit(1).truncationMode(.middle).help(title)
+            Spacer()
+            Text(tag).font(.caption).foregroundStyle(.secondary)
+            Button(action: remove) { Image(systemName: "xmark").frame(width: 23, height: 23) }.buttonStyle(.plain)
+                .help("목록에서 빼기")
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label(folder.name, systemImage: "folder").font(.headline).lineLimit(1)
+            Picker("프로젝트 설정", selection: $section) {
+                Text("지침").tag(0)
+                Text("공용 자료").tag(1)
+                Text("기억").tag(2)
+            }.pickerStyle(.segmented).labelsHidden()
+            VStack(alignment: .leading, spacing: 10) {
+                if section == 0 {
+                    editor("이 프로젝트의 모든 대화에 적용할 작업 원칙과 선호 사항", $profile.instructions)
+                } else if section == 1 {
+                    Text("새 대화에 자동 첨부되어 AI에 전달됩니다. 기존 대화는 당시 첨부본을 유지합니다.").font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ScrollView {
+                        VStack(spacing: 5) {
+                            ForEach(profile.assets) { a in
+                                row(
+                                    a.name,
+                                    ByteCountFormatter.string(fromByteCount: Int64(a.bytes), countStyle: .file)
+                                ) { profile.assets.removeAll { $0.id == a.id } }
+                            }
+                            ForEach(uploads, id: \.self) { u in
+                                row(u.lastPathComponent, "추가 예정") { uploads.removeAll { $0 == u } }
+                            }
+                        }
+                    }
+                    Button(action: pick) { Label("자료 선택", systemImage: "plus") }.disabled(
+                        profile.assets.count + uploads.count >= 12)
+                } else {
+                    editor("다음 요청에서 참고할 확정 사항", $profile.memory)
+                    if !suggestions.isEmpty {
+                        Text("반복된 요청 · 추가 후 편집하고 저장하세요").font(.caption).foregroundStyle(.secondary)
+                        ScrollView {
+                            VStack(alignment:.leading, spacing:8) {
+                                ForEach(suggestions) { item in
+                                    HStack(spacing:8) {
+                                        VStack(alignment:.leading,spacing:3) {
+                                            Text(item.text).fixedSize(horizontal:false,vertical:true)
+                                            Text("사용자 요청 \(item.sources.count)건").font(.caption).foregroundStyle(.secondary)
+                                                .help(item.sources.joined(separator:"\n"))
+                                        }
+                                        Spacer()
+                                        Button {
+                                            profile.memory += (profile.memory.isEmpty ? "" : "\n") + item.text
+                                            suggestions.removeAll { $0.id == item.id }
+                                        } label: { Image(systemName:"plus.circle").frame(width:22,height:22) }.help("기억에 추가")
+                                        Button {
+                                            profile.dismissed = Array(((profile.dismissed ?? []) + [item.id]).suffix(128))
+                                            suggestions.removeAll { $0.id == item.id }
+                                        } label: { Image(systemName:"xmark").frame(width:22,height:22) }.help("다시 제안하지 않기")
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }.frame(maxHeight: 86)
+                    }
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).disabled(!ready || busy)
+            Divider()
+            HStack {
+                if busy { ProgressView().controlSize(.small) }
+                Text(
+                    issue.isEmpty
+                        ? (section == 1
+                            ? "\(profile.assets.count+uploads.count) / 12개"
+                            : "\((profile.memory+profile.instructions).utf8.count) / 16,000 B") : issue
+                )
+                .font(.caption).foregroundStyle(issue.isEmpty ? Color.secondary : .orange).lineLimit(3).help(issue)
+                Spacer()
+                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy && ready)
+                Button("저장") {
+                    busy = true
+                    Task {
+                        do {
+                            _ = try await ProjectTransport.exchange(folder.id, profile, uploads)
+                            dismiss()
+                        } catch {
+                            issue = error.localizedDescription
+                            busy = false
+                        }
+                    }
+                }.keyboardShortcut(.defaultAction).disabled(!ready || busy)
+            }
+        }.padding(20).frame(width: 462, height: 408).interactiveDismissDisabled(busy)
+            .task {
+                guard !ready else { return }
+                busy = true
+                do {
+                    profile = try await ProjectTransport.exchange(folder.id)
+                    ready = true
+                    busy = false
+                    let candidates = try? await libraryCall(["action": "suggest", "folder": folder.id])
+                    suggestions = (candidates?.suggestions ?? []).filter { !profile.memory.contains($0.text) && !(profile.dismissed ?? []).contains($0.id) }
+                } catch {
+                    issue = error.localizedDescription
+                    busy = false
+                }
+            }
+    }
+}

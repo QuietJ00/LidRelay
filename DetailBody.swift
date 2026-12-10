@@ -1,0 +1,141 @@
+import SwiftUI
+
+struct DetailBody: View {
+    let d: RunDetail
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(d.name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Text(d.label).fixedSize()
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tint(d.label))
+            }
+            if let files = d.files, !files.isEmpty {
+                Divider()
+                ResultFiles(runID:d.id, files:files)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 7) {
+                if let iso=d.approvedAt,let date=ISO8601DateFormatter().date(from:iso) {
+                    row("승인 시각",stamp(date,"yyyy-MM-dd HH:mm:ss"))
+                    row("기존 판정",d.originalLabel ?? "—")
+                }
+                if let parent=d.parent {row("이전 작업",parent)}
+                if let child=d.child {row("재작업 ID",child)}
+                row("현재 단계", d.phase)
+                row(d.agent == true ? "실행 순서" : "회차", "\(d.cycle) / \(d.max)")
+                row("시작", d.started)
+                row("경과", d.elapsed)
+                if let w = d.wake, !w.isEmpty { row("재개 예정", w) }
+            }
+            if !d.reason.isEmpty {
+                Divider()
+                section(d.approvedAt != nil ? "승인 전 기록" : d.label=="사람 검토 필요" ? "검토가 필요한 이유" : "상태 안내", d.reason)
+            }
+            if !d.verification.isEmpty || !d.review.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 7) {
+                    if !d.verification.isEmpty { row("검증 결과", verificationText) }
+                    if d.agent != true && !d.review.isEmpty { row("독립 검토", d.review) }
+                }
+            }
+            if !d.stages.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 0) {
+                    caption("단계별 실행").padding(.bottom, 6)
+                    ForEach(Array(d.stages.enumerated()), id: \.offset) { i, s in
+                        if i > 0 { Divider() }
+                        stageRow(s).padding(.top, i == 0 ? 2 : 9).padding(.bottom, i == d.stages.count-1 ? 0 : 9)
+                    }
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                if let r = d.result, !r.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        caption("결과 경로")
+                        Text(r)
+                            .font(.system(size: 11, design: .monospaced))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    caption("작업 ID")
+                    Text(d.id)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var verificationText: String {
+        if d.verification.hasPrefix("passed: 파일 생성 및 다시 열기 확인") {
+            return "파일 생성 및 열기 확인 완료 · 사실 검증 제외"
+        }
+        return d.verification.replacingOccurrences(of:"^passed: ",with:"",options:.regularExpression)
+    }
+
+    private func caption(_ t: String) -> some View {
+        Text(t).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+    }
+
+    private func row(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(k).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 64, alignment: .leading)
+            Text(v).font(.system(size: 12)).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func section(_ k: String, _ v: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            caption(k)
+            Text(v).font(.system(size: 12)).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func stageRow(_ s: RunStage) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(s.name) · \(s.cycle)회차")
+                    .font(.system(size: 13, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Text(s.status)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(tint(s.status))
+            }
+            Text("\(s.provider) · \(s.model)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("소요 \(s.duration) · 재시도 \(s.retries)회")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tint(_ s: String) -> Color {
+        let l = s.lowercased()
+        if l=="ai 검토 완료" {return .blue}
+        if l=="검증 완료" || l=="사용자 승인 완료" {return .green}
+        if l.contains("필요") || l.contains("미완료") {return .orange}
+        if l.contains("실패") || l.contains("오류") || l.contains("fail") || l.contains("error") { return .red }
+        if l.contains("검토") || l.contains("대기") || l.contains("review") || l.contains("wait") { return .orange }
+        if l.contains("완료") || l.contains("성공") || l.contains("done") || l.contains("pass") { return .green }
+        if l.contains("진행") || l.contains("실행 중") || l.contains("run") { return .accentColor }
+        return .secondary
+    }
+}

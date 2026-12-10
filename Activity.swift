@@ -1,0 +1,213 @@
+import SwiftUI
+import UserNotifications
+
+struct RunEvent: Decodable {
+    let title: String, detail: String, state: String, time: String
+    private static let clock = ISO8601DateFormatter()
+    var timestamp: Date? { Self.clock.date(from: time) }
+    var symbol: String {
+        switch state {
+        case "running": return "circle.dotted"
+        case "ok", "passed": return "checkmark"
+        case "failed", "interrupted", "quota": return "exclamationmark.triangle"
+        default: return "minus"
+        }
+    }
+}
+
+struct ActivityList: View {
+    let events: [RunEvent]
+    let current: String?
+    @PanelState private var expanded = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                expanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").font(
+                        .system(size: 9, weight: .medium)
+                    ).frame(width: 12)
+                    Text(current.flatMap { $0.isEmpty ? nil : $0 } ?? "작업 과정").lineLimit(1)
+                    Text("\(events.count)건").monospacedDigit().foregroundStyle(.tertiary)
+                }.frame(height: 21).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if expanded {
+                ForEach(events.indices, id: \.self) { i in
+                    let item = events[i]
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: item.symbol).frame(width: 14).foregroundStyle(
+                            item.state == "running" ? Color.accentColor : .secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(item.title).fontWeight(.medium).foregroundStyle(.primary)
+                                Spacer(minLength: 3)
+                                if let date = item.timestamp {
+                                    Text(date, style: .time).monospacedDigit().font(.caption)
+                                }
+                            }
+                            if !item.detail.isEmpty {
+                                Text(item.detail).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }.font(.system(size: 12)).foregroundStyle(.secondary)
+    }
+}
+
+struct WaitingItem: Decodable, Identifiable, Equatable {
+    let id: String, text: String, mode: String, state: String
+    let error: String?
+}
+
+struct QueueBar: View {
+    @ObservedObject var model: Studio
+    @Binding var immediate: Bool
+    @PanelState private var inspect = false
+    var body: some View {
+        HStack(spacing: 8) {
+            if model.current?.finished == true {
+                Text("후속 작업").foregroundStyle(.secondary)
+            } else {
+                Menu {
+                    Button("다음 AI 단계에 반영") { immediate = true }
+                    Button("완료 후 별도 실행") { immediate = false }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: immediate ? "arrow.turn.down.right" : "clock")
+                        Text(immediate ? "다음 단계에 반영" : "완료 후 실행")
+                        Image(systemName: "chevron.down").font(.system(size: 9))
+                    }
+                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+                    .help("다음 AI 호출이 없으면 완료 후 이어서 실행합니다. 승인이나 사용자 확인이 필요한 경우 대기합니다.")
+            }
+            Spacer()
+            Button {
+                inspect = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "list.bullet")
+                    Text(model.queue.contains { $0.state == "error" } ? "접수 확인" : "대기 \(model.queue.count)개")
+                }
+            }.buttonStyle(.plain).disabled(model.queue.isEmpty)
+                .popover(isPresented: $inspect) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(model.queue) { item in
+                                HStack(alignment: .top) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(
+                                            item.state == "sending"
+                                                ? "접수 중" : item.mode == "steer" ? "다음 단계에 반영" : "완료 후 실행"
+                                        ).font(.caption).foregroundStyle(.secondary)
+                                        Text(item.text).lineLimit(4).textSelection(.enabled).help(item.text)
+                                        if let error = item.error { Text(error).foregroundStyle(.orange) }
+                                    }
+                                    Spacer(minLength: 5)
+                                    Button {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(item.text, forType: .string)
+                                    } label: {
+                                        Image(systemName: "doc.on.doc").frame(width: 22, height: 23)
+                                    }.buttonStyle(.plain).help("요청 복사")
+                                    Button {
+                                        model.cancelItem(item)
+                                    } label: {
+                                        Image(systemName: "xmark").frame(width: 24, height: 24)
+                                    }.buttonStyle(.plain).help("대기열에서 제거").disabled(item.state == "sending")
+                                }
+                            }
+                        }.padding(15)
+                    }.frame(width: 310, height: min(340, CGFloat(model.queue.count) * 96 + 16))
+                }.onChange(of: model.queue.isEmpty) { _, v in if v { inspect = false } }
+        }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).frame(height: 30)
+    }
+}
+
+final class JobAlerts: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = JobAlerts()
+    private var previous: [String: String]?
+    private var lastOnline: Bool?
+    private var low = Set<String>()
+    private var trackedUsage = false
+    static func notice(_ status: String) -> String? {
+        switch status {
+        case "verified", "agent_done", "ai_reviewed": return "작업 완료"
+        case "awaiting_action", "needs_user", "review_incomplete", "review_required": return "확인 필요"
+        case "tests_failed", "needs_fix", "failed", "interrupted", "agent_denied": return "작업 중단 또는 검증 실패"
+        case "paused_quota", "waiting_reset": return "사용량 대기"
+        default: return nil
+        }
+    }
+    func enable(_ yes: Bool) {
+        let d = UserDefaults.standard
+        if !yes {
+            d.set(false, forKey: "jobAlerts")
+            return
+        }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
+            DispatchQueue.main.async {
+                d.set(ok, forKey: "jobAlerts")
+                if !ok, let link = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+                {
+                    NSWorkspace.shared.open(link)
+                }
+            }
+        }
+    }
+    private func post(_ title: String, _ body: String, id: String? = nil) {
+        guard UserDefaults.standard.bool(forKey: "jobAlerts") else { return }
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        if let id { c.userInfo = ["run": id] }
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: id ?? UUID().uuidString, content: c, trigger: nil))
+    }
+    func update(_ store: Store) {
+        let online = store.errors["jobs"] == nil
+        if lastOnline == false && online { post("\(Endpoint.hostLabel) 연결 복구", "작업 목록을 다시 불러왔습니다.") }
+        lastOnline = online
+        if online, store.last["jobs"] != nil {
+            let old = previous
+            previous = Dictionary(store.jobs.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
+            if let old {
+                for j in store.jobs where j.archived != true && old[j.id] != j.status {
+                    if let title = Self.notice(j.status) {
+                        post(title, j.name + " · " + j.label, id: j.id)
+                    } else if j.status == "running", ["waiting_reset", "paused_quota"].contains(old[j.id] ?? "") {
+                        post("작업 재개", j.name, id: j.id)
+                    }
+                }
+            }
+        }
+        if store.last["usage"] != nil, store.errors["usage"] == nil {
+            for key in store.enabled {
+                guard let p = store.primaryUsage(key)?.remaining else { continue }
+                if p > 10 {
+                    low.remove(key)
+                } else if low.insert(key).inserted && trackedUsage {
+                    post("사용량 부족", key + " · " + pct(p) + " 남음")
+                }
+            }
+            trackedUsage = true
+        }
+    }
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void
+    ) { completion([.banner, .sound]) }
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completion: @escaping () -> Void
+    ) {
+        let id = response.notification.request.content.userInfo["run"] as? String
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .init("LidRelay.openAlert"), object: id)
+            completion()
+        }
+    }
+}
