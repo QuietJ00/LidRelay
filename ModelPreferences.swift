@@ -87,7 +87,7 @@ private struct ModelEditor: View {
     typealias Catalog = [String: [String: [String]]]
     @PanelState private var catalog: Catalog = [:]
     @PanelState private var reading = false
-    @PanelState private var expanded: Int?
+    @PanelState private var phase = 0
     @PanelState private var busy = false
     @PanelState private var message = ""
     private let stages = ["계획", "구현", "독립 검토", "최종 판단"]
@@ -216,45 +216,51 @@ private struct ModelEditor: View {
         }.fixedSize().disabled(current.isEmpty)
     }
 
-    private func stageRow(_ stage: Int) -> some View {
-        let selection = primary(stage)
-        let selected = selection.wrappedValue
-        let showing = Binding(get: { expanded == stage }, set: { if !$0 { expanded = nil } })
-        return HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                Text(String(stage + 1)).foregroundStyle(.secondary).monospacedDigit()
-                Text(stages[stage])
-            }.frame(width: 88, alignment: .leading)
-            PipelinePopup(stages[stage] + " 담당 AI", selection,
-                          [("AUTO", "자동")] + providers.map { ($0.0, $0.1) }).frame(width: 134)
-            if let p = providers.first(where: { $0.0 == selected }) {
-                modelFields(p.0, p.1, p.2, stage)
+    private func stageButton(_ index: Int) -> some View {
+        let selected = index == phase
+        let key = primary(index).wrappedValue
+        let name = providers.first { $0.0 == key }?.1 ?? "자동"
+        return Button { phase = index } label: {
+            HStack(spacing: 8) {
+                Text(String(index + 1)).monospacedDigit().foregroundStyle(.secondary)
+                Text(stages[index]).fontWeight(selected ? .semibold : .regular)
+                Spacer(minLength: 2)
+                if key != "AUTO" { BrandMark(key: key) }
             }
-            Button { expanded = stage } label: {
-                if selected == "AUTO" {
+            .padding(.horizontal, 10).frame(width: 128, height: 34)
+            .background(selected ? Color.primary.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(stages[index] + " · " + name)
+        .accessibilityLabel("\(index + 1) \(stages[index]), \(name)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var stageEditor: some View {
+        let selection = primary(phase)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("담당 AI").fontWeight(.medium).frame(width: 116, alignment: .leading)
+                PipelinePopup(stages[phase] + " 담당 AI", selection,
+                              [("AUTO", "자동")] + providers.map { ($0.0, $0.1) })
+                    .frame(width: 154)
+            }.frame(height: 26)
+            HStack(spacing: 10) {
+                Text("제공자").frame(width: 116, alignment: .leading)
+                Text("모델").frame(width: 246, alignment: .leading)
+                Text("추론 강도").frame(width: 88, alignment: .leading)
+            }.font(.caption).foregroundStyle(.secondary)
+            ForEach(providers, id: \.0) { key, label, path in
+                HStack(spacing: 10) {
                     HStack(spacing: 6) {
-                        Text("제공자별 모델 및 강도")
-                        Image(systemName: "chevron.right").font(.caption)
-                    }.foregroundStyle(.secondary).frame(width: 378, height: 24, alignment: .leading)
-                        .contentShape(Rectangle())
-                } else {
-                    Image(systemName: "ellipsis").frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-            }.buttonStyle(.plain).help(stages[stage] + " · 대체 AI 포함 전체 모델 설정")
-            .popover(isPresented: showing, arrowEdge: .trailing) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(stages[stage] + " · 제공자별 모델").font(.headline)
-                    ForEach(providers, id: \.0) { key, label, path in
-                        HStack(spacing: 10) {
-                            HStack(spacing: 6) { BrandMark(key: key); Text(label) }
-                                .frame(width: 116, alignment: .leading)
-                            modelFields(key, label, path, stage)
-                        }
-                    }
-                    Text("자동 선택과 사용량 소진 시에도 이 설정을 사용합니다.").font(.callout).foregroundStyle(.secondary)
-                }.padding(16)
+                        BrandMark(key: key)
+                        Text(label).fontWeight(selection.wrappedValue == key ? .semibold : .regular)
+                    }.frame(width: 116, alignment: .leading)
+                    modelFields(key, label, path, phase)
+                }.frame(height: 26)
             }
-        }.frame(height: 30).disabled(current.isEmpty)
+        }
     }
 
     var body: some View {
@@ -270,17 +276,17 @@ private struct ModelEditor: View {
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 224)
             }
             Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    Text("단계").frame(width: 88, alignment: .leading)
-                    Text("담당 AI").frame(width: 134, alignment: .leading)
-                    Text("모델").frame(width: 246, alignment: .leading)
-                    Text(current[profile]?.providers.allSatisfy { $0 == "AUTO" } == true ? "" : "추론 강도").frame(width: 88, alignment: .leading)
-                }.font(.caption).foregroundStyle(.secondary)
-                ForEach(stages.indices, id: \.self) { stage in stageRow(stage) }
-            }
-            Text("Gemini는 Antigravity로 실행합니다. 코드를 작성한 AI는 독립 검토에서 제외됩니다.")
+            HStack(alignment: .top, spacing: 16) {
+                VStack(spacing: 7) {
+                    ForEach(stages.indices, id: \.self) { index in stageButton(index) }
+                }
+                Divider().frame(height: 158)
+                stageEditor.padding(.top, 4)
+            }.disabled(current.isEmpty)
+            Text(phase == 2 ? "코드를 작성한 AI는 독립 검토에서 제외됩니다." :
+                 "담당 AI를 사용할 수 없으면 다른 제공자의 모델 설정을 사용합니다.")
                 .font(.callout).foregroundStyle(.secondary)
+                .padding(.leading, 161)
             Divider()
             HStack {
                 if busy || reading { ProgressView().controlSize(.small) }
@@ -293,7 +299,7 @@ private struct ModelEditor: View {
                     .keyboardShortcut(.defaultAction).disabled(current == saved || !valid(current))
             }
         }
-        .padding(20).frame(width: 670).disabled(busy)
+        .padding(20).frame(width: 672).disabled(busy)
         .task { if current == saved { await load() }; await readCatalog() }
     }
 }

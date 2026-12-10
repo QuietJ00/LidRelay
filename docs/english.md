@@ -72,9 +72,9 @@ runner="$HOME/.local/bin/lidrelay-local"
 ## Pipeline settings
 
 1. Open the menu bar gear → **모델 설정** (Model settings). Select Eco, Balance or Deep.
-2. Click **순서 변경** (Change order). Pick one of the six permutations of Claude, Codex and Gemini for planning, implementation and independent review. Gemini runs through Antigravity. The sign-off row stays unchanged.
-3. Use **담당 AI** to change any row individually, including sign-off. Choose **자동** (Auto) to let the runner consider the task, recent performance and quota.
-4. Choose **모델** (Model) and **추론 강도** (Reasoning effort) from the menus. For Auto, click **제공자별 모델 및 강도**. For a named provider, **…** opens fallback settings. **CLI 기본 모델** lets that CLI choose.
+2. Click **순서 변경** (Change order). Pick one of the six permutations of Claude, Codex and Gemini for planning, implementation and independent review. Gemini runs through Antigravity. The sign-off assignment stays unchanged.
+3. Select a stage on the left, from **1 계획** (Plan) to **4 최종 판단** (Sign-off). Use **담당 AI** on the right to choose its provider. Choose **자동** (Auto) to let the runner consider the task, recent performance and quota.
+4. Choose **모델** (Model) and **추론 강도** (Reasoning effort) from the menus. All three providers appear in the same pane, including fallbacks. Your choices stay in place as you switch stages. **CLI 기본 모델** lets that CLI choose.
 5. Click **저장** (Save). New jobs use these choices. Run `"$runner" models` to inspect them. If another client changed the settings, use **다시 불러오기** (Reload) before editing again.
 
 The execution Mac queries Codex through `model/list` and Antigravity through `agy models`. Claude Code offers aliases and saved names. Account access can vary. If discovery fails, you can still choose CLI defaults and saved models. For Antigravity models with an effort suffix, selecting the model also sets its effort.
