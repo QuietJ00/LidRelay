@@ -1,6 +1,7 @@
 import Foundation
 
 struct RunStage: Decodable {
+    let skills: [String]?, helpers: [String: Int]?
     let name: String, cycle: Int, provider: String, model: String, status: String, duration: String, retries: Int
 }
 struct PublishedFile: Decodable {

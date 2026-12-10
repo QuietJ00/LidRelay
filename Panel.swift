@@ -129,6 +129,10 @@ struct Panel: View {
                         (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
                         ModelPreferences.shared.show()
                     }
+                    Button("스킬 및 도구…") {
+                        (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
+                        SkillPreferences.shared.show()
+                    }
                     #if !LOCAL_ONLY
                     Button("SSH 호스트 설정…") { DispatchQueue.main.async { Endpoint.configure() } }
                     Divider()

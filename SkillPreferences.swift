@@ -1,0 +1,316 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class SkillPreferences {
+    static let shared = SkillPreferences()
+    private var window: NSWindow?
+
+    func show() {
+        if window == nil {
+            let panel = NSWindow(contentViewController: NSHostingController(rootView: SkillEditor()))
+            panel.title = "스킬 및 도구"
+            panel.styleMask = [.titled, .closable]
+            panel.isReleasedWhenClosed = false
+            panel.center()
+            window = panel
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+private struct SkillPolicy: Codable, Equatable {
+    var enabled: [String] = []
+    var automatic = true
+    var team = "manual"
+    var browser = false
+    var servers: [String] = []
+}
+
+private struct CatalogReply: Decodable {
+    struct Skill: Decodable, Identifiable { let id, name, provider, description: String }
+    struct Server: Decodable, Identifiable { let id, name: String, tools: [String] }
+    let revision: String
+    let policies: [String: SkillPolicy]
+    let folders: [ProjectFolder]
+    let skills: [Skill]
+    let servers: [Server]
+    let browserReady: Bool
+
+    func policy(_ scope: String) -> SkillPolicy {
+        var value = policies[scope] ?? policies[""] ?? SkillPolicy()
+        let known = Set(skills.map(\.id)), connected = Set(servers.map(\.id))
+        value.enabled.removeAll { !known.contains($0) }
+        value.servers.removeAll { !connected.contains($0) }
+        return value
+    }
+
+    static func read(_ data: Data = Data("{}".utf8)) async throws -> CatalogReply {
+        let (result, issue) = await Task.detached { fetch("capabilities", body: data) }.value
+        if let result, let decoded = try? JSONDecoder().decode(Self.self, from: result) { return decoded }
+        let error = result.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }?["error"]
+        throw NSError(domain: "Skills", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: error ?? issue ?? "실행기 버전과 연결을 확인하세요."
+        ])
+    }
+}
+
+struct SkillCommands: View {
+    @Binding var text: String
+    let scope: String
+    @PanelState private var names: [String] = []
+    @PanelState private var loaded = false
+
+    var body: some View {
+        let matches = names.filter { $0.lowercased().hasPrefix(text.lowercased()) }
+        HStack {
+            if !matches.isEmpty {
+                Menu("명령 선택") {
+                    ForEach(matches, id: \.self) { name in Button(name) { text = name + " " } }
+                }.fixedSize()
+                Text(matches.prefix(3).joined(separator: "   ")).lineLimit(1)
+            } else {
+                Text(loaded ? "일치하는 명령 없음" : "명령 확인 중…")
+            }
+            Spacer()
+            Button("스킬 및 도구") { SkillPreferences.shared.show() }.buttonStyle(.link)
+        }.font(.caption).foregroundStyle(.secondary).controlSize(.small)
+        .task(id: scope) {
+            names = []
+            loaded = false
+            defer { loaded = true }
+            guard let data = try? await CatalogReply.read(), !Task.isCancelled else { return }
+            let settings = data.policy(scope)
+            let active = data.skills.filter { settings.enabled.contains($0.id) }.map { "/" + $0.name }
+            names = Array(Set(active + (settings.team == "off" ? [] : ["/team"]))).sorted()
+        }
+    }
+}
+
+private struct SkillEditor: View {
+    @PanelState private var catalog: CatalogReply?
+    @PanelState private var scope = ""
+    @PanelState private var selection = 0
+    @PanelState private var query = ""
+    @PanelState private var provider = ""
+    @PanelState private var value = SkillPolicy()
+    @PanelState private var inherit = false
+    @PanelState private var busy = false
+    @PanelState private var message = ""
+    private let providers = ["CLAUDE": "Claude Code", "CODEX": "Codex", "ANTIGRAVITY": "Antigravity", "SHARED": "공용"]
+
+    private var dirty: Bool {
+        guard let catalog else { return false }
+        let inherited = !scope.isEmpty && catalog.policies[scope] == nil
+        return inherited != inherit || (!inherit && value != catalog.policy(scope))
+    }
+
+    private func restore() {
+        inherit = !scope.isEmpty && catalog?.policies[scope] == nil
+        value = catalog?.policy(scope) ?? SkillPolicy()
+        message = ""
+    }
+
+    private func sync(_ action: String = "", body: String = "") async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            var payload: [String: Any] = ["action": action, "revision": catalog?.revision ?? ""]
+            if action == "import" { payload["body"] = body }
+            if action == "save" {
+                payload["scope"] = scope
+                if !inherit { payload["policy"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
+            }
+            let snapshot = try await CatalogReply.read(JSONSerialization.data(withJSONObject: payload))
+            catalog = snapshot
+            if !snapshot.folders.contains(where: { $0.id == scope }) { scope = "" }
+            restore()
+            if action == "save" { message = "저장됨 · 다음 작업부터 적용" }
+            if action == "import" {
+                provider = "SHARED"
+                query = ""
+                message = "가져왔습니다. 사용할 스킬을 켜세요."
+            }
+        } catch { message = error.localizedDescription }
+    }
+
+    private func loadFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "신뢰하는 SKILL.md 파일만 선택하세요. 같은 이름의 공용 스킬은 교체됩니다."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              info.isRegularFile == true, let size = info.fileSize, size <= 98304,
+              let body = try? String(contentsOf: url, encoding: .utf8) else {
+            message = "96KB 이하의 UTF-8 파일을 선택하세요."
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "\(url.lastPathComponent)을 실행기에 저장할까요?"
+        alert.informativeText = "같은 이름의 공용 스킬은 모든 프로젝트에서 교체됩니다. 변경된 내용은 다시 켜야 적용됩니다."
+        alert.addButton(withTitle: "가져오기")
+        alert.addButton(withTitle: "취소")
+        if alert.runModal() == .alertFirstButtonReturn { Task { await sync("import", body: body) } }
+    }
+
+    private func toggle(_ key: WritableKeyPath<SkillPolicy, [String]>, _ id: String) -> some View {
+        Toggle("", isOn: Binding(get: { value[keyPath: key].contains(id) }, set: { enabled in
+            value[keyPath: key].removeAll { $0 == id }
+            if enabled { value[keyPath: key].append(id) }
+        })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+    }
+
+    private var skills: some View {
+        let items = (catalog?.skills ?? []).filter {
+            (provider.isEmpty || $0.provider == provider) &&
+            (query.isEmpty || ($0.name + " " + $0.description).localizedCaseInsensitiveContains(query))
+        }
+        return VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                TextField("스킬 검색", text: $query).textFieldStyle(.roundedBorder)
+                Picker("제공자", selection: $provider) {
+                    Text("전체").tag("")
+                    ForEach(providers.keys.sorted(), id: \.self) { key in Text(providers[key] ?? key).tag(key) }
+                }.labelsHidden().frame(width: 132)
+                Button(action: loadFile) { Label("가져오기", systemImage: "square.and.arrow.down") }
+                    .disabled(dirty).help("SKILL.md 추가 또는 업데이트")
+            }
+            Divider()
+            if items.isEmpty {
+                Spacer()
+                Text(catalog == nil ? "목록을 불러오는 중" : "표시할 스킬이 없습니다").foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(items) { item in
+                            HStack(spacing: 10) {
+                                SwiftUI.Group {
+                                    if item.provider == "SHARED" { Image(systemName: "doc.text") }
+                                    else { BrandMark(key: item.provider) }
+                                }.frame(width: 20)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verbatim: item.name).fontWeight(.medium).lineLimit(1)
+                                    Text(verbatim: item.description.isEmpty ? (providers[item.provider] ?? "") : item.description)
+                                        .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                toggle(\.enabled, item.id).accessibilityLabel(item.name)
+                            }.padding(.vertical, 8).help(item.description)
+                        }
+                    }.padding(.trailing, 16)
+                }
+            }
+            Divider()
+            HStack {
+                Toggle("요청과 일치하는 스킬 자동 적용", isOn: $value.automatic)
+                Spacer()
+                Text("선택 \(value.enabled.count)개 · /이름으로 직접 지정").foregroundStyle(.secondary).font(.caption)
+            }
+        }
+    }
+
+    private var helpers: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("보조 분석").fontWeight(.medium)
+                Spacer()
+                Picker("실행 방식", selection: $value.team) {
+                    Text("끔").tag("off")
+                    Text("직접 요청").tag("manual")
+                    Text("자동").tag("auto")
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 238)
+            }
+            Text(value.team == "off" ? "하위 에이전트를 실행하지 않습니다." :
+                (value.team == "auto" ? "복잡한 요청을 감지하거나 /team을 입력하면 병렬로 분석합니다." :
+                    "요청에 /team을 넣으면 실행합니다."))
+                .foregroundStyle(.secondary)
+            Divider()
+            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 14) {
+                GridRow { Text("Eco"); Text("없음"); Text("기본 파이프라인") }
+                GridRow { Text("Balance"); Text("최대 2개"); Text("요구사항과 테스트 검토") }
+                GridRow { Text("Deep"); Text("최대 4개"); Text("보안과 사용성 검토 추가") }
+            }
+            Text("별도 모델 호출로 사용량이 늘어납니다. 하위 에이전트는 직접 수정하거나 다시 위임하지 않습니다.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+        }.padding(.top, 4)
+    }
+
+    private var tools: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label("격리 브라우저", systemImage: "globe")
+                    Spacer()
+                    if catalog?.browserReady != true { Text("실행기에 설치 필요").font(.caption).foregroundStyle(.secondary) }
+                    Toggle("격리 브라우저", isOn: $value.browser).labelsHidden().toggleStyle(.switch)
+                        .controlSize(.small).disabled(catalog?.browserReady != true)
+                }
+                Text("HTML 또는 공개 웹페이지의 클릭, 입력, 화면 캡처를 확인합니다. 추가 네트워크 요청은 차단합니다.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Divider()
+                Text("MCP 연결").fontWeight(.medium)
+                if catalog?.servers.isEmpty != false {
+                    Text("실행기의 mcp-servers.json에 등록한 도구가 여기에 표시됩니다.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(catalog?.servers ?? []) { server in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: server.name)
+                            Text(verbatim: server.tools.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        toggle(\.servers, server.id).accessibilityLabel(server.name)
+                    }
+                }
+                Text("외부 도구는 호출할 때마다 승인을 요청합니다.").font(.caption).foregroundStyle(.secondary)
+            }.padding(.trailing, 16)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                Picker("적용 범위", selection: $scope) {
+                    Text("전체 프로젝트").tag("")
+                    ForEach(catalog?.folders ?? []) { item in Text(verbatim: item.name).tag(item.id) }
+                }.frame(width: 258, alignment: .leading).disabled(dirty || busy)
+                Spacer()
+                if !scope.isEmpty {
+                    Toggle("전체 설정 사용", isOn: $inherit).disabled(busy)
+                        .onChange(of: inherit) { _, flag in if flag { value = catalog?.policy("") ?? SkillPolicy() } }
+                }
+            }
+            Picker("설정", selection: $selection) {
+                Text("스킬").tag(0)
+                Text("하위 에이전트").tag(1)
+                Text("도구").tag(2)
+            }.labelsHidden().pickerStyle(.segmented)
+            SwiftUI.Group {
+                switch selection {
+                case 1: helpers
+                case 2: tools
+                default: skills
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .disabled(inherit || busy || catalog == nil)
+            Divider()
+            HStack {
+                Button { Task { await sync() } } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.plain).help(dirty ? "변경 취소 및 다시 불러오기" : "다시 불러오기")
+                if busy { ProgressView().controlSize(.small) }
+                Text(message.isEmpty && dirty ? "저장하지 않은 변경 사항" : message).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).help(message)
+                Spacer()
+                Button("저장") { Task { await sync("save") } }.keyboardShortcut(.defaultAction).disabled(!dirty)
+            }.disabled(busy)
+        }.padding(20).frame(width: 560, height: 456)
+        .onChange(of: value) { _, _ in if dirty { message = "" } }
+        .onChange(of: scope) { _, _ in restore() }
+        .task { if catalog == nil { await sync() } }
+    }
+}

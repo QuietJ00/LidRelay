@@ -40,7 +40,7 @@ struct PermissionPicker: View {
                 } label: {
                     Label(
                         option.label
-                            + ["manual": "  ·  매번 확인", "auto": "  ·  지정한 자료 조회 허용", "turbo": "  ·  모든 요청 허용"][
+                            + ["manual": "  ·  매번 확인", "auto": "  ·  지정한 자료 조회 허용", "turbo": "  ·  MCP 외 요청 허용"][
                                 option.rawValue, default: ""], systemImage: mode == option ? "checkmark" : option.icon
                     )
                 }
@@ -61,12 +61,33 @@ struct PermissionPicker: View {
 struct RequestSummary {
     let title: String, target: String, context: String, isRead: Bool, canAuto: Bool
     var fields: [String] = []
+    var onceOnly = false
     init(_ raw: String) {
         let data = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] ?? [:]
         let method = data["method"] as? String ?? ""
         let path = data["path"] as? String ?? ""
         let parts = path.split(separator: "/").map(String.init)
-        if data["tool"] as? String == "web", let url = data["url"] as? String {
+        if data["tool"] as? String == "mcp" {
+            title = "외부 도구를 실행할까요?"
+            target = [data["server"], data["name"]].compactMap { $0 as? String }.joined(separator: " · ")
+            context = "MCP · 계정 데이터가 변경될 수 있습니다. 매번 승인합니다."
+            isRead = false
+            onceOnly = true
+            canAuto = false
+            if let args = data["arguments"] as? [String: Any], !args.isEmpty,
+               let bytes = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]) {
+                fields = [String(decoding: bytes, as: UTF8.self)]
+            }
+        } else if data["tool"] as? String == "browser" {
+            title = "격리 브라우저에서 확인할까요?"
+            target = (data["url"] ?? data["file"]) as? String ?? ""
+            context = "화면 캡처 · 로그인 및 추가 네트워크 요청 차단"
+            isRead = true
+            canAuto = false
+            if let steps = data["steps"] as? [[String: String]] {
+                fields = steps.map { item in item.keys.sorted().map { key in key + " " + (item[key] ?? "") }.joined(separator: " · ") }
+            }
+        } else if data["tool"] as? String == "web", let url = data["url"] as? String {
             title = "웹페이지를 읽을까요?"
             target = url
             context = "공개 웹 · 읽기 전용"
@@ -179,6 +200,7 @@ struct PermissionCard: View {
                 Button("거절") { decide(false) }.buttonStyle(.plain).foregroundStyle(.secondary).help(
                     "요청을 거절하고 작업을 종료합니다.")
                 Spacer(minLength: 2)
+                if !summary.onceOnly {
                 Menu {
                     if summary.canAuto {
                         Button(summary.context.hasPrefix("GitHub") ? "Auto · 이 저장소 코드 조회 허용" : "Auto · 이 주소 조회 허용") {
@@ -192,6 +214,7 @@ struct PermissionCard: View {
                         Image(systemName: "chevron.down").font(.system(size: 9))
                     }
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                }
                 Button("한 번 허용") { decide(true) }.buttonStyle(.borderedProminent)
             }.font(.system(size: 12, weight: .medium)).controlSize(.regular).disabled(sending)
         }.padding(15).frame(maxWidth: 530, alignment: .leading)

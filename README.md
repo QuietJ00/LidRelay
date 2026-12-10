@@ -5,6 +5,8 @@
 
 ## English
 
+[Skills, subagents, browser checks and MCP setup](docs/tools.md)
+
 LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS pipeline. Start a project, attach files and send one request. Each stage receives the work from the previous stage. Follow progress, handle approvals and preview the result in one window.
 
 | Stage | Example assignment | What happens |
@@ -26,6 +28,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+[스킬, 하위 에이전트, 브라우저 검사 및 MCP 설정](docs/tools.md#한국어)
 
 **Claude Code, Codex, Antigravity가 한 작업을 이어서 처리합니다.** 프로젝트에 자료와 요청을 한 번 올리면 각 단계가 앞 단계의 결과를 이어받습니다. 진행 상황과 승인 요청, 최종 결과를 같은 창에서 확인하세요.
 

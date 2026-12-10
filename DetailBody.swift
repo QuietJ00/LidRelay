@@ -120,6 +120,13 @@ struct DetailBody: View {
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let skills = s.skills, !skills.isEmpty {
+                Text(skills.map { "/" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(.secondary)
+            }
+            if let team = s.helpers {
+                Text("하위 분석 \(team["completed"] ?? 0)/\(team["planned"] ?? 0)건 완료")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Text("소요 \(s.duration) · 재시도 \(s.retries)회")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
