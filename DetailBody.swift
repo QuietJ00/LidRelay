@@ -43,9 +43,13 @@ struct DetailBody: View {
                     if d.agent != true && !d.review.isEmpty { row("독립 검토", d.review) }
                 }
             }
+            if let report = d.mission { Divider(); MissionSummary(report: report) }
             if let checks = d.platformChecks, !checks.isEmpty {
                 Divider()
-                PlatformReport(id: d.id, results: checks, screens: d.screenNames ?? [])
+                Button { AppPreferences.shared.show(run: d.id) } label: {
+                    Label("개발 환경 확인", systemImage:"wrench.and.screwdriver")
+                }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                PlatformReport(id: d.id, results: checks, screens: d.screenNames ?? [], baselines: d.baselines ?? [])
             }
             if !d.stages.isEmpty {
                 Divider()

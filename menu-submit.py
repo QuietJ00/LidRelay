@@ -25,6 +25,17 @@ def submit(data, stream=None):
     digest = hashlib.sha256(json.dumps(data,sort_keys=True).encode())
     request = data['text'].strip()
     profile = data['profile']
+    options = dict(data.get('options') or {})
+    options.pop('reason',None)
+    if profile == 'smart':
+        complex_task = re.search(r'보안|마이그레이션|리팩토링|아키텍처|전수|인증|security|refactor|migration|architecture',request,re.I)
+        small = re.search(r'오탈자|맞춤법|정렬|여백|번역|typo|spelling|padding|translate',request,re.I)
+        if complex_task or len(request)>500 or len(data['files'])>3 or options.get('debate') or options.get('goals'):
+            profile,options['reason']='deep','complex'
+        elif small and len(request)<100 and not data['files']:
+            profile,options['reason']='economy','short'
+        else:
+            profile,options['reason']='balanced','normal'
     kind = data['format']
     files = data['files']
     if not request or len(request.encode()) > 30000 or request.startswith('-'):
@@ -38,7 +49,7 @@ def submit(data, stream=None):
     permission=data.get('permission','manual')
     if permission not in ('manual','auto','turbo'): raise ValueError('권한 설정을 확인하세요.')
     bundle=None
-    if kind=='auto' and (permission!='manual' or data.get('folderID') or data.get('parentID') or any(f['name'].endswith('.mp-source.txt') for f in files)):
+    if kind=='auto' and (options or permission!='manual' or data.get('folderID') or data.get('parentID') or any(f['name'].endswith('.mp-source.txt') for f in files)):
         command=[str(BASE/'doc-runtime/bin/python'),'-I','-B',str(BASE/'ref-process.py'),'agent','Agent',request,'--automatic','--profile',profile]
     elif kind == 'agent':
         command[2]='agent'
@@ -94,6 +105,8 @@ def submit(data, stream=None):
                 command.extend(['--ref',str(path)])
         command.append('--preview'  if data.get('preview') else '--yes')
         env=os.environ.copy()
+        if len(json.dumps(options).encode())>90000: raise ValueError('작업 설정이 너무 큽니다.')
+        env['LR_WORK_OPTIONS']=json.dumps(options,ensure_ascii=False)
         env['LIDRELAY_PERMISSION']=permission
         env.pop('LIDRELAY_SOURCE',None)
         if bundle:env['LIDRELAY_SOURCE']=str(bundle)

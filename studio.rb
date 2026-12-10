@@ -76,7 +76,7 @@ def manage_queue(req)
         size+=Array(snapshot(id)['steering']).sum{|r|r['text'].bytesize}
         raise '추가 지시 합계가 24KB를 넘습니다. 완료 후 실행을 선택하세요.' if size+text.bytesize>24000
       end
-      raise '전송 방식을 확인하세요.' unless %w[steer after].include?(mode) && MODEL_PROFILES.key?(req['profile'])
+      raise '전송 방식을 확인하세요.' unless %w[steer after].include?(mode) && (req['profile']=='smart' || MODEL_PROFILES.key?(req['profile']))
       raise '중복된 대기 요청입니다.' if request.empty? && rows.any?{|r|r['text']==text && r['mode']==mode}
       row={'id'=>SecureRandom.hex(8),'text'=>text,'mode'=>mode,'parent'=>id,'state'=>'waiting','profile'=>req['profile'],'resume'=>req['resume']=='1'}
       row['request']=request unless request.empty?
@@ -206,6 +206,7 @@ if __FILE__==$PROGRAM_NAME && ARGV==['--test-requests']
   end
 end
 
+require_relative 'discovery'
 def studio_suggestions(key)
   db=catalog
   raise '프로젝트를 찾을 수 없습니다.' unless db['folders'].key?(key)
@@ -230,5 +231,5 @@ def studio_suggestions(key)
       end
     end
   end
-  seen.values.select{|row|row[:sources].size>=2}.first(8)
+  seen.values.select{|row|row[:sources].size>=2}.first(8)+Discovery.knowledge(ids)
 end

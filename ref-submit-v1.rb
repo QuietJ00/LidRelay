@@ -84,12 +84,15 @@ def receive_reference_job
   folder=ENV.fetch('LIDRELAY_FOLDER','')
   parent=ENV.fetch('LIDRELAY_PARENT','')
   raise '프로젝트를 찾을 수 없습니다.' unless folder.empty? || catalog['folders'].key?(folder)
+  options=JSON.parse(ENV.delete('LR_WORK_OPTIONS') || '{}')
+  fork=options['fork']==true
+  raise ArgumentError if fork && parent.empty?
   if !parent.empty?
     parent_lock=File.open(File.join(review_dir(parent),'run.lock'),File::RDWR|File::CREAT,0600)
     raise '이전 작업이 실행 중입니다.' unless parent_lock.flock(File::LOCK_EX|File::LOCK_NB)
     db=catalog
     root=db['runs'].fetch(parent)
-    raise '최신 작업을 새로고침해 주세요.' unless db['runs'].select{|_,r|r==root}.keys.max==parent && db['threads'].fetch(root)['folder']==folder
+    raise '최신 작업을 새로고침해 주세요.' unless (fork || db['runs'].select{|_,r|r==root}.keys.max==parent) && db['threads'].fetch(root)['folder']==folder && !db['threads'][root]['trashed_at']
     raise '종료된 작업만 이어갈 수 있습니다.' unless snapshot(parent)['finished']
   end
   reference=JSON.parse(ENV.delete('LIDRELAY_ARTIFACT') || 'null')
@@ -134,6 +137,13 @@ def receive_reference_job
   state['info']['references']={'ids'=>items.map {|e| e['id']},'visuals'=>images.map {|e| [e['id'],e['source']]},'omitted'=>packet['omitted']}
   begin
     state=continue_project(state,job,parent,packet['request'],reference) unless parent.empty?
+    Mission.configure(state,options)
+    PlatformChecks.inherit_images(state,job,parent) unless parent.empty?
+    if fork
+      state['forked_from']=state.delete('parent_run') || parent
+    else
+      state.delete('forked_from')
+    end
     state['base_artifact']=reference if reference
     state['turn_text']=packet['request']
     RunPermission.set(state,ENV.delete('LIDRELAY_PERMISSION') || 'manual')

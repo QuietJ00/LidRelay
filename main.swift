@@ -10,11 +10,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var wake: NSObjectProtocol?
     lazy var menu: NSMenu = {
         let m = NSMenu()
-        let r = NSMenuItem(title: "새로고침", action: #selector(refreshAll), keyEquivalent: "r")
+        let r = NSMenuItem(title: tr("새로고침"), action: #selector(refreshAll), keyEquivalent: "r")
         r.target = self
-        let q = NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let q = NSMenuItem(title: tr("종료"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         q.target = NSApp
-        let w = NSMenuItem(title: "프로젝트 열기", action: #selector(openProjects), keyEquivalent: "")
+        let w = NSMenuItem(title: tr("프로젝트 열기"), action: #selector(openProjects), keyEquivalent: "")
         w.target = self
         m.addItem(w)
         m.addItem(r)
@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return m
     }()
     func applicationDidFinishLaunching(_ n: Notification) {
+        if UserDefaults.standard.bool(forKey:"automaticUpdates") { AppUpdater.shared.check() }
         let menus = NSMenu()
         let edit = NSMenu(title: "편집")
         let root = menus.addItem(withTitle: "편집", action: nil, keyEquivalent: "")
@@ -75,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ n: Notification) {
         Composer.shared.studio.flushDrafts()
+        AppUpdater.shared.installOnExit()
         timers.forEach { $0.invalidate() }
         if let w = wake { NSWorkspace.shared.notificationCenter.removeObserver(w) }
     }

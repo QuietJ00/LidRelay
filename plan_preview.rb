@@ -25,7 +25,7 @@ module PlanPreview
     text=request.fetch('text')
     raise ArgumentError unless text.is_a?(String) && text.bytesize.between?(1,30000) && !SECRET.match?(text)
     names=lines(request.fetch('files',[]),100)
-    policy=MODEL_PROFILES.fetch(request.fetch('profile'))
+    policy=MODEL_PROFILES.fetch(request['profile']=='smart' ? 'deep' : request.fetch('profile'))
     primary=ModelSettings.preferred(policy,0,'CLAUDE')
     prompt=<<~PROMPT
       Draft a reviewable plan only. Never use tools, perform the task, grant permissions or include shell commands.

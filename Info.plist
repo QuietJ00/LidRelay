@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>ko</string>
 <key>CFBundleIconFile</key><string>LidRelay.icns</string>
 <key>CFBundleExecutable</key><string>LidRelay</string>
 <key>CFBundleName</key><string>LidRelay</string>
 <key>CFBundleDisplayName</key><string>LidRelay</string>
 <key>CFBundleIdentifier</key><string>org.lidrelay.desktop</string>
-<key>CFBundleVersion</key><string>9</string>
-<key>CFBundleShortVersionString</key><string>0.3.2</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>0.4.4</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>

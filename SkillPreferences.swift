@@ -9,7 +9,7 @@ final class SkillPreferences {
     func show() {
         if window == nil {
             let panel = NSWindow(contentViewController: NSHostingController(rootView: SkillEditor()))
-            panel.title = "스킬 및 도구"
+            panel.title = tr("스킬 및 도구")
             panel.styleMask = [.titled, .closable]
             panel.isReleasedWhenClosed = false
             panel.center()
@@ -159,9 +159,9 @@ private struct SkillEditor: View {
         }
         let alert = NSAlert()
         alert.messageText = "\(url.lastPathComponent)을 실행기에 저장할까요?"
-        alert.informativeText = "같은 이름의 공용 스킬은 모든 프로젝트에서 교체됩니다. 변경된 내용은 다시 켜야 적용됩니다."
-        alert.addButton(withTitle: "가져오기")
-        alert.addButton(withTitle: "취소")
+        alert.informativeText = tr("같은 이름의 공용 스킬은 모든 프로젝트에서 교체됩니다. 변경된 내용은 다시 켜야 적용됩니다.")
+        alert.addButton(withTitle: tr("가져오기"))
+        alert.addButton(withTitle: tr("취소"))
         if alert.runModal() == .alertFirstButtonReturn { Task { await sync("import", body: body) } }
     }
 

@@ -9,7 +9,7 @@ final class ModelPreferences {
     func show() {
         if window == nil {
             let panel = NSWindow(contentViewController: NSHostingController(rootView: ModelEditor()))
-            panel.title = "모델 설정"
+            panel.title = tr("모델 설정")
             panel.styleMask = [.titled, .closable]
             panel.isReleasedWhenClosed = false
             panel.center()

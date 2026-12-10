@@ -6,6 +6,7 @@ require_relative 'run_evidence'
 require_relative 'review_gate'
 require_relative 'visual_checks'
 require_relative 'platform_checks'
+require_relative 'mission'
 require_relative 'project_checks'
 require 'fileutils'
 require 'open3'
@@ -319,11 +320,11 @@ def retry_delay(seconds)
 end
 
 def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
-  prompt=prompt+studio_context(s,job)
+  prompt=prompt+studio_context(s,job)+Mission.context(s,job)
   if prompt.bytesize<225000
     prompt+=Capabilities.skills(s,provider,row,225000-prompt.bytesize)
     row['capability_warning']=s['capability_warning'] if s['capability_warning']
-    advice=Delegation.run(s,row,provider,job,spec)
+    advice=s['mission'] ? '' : Delegation.run(s,row,provider,job,spec)
     prompt+=advice if prompt.bytesize+advice.bytesize<=230000
   end
   raise '프로젝트 지침 또는 추가 요청이 너무 큽니다.' if prompt.bytesize>230000
@@ -334,9 +335,11 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
     if s['kind']!='agent' && (s['indexed_refs'] || s['source_index'] || (s['kind']=='run' && !bounded_files(s['files']).equal?(s['files'])))
       view=WorkspaceView.new(s,job,provider,spec)
       a=view.answer(prompt+correction,row) do |request,n|
+        Mission.charge(s,job)
         provider_answer(provider,request,job,tag+suffix+(n==0 ? '' : "-read#{n}"),spec,visuals)
       end
     else
+      Mission.charge(s,job)
       a=provider_answer(provider,prompt+correction,job,tag+suffix,spec,visuals)
     end
     valid=if s['kind']=='agent'
@@ -794,9 +797,13 @@ def perform_phase(state,job)
         info['review_note']=a['review_ok'] ? 'Independent review completed' : 'Recheck found unresolved issues'
         info['review_digest']=Digest::SHA256.hexdigest(JSON.generate(candidate.sort.to_h))
       end
-      advance_cycle(state,a) if label=='claude-final-signoff'
+      advance_cycle(state,Mission.verdict(state,a)) if label=='claude-final-signoff'
       write_checkpoint(job,state)
       return
+    rescue Mission::Limit
+      row['status']='interrupted'
+      row['finished_utc']=utc
+      raise
     rescue RetryElsewhere=>e
       row.merge!('status'=>'retry_exhausted','error'=>e.message,'finished_utc'=>utc)
       write_checkpoint(job,state)
@@ -1505,6 +1512,7 @@ def after_quota(s,job)
   scheduled=eligible.select {|p| resets[p].is_a?(Integer) && resets[p]>0}
   raise RunPaused,'No reliable reset time; manual resume required' if scheduled.empty?
   target=[scheduled.map {|p| resets[p]}.min+2,now+1].max
+  raise Mission::Limit,'사용량 초기화가 목표 시간 한도를 넘습니다.' if s['mission'] && target>=s['mission']['deadline']
   raise RunPaused,'Next reset exceeds maximum wait; resume manually' if target>i['wait_deadline']
   raise RunPaused,'Automatic wake limit reached; resume manually' if i['auto_wakes'].to_i>=6
   i['status']='waiting_reset'
@@ -1623,6 +1631,7 @@ def execute
     write_checkpoint(job,state)
     begin
       while state['next']<PHASES.length
+        Mission.check(state)
         if state['next']==3 && info['independent_review'] && info['review_digest']!=Digest::SHA256.hexdigest(JSON.generate(state['files'].sort.to_h))
           info['independent_review']=false
           info['review_note']='Candidate changed or review digest missing; read-only recheck required'
@@ -1652,6 +1661,10 @@ def execute
       info['status']=if (state['kind']=='pilot' && !info['verification'].start_with?('passed')) || info['verification'].start_with?('failed:') then 'tests_failed'
                      elsif (state['kind']=='pilot' || ((state['kind']=='document' || state['web_root']) && info['verification'].start_with?('passed:'))) && state['approved'] && info['independent_review'] && (Array(info.dig('references','visuals')).empty? || info['stages'].any? {|r| r['status']=='ok' && !Array(r['visual_input']).empty?}) then 'verified'
                      else 'review_required' end
+    rescue Mission::Limit=>e
+      state['finished']=true
+      state['approved']=false
+      info.merge!('status'=>'review_required','final_action'=>'needs_user','approved'=>false,'stop_reason'=>e.message,'error'=>e.message)
     rescue RunPaused=>e
       info['status']='paused_quota'
       info['error']=clean_note(e.message)

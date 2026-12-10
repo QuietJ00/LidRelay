@@ -17,12 +17,22 @@ func build(_ url: URL) -> Int {
     else { fail("LidRelay 설치본을 확인할 수 없습니다. 교체를 중단합니다.") }
     return n
 }
+let duringExit = CommandLine.arguments.count == 5
+if duringExit {
+    guard let pid = Int32(CommandLine.arguments[4]), pid > 1, getppid() == pid || getppid() == 1,
+          source.deletingLastPathComponent().lastPathComponent.hasPrefix(".lr-"),
+          source.deletingLastPathComponent().deletingLastPathComponent() == target.deletingLastPathComponent()
+        else { fail("Invalid update stage") }
+    for _ in 0..<120 where kill(pid,0) == 0 { Thread.sleep(forTimeInterval:0.1) }
+    guard kill(pid,0) != 0 else { fail("App is still active") }
+}
 let newBuild = build(source)
 let existing = fm.fileExists(atPath: target.path)
 if existing && build(target) > newBuild { fail("설치된 버전이 더 최신입니다.") }
 let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter {
     $0.bundleURL?.standardizedFileURL.path == target.standardizedFileURL.path
 }
+if duringExit && !running.isEmpty { fail("App reopened") }
 let restart = !running.isEmpty
 func launch() -> Bool {
     let proc = Process()
@@ -48,6 +58,10 @@ guard exchange() else {
 if restart && !launch() {
     if exchange() { _ = launch() }
     fail("앱 재시작에 실패했습니다. 설치 경로를 확인하세요.")
+}
+if duringExit {
+    try? fm.removeItem(at:source)
+    _ = rmdir(source.deletingLastPathComponent().path)
 }
 NSWorkspace.shared.noteFileSystemChanged(target.path)
 print("LidRelay build \(newBuild) · \(target.path)")
