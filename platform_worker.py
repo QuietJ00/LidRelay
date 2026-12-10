@@ -29,6 +29,8 @@ def simulator():
 
 
 def choose(target, root):
+    if target == "swift" and not (root/"Package.swift").is_file():
+        raise Unavailable("Swift 패키지 필요")
     if target in ("ios", "macos"):
         projects = sorted(root.glob("*.xcodeproj"))
         if target == "macos" and not projects and (root/"Package.swift").exists():

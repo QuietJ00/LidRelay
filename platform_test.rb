@@ -45,6 +45,8 @@ class PlatformTest < Minitest::Test
     assert_equal %w[web ios macos android flutter go rust dotnet cpp python ruby].sort,PlatformChecks.detect(files).sort
     assert_equal ['macos'],PlatformChecks.detect('app.swift'=>"import AppKit\n@available(iOS 16, *) // UIKit")
     assert_equal ['ios'],PlatformChecks.detect('demo.xcodeproj/project.pbxproj'=>'SDKROOT = iphoneos;', 'a.swift'=>'import Cocoa')
+    assert_equal ['swift'],PlatformChecks.detect('App.swift'=>'import SwiftUI')
+    assert_empty PlatformChecks.detect('watch.xcodeproj/project.pbxproj'=>'SDKROOT = watchos;', 'App.swift'=>'import SwiftUI')
     assert safe_path?('ios/Demo.xcodeproj/project.pbxproj')
     refute safe_path?('ios/GoogleService-Info.plist')
     refute safe_path?('app/google-services.json')

@@ -47,6 +47,7 @@ struct PlanReview: View {
     @PanelState private var answers: [String] = []
     @PanelState private var provider = ""
     @PanelState private var error = ""
+    @PanelState private var attempt = 0
     @PanelState private var loading = true
     @FocusState private var editing: UUID?
 
@@ -109,7 +110,7 @@ struct PlanReview: View {
             } else if steps.isEmpty {
                 VStack(spacing: 12) {
                     Text(error).foregroundStyle(.secondary)
-                    Button("다시 시도") { Task { await generate() } }
+                    Button("다시 시도") { attempt += 1 }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -161,6 +162,6 @@ struct PlanReview: View {
                     else { error = "요청 또는 첨부가 바뀌었습니다. 닫고 다시 확인하세요." }
                 }.buttonStyle(.borderedProminent).disabled(!valid).keyboardShortcut(.return, modifiers: .command)
             }
-        }.padding(20).frame(width: 534, height: 454).task { await generate() }
+        }.padding(20).frame(width: 534, height: 454).task(id: attempt) { await generate() }
     }
 }

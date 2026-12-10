@@ -22,7 +22,7 @@ module PlatformChecks
       found<<'ios' if settings.match?(/\b(?:iphoneos|iphonesimulator)\b/)
       found<<'macos' if settings.match?(/\bmacosx\b/)
     end
-    found<<'swift' if !swift.empty? && (found & %w[ios macos]).empty?
+    found<<'swift' if settings.empty? && !swift.empty? && (found & %w[ios macos]).empty?
     found<<'android' if names.include?('AndroidManifest.xml') || paths.any?{|p|p.start_with?('android/')} ||
       files.any?{|p,v|p.end_with?('.gradle','.kts','.kt','.java') && v.match?(/com\.android\.application|import android\./)}
     found<<'flutter' if names.include?('pubspec.yaml') && paths.any?{|p|p.end_with?('.dart')}
