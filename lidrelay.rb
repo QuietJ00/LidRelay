@@ -51,7 +51,13 @@ def capture(args, dir, limit, tag, log_dir, env = {})
   err = File.join(log_dir,tag+'.err')
   pid = Process.spawn(env,*args,chdir:dir,in:File::NULL,out:out,err:err,pgroup:true)
   begin
-    st = Timeout.timeout(limit) { Process.wait2(pid)[1] }
+    st = Timeout.timeout(limit) do
+      if tag.start_with?('preview-') && Thread.current[:preview_pipe]
+        PlanPreview.wait_for_reply(pid,Thread.current[:preview_pipe])
+      else
+        Process.wait2(pid)[1]
+      end
+    end
   rescue Timeout::Error
     Process.kill('TERM',-pid) rescue nil
     begin

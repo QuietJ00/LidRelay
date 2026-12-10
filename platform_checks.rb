@@ -12,9 +12,16 @@ module PlatformChecks
     names=paths.map{|p|File.basename(p)}
     found=[]
     found<<'web' if names.include?('index.html') || paths.any?{|p|p.match?(/\.(?:tsx|jsx|vue|svelte)$/)}
-    swift=files.select{|p,_|p.end_with?('.swift','.pbxproj','project.pbxproj')}.values.join("\n")
-    found<<'ios' if swift.match?(/\b(?:UIKit|iphoneos|iphonesimulator|IPHONEOS_DEPLOYMENT_TARGET|iOS)\b/i) || paths.any?{|p|p.start_with?('ios/')}
-    found<<'macos' if swift.match?(/\b(?:AppKit|Cocoa|macosx|MACOSX_DEPLOYMENT_TARGET|macOS)\b/i)
+    swift=files.select{|p,_|p.end_with?('.swift')}.values.join("\n")
+    settings=files.select{|p,_|p.end_with?('.pbxproj')}.values.join("\n").scan(/^\s*(?:SDKROOT|SUPPORTED_PLATFORMS)\s*=\s*([^;]+)/).flatten.join(' ')
+    packages=files.select{|p,_|File.basename(p)=='Package.swift'}.values.join("\n").gsub(%r{//[^\n]*},'')
+    if settings.empty?
+      found<<'ios' if swift.match?(/^\s*import\s+UIKit\b/) || packages.match?(/\.iOS\s*\(/)
+      found<<'macos' if swift.match?(/^\s*import\s+(?:AppKit|Cocoa)\b/) || packages.match?(/\.macOS\s*\(/)
+    else
+      found<<'ios' if settings.match?(/\b(?:iphoneos|iphonesimulator)\b/)
+      found<<'macos' if settings.match?(/\bmacosx\b/)
+    end
     found<<'swift' if !swift.empty? && (found & %w[ios macos]).empty?
     found<<'android' if names.include?('AndroidManifest.xml') || paths.any?{|p|p.start_with?('android/')} ||
       files.any?{|p,v|p.end_with?('.gradle','.kts','.kt','.java') && v.match?(/com\.android\.application|import android\./)}
@@ -74,11 +81,17 @@ module PlatformChecks
     s.delete('platform_images')
     return unless s['kind']=='run'
     files=project_files(s)
-    return unless files
+    unless files
+      i['platform_checks']=[{'target'=>'소스','status'=>'skipped','note'=>'원본의 크기 또는 파일 형식을 확인하세요.'}]
+      return
+    end
     original_steps=files['lidrelay.ui.json']
     files.merge!(s['files'])
     files['lidrelay.ui.json']=original_steps if original_steps
-    return if files.size>2200 || files.values.sum(&:bytesize)>16*1024*1024
+    if files.size>2000 || files.values.sum(&:bytesize)>12*1024*1024
+      i['platform_checks']=[{'target'=>'소스','status'=>'skipped','note'=>'검사 한도 초과 · 2,000개 또는 12MiB'}]
+      return
+    end
     targets=detect(files)
     return if targets.empty?
     html=files.keys.select{|p|File.basename(p)=='index.html'}.min_by{|p|[p.count('/'),p]}

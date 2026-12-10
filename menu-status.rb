@@ -42,9 +42,11 @@ end
 if mode == 'plan'
   require_relative 'plan_preview'
   begin
-    input=STDIN.read(131073)
+    input=STDIN.gets(131073)
     raise ArgumentError if input.bytesize>131072
-    puts JSON.generate(PlanPreview.generate(JSON.parse(input)))
+    request=JSON.parse(input)
+    Thread.current[:preview_pipe]=STDIN if request['live']==true
+    puts JSON.generate(PlanPreview.generate(request))
   rescue StandardError
     puts JSON.generate(error:'계획 요청 크기와 형식을 확인하세요.')
   end

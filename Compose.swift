@@ -246,10 +246,13 @@ struct ComposeView: View {
                          draftKey: draft.key, parent: model.current?.id ?? "", folder: model.folder)
     }
 
-    private func submit() {
+    private func submit() { sendRequest(nil) }
+
+    private func sendRequest(_ reviewed: String?) {
         guard canSend else { return }
         if queuing { draft.permission = .manual }
         if draft.permission == .turbo && !PermissionMode.confirmTurbo() { return }
+        if let reviewed { draft.text = reviewed }
         progress = 0
         repository = nil
         sending = true
@@ -499,8 +502,7 @@ struct ComposeView: View {
                           profile == original.profile, draft.stamps == original.stamps,
                           files.map(\.lastPathComponent) == original.files, model.folder == original.folder,
                           (model.current?.id ?? "") == original.parent else { return false }
-                    draft.text = request
-                    submit()
+                    sendRequest(request)
                     return true
                 }
             }

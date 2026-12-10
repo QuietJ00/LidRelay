@@ -28,11 +28,23 @@ class PlatformTest < Minitest::Test
     assert PlanPreview.generate(req.merge('text'=>'sk-'+('Z'*42)))[:error]
   end
 
+  def test_cancel
+    reader,writer=IO.pipe
+    writer.close
+    Thread.current[:preview_pipe]=reader
+    assert_raises(RuntimeError){capture(['/bin/sleep','15'],BASE,20,'preview-test',BASE)}
+  ensure
+    Thread.current[:preview_pipe]=nil
+    reader.close
+  end
+
   def test_targets
     files={'web/index.html'=>'','ios/App.swift'=>'import UIKit','mac/App.swift'=>'import AppKit',
            'android/app/AndroidManifest.xml'=>'','go.mod'=>'','src/main.dart'=>'','pubspec.yaml'=>'',
            'Cargo.toml'=>'','tool.csproj'=>'','pyproject.toml'=>'','Gemfile'=>'','CMakeLists.txt'=>''}
     assert_equal %w[web ios macos android flutter go rust dotnet cpp python ruby].sort,PlatformChecks.detect(files).sort
+    assert_equal ['macos'],PlatformChecks.detect('app.swift'=>"import AppKit\n@available(iOS 16, *) // UIKit")
+    assert_equal ['ios'],PlatformChecks.detect('demo.xcodeproj/project.pbxproj'=>'SDKROOT = iphoneos;', 'a.swift'=>'import Cocoa')
     assert safe_path?('ios/Demo.xcodeproj/project.pbxproj')
     refute safe_path?('ios/GoogleService-Info.plist')
     refute safe_path?('app/google-services.json')

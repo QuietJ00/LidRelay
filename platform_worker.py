@@ -91,6 +91,10 @@ def run_command(args, root, deadline):
         tail = log.read().decode("utf-8","replace")
         if code and os.environ.get("LIDRELAY_FIXTURE_LOG") == "1":
             print(tail[-3000:], file=sys.stderr)
+        if code and args[0] == "xcodebuild" and re.search(
+                r"Unable to find a destination|does not contain a scheme|not currently configured for the test action|"
+                r"Found no destinations|Ineligible destinations|not configured for testing", tail, re.I):
+            raise Unavailable("Xcode 대상 기기와 테스트 스킴을 확인하세요.")
         if code:
             return {"status":"failed","note":args[0]+f" 종료 코드 {code}",
                     "errors":["테스트 또는 빌드 실패 · 격리 실행 기록 확인"]}

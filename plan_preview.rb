@@ -3,6 +3,16 @@ require 'tmpdir'
 module PlanPreview
   module_function
 
+  # The GUI keeps stdin open for the duration of a live preview. Closing
+  # the sheet sends EOF over SSH. Reuse capture's process-group cleanup.
+  def wait_for_reply(pid,pipe)
+    loop do
+      result=Process.wait2(pid,Process::WNOHANG)
+      return result.last if result
+      raise Timeout::Error if IO.select([pipe],nil,nil,0.2)
+    end
+  end
+
   def lines(values, limit)
     raise ArgumentError unless values.is_a?(Array) && values.size<=limit
     values.map do |v|
@@ -29,12 +39,13 @@ module PlanPreview
       ([primary]+ModelSettings::AGENTS).uniq.each do |provider|
         next unless TOOLS[provider] && File.executable?(TOOLS[provider])
         begin
+          return {error:'취소됨'} if Thread.current[:preview_pipe] && IO.select([Thread.current[:preview_pipe]],nil,nil,0)
           spec=policy.fetch(provider).first
           reply=provider_answer(provider,prompt,dir,'preview-'+provider,spec,[])
           steps=lines(reply.fetch('steps'),8)
           raise ArgumentError if steps.empty?
           return {steps:steps,questions:lines(reply.fetch('questions',[]),3),provider:provider}
-        rescue QuotaReached
+        rescue QuotaReached, KeyError, Errno::ENOENT
           next
         end
       end

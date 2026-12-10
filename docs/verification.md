@@ -2,7 +2,7 @@
 
 ## English
 
-In the composer profile menu, choose **계획 먼저 검토** (⌘⇧Return). The planning provider receives your request and attachment names. It does not read their contents during preview. Generation uses your account quota and may fall back to another provider. Edit, add, remove or reorder steps and answer the questions. **계획대로 실행** submits the combined request under your existing permissions. Cancelling leaves the task unsubmitted. Ordinary Send still works.
+In the composer profile menu, choose **계획 먼저 검토** (⌘⇧Return). The planning provider receives your request and attachment names. It does not read their contents during preview. Generation uses your account quota and may fall back to another provider on quota exhaustion. Edit, add, remove or reorder steps and answer the questions. **계획대로 실행** submits the combined request under your existing permissions. Cancelling leaves the task unsubmitted. Ordinary Send still works.
 
 During the code pipeline, open the task details and look for **플랫폼 검사**. A passing syntax check does not establish UI behavior. Each detected target reports passed, failed, partial or skipped. Failures feed the existing bounded revision loop. Screenshots are stored in the private run directory and fetched individually. Selected images may be sent to the review model. Exclude sensitive data.
 
@@ -46,4 +46,4 @@ install -m 700 docs/check-worker "$base/check-worker"
 | Web, Node, desktop | npm test, or offline Cargo tests for Tauri. |
 | Other projects | SwiftPM, Go, Rust, JVM, .NET, Python unittest, Ruby Rake and CMake/CTest adapters. |
 
-The input is a filtered UTF-8 source snapshot, up to 2,000 original files and 12 MiB. Binary assets, signing material, hidden files, dependencies and some manifests are excluded. Complex workspaces may need a custom adapter with a trusted prebuilt base. CPU time and peak RSS refer to child processes in the test worker. / 원본은 최대 2,000개·12MiB의 선별한 텍스트입니다. 바이너리나 인증서 등이 필요한 프로젝트는 별도 준비가 필요합니다. CPU와 최대 RSS는 검사 자식 프로세스 기준입니다.
+The input is a filtered UTF-8 source snapshot, up to 2,000 files including changes and 12 MiB. Binary assets, signing material, hidden files, dependencies and some manifests are excluded. Complex workspaces may need a custom adapter with a trusted prebuilt base. CPU time and peak RSS refer to child processes in the test worker. / 원본은 최대 2,000개·12MiB의 선별한 텍스트입니다. 바이너리나 인증서 등이 필요한 프로젝트는 별도 준비가 필요합니다. CPU와 최대 RSS는 검사 자식 프로세스 기준입니다.

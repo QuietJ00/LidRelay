@@ -1,12 +1,33 @@
 import SwiftUI
 
+final class PreviewPipe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var writer: FileHandle?
+    private var closed = false
+
+    func hold(_ handle: FileHandle) {
+        lock.lock()
+        defer { lock.unlock() }
+        if closed { try? handle.close() } else { writer = handle }
+    }
+
+    func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        closed = true
+        try? writer?.close()
+        writer = nil
+    }
+}
+
 struct PlanInput: Encodable, Equatable, Identifiable {
+    let live = true
     let id = UUID()
     let text, profile: String
     let files: [String]
     let stamps: [String]
     let draftKey, parent, folder: String
-    enum CodingKeys: CodingKey { case text, profile, files }
+    enum CodingKeys: CodingKey { case text, profile, files, live }
 }
 
 struct PlanReview: View {
@@ -44,7 +65,11 @@ struct PlanReview: View {
         loading = true
         defer { loading = false }
         guard let body = try? JSONEncoder().encode(input) else { error = "요청을 확인하세요."; return }
-        let (data, problem) = await Task.detached { fetch("plan", body: body) }.value
+        let pipe = PreviewPipe()
+        defer { pipe.close() }
+        let (data, problem) = await withTaskCancellationHandler {
+            await Task.detached { fetch("plan", body: body, preview: pipe) }.value
+        } onCancel: { pipe.close() }
         guard !Task.isCancelled else { return }
         guard let data, let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
             error = problem ?? "실행기 업데이트와 연결 상태를 확인하세요."
@@ -69,8 +94,10 @@ struct PlanReview: View {
                 if !provider.isEmpty { BrandMark(key: provider).help(provider) }
                 Spacer()
                 let remaining = answers.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
-                if remaining > 0 { Text("아래 질문 \(remaining)개에 답해주세요").font(.callout).foregroundStyle(.secondary) }
-                if !steps.isEmpty { Text("\(steps.count)단계").font(.callout).foregroundStyle(.secondary) }
+                if !steps.isEmpty {
+                    Text(remaining > 0 ? "\(steps.count)단계 · 질문 \(remaining)개 남음" : "\(steps.count)단계")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
             Text(verbatim: input.text).lineLimit(2).foregroundStyle(.secondary).help(input.text)
             Divider()
