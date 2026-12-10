@@ -22,7 +22,10 @@ struct Turn: Decodable, Identifiable {
     let id: String, request: String, answer: String, attachments: [String], files: [PublishedFile]
 }
 struct DeletedThread: Decodable, Identifiable { let id: String, title: String }
+struct SearchHit: Decodable, Identifiable { let id, kind, snippet: String }
 struct LibraryReply: Decodable {
+    var tools: [DevTool]?, worker: Bool?, brew: Bool?
+    var hits: [SearchHit]?
     var trashStamp: String? = nil
     var trash: [DeletedThread]? = nil
     let queue: [WaitingItem]?, suggestions: [MemorySuggestion]?
@@ -404,7 +407,7 @@ private struct SidebarItem: View {
                         Image(systemName: symbol).font(.system(size: 14, weight: .regular)).frame(width: 17)
                             .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.78))
                     }
-                    Text(title).lineLimit(1).truncationMode(.tail)
+                    Text(tr(title)).lineLimit(1).truncationMode(.tail)
                         .font(
                             .system(
                                 size: 13, weight: active || symbol?.hasPrefix("folder") == true ? .medium : .regular))
@@ -512,6 +515,9 @@ struct StudioView: View {
     @AppStorage("studio.sidebar.width") private var sideWidth: Double = 252
     @PanelState private var expanded = Set<String>()
     @PanelState private var folded = Set<String>()
+    @PanelState private var hits = [SearchHit]()
+    @PanelState private var searchTarget: String?
+    @PanelState private var searchBusy = false
     @FocusState private var searching: Bool
     private func nameDialog(
         _ action: String, _ heading: String, _ key: String = "", _ thread: String = "", _ name: String = ""
@@ -524,7 +530,7 @@ struct StudioView: View {
                 if folded.contains(key) { folded.remove(key) } else { folded.insert(key) }
             } label: {
                 HStack(spacing: 5) {
-                    Text(title).font(.system(size: 11.5, weight: .semibold))
+                    Text(tr(title)).font(.system(size: 11.5, weight: .semibold))
                     Image(systemName: folded.contains(key) ? "chevron.right" : "chevron.down").font(
                         .system(size: 8, weight: .semibold))
                 }.padding(.vertical, 5).contentShape(Rectangle())
@@ -541,6 +547,37 @@ struct StudioView: View {
         }.padding(.leading, 10).padding(.trailing, 4).foregroundStyle(.secondary).frame(height: 26).padding(.top, 13)
             .padding(.bottom, 2)
     }
+    private func derive(_ c: Conversation, branch: Bool) {
+        guard !model.sending else { return }
+        let old = model.drafts["new-" + c.folder]
+        guard old?.hasContent != true, old?.pending == nil else {
+            model.error = "이 프로젝트의 기존 새 작업 초안을 먼저 저장하거나 비워 주세요."
+            return
+        }
+        if branch {
+            model.fresh(c.folder)
+            let draft = model.draft
+            draft.clear()
+            draft.forkID = c.id
+            draft.profile = c.profile
+            draft.save()
+        } else {
+            Task {
+                do {
+                    let reply = try await libraryCall(["action":"timeline","thread":c.thread])
+                    guard let turn = reply.turns?.first(where: { $0.id == c.id }), !model.sending,
+                          model.drafts["new-" + c.folder]?.hasContent != true else { return }
+                    model.fresh(c.folder)
+                    let draft = model.draft
+                    draft.clear()
+                    draft.profile = c.profile
+                    draft.text = turn.request
+                    if !turn.attachments.isEmpty { draft.problem = "요청만 복제했습니다. 필요한 첨부 파일을 다시 선택하세요." }
+                    draft.save()
+                } catch { model.error = error.localizedDescription }
+            }
+        }
+    }
     @ViewBuilder private func actions(_ c: Conversation) -> some View {
         Button(c.pinned ? "고정 해제" : "고정") { model.mutate("pin", thread: c.thread) }
         Button("이름 변경") { nameDialog("rename", "작업 이름 변경", "", c.thread, c.title) }
@@ -553,13 +590,15 @@ struct StudioView: View {
         Divider()
         if c.finished { Button(c.archived ? "복원" : "보관") { model.archive(c, store: store) } }
         Button("작업 상세") { inspecting = c.job }
+        if c.finished { Button("여기서 분기") { derive(c, branch: true) } }
+        Button("요청 복제") { derive(c, branch: false) }
         Divider()
         Button(role: .destructive) {
             let alert = NSAlert()
-            alert.messageText = "이 작업을 삭제할까요?"
+            alert.messageText = tr("이 작업을 삭제할까요?")
             alert.informativeText = "‘" + String(c.title.prefix(70)) + "’ 대화와 결과물을 휴지통으로 옮깁니다. 보관함 옆 휴지통에서 복원할 수 있습니다."
-            alert.addButton(withTitle: "취소")
-            alert.addButton(withTitle: "삭제").hasDestructiveAction = true
+            alert.addButton(withTitle: tr("취소"))
+            alert.addButton(withTitle: tr("삭제")).hasDestructiveAction = true
             if alert.runModal() == .alertSecondButtonReturn { model.changeTrash(c.thread, head: c.id, store: store) }
         } label: { Text("삭제").foregroundStyle(.red) }.disabled(model.sending || (!c.finished && !["failed", "interrupted"].contains(c.status)))
     }
@@ -662,6 +701,38 @@ struct StudioView: View {
             }
         }
     }
+    private func searchContents(_ query: String) async {
+        hits = []
+        searchBusy = false
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return }
+        searchBusy = true
+        defer { if model.search == query { searchBusy = false } }
+        do {
+            try await Task.sleep(for: .milliseconds(380))
+            let reply = try await libraryCall(["action":"search","query":query])
+            guard !Task.isCancelled, model.search == query else { return }
+            hits = reply.hits ?? []
+        } catch { if !Task.isCancelled { model.error = error.localizedDescription } }
+    }
+    @ViewBuilder private func contents(_ results: [SearchHit]) -> some View {
+        if !results.isEmpty {
+            Text("내용 일치").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading,10).padding(.top,10)
+            ForEach(results) { hit in
+                if let job = model.byID[hit.id] {
+                    Button {
+                        searchTarget = hit.id
+                        model.open(job)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: job.title).lineLimit(1)
+                            Text(verbatim: hit.kind + " · " + hit.snippet).font(.caption).lineLimit(2).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,10).padding(.vertical,5)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
     private var side: some View {
         let inset: CGFloat = 11
         // Extend the scroll view to the divider, reserving the expanded overlay track inside it.
@@ -679,6 +750,7 @@ struct StudioView: View {
         let groups = Dictionary(grouping: visible.filter { !$0.pinned }, by: \.folder)
         let general = groups[""] ?? []
         let filtering = !model.search.isEmpty
+        let found = filtering ? hits.filter { model.byID[$0.id]?.archived == model.archived } : []
         return VStack(spacing: 0) {
             Button {
                 model.fresh()
@@ -692,7 +764,7 @@ struct StudioView: View {
             }.buttonStyle(.plain)
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13)).frame(width: 17)
-                TextField("작업·파일 검색", text: $model.search).textFieldStyle(.plain).focused($searching)
+                TextField("통합 검색", text: $model.search).task(id: model.search) { await searchContents(model.search) }.textFieldStyle(.plain).focused($searching)
                     .foregroundStyle(.primary).onExitCommand {
                         model.search = ""
                         searching = false
@@ -715,6 +787,7 @@ struct StudioView: View {
                 .padding(.top, 5).padding(.bottom, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    contents(found)
                     outputResults(matches)
                     if !pins.isEmpty {
                         heading("고정됨", "pin")
@@ -734,7 +807,7 @@ struct StudioView: View {
                         heading(model.archived ? "보관한 작업" : "최근 작업", "recent")
                         if filtering || !folded.contains("recent") { ForEach(general) { row($0) } }
                     }
-                    if visible.isEmpty && filtering && matches.isEmpty {
+                    if visible.isEmpty && filtering && matches.isEmpty && found.isEmpty && !searchBusy {
                         Text("검색 결과 없음").foregroundStyle(.secondary).padding(10)
                     }
                 }
@@ -784,7 +857,12 @@ struct StudioView: View {
                     ForEach(Array(t.attachments.enumerated()), id: \.offset) { _, name in
                         Label(name, systemImage: "paperclip").font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(t.request).lineLimit(nil).textSelection(.enabled).lineSpacing(4).fixedSize(
+                    Text(t.request).contextMenu {
+                        if let job = model.byID[t.id] {
+                            if job.finished { Button("여기서 분기") { derive(job, branch: true) } }
+                            Button("요청 복제") { derive(job, branch: false) }
+                        }
+                    }.lineLimit(nil).textSelection(.enabled).lineSpacing(4).fixedSize(
                         horizontal: false, vertical: true)
                 }.padding(.horizontal, 15).padding(.vertical, 11).background(
                     Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 16))
@@ -812,7 +890,7 @@ struct StudioView: View {
                             if !c.finished && t.approval == nil {
                                 Image(systemName: "clock")
                             }
-                            Text(t.approval == nil ? c.label : "작업 상세").lineLimit(1)
+                            Text(tr(t.approval == nil ? c.label : "작업 상세")).lineLimit(1)
                             Image(systemName: "chevron.right").font(.system(size: 10))
                         }
                     }.buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(
@@ -880,10 +958,14 @@ struct StudioView: View {
                 }.frame(maxWidth: 688).padding(.horizontal, preview.visible ? 16 : 28).frame(maxWidth: .infinity)
             }.onAppear {
                 followEnd = true
-                scroll.scrollTo("end", anchor: .bottom)
+                scroll.scrollTo(searchTarget ?? "end", anchor: searchTarget == nil ? .bottom : .top)
             }.onChange(of: model.turns.last?.id, initial: true) { _, _ in
                 guard followEnd || model.turns.count <= 1 else { return }
-                DispatchQueue.main.async { scroll.scrollTo("end", anchor: .bottom) }
+                DispatchQueue.main.async { scroll.scrollTo(searchTarget ?? "end", anchor: searchTarget == nil ? .bottom : .top) }
+            }.onChange(of: model.turns.map(\.id) + [searchTarget ?? ""]) { _, _ in
+                if let id = searchTarget, model.turns.contains(where:{ $0.id == id }) {
+                    DispatchQueue.main.async { scroll.scrollTo(id, anchor:.top); searchTarget = nil }
+                }
             }
         }
     }
@@ -1087,7 +1169,7 @@ struct StudioView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for:NSMenu.didBeginTrackingNotification)) { event in
                 guard let menu = event.object as? NSMenu else { return }
-                let title = menu.item(withTitle:"작업 상세") != nil ? "삭제" : "휴지통 비우기"
+                let title = menu.item(withTitle:tr("작업 상세")) != nil ? tr("삭제") : tr("휴지통 비우기")
                 guard let item = menu.item(withTitle:title), item == menu.items.last, item.isEnabled else { return }
                 item.attributedTitle = NSAttributedString(string:title,attributes:[.foregroundColor:NSColor.systemRed,.font:NSFont.menuFont(ofSize:0)])
             }

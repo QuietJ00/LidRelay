@@ -249,6 +249,7 @@ def run_agent(s,job,override)
     end
     while s['steps'].size<info['max_cycles']
       info['cycle']=s['steps'].size+1
+      Mission.check(s)
       authorized=s.delete('authorized')
       begin
         action=authorized || agent_next(s,job,work)
@@ -263,6 +264,11 @@ def run_agent(s,job,override)
       s['project']='자율 실행' if s['automatic']
       case tool
       when 'answer'
+        unless Mission.evaluate(s,action).empty?
+          info.merge!('status'=>'needs_user','finished_utc'=>utc,'agent_summary'=>'직접 답변에서 목표를 검증할 수 없습니다.')
+          s['finished']=true
+          break
+        end
         info.merge!('status'=>'agent_done','finished_utc'=>utc,'agent_summary'=>clean_note(action['summary'],48000))
         s['finished']=true
         break
@@ -330,6 +336,11 @@ def run_agent(s,job,override)
         begin
           latest=s['steps'].reverse.find{|item|item['result']}
           raise '먼저 도구로 작업을 수행하고 결과를 검증하세요.' unless latest && latest.dig('result','exit')==0
+          unless Mission.evaluate(s,action).empty?
+            info.merge!('status'=>'needs_user','finished_utc'=>utc,'agent_summary'=>'목표 근거가 부족합니다. 외부 작업을 다시 실행하지 않고 중단했습니다.')
+            s['finished']=true
+            break
+          end
           agent_publish(s,work,action)
           break
         rescue ArgumentError, KeyError, RuntimeError, Errno::ENOENT=>e
@@ -361,6 +372,9 @@ def run_agent(s,job,override)
       info.merge!('status'=>'needs_user','agent_summary'=>'실행 단계 한도에 도달했습니다. 요청 범위를 조정하세요.','finished_utc'=>utc)
       s['finished']=true
     end
+  rescue Mission::Limit=>e
+    s['finished']=true
+    info.merge!('status'=>'needs_user','finished_utc'=>utc,'agent_summary'=>e.message)
   rescue RunPaused=>e
     info.merge!('status'=>'paused_quota','error'=>clean_note(e.message))
   rescue StandardError,Interrupt=>e

@@ -129,6 +129,10 @@ struct Panel: View {
                         (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
                         ModelPreferences.shared.show()
                     }
+                    Button("환경 및 앱 설정…") {
+                        (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
+                        AppPreferences.shared.show()
+                    }
                     Button("스킬 및 도구…") {
                         (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
                         SkillPreferences.shared.show()

@@ -5,6 +5,7 @@ struct SharedAsset: Decodable, Identifiable {
 }
 struct MemorySuggestion: Decodable, Identifiable {
     let id:String, text:String, sources:[String]
+    var category:String?
 }
 struct ProjectProfile: Decodable {
     var dismissed: [String]? = nil
@@ -105,14 +106,14 @@ struct ProjectSpace: View {
                 } else {
                     editor("다음 요청에서 참고할 확정 사항", $profile.memory)
                     if !suggestions.isEmpty {
-                        Text("반복된 요청 · 추가 후 편집하고 저장하세요").font(.caption).foregroundStyle(.secondary)
+                        Text("기억 후보 · 검토하고 추가한 항목만 저장됩니다").font(.caption).foregroundStyle(.secondary)
                         ScrollView {
                             VStack(alignment:.leading, spacing:8) {
                                 ForEach(suggestions) { item in
                                     HStack(spacing:8) {
                                         VStack(alignment:.leading,spacing:3) {
                                             Text(item.text).fixedSize(horizontal:false,vertical:true)
-                                            Text("사용자 요청 \(item.sources.count)건").font(.caption).foregroundStyle(.secondary)
+                                            Text(item.category == nil ? "사용자 요청 \(item.sources.count)건" : "작업 기록 · " + String((item.sources.first ?? "").suffix(6))).font(.caption).foregroundStyle(.secondary)
                                                 .help(item.sources.joined(separator:"\n"))
                                         }
                                         Spacer()
@@ -127,7 +128,7 @@ struct ProjectSpace: View {
                                     }.buttonStyle(.plain)
                                 }
                             }
-                        }.frame(maxHeight: 86)
+                        }.padding(.trailing, 14).frame(maxHeight: 130)
                     }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).disabled(!ready || busy)

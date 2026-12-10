@@ -24,16 +24,16 @@ enum Endpoint {
     @MainActor static func configure(initial: Bool = false) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "작업을 실행할 Mac"
-        alert.informativeText = "터미널에서 연결을 확인한 SSH 호스트 별칭을 입력하세요. 사용자와 키는 ~/.ssh/config에서 읽습니다. 변경하면 앱을 종료합니다."
-        if initial { alert.informativeText = "터미널에서 연결을 확인한 SSH 호스트 별칭을 입력하세요. 계정과 키는 ~/.ssh/config에서 읽습니다." }
+        alert.messageText = tr("작업을 실행할 Mac")
+        alert.informativeText = tr("터미널에서 연결을 확인한 SSH 호스트 별칭을 입력하세요. 사용자와 키는 ~/.ssh/config에서 읽습니다. 변경하면 앱을 종료합니다.")
+        if initial { alert.informativeText = tr("터미널에서 연결을 확인한 SSH 호스트 별칭을 입력하세요. 계정과 키는 ~/.ssh/config에서 읽습니다.") }
         let field = NSTextField(string: savedHost ?? "")
         field.placeholderString = "예: studio"
         field.frame.size = NSSize(width: 300, height: 24)
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         alert.addButton(withTitle: initial ? "연결" : "저장 후 종료")
-        alert.addButton(withTitle: "취소")
+        alert.addButton(withTitle: tr("취소"))
         while alert.runModal() == .alertFirstButtonReturn {
             if let value = validated(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 guard value != savedHost else { return }
@@ -41,13 +41,13 @@ enum Endpoint {
                 if !initial { NSApp.terminate(nil) }
                 return
             }
-            alert.informativeText = "영문 또는 숫자로 시작하는 SSH 별칭을 입력하세요. 점, 밑줄, 하이픈을 사용할 수 있습니다."
+            alert.informativeText = tr("영문 또는 숫자로 시작하는 SSH 별칭을 입력하세요. 점, 밑줄, 하이픈을 사용할 수 있습니다.")
         }
     }
     #endif
 
     static func prepare(_ process: Process, mode: String) -> String? {
-        let valid = #"\A(jobs|plan|models|capabilities|projects|action|submit|download|usage( (CLAUDE|CODEX|ANTIGRAVITY)(,(CLAUDE|CODEX|ANTIGRAVITY))*)?|screen dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6} (?:[0-9]|1[01])|detail dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6})\z"#
+        let valid = #"\A(jobs|upgrade (json|zip)|plan|models|capabilities|projects|action|submit|download|usage( (CLAUDE|CODEX|ANTIGRAVITY)(,(CLAUDE|CODEX|ANTIGRAVITY))*)?|(?:screen|baseline) dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6} (?:[0-9]|1[01])|detail dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6})\z"#
         guard mode.range(of: valid, options: .regularExpression) != nil else { return "잘못된 작업 요청" }
         #if LOCAL_ONLY
         let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/lidrelay-local")

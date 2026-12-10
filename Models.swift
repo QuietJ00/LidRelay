@@ -18,6 +18,8 @@ struct PendingRequest: Decodable {
     let nonce: String
 }
 struct RunDetail: Decodable {
+    let baselines: [Bool]?
+    let mission: MissionReport?
     let platformChecks: [PlatformResult]?, screenNames: [String]?
     let approval: PendingRequest?
     let agent: Bool?

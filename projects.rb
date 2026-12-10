@@ -63,7 +63,7 @@ def register_thread(db,s,folder='',title=nil)
   raise '휴지통에서 대화를 복원하세요.' if db.dig('threads',root,'trashed_at')
   if root==id
     raise '프로젝트를 찾을 수 없습니다.' unless folder=='' || db['folders'].key?(folder)
-    name=workspace_title(title || s['task'])
+    name=workspace_title(title || (s['forked_from'] && '↳ '+s['turn_text'].to_s) || s['task'])
     db['threads'][root]={'folder'=>folder,'title'=>name.empty? ? '새 작업' : name,'pinned'=>false}
   end
   db['runs'][id]=root

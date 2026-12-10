@@ -27,6 +27,7 @@ enum DraftShelf {
     }
     struct Record: Codable {
         var key: String, text: String, files: [URL], stamps: [String], profile: String, resume: Bool, cursor: Int
+        var options: WorkOptions?, forkID: String?
         var permission: PermissionMode? = nil
         var reference: RevisionRef?
         var pending: String?, parent: String?, folder: String?, waitFor: String?
@@ -56,6 +57,8 @@ extension Studio {
                 if save() { pasted.prune(files) }
             }
         }
+        @Published var options: WorkOptions? { didSet { schedule() } }
+        @Published var forkID: String? { didSet { schedule() } }
         @Published var permission: PermissionMode = .manual { didSet { schedule() } }
         @Published var profile: String { didSet { schedule() } }
         @Published var resume = false { didSet { schedule() } }
@@ -71,13 +74,15 @@ extension Studio {
         }
         var cursor = 0 { didSet { if cursor != oldValue { schedule() } } }
         var stamps: [String] = [], parent: String?, folder: String?, waitFor: String?
-        var hasContent: Bool { !text.isEmpty || !files.isEmpty || reference != nil }
+        var hasContent: Bool { !text.isEmpty || !files.isEmpty || reference != nil || forkID != nil }
         var onFirstSave: (() -> Void)?
         private var work: DispatchWorkItem?
         init(key: String = "", profile: String = "balanced", record: DraftShelf.Record? = nil) {
             self.key = key
             self.profile = record?.profile ?? profile
             if let r = record {
+                options = r.options
+                forkID = r.forkID
                 text = r.text
                 files = r.files
                 stamps = r.stamps
@@ -109,7 +114,7 @@ extension Studio {
                 } else {
                     let record = DraftShelf.Record(
                         key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
-                        cursor: cursor, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
+                        cursor: cursor, options: options, forkID: forkID, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
                         waitFor: waitFor)
                     let fresh = !FileManager.default.fileExists(atPath: url.path)
                     try JSONEncoder().encode(record).write(to: url, options: .atomic)
@@ -138,6 +143,8 @@ extension Studio {
         }
         func clear() {
             cancelPending()
+            options = nil
+            forkID = nil
             permission = .manual
             reference = nil
             text = ""
@@ -220,7 +227,7 @@ extension Studio {
             let submission = Submission(
                 text: item.text, profile: item.profile, format: "auto", autoResume: item.resume,
                 files: try Submission.read(item.files), preview: false, folderID: item.folder, parentID: item.parent,
-                requestID: key, reference: item.reference, permission: item.permission)
+                requestID: key, reference: item.reference, permission: item.permission, options: item.options)
             let result = try await Task.detached { try submission.send(progress: progress) }.value
             if let id = result.id {
                 item.clear()

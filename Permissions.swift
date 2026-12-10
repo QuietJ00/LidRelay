@@ -19,11 +19,11 @@ enum PermissionMode: String, CaseIterable, Codable {
     @MainActor static func confirmTurbo() -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "이 작업에서 Turbo를 사용할까요?"
+        alert.messageText = tr("이 작업에서 Turbo를 사용할까요?")
         alert.informativeText =
             "작업이 끝날 때까지 웹 조회와 GitHub 요청을 모두 자동 허용합니다. \(Endpoint.hostLabel) 로그인 계정으로 저장소 생성, 파일 변경, 외부 전송이 이루어질 수 있습니다. 신뢰하는 작업에만 사용하세요."
-        alert.addButton(withTitle: "취소")
-        alert.addButton(withTitle: "Turbo 허용").hasDestructiveAction = true
+        alert.addButton(withTitle: tr("취소"))
+        alert.addButton(withTitle: tr("Turbo 허용")).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
     }
 }

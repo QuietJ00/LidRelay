@@ -39,6 +39,7 @@ struct Submission: Encodable {
     var requestID: String? = nil
     var reference: RevisionRef? = nil
     var permission: PermissionMode = .manual
+    var options: WorkOptions? = nil
 
     private func createRepository() throws -> Receipt {
         guard files.isEmpty, format == "auto" else {
@@ -182,7 +183,7 @@ struct ComposeView: View {
     private func attach(_ urls: [URL]) {
         guard !sending, draft.pending == nil else { return }
         if let folder = urls.first(where: { $0.hasDirectoryPath }) {
-            guard model.selected == nil, urls.count == 1, !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else {
+            guard model.selected == nil, draft.forkID == nil, urls.count == 1, !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else {
                 message = "새 작업에 소스 폴더 하나를 별도로 첨부하세요."
                 return
             }
@@ -248,18 +249,24 @@ struct ComposeView: View {
 
     private func submit() { sendRequest(nil) }
 
-    private func sendRequest(_ reviewed: String?) {
+    private func sendRequest(_ reviewed: String?, options: WorkOptions? = nil) {
         guard canSend else { return }
         if queuing { draft.permission = .manual }
         if draft.permission == .turbo && !PermissionMode.confirmTurbo() { return }
         if let reviewed { draft.text = reviewed }
+        draft.options = reviewed == nil ? nil : options
+        if draft.forkID != nil {
+            var config = draft.options ?? WorkOptions()
+            config.fork = true
+            draft.options = config
+        }
         progress = 0
         repository = nil
         sending = true
         model.sending = true
         message = ""
         receipt = nil
-        draft.parent = model.current?.id
+        draft.parent = draft.forkID ?? model.current?.id
         draft.folder = model.folder.isEmpty ? nil : model.folder
         draft.waitFor =
             queuing
@@ -379,6 +386,13 @@ struct ComposeView: View {
                     Spacer()
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 17).padding(.vertical, 3)
             }
+            if let id = draft.forkID {
+                HStack {
+                    Label("분기 · " + String(id.suffix(6)), systemImage: "arrow.triangle.branch")
+                    Button { draft.forkID = nil; draft.options?.fork = false } label: { Image(systemName: "xmark") }
+                        .disabled(draft.pending != nil).help("분기 해제")
+                }.font(.caption).foregroundStyle(.secondary).buttonStyle(.plain)
+            }
             if !files.isEmpty { attachments }
             HStack(spacing: 10) {
                 if queuing && files.isEmpty {
@@ -408,6 +422,7 @@ struct ComposeView: View {
                     }
                     Menu {
                         Picker("프로필", selection: $draft.profile) {
+                            Label("Auto", systemImage:"wand.and.stars").tag("smart")
                             Label("Eco", systemImage: "leaf").tag("economy")
                             Label("Balance", systemImage: "circle.lefthalf.filled").tag("balanced")
                             Label("Deep", systemImage: "square.3.layers.3d").tag("deep")
@@ -420,9 +435,9 @@ struct ComposeView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(
-                                systemName: profile == "balanced"
+                                systemName: profile == "smart" ? "wand.and.stars" : profile == "balanced"
                                     ? "circle.lefthalf.filled" : profile == "deep" ? "square.3.layers.3d" : "leaf")
-                            Text(profile == "balanced" ? "Balance" : profile == "deep" ? "Deep" : "Eco")
+                            Text(profile == "smart" ? "Auto" : profile == "balanced" ? "Balance" : profile == "deep" ? "Deep" : "Eco")
                             if autoResume { Image(systemName: "arrow.clockwise") }
                             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                         }.frame(height: 26).contentShape(Rectangle())
@@ -496,13 +511,13 @@ struct ComposeView: View {
         }.padding(.top, 7).padding(.bottom, 22)
             .frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
             .sheet(item: $plan) { original in
-                PlanReview(input: original) { request in
+                PlanReview(input: original) { request, config in
                     draft.checkFiles()
                     guard canSend, !queuing, draft.key == original.draftKey, text == original.text,
                           profile == original.profile, draft.stamps == original.stamps,
                           files.map(\.lastPathComponent) == original.files, model.folder == original.folder,
                           (model.current?.id ?? "") == original.parent else { return false }
-                    sendRequest(request)
+                    sendRequest(request, options: config)
                     return true
                 }
             }

@@ -40,7 +40,9 @@ struct PlanReview: View {
         let provider, error: String?
     }
     let input: PlanInput
-    let approve: (String) -> Bool
+    let approve: (String, WorkOptions?) -> Bool
+    @PanelState private var goalMode = false
+    @PanelState private var config = WorkOptions()
     @Environment(\.dismiss) private var dismiss
     @PanelState private var steps: [Step] = []
     @PanelState private var questions: [String] = []
@@ -96,7 +98,7 @@ struct PlanReview: View {
                 Spacer()
                 let remaining = answers.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
                 if !steps.isEmpty {
-                    Text(remaining > 0 ? "\(steps.count)단계 · 질문 \(remaining)개 남음" : "\(steps.count)단계")
+                    Text(String(format: tr(remaining > 0 ? "%lld단계 · 질문 %lld개 남음" : "%lld단계"), steps.count, remaining))
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -148,20 +150,37 @@ struct PlanReview: View {
                     }.padding(.trailing, 16).padding(.vertical, 4)
                 }
             }
+            if !steps.isEmpty {
+                HStack(spacing: 14) {
+                    Toggle("목표 모드", isOn: $goalMode).help("계획의 각 단계를 검증 조건으로 사용")
+                    Toggle("교차 토론", isOn: $config.debate).help("AI별 제안과 반론에 최대 6회 추가 호출")
+                    Spacer()
+                    if goalMode || config.debate {
+                        Picker("시간", selection: $config.minutes) {
+                            ForEach([15,30,60,120,240], id: \.self) { Text("\($0)분").tag($0) }
+                        }.labelsHidden().frame(width: 74)
+                        Picker("호출", selection: $config.calls) {
+                            ForEach([8,12,20,32,48], id: \.self) { Text("\($0)회").tag($0) }
+                        }.labelsHidden().frame(width: 72)
+                    }
+                }.controlSize(.small)
+            }
             if !steps.isEmpty && (!error.isEmpty || approvedRequest.utf8.count > 30000) {
                 Text(error.isEmpty ? "요청과 계획을 합쳐 30KB 이내로 줄이세요." : error).font(.caption).foregroundStyle(.orange)
             }
             Divider()
             HStack {
-                Text("계획 생성 1회 · 실행 시 기본 1~4회 예상\n도구·재검토·하위 분석 별도")
+                Text(tr(config.debate ? "제안과 반론에 최대 6회 추가 호출" : "계획 생성 1회 · 실행 시 기본 1~4회 예상\n도구·재검토·하위 분석 별도"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("계획대로 실행") {
-                    if approve(approvedRequest) { dismiss() }
+                    var settings = config
+                    settings.goals = goalMode ? steps.map(\.text) : []
+                    if approve(approvedRequest, goalMode || config.debate ? settings : nil) { dismiss() }
                     else { error = "요청 또는 첨부가 바뀌었습니다. 닫고 다시 확인하세요." }
                 }.buttonStyle(.borderedProminent).disabled(!valid).keyboardShortcut(.return, modifiers: .command)
             }
-        }.padding(20).frame(width: 534, height: 454).task(id: attempt) { await generate() }
+        }.padding(20).frame(width: 534, height: 492).task(id: attempt) { await generate() }
     }
 }

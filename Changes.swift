@@ -316,8 +316,8 @@ struct ChangeMenu: View {
           alert.messageText = "파일 \(record.entries.count)개의 변경을 되돌릴까요?"
           alert.informativeText =
             record.root.path + "\n" + record.entries.map(\.name).prefix(6).joined(separator: "\n")
-          alert.addButton(withTitle: "되돌리기")
-          alert.addButton(withTitle: "취소")
+          alert.addButton(withTitle: tr("되돌리기"))
+          alert.addButton(withTitle: tr("취소"))
           if alert.runModal() == .alertFirstButtonReturn {
             Task {
               do {

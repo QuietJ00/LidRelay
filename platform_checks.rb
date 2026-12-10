@@ -78,7 +78,8 @@ module PlatformChecks
   def run(s,job)
     i=s['info']
     i.delete('platform_checks')
-    s.delete('platform_images')
+    previous_images=Array(s.delete('platform_images'))
+    s.delete('baseline_images')
     return unless s['kind']=='run'
     files=project_files(s)
     unless files
@@ -124,6 +125,11 @@ module PlatformChecks
     end
     s['screen_hashes']=hashes
     s['platform_images']=images
+    s['baseline_images']=images.map{|_,name,_|previous_images.find{|r|r[1]==name}}
+    unless images.empty?
+      old=s['baseline_images']
+      rows.first['note']+=' · 이전 화면과 비교 가능' if old.compact.any? && compared==0
+    end
     samples=images.size>=6 ? images.values_at(0,3,4) : images.take(3)
     s['visual_samples']=samples unless samples.empty?
     i['platform_checks']=rows
@@ -139,8 +145,26 @@ module PlatformChecks
     i['platform_checks']=[{'target'=>'실행 환경','status'=>'skipped','note'=>'검사 자료를 확인하지 못했습니다.'}]
   end
 
-  def image(s,job,index)
-    dir,name,digest=Array(s['platform_images']).fetch(index)
+  def inherit_images(state,job,parent)
+    return unless state['kind']=='run' && parent && RUN_PATTERN.match?(parent)
+    source=result_snapshot(snapshot(parent))
+    paths=[]
+    Array(source['platform_images']).take(12).each_with_index do |row,index|
+      begin
+        bytes=image(source,File.join(BASE,'runs',parent),index)
+        dir=Dir.mktmpdir('layout-',job)
+        File.binwrite(File.join(dir,row[1]),bytes)
+        paths<<[File.basename(dir),row[1],row[2]]
+      rescue SystemCallError, ArgumentError
+        next
+      end
+    end
+    state['platform_images']=paths unless paths.empty?
+  end
+
+  def image(s,job,index,baseline=false)
+    dir,name,digest=Array(s[baseline ? 'baseline_images' : 'platform_images']).fetch(index)
+    raise ArgumentError unless dir && name
     raise ArgumentError unless dir.match?(/\Alayout-[\w-]+\z/) && name.match?(/\A[\w-]+\.png\z/)
     path=File.join(job,dir,name)
     raise ArgumentError unless File.realpath(path)==path && File.file?(path) && File.size(path)<=3_000_000
