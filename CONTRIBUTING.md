@@ -12,14 +12,15 @@ The history scan covers committed changes. Run it again after committing and bef
 
 ## Review and merge
 
-GitHub Actions runs on pull requests to main and pushes to main. The macOS job runs regression tests and builds and checks the signatures of both editions without installing them. The security job runs the privacy check and Gitleaks. The jobs use hosted runners and read-only repository access. No AI credentials or SSH keys are required in Actions.
+GitHub Actions runs on pull requests to main and pushes to main or branches under `ci/`. The macOS job runs regression tests and builds and checks the signatures of both editions without installing them. The security job runs the privacy check and Gitleaks. The jobs use hosted runners and read-only repository access. No AI credentials or SSH keys are required in Actions.
 
-A maintainer requests a separate review of the **current PR diff** from someone other than the author or an independent model. Inspect the findings, resolve blockers and repeat the review after changes. For AI review, use a trusted environment outside Actions, disable tools, treat the diff as untrusted input and share only public changes. Never run contributor code on a personal runner. Review workflow and scanner changes carefully.
+A maintainer requests a separate review of the **current PR diff** from someone other than the author or an independent model. Inspect the findings, resolve blockers and repeat the review after changes. For AI review, use a trusted environment outside Actions, disable tools, treat the diff as untrusted input and share only public changes. Never run contributor code on a personal runner. Review changes to `.github/`, `.gitleaksignore`, `.gitleaks.toml` and `check.sh` carefully.
 
 Record the review as a PR comment with the reviewed SHA and outcome. The maintainer then records the independent review as a commit status on that exact SHA. This is a maintainer attestation, not a GitHub account approval. With a single maintainer, a separate GitHub approval is not required.
 
 ```sh
 # Set reviewed_sha to the exact full commit ID from the review.
+[[ $reviewed_sha =~ ^[0-9a-f]{40}$ ]] || exit 1
 gh api "repos/QuietJ00/LidRelay/statuses/$reviewed_sha" \
   -f context='Independent review' -f state=success \
   -f description='Independent review completed without unresolved blockers'
