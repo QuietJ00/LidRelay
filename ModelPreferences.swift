@@ -195,37 +195,24 @@ private struct ModelEditor: View {
         }
     }
 
-    private var orderMenu: some View {
-        let orders = [[0,1,2], [0,2,1], [1,0,2], [1,2,0], [2,0,1], [2,1,0]]
-        let names = ["Claude", "Codex", "Gemini"]
-        return Menu("순서 변경") {
-            Text("계획 → 구현 → 독립 검토")
-            ForEach(orders, id: \.self) { order in
-                let ids = order.map { providers[$0].0 }
-                let title = order.map { names[$0] }.joined(separator: " → ")
-                Button {
-                    for i in ids.indices { primary(i).wrappedValue = ids[i] }
-                } label: {
-                    if current[profile]?.providers.prefix(3).elementsEqual(ids) == true {
-                        Label(title, systemImage: "checkmark")
-                    } else { Text(title) }
-                }
-            }
-            Divider()
-            Button("세 단계 자동 선택") { for i in 0..<3 { primary(i).wrappedValue = "AUTO" } }
-        }.fixedSize().disabled(current.isEmpty)
+    // PHASES gives the starting preference. Live routing also considers the task and quota.
+    private func displayProvider(_ index: Int) -> String {
+        let configured = primary(index).wrappedValue
+        return configured == "AUTO" ? ["CLAUDE", "CODEX", "ANTIGRAVITY", "CLAUDE"][index] : configured
     }
 
     private func stageButton(_ index: Int) -> some View {
         let selected = index == phase
-        let key = primary(index).wrappedValue
-        let name = providers.first { $0.0 == key }?.1 ?? "자동"
+        let automatic = primary(index).wrappedValue == "AUTO"
+        let key = displayProvider(index)
+        let provider = providers.first { $0.0 == key }?.1 ?? key
+        let name = automatic ? "자동 · 기본 " + provider : provider
         return Button { phase = index } label: {
             HStack(spacing: 8) {
                 Text(String(index + 1)).monospacedDigit().foregroundStyle(.secondary)
                 Text(stages[index]).fontWeight(selected ? .semibold : .regular)
                 Spacer(minLength: 2)
-                if key != "AUTO" { BrandMark(key: key) }
+                BrandMark(key: key).opacity(automatic ? 0.75 : 1)
             }
             .padding(.horizontal, 10).frame(width: 128, height: 34)
             .background(selected ? Color.primary.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
@@ -255,7 +242,7 @@ private struct ModelEditor: View {
                 HStack(spacing: 10) {
                     HStack(spacing: 6) {
                         BrandMark(key: key)
-                        Text(label).fontWeight(selection.wrappedValue == key ? .semibold : .regular)
+                        Text(label).fontWeight(displayProvider(phase) == key ? .semibold : .regular)
                     }.frame(width: 116, alignment: .leading)
                     modelFields(key, label, path, phase)
                 }.frame(height: 26)
@@ -267,7 +254,6 @@ private struct ModelEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("작업 파이프라인").font(.headline)
-                orderMenu
                 Spacer()
                 Picker("프로필", selection: $profile) {
                     Text("Eco").tag("economy")
@@ -284,6 +270,7 @@ private struct ModelEditor: View {
                 stageEditor.padding(.top, 4)
             }.disabled(current.isEmpty)
             Text(phase == 2 ? "코드를 작성한 AI는 독립 검토에서 제외됩니다." :
+                 primary(phase).wrappedValue == "AUTO" ? "아이콘은 기본 담당 AI입니다. 작업과 잔여 한도에 따라 달라질 수 있습니다." :
                  "담당 AI를 사용할 수 없으면 다른 제공자의 모델 설정을 사용합니다.")
                 .font(.callout).foregroundStyle(.secondary)
                 .padding(.leading, 161)

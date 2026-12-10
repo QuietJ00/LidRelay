@@ -14,7 +14,7 @@ LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS
 | Independent review | Antigravity | Check the candidate and flag issues |
 | Sign-off | Claude Code | Evaluate the result and decide whether to revise |
 
-**Change the order in one menu.** Open **⚙ → 모델 설정 → 순서 변경** to choose any of the six orders for the first three stages. For example, let Codex plan, Claude Code implement and Gemini review through Antigravity. Pick the final decision maker separately. Each profile has its own AI, model and effort menus. All stages start on Auto. A provider that wrote the code cannot independently review it. Availability and task requirements can change the lineup, and some requests use a shorter workflow.
+Open **⚙ → 모델 설정** and choose a stage on the left. Set **담당 AI** (Assigned AI) on the right. For example, let Codex plan, Claude Code implement and Gemini review through Antigravity. Pick the final decision maker separately. Each profile has its own AI, model and effort menus. All stages start on Auto. Their icons show the default assignments. A provider that wrote the code cannot independently review it. Availability and task requirements can change the lineup, and some requests use a shorter workflow.
 
 ### Run here or hand off to another Mac
 
@@ -36,7 +36,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 | 독립 검토 | Antigravity | 구현 결과를 점검하고 문제 제시 |
 | 최종 판단 | Claude Code | 검토 결과를 바탕으로 추가 수정 여부 판단 |
 
-**설정 → 모델 설정 → 순서 변경**에서 첫 세 단계의 순서를 여섯 가지 중 하나로 바꿀 수 있습니다. 예를 들어 Codex가 계획하고 Claude Code가 구현한 뒤 Antigravity에서 Gemini가 검토하게 할 수 있습니다. 최종 판단은 따로 지정합니다. 기본값은 **자동**이며 Eco·Balance·Deep별로 담당 AI, 모델과 추론 강도를 목록에서 고릅니다. 코드 작성자는 독립 검토에서 제외됩니다. 작업 유형이나 사용 한도에 따라 실제 담당자와 단계 수가 달라질 수 있습니다.
+**설정 → 모델 설정**에서 왼쪽 단계를 선택하고 오른쪽 **담당 AI**를 바꾸세요. 자동일 때는 단계 옆 아이콘으로 기본 담당자를 확인할 수 있습니다. 예를 들어 Codex가 계획하고 Claude Code가 구현한 뒤 Antigravity에서 Gemini가 검토하게 할 수 있습니다. 최종 판단은 따로 지정합니다. 기본값은 **자동**이며 Eco·Balance·Deep별로 담당 AI, 모델과 추론 강도를 목록에서 고릅니다. 코드 작성자는 독립 검토에서 제외됩니다. 작업 유형이나 사용 한도에 따라 실제 담당자와 단계 수가 달라질 수 있습니다.
 
 [단계별 모델 설정](docs/usage.md#단계별-모델-설정) · [사용량 연동](docs/usage.md#사용량-연동) · [설치 문제 해결](docs/usage.md#문제가-생기면)
 
