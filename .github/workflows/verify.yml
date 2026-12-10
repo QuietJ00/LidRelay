@@ -39,10 +39,14 @@ jobs:
     name: macOS tests and both builds
     # Cross-compile arm64 on the Intel pool while hosted arm64 runners are constrained.
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Verify the SwiftUI test runner with a fixed macOS fixture
+        run: python3 native_test.py macos
+      - name: Test the same view on the hosted iPhone simulator when available
+        run: python3 native_test.py ios
       - name: Run regression tests and verify Local and Remote signatures
         run: bash check.sh

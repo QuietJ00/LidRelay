@@ -11,12 +11,14 @@ module VisualChecks
       checks=s['document_formats'] & %w[pdf pptx xlsx docx]
     elsif s['kind']=='run'
       html=s['files'].keys.find{|p|File.basename(p)=='index.html'}
-      if html && !s['files'][html].match?(/<(?:link|script|iframe|object|embed)\b|http-equiv\s*=\s*["']?refresh/i)
+      if html && AgentExtensions.browser?(s)
+        return
+      elsif html && !s['files'][html].match?(/<(?:link|script|iframe|object|embed)\b|http-equiv\s*=\s*["']?refresh/i)
         dir=Dir.mktmpdir('layout-',job)
         File.write(File.join(dir,'page.html'),s['files'][html])
         checks=['html']
-      elsif html || s['files'].keys.any?{|p|p.end_with?('.swift')}
-        info['layout']='동적 웹·네이티브 화면은 실행 검증 미실시'
+      elsif html
+        info['layout']='동적 웹 검사에는 격리 브라우저 활성화 필요'
       end
     end
     return if checks.empty?

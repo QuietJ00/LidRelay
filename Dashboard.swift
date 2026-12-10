@@ -31,14 +31,14 @@ private final class ProcessStreams {
     var uploadFailed = false
 }
 
-func fetch(_ mode:String, body:Data?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
+func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
     let p=Process(),out=Pipe(),err=Pipe()
     if let error = Endpoint.prepare(p, mode: mode) { return (nil, error) }
     let input=Pipe()
     if body != nil {p.standardInput=input} else {p.standardInput=FileHandle.nullDevice}
     p.standardOutput=out;p.standardError=err
     do {try p.run()} catch {return(nil,"실행기 시작 실패")}
-    let timeout = ["submit", "download"].contains(mode) ? 1800 : (mode == "jobs" ? 18 : 42)
+    let timeout = ["submit", "download"].contains(mode) ? 1800 : (mode == "plan" ? 1850 : (mode == "jobs" ? 18 : 42))
     DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(timeout)) { [weak p] in
         if let p, p.isRunning { p.terminate() }
     }
@@ -54,9 +54,10 @@ func fetch(_ mode:String, body:Data?=nil, upload:((FileHandle) throws -> Void)?=
     if let body {
         DispatchQueue.global(qos: .utility).async(group: group) {
             let writer = input.fileHandleForWriting
-            defer { try? writer.close() }
+            defer { if let preview { preview.hold(writer) } else { try? writer.close() } }
             do {
                 try writer.write(contentsOf: body)
+                if preview != nil { try writer.write(contentsOf: Data([10])) }
                 try upload?(writer)
             } catch {
                 streams.uploadFailed = true

@@ -1,0 +1,167 @@
+import SwiftUI
+
+final class PreviewPipe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var writer: FileHandle?
+    private var closed = false
+
+    func hold(_ handle: FileHandle) {
+        lock.lock()
+        defer { lock.unlock() }
+        if closed { try? handle.close() } else { writer = handle }
+    }
+
+    func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        closed = true
+        try? writer?.close()
+        writer = nil
+    }
+}
+
+struct PlanInput: Encodable, Equatable, Identifiable {
+    let live = true
+    let id = UUID()
+    let text, profile: String
+    let files: [String]
+    let stamps: [String]
+    let draftKey, parent, folder: String
+    enum CodingKeys: CodingKey { case text, profile, files, live }
+}
+
+struct PlanReview: View {
+    struct Step: Identifiable {
+        let id = UUID()
+        var text: String
+    }
+    struct Reply: Decodable {
+        let steps, questions: [String]?
+        let provider, error: String?
+    }
+    let input: PlanInput
+    let approve: (String) -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @PanelState private var steps: [Step] = []
+    @PanelState private var questions: [String] = []
+    @PanelState private var answers: [String] = []
+    @PanelState private var provider = ""
+    @PanelState private var error = ""
+    @PanelState private var attempt = 0
+    @PanelState private var loading = true
+    @FocusState private var editing: UUID?
+
+    private var approvedRequest: String {
+        let items = steps.enumerated().map { "\($0.offset+1). \($0.element.text)" }
+        let responses = zip(questions, answers).map { $0 + "\n→ " + $1 }
+        return ([input.text, "\n[실행 계획 · 원래 요청과 권한 범위 유지]"] + items + responses).joined(separator: "\n")
+    }
+    private var valid: Bool {
+        !loading && !steps.isEmpty && approvedRequest.utf8.count <= 30000 &&
+        (steps.map(\.text) + answers).allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private func generate() async {
+        error = ""
+        loading = true
+        defer { loading = false }
+        guard let body = try? JSONEncoder().encode(input) else { error = "요청을 확인하세요."; return }
+        let pipe = PreviewPipe()
+        defer { pipe.close() }
+        let (data, problem) = await withTaskCancellationHandler {
+            await Task.detached { fetch("plan", body: body, preview: pipe) }.value
+        } onCancel: { pipe.close() }
+        guard !Task.isCancelled else { return }
+        guard let data, let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
+            error = problem ?? "실행기 업데이트와 연결 상태를 확인하세요."
+            return
+        }
+        guard let rows = reply.steps, !rows.isEmpty else { error = reply.error ?? "계획 생성 실패"; return }
+        provider = reply.provider ?? ""
+        steps = rows.map { Step(text: $0) }
+        questions = reply.questions ?? []
+        answers = Array(repeating: "", count: questions.count)
+    }
+
+    private func move(_ id: UUID, _ offset: Int) {
+        guard let index = steps.firstIndex(where: { $0.id == id }), steps.indices.contains(index + offset) else { return }
+        steps.swapAt(index, index + offset)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text("실행 계획").font(.title3.weight(.semibold))
+                if !provider.isEmpty { BrandMark(key: provider).help(provider) }
+                Spacer()
+                let remaining = answers.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+                if !steps.isEmpty {
+                    Text(remaining > 0 ? "\(steps.count)단계 · 질문 \(remaining)개 남음" : "\(steps.count)단계")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Text(verbatim: input.text).lineLimit(2).foregroundStyle(.secondary).help(input.text)
+            Divider()
+            if loading {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.small)
+                    Text("요청과 첨부 파일명으로 계획 작성 중…").foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if steps.isEmpty {
+                VStack(spacing: 12) {
+                    Text(error).foregroundStyle(.secondary)
+                    Button("다시 시도") { attempt += 1 }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach($steps) { $step in
+                            let index = steps.firstIndex { $0.id == step.id } ?? 0
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary).frame(width: 18)
+                                TextField("단계 입력", text: $step.text, axis: .vertical)
+                                    .focused($editing, equals: step.id).lineLimit(1...5).textFieldStyle(.roundedBorder)
+                                Menu {
+                                    Button("위로 이동") { move(step.id, -1) }.disabled(index == 0)
+                                    Button("아래로 이동") { move(step.id, 1) }.disabled(index == steps.count - 1)
+                                    Divider()
+                                    Button("삭제", role: .destructive) { steps.removeAll { $0.id == step.id } }
+                                        .disabled(steps.count == 1)
+                                } label: { Image(systemName: "ellipsis").frame(width: 22, height: 22) }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                                .accessibilityLabel("\(index+1)단계 편집")
+                            }
+                        }
+                        Button {
+                            let step = Step(text: "")
+                            steps.append(step)
+                            editing = step.id
+                        } label: { Label("단계 추가", systemImage: "plus") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).disabled(steps.count >= 12)
+                        if !questions.isEmpty {
+                            Divider().padding(.vertical, 4)
+                            ForEach(questions.indices, id: \.self) { i in
+                                Text(verbatim: questions[i]).fontWeight(.medium)
+                                TextField("답변 입력", text: $answers[i], axis: .vertical).textFieldStyle(.roundedBorder)
+                            }
+                        }
+                    }.padding(.trailing, 16).padding(.vertical, 4)
+                }
+            }
+            if !steps.isEmpty && (!error.isEmpty || approvedRequest.utf8.count > 30000) {
+                Text(error.isEmpty ? "요청과 계획을 합쳐 30KB 이내로 줄이세요." : error).font(.caption).foregroundStyle(.orange)
+            }
+            Divider()
+            HStack {
+                Text("계획 생성 1회 · 실행 시 기본 1~4회 예상\n도구·재검토·하위 분석 별도")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("계획대로 실행") {
+                    if approve(approvedRequest) { dismiss() }
+                    else { error = "요청 또는 첨부가 바뀌었습니다. 닫고 다시 확인하세요." }
+                }.buttonStyle(.borderedProminent).disabled(!valid).keyboardShortcut(.return, modifiers: .command)
+            }
+        }.padding(20).frame(width: 534, height: 454).task(id: attempt) { await generate() }
+    }
+}

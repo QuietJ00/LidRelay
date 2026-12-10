@@ -18,6 +18,7 @@ struct PendingRequest: Decodable {
     let nonce: String
 }
 struct RunDetail: Decodable {
+    let platformChecks: [PlatformResult]?, screenNames: [String]?
     let approval: PendingRequest?
     let agent: Bool?
     let files: [PublishedFile]?

@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+exec /usr/bin/ssh -T -o BatchMode=yes -o ForwardAgent=no -o ClearAllForwardings=yes \
+  -o StrictHostKeyChecking=yes -o ConnectTimeout=8 lidrelay-test-vm \
+  'python3 -I -B ~/platform_worker.py --isolated /dev/stdin' < "$1"
