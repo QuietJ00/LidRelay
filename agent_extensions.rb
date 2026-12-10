@@ -69,6 +69,9 @@ module AgentExtensions
     path=File.join(job,tag+'.json')
     File.open(path,'wx',0600){|f|f.write(JSON.generate(request))}
     code,out,err=capture([exe,'-I','-B',File.join(BASE,'extension_tools.py'),path],job,75,tag,job,AUTH_ENV)
+    if !browser && code==78
+      return {'exit'=>1,'not_started'=>true,'output'=>'MCP 연결 실패 · 실행 Mac의 로그인과 설정을 확인하세요.'}
+    end
     if browser && code==0
       raise '스크린샷 크기 한도 초과' if File.size(path+'.png')>8*1024*1024
       image=File.binread(path+'.png')

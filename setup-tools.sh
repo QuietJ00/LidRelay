@@ -8,6 +8,7 @@ case "${1:-}" in
   local) base="$HOME/.local/share/lidrelay-local" ;;
   *) echo 'usage: bash setup-tools.sh local|remote browser|mcp'; exit 2 ;;
 esac
+source_dir=$(cd "$(dirname "$0")" && pwd)
 cd "$base"
 test -x doc-runtime/bin/python && test ! -L "$base" || exit 1
 case "${2:-}" in
@@ -20,7 +21,8 @@ case "${2:-}" in
   mcp)
     test ! -L mcp-runtime && test ! -L mcp-servers.json || exit 1
     mkdir -p mcp-runtime
-    npm install --prefix "$base/mcp-runtime" --ignore-scripts --no-fund --no-audit --save-exact mcp-remote@0.18.1
+    install -m 600 "$source_dir"/connectors/package{,-lock}.json mcp-runtime/
+    npm ci --prefix "$base/mcp-runtime" --ignore-scripts --no-fund --no-audit
     doc-runtime/bin/python -I -B - <<'PY'
 import json, os
 from pathlib import Path

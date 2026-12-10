@@ -112,6 +112,9 @@ class CapabilitiesTest < Minitest::Test
       assert_includes out,name=='read' ? 'ok' : 'read'
       refute_includes out,'extra'
     end
+    File.write(script,"raise SystemExit(1)\n")
+    _,msg,status=Open3.capture3('/usr/bin/python3','-I','-B',File.join(BASE,'extension_tools.py'),File.join(BASE,'request.json'))
+    assert_equal 78,status.exitstatus,msg
     File.chmod(0644,path)
     assert_empty AgentExtensions.available(@state)
   end
