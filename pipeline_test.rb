@@ -15,6 +15,8 @@ FileUtils.mkdir_p(File.join(TEST_HOME,'.local/bin'))
   File.chmod(0700,path)
 end
 require_relative 'lidrelay'
+require_relative 'model_catalog'
+require 'stringio'
 FileUtils.mkdir_p(BASE)
 Minitest.after_run { FileUtils.remove_entry_secure(TEST_HOME) }
 
@@ -70,6 +72,28 @@ class PipelineTest < Minitest::Test
     out,err,st=Open3.capture3(RbConfig.ruby,File.join(__dir__,'menu-status.rb'),'models',stdin_data:JSON.generate(packet))
     assert st.success?,err
     JSON.parse(out)
+  end
+
+  def test_every_three_provider_order
+    ModelSettings::AGENTS.permutation.each do |order|
+      setup
+      @policy['providers'] = order + ['CLAUDE']
+      4.times { perform_phase(@state, BASE) }
+      assert_equal order + ['CLAUDE'], @calls.map(&:first)
+      assert @state['info']['independent_review']
+    end
+  end
+
+  def test_model_lists
+    text = "Fetching available models...\ngemini-demo-high\tDemo\n../x\tinvalid\n"
+    assert_equal({'gemini-demo-high'=>['high']}, ModelCatalog.antigravity(text))
+    input = StringIO.new
+    rows = [{'model'=>'demo', 'supportedReasoningEfforts'=>[{'reasoningEffort'=>'low'}, {'reasoningEffort'=>'invalid'}]},
+            {'model'=>'hidden', 'hidden'=>true}, {'id'=>'bad name'}]
+    output = StringIO.new([{'id'=>1}, {'id'=>2, 'result'=>{'data'=>rows}}].map(&:to_json).join("\n"))
+    assert_equal({'demo'=>['low']}, ModelCatalog.codex(input, output))
+    assert_equal %w[initialize initialized model/list], input.string.lines.map { |line| JSON.parse(line)['method'] }
+    assert_equal({'CODEX'=>{}, 'ANTIGRAVITY'=>{}}, request(catalog:true)['catalog'])
   end
 
   def test_atomic_settings_and_stale_write

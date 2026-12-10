@@ -42,6 +42,11 @@ end
 if mode == 'models'
   begin
     request = JSON.parse(STDIN.read(65537))
+    if request == {'catalog' => true}
+      require_relative 'model_catalog'
+      puts JSON.generate(catalog: ModelCatalog.read)
+      exit
+    end
     path = File.join(BASE, 'models.json')
     File.open(path + '.lock', 'a', 0600) do |lock|
       lock.flock(File::LOCK_EX)

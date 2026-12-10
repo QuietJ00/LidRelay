@@ -72,10 +72,12 @@ runner="$HOME/.local/bin/lidrelay-local"
 ## Pipeline settings
 
 1. Open the menu bar gear → **모델 설정** (Model settings). Select Eco, Balance or Deep.
-2. Select a stage on the left, in order from planning through implementation, independent review and sign-off.
-3. Set **우선 AI** (Preferred AI) to **자동** (Auto) or a provider. Auto considers the task, recent performance and available quota information.
-4. For each provider, enter a **모델 ID** (Model ID) supported by your CLI and account or leave `default` for the CLI to choose. Select **추론 강도** (Reasoning effort). Configure alternatives too, since quota fallback uses their settings for that stage.
+2. Click **순서 변경** (Change order). Pick one of the six permutations of Claude, Codex and Gemini for planning, implementation and independent review. Gemini runs through Antigravity. The sign-off row stays unchanged.
+3. Use **담당 AI** to change any row individually, including sign-off. Choose **자동** (Auto) to let the runner consider the task, recent performance and quota.
+4. Choose **모델** (Model) and **추론 강도** (Reasoning effort) from the menus. For Auto, click **제공자별 모델 및 강도**. For a named provider, **…** opens fallback settings. **CLI 기본 모델** lets that CLI choose.
 5. Click **저장** (Save). New jobs use these choices. Run `"$runner" models` to inspect them. If another client changed the settings, use **다시 불러오기** (Reload) before editing again.
+
+The execution Mac queries Codex through `model/list` and Antigravity through `agy models`. Claude Code offers aliases and saved names. Account access can vary. If discovery fails, you can still choose CLI defaults and saved models. For Antigravity models with an effort suffix, selecting the model also sets its effort.
 
 For example, you can put Codex in charge of planning and Claude Code in charge of implementation. A preference does not force an ineligible provider to run. Independent review excludes providers that wrote code. If none qualify, review stays incomplete. Some tasks require a specific CLI for images or use the implementation settings for direct tool calls.
 

@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/icon.png" width="88" alt=""></p>
 <h1 align="center">LidRelay</h1>
-<p align="center">One task, three AI tools. Choose who plans, implements, reviews and signs off.</p>
+<p align="center">Choose the order of three AI tools. Run on this Mac or let another Mac keep working after you close the lid.</p>
 <p align="center"><a href="#english">English</a> · <a href="#한국어">한국어</a> · <a href="docs/english.md">Setup guide</a> · <a href="docs/usage.md">사용법</a></p>
 
 ## English
@@ -14,9 +14,14 @@ LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS
 | Independent review | Antigravity | Check the candidate and flag issues |
 | Sign-off | Claude Code | Evaluate the result and decide whether to revise |
 
-These assignments are examples. In **⚙ → 모델 설정**, choose a preferred AI, model ID and reasoning effort for each stage of Eco, Balance and Deep. All stages start on Auto. A provider that wrote the code cannot independently review it. Availability and task requirements can change the lineup, and some requests use a shorter workflow.
+**Change the order in one menu.** Open **⚙ → 모델 설정 → 순서 변경** to choose any of the six orders for the first three stages. For example, let Codex plan, Claude Code implement and Gemini review through Antigravity. Pick the final decision maker separately. Each profile has its own AI, model and effort menus. All stages start on Auto. A provider that wrote the code cannot independently review it. Availability and task requirements can change the lineup, and some requests use a shorter workflow.
 
-Both editions run the same pipeline. [Local](docs/english.md#local) runs on this Mac. [Remote](docs/english.md#remote) sends jobs over SSH to a second Mac. The interface is currently in Korean. The [English guide](docs/english.md) covers setup, [model choices](docs/english.md#pipeline-settings), [usage meters](docs/english.md#usage-meters) and updates.
+### Run here or hand off to another Mac
+
+- **[Local](docs/english.md#local)** runs on the Mac in front of you. No SSH setup is required. Keep this Mac awake while it works.
+- **[Remote](docs/english.md#remote)** lets you start a task on a Mac mini at home from your MacBook over SSH. Once the job ID appears, close the lid and take your laptop with you. The Mac mini keeps working while awake. Reconnect to handle pending approvals, preview files and download results. A job that needs approval waits for your decision.
+
+The interface is currently in Korean. The [English guide](docs/english.md) covers setup, [model choices](docs/english.md#pipeline-settings), [usage meters](docs/english.md#usage-meters) and updates.
 
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
@@ -31,11 +36,15 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 | 독립 검토 | Antigravity | 구현 결과를 점검하고 문제 제시 |
 | 최종 판단 | Claude Code | 검토 결과를 바탕으로 추가 수정 여부 판단 |
 
-위 조합은 예시입니다. 기본값은 **자동**이며, **설정 → 모델 설정**에서 Eco·Balance·Deep별로 각 단계의 우선 AI와 모델 ID, 추론 강도를 바꿀 수 있습니다. 코드 작성자는 독립 검토에서 제외됩니다. 작업 유형이나 사용 한도에 따라 실제 담당자와 단계 수가 달라질 수 있습니다.
+**설정 → 모델 설정 → 순서 변경**에서 첫 세 단계의 순서를 여섯 가지 중 하나로 바꿀 수 있습니다. 예를 들어 Codex가 계획하고 Claude Code가 구현한 뒤 Antigravity에서 Gemini가 검토하게 할 수 있습니다. 최종 판단은 따로 지정합니다. 기본값은 **자동**이며 Eco·Balance·Deep별로 담당 AI, 모델과 추론 강도를 목록에서 고릅니다. 코드 작성자는 독립 검토에서 제외됩니다. 작업 유형이나 사용 한도에 따라 실제 담당자와 단계 수가 달라질 수 있습니다.
 
 [단계별 모델 설정](docs/usage.md#단계별-모델-설정) · [사용량 연동](docs/usage.md#사용량-연동) · [설치 문제 해결](docs/usage.md#문제가-생기면)
 
-두 버전 모두 같은 파이프라인을 사용합니다. 앱 화면은 현재 한국어입니다.
+### 맥북을 덮어도 집에 있는 Mac에서 계속 실행
+
+**원격판**에서는 맥북으로 파일과 요청을 보내고 작업 ID가 뜨면 덮개를 닫고 이동할 수 있습니다. 집에 있는 맥미니가 깨어 있는 동안 작업을 이어갑니다. 다시 연결해 진행 상황을 확인하고 결과물을 내려받으세요. 승인이 필요한 단계에서는 사용자의 결정을 기다립니다.
+
+**로컬판**은 Mac 한 대에서 같은 파이프라인을 실행합니다. 작업 중에는 해당 Mac을 깨어 있게 유지하세요. 앱 화면은 현재 한국어입니다.
 
 | | [LidRelay Local](docs/local.md) | [LidRelay](docs/remote.md) |
 | --- | --- | --- |
@@ -45,7 +54,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 | 작업 기록 | 현재 Mac에 저장 | 실행 Mac에 저장 |
 | 첫 설치 | [로컬 가이드](docs/local.md) | [원격 가이드](docs/remote.md) |
 
-두 앱을 함께 설치할 수 있습니다. 로컬판도 AI 서비스를 이용할 때 인터넷을 사용합니다. 원격판은 **실행 Mac에 접수된 작업**을 그 Mac이 깨어 있는 동안 계속 실행합니다. 상태 조회와 결과 다운로드에는 재연결이 필요합니다.
+두 앱을 함께 설치할 수 있습니다. 로컬판도 AI 서비스를 이용할 때 인터넷을 사용합니다.
 
 ## 할 수 있는 일
 
