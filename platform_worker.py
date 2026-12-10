@@ -76,7 +76,7 @@ def choose(target, root):
 def test_failure(output):
     # A filtered snapshot may lack assets, signing data or dependencies.
     # Only positive evidence of failing tests should send the model back to edit code.
-    if re.search(r"BUILD FAILED|TESTING FAILED:.*build failed|command not found|No such module|"
+    if re.search(r"Compilation failed|TESTING FAILED:.*build failed|command not found|No such module|"
                  r"ModuleNotFoundError|Cannot find module|failed to load test|could not resolve|"
                  r"Testing cancelled because the build failed|AAPT: error", output, re.I):
         return False

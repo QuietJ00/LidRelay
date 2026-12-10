@@ -47,6 +47,8 @@ def main():
     assert test_failure("FAIL: test_login (LoginTests)")
     assert not test_failure("sh: jest: command not found")
     assert not test_failure("** BUILD FAILED **")
+    assert test_failure("3 tests completed, 1 failed\nFAILURE: Build failed with an exception.\nBUILD FAILED in 2s")
+    assert not test_failure("> Could not resolve all files\nBUILD FAILED in 2s")
     assert not test_failure("ModuleNotFoundError: example")
     target = sys.argv[1]
     assert target in ("macos", "ios")
