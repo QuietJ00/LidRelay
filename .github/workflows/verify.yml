@@ -37,7 +37,8 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts=HEAD .
   mac:
     name: macOS tests and both builds
-    runs-on: macos-15
+    # Cross-compile arm64 on the Intel pool while hosted arm64 runners are constrained.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
