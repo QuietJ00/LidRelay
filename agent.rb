@@ -305,7 +305,7 @@ def run_agent(s,job,override)
           step['result']=extension ? AgentExtensions.call(s,action,job,work) : agent_http(action,job)
           raise '외부 요청 결과 불명' unless step['result'].is_a?(Hash) && step['result']['exit'].is_a?(Integer)
           s.delete('inflight')
-          if step['result']['exit']!=0 && action.fetch('method','GET')!='GET'
+          if step['result']['exit']!=0 && !step['result']['not_started'] && action.fetch('method','GET')!='GET'
             s['steps']<<step
             info.merge!('status'=>'needs_user','agent_summary'=>'해당 서비스에서 변경 결과를 확인하세요. 중복 실행을 중단했습니다.','finished_utc'=>utc)
             s['finished']=true

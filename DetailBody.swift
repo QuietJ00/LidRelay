@@ -120,6 +120,7 @@ struct DetailBody: View {
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let warning = s.capabilityWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
             if let skills = s.skills, !skills.isEmpty {
                 Text(skills.map { "/" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(.secondary)
             }

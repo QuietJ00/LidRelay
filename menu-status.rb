@@ -175,7 +175,7 @@ if mode=='detail'
     n=PHASES.index{|p|p[0]==r['stage']}
     st=r['status'];st='interrupted' if st=='running' && status!='running'
     {name:n ? PHASE_NAMES[n] : r['stage']=='independent-recheck' ? '독립 재검토' : r['stage'],
-      cycle:r['cycle']||1,provider:r['actual']||r['provider_attempted']||'—',model:display_value(r['model_requested']),skills:r['skills'],helpers:r['helpers'],
+      cycle:r['cycle']||1,provider:r['actual']||r['provider_attempted']||'—',model:display_value(r['model_requested']),skills:r['skills'],helpers:r['helpers'],capabilityWarning:r['capability_warning'],
       status:LABELS.fetch(st,st=='retry_exhausted' ? '재시도 한도' : st),
       duration:st=='interrupted' && !r['finished_utc'] ? '—' : elapsed(r['started_utc'],r['finished_utc']),retries:Array(r['retries']).size}
   end

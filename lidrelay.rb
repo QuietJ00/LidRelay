@@ -315,6 +315,7 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
   prompt=prompt+studio_context(s,job)
   if prompt.bytesize<225000
     prompt+=Capabilities.skills(s,provider,row,225000-prompt.bytesize)
+    row['capability_warning']=s['capability_warning'] if s['capability_warning']
     advice=Delegation.run(s,row,provider,job,spec)
     prompt+=advice if prompt.bytesize+advice.bytesize<=230000
   end

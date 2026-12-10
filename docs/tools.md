@@ -19,7 +19,7 @@ bash setup-tools.sh remote browser
 bash setup-tools.sh remote mcp
 ```
 
-**Browser** uses Playwright Chromium in a fresh offline context. The runner can load a workspace HTML file or fetch a public HTTPS page once, without redirects. Inline interactions, text, overflow checks and a viewport screenshot are supported. Linked assets, signed-in browsing, additional network calls and full live web apps are outside this mode. Request screenshot.png as an output to download it. A screenshot can be passed to Codex for visual analysis.
+Auto permits offline checks of workspace HTML. Public URLs still require approval in Auto. **Browser** uses Playwright Chromium in a fresh offline context. The runner can load a workspace HTML file or fetch a public HTTPS page once, without redirects. Inline interactions, text, overflow checks and a viewport screenshot are supported. Linked assets, signed-in browsing, additional network calls and full live web apps are outside this mode. Request screenshot.png as an output to download it. A screenshot can be passed to Codex for visual analysis.
 
 **MCP** requires Node.js and npm. The installer adds an isolated third-party stdio bridge and read-only presets for [Figma](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/) and [Notion](https://developers.notion.com/docs/get-started-with-mcp). Registration does not authenticate your account. In a desktop terminal on the execution Mac, sign in only for the services you use. Then refresh settings, enable the connector and save.
 

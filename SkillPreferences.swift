@@ -46,6 +46,14 @@ private struct CatalogReply: Decodable {
         return value
     }
 
+    @MainActor static var recent: (Date, CatalogReply)?
+    @MainActor static func commands() async throws -> CatalogReply {
+        if let recent, Date().timeIntervalSince(recent.0) < 30 { return recent.1 }
+        let snapshot = try await read()
+        recent = (Date(), snapshot)
+        return snapshot
+    }
+
     static func read(_ data: Data = Data("{}".utf8)) async throws -> CatalogReply {
         let (result, issue) = await Task.detached { fetch("capabilities", body: data) }.value
         if let result, let decoded = try? JSONDecoder().decode(Self.self, from: result) { return decoded }
@@ -80,7 +88,7 @@ struct SkillCommands: View {
             names = []
             loaded = false
             defer { loaded = true }
-            guard let data = try? await CatalogReply.read(), !Task.isCancelled else { return }
+            guard let data = try? await CatalogReply.commands(), !Task.isCancelled else { return }
             let settings = data.policy(scope)
             let active = data.skills.filter { settings.enabled.contains($0.id) }.map { "/" + $0.name }
             names = Array(Set(active + (settings.team == "off" ? [] : ["/team"]))).sorted()
@@ -124,6 +132,7 @@ private struct SkillEditor: View {
                 if !inherit { payload["policy"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
             }
             let snapshot = try await CatalogReply.read(JSONSerialization.data(withJSONObject: payload))
+            CatalogReply.recent = (Date(), snapshot)
             catalog = snapshot
             if !snapshot.folders.contains(where: { $0.id == scope }) { scope = "" }
             restore()

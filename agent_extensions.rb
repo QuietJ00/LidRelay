@@ -23,10 +23,11 @@ module AgentExtensions
 
   def canonical(s,a,work)
     if a['tool']=='mcp'
-      config=available(s).fetch(a['server'])
+      config=available(s)[a['server']]
+      raise ArgumentError unless config
       name=a['name']
       raise ArgumentError unless (name=='tools/list' || config['tools'].include?(name)) && a['arguments'].is_a?(Hash)
-      return a.slice('tool','server','name','arguments').merge('binding'=>Capabilities.server_id(a['server'],config),'method'=>'CALL')
+      return a.slice('tool','server','name','arguments').merge('binding'=>Capabilities.server_id(a['server'],config),'method'=>(name=='tools/list' ? 'GET' : 'CALL'))
     end
     raise ArgumentError unless browser?(s) && a['tool']=='browser'
     steps=a.fetch('steps',[])
@@ -41,7 +42,7 @@ module AgentExtensions
       raise ArgumentError unless File.file?(src) && File.realpath(src)==src && File.stat(src).nlink==1 && File.size(src)<=2_000_000
       request.merge('file'=>path,'sha256'=>Digest::SHA256.file(src).hexdigest)
     else
-      url=a.fetch('url')
+      url=a['url']
       raise ArgumentError unless url.is_a?(String) && url.match?(%r{\Ahttps://[a-zA-Z0-9.-]+(?:/[^\s]*)?\z})
       request.merge('url'=>url)
     end
@@ -56,7 +57,12 @@ module AgentExtensions
   end
 
   def call(s,request,job,work)
-    raise '도구 설정이 변경되었습니다.' unless canonical(s,request,work)==request
+    begin
+      valid=canonical(s,request,work)==request
+    rescue ArgumentError, SystemCallError
+      valid=false
+    end
+    return {'exit'=>1,'output'=>'도구 설정 또는 입력이 변경되었습니다.','not_started'=>true} unless valid
     browser=request['tool']=='browser'
     exe=File.join(BASE,browser ? 'browser-runtime/bin/python' : 'doc-runtime/bin/python')
     tag="extension-#{SecureRandom.hex(8)}"
@@ -64,14 +70,18 @@ module AgentExtensions
     File.open(path,'wx',0600){|f|f.write(JSON.generate(request))}
     code,out,err=capture([exe,'-I','-B',File.join(BASE,'extension_tools.py'),path],job,75,tag,job,AUTH_ENV)
     if browser && code==0
-      image=File.binread(path+'.png',8*1024*1024)
+      raise '스크린샷 크기 한도 초과' if File.size(path+'.png')>8*1024*1024
+      image=File.binread(path+'.png')
       dest=File.join(work,'screenshot.png')
       raise '스크린샷 저장 경로 오류' if File.symlink?(dest) || (File.exist?(dest) && (!File.file?(dest) || File.stat(dest).nlink!=1))
       File.rename(path+'.png',dest)
       s['browser_image']=Digest::SHA256.hexdigest(image)
     end
     {'exit'=>code,'output'=>clean_note(code==0 ? out : err,5500)}
+  rescue StandardError
+    {'exit'=>1,'output'=>'도구 실행 결과를 확인할 수 없습니다.'}
   ensure
+    File.unlink(path+'.png') if path && File.file?(path+'.png')
     File.unlink(path) if path && File.file?(path)
   end
 end

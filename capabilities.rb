@@ -42,6 +42,8 @@ module Capabilities
         rescue SystemCallError
           next
         end
+      rescue SystemCallError
+        next
       end
     end
     list.sort_by { |v| [v['name'],v['provider'],v['id']] }
@@ -54,7 +56,7 @@ module Capabilities
     data=JSON.parse(File.read(path)).fetch('mcpServers')
     return {} unless data.is_a?(Hash)
     data.select do |key,v|
-      NAME.match?(key) && v.is_a?(Hash) && v['command'].is_a?(String) && v['command'].start_with?('/') &&
+      NAME.match?(key) && v.is_a?(Hash) && (v.keys-%w[command args tools]).empty? && v['command'].is_a?(String) && v['command'].start_with?('/') &&
         File.executable?(v['command']) && v.fetch('args',[]).is_a?(Array) &&
         v.fetch('args',[]).all?{|a| a.is_a?(String)} && v['tools'].is_a?(Array) &&
         v['tools'].size.between?(1,64) && v['tools'].all?{|t| t.is_a?(String) && NAME.match?(t)}
@@ -75,7 +77,13 @@ module Capabilities
     file=File.join(BASE,'capabilities.json')
     return {} unless File.exist?(file)
     raise Error,'설정 파일을 확인하세요.' if File.symlink?(file) || File.size(file)>524288
-    JSON.parse(File.read(file))
+    settings=JSON.parse(File.read(file))
+    raise Error,'설정 파일을 확인하세요.' unless settings.is_a?(Hash) && settings.values.all?{|v|
+      v.is_a?(Hash) && v.keys.sort==defaults.keys.sort && %w[off manual auto].include?(v['team']) &&
+      [true,false].include?(v['automatic']) && [true,false].include?(v['browser']) &&
+      %w[enabled servers].all?{|k|v[k].is_a?(Array) && v[k].all?{|id|id.is_a?(String) && id.match?(/\A[a-f0-9]{64}\z/)}}
+    }
+    settings
   end
 
   def write(file,text)
@@ -140,6 +148,8 @@ module Capabilities
   def policy(s)
     key=s.dig('info','run_id')
     return s['capabilities'] if key && s['capability_run']==key && s['capabilities']
+    s['capability_run']=key
+    s.delete('helpers')
     all=read
     folder=s['folder_id'].to_s
     if key
@@ -147,9 +157,10 @@ module Capabilities
       root=db['runs'][key] || db['runs'][s['parent_run']]
       folder=db.dig('threads',root,'folder') || folder
     end
-    s['capability_run']=key
-    s.delete('helpers')
     s['capabilities']=all[folder] || all[''] || defaults
+  rescue StandardError
+    s['capability_warning']='스킬 및 도구 설정을 읽지 못해 확장을 끕니다.'
+    s['capabilities']=defaults.merge('team'=>'off')
   end
 
   def text(s)
@@ -165,7 +176,10 @@ module Capabilities
     words<<'pptx' if request.match?(/발표|슬라이드|피피티|ppt/)
     words<<'xlsx' if request.match?(/엑셀|스프레드시트/)
     words<<'docx' if request.match?(/워드/)
-    candidates=inventory.select{|x| prefs['enabled'].include?(x['id']) && [provider,'SHARED'].include?(x['provider'])}
+    # Cache metadata for this runner only. Always re-read and hash the selected bodies.
+    run=[BASE,s.dig('info','run_id')]
+    @index=[run,inventory] unless @index && @index.first==run
+    candidates=@index.last.select{|x| prefs['enabled'].include?(x['id']) && [provider,'SHARED'].include?(x['provider'])}
     matches=candidates.map do |x|
       name=x['name'].downcase
       score=if mentions.include?(name)
@@ -183,7 +197,7 @@ module Capabilities
       file=x['path']
       next unless File.realpath(file)==file
       body=File.read(file,LIMIT+1).to_s.force_encoding('UTF-8')
-      next unless Digest::SHA256.hexdigest(x['provider']+"\0"+file+"\0"+body)==x['id']
+      next unless body.valid_encoding? && Digest::SHA256.hexdigest(x['provider']+"\0"+file+"\0"+body)==x['id']
       next if JSON.generate(result+[[x['name'],body]]).bytesize+300>budget
       result<<[x['name'],body]
     rescue SystemCallError

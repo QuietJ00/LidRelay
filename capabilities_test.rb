@@ -73,6 +73,16 @@ class CapabilitiesTest < Minitest::Test
     assert_raises(ArgumentError) {AgentExtensions.canonical(@state,request.merge('steps'=>[{'eval'=>'bad'}]),BASE)}
   end
 
+  def test_extension_failures_are_isolated
+    File.write(File.join(BASE,'capabilities.json'),'{')
+    assert_equal 'off',Capabilities.policy(@state)['team']
+    assert @state['capability_warning']
+    assert_empty AgentExtensions.instructions(@state)
+    req={'tool'=>'mcp','server'=>'missing','name'=>'tools/list','arguments'=>{}}
+    assert_raises(ArgumentError) {AgentExtensions.pending(@state,req,BASE)}
+    assert AgentExtensions.call(@state,req,BASE,BASE)['not_started']
+  end
+
   def test_connector
     script=File.join(BASE,'fixture.py')
     File.write(script,<<~PY)
