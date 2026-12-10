@@ -86,12 +86,13 @@ def agent_next(s,job,work)
       end
     end
   end
-  order,notes=Routing.rank(s,4,ORDERS['CODEX'].select { |key| TOOLS[key] })
+  preferred = ModelSettings.preferred(s.fetch('model_policy'), 1, 'CODEX')
+  order,notes=Routing.rank(s,4,ORDERS[preferred].select { |key| TOOLS[key] })
   order.each do |provider|
     next if s['quota'][provider]
     next if !paths.empty? && provider!='CODEX'
     spec=s['model_policy'].fetch(provider)[1]
-    row={'stage'=>'도구 선택','requested'=>'CODEX','provider_attempted'=>provider,
+    row={'stage'=>'도구 선택','requested'=>preferred,'provider_attempted'=>provider,
          'model_requested'=>spec[0],'effort'=>spec[1],'cycle'=>info['cycle'],'started_utc'=>utc,'status'=>'running'}
     row['routing']=paths.empty? ? notes[provider] : '이미지 입력'
     info['stages']<<row

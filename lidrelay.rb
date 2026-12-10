@@ -117,7 +117,9 @@ MODEL_PROFILES = ModelSettings.load(File.join(BASE, 'models.json'))
 def show_model_profiles
   MODEL_PROFILES.each do |profile,policy|
     puts "#{profile}#{profile=='balanced' ? ' (default)' : ''}"
-    PHASES.each_with_index do |(stage,primary,_),i|
+    PHASES.each_with_index do |(_,primary,_),i|
+      stage = %w[plan implement review signoff].fetch(i)
+      primary = ModelSettings.preferred(policy, i, primary)
       target = policy.fetch(primary).fetch(i)
       alternatives=ORDERS.fetch(primary).drop(1).map {|p| "#{p}=#{policy.fetch(p).fetch(i).join('/')}"}
       puts "  #{stage}: #{primary} #{target.join('/')} (fallback: #{alternatives.join(', ')})"
@@ -702,6 +704,7 @@ def perform_phase(state,job)
   ix=state.fetch('next')
   phase=PHASES.fetch(ix)
   label,preferred=phase
+  preferred = ModelSettings.preferred(state.fetch('model_policy'), ix, preferred)
   ledger=state['info']['stages']
   audit=state['audit_pending']
   writers=active_writers(state)
@@ -755,7 +758,7 @@ def perform_phase(state,job)
       row['status']='ok'
       row['finished_utc']=utc
       row['summary']=clean_note(a['summary'],2100)
-      row['fallback']=provider!=available.first || state['quota'].key?(preferred)
+      row['fallback']=provider != ModelSettings.preferred(state['model_policy'], ix, available.first) || state['quota'].key?(preferred)
       state['history'] << {
         'cycle'=>state['info']['cycle'],'stage'=>label,'requested'=>preferred,'actual'=>provider,'model_requested'=>spec[0],'effort'=>spec[1],
         'summary'=>row['summary'],'changed_paths'=>changed.take(20),
@@ -1476,7 +1479,7 @@ def after_quota(s,job)
   i['wait_deadline'] ||= now+s['auto_wait']
   resets=s['resets']||={}
   eligible=s['quota'].keys
-  eligible-=active_writers(s) if s['next']==2 && (s['audit_pending'] || (ORDERS['ANTIGRAVITY']-active_writers(s)).any?)
+  eligible-=active_writers(s) if s['next']==2 && (s['audit_pending'] || (TOOLS.select { |_, path| path }.keys-active_writers(s)).any?)
   eligible.each do |p|
     hint=exhausted_until(p)
     resets[p]=[resets[p],hint].compact.max

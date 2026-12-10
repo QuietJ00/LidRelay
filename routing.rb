@@ -75,6 +75,12 @@ module Routing
       notes[p]=factors.join(' · ')
       -score
     end
+    # Only promote a provider already eligible for this phase. Never reinsert a writer.
+    chosen = s.dig('model_policy', 'providers', phase)
+    if chosen && order.include?(chosen)
+      order = [chosen] + (order - [chosen])
+      notes[chosen] = (['사용자 지정'] + notes[chosen].to_s.split(' · ').drop(1)).join(' · ')
+    end
     [order,notes]
   rescue StandardError
     [allowed,{}]

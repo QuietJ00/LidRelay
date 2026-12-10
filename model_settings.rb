@@ -22,7 +22,13 @@ module ModelSettings
       settings[profile] = AGENTS.each_with_object({}) do |agent, agents|
         agents[agent] = Array.new(STAGE_COUNT) { [DEFAULT_MODEL.dup, DEFAULT_EFFORTS[profile].dup] }
       end
+      settings[profile]['providers'] = Array.new(STAGE_COUNT, 'AUTO')
     end
+  end
+
+  def self.preferred(policy, stage, fallback)
+    selected = policy.dig('providers', stage)
+    AGENTS.include?(selected) ? selected : fallback
   end
 
   def self.load(path)
@@ -74,6 +80,13 @@ module ModelSettings
       end
 
       agents.each do |agent, value|
+        if agent == 'providers'
+          unless value.is_a?(Array) && value.size == STAGE_COUNT && value.all? { |v| v == 'AUTO' || AGENTS.include?(v) }
+            raise Error, "profile #{profile} requires four valid stage providers"
+          end
+          settings[profile][agent] = value.dup
+          next
+        end
         raise Error, "profile #{profile} contains an unknown agent key" unless AGENTS.include?(agent)
 
         settings[profile][agent] = stages_for(value, "#{profile}.#{agent}")

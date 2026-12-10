@@ -62,6 +62,7 @@ check 'missing file returns defaults' do
     settings = ModelSettings.load(File.join(dir, 'absent.json'))
     assert_equal %w[economy balanced deep], settings.keys
     settings.each do |profile, agents|
+      assert_equal %w[AUTO AUTO AUTO AUTO], agents.delete("providers")
       assert_equal %w[CLAUDE CODEX ANTIGRAVITY], agents.keys
       agents.each_value { |stages| assert_equal expected_default(profile), stages }
     end

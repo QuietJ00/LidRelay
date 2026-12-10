@@ -1,9 +1,41 @@
 <p align="center"><img src="docs/icon.png" width="88" alt=""></p>
 <h1 align="center">LidRelay</h1>
-<p align="center">One macOS workspace for AI tasks on this Mac or a second Mac over SSH.</p>
-<p align="center"><a href="docs/english.md">English setup</a> · <a href="docs/local.md">로컬 설치</a> · <a href="docs/remote.md">원격 설치</a> · <a href="docs/usage.md">사용법과 문제 해결</a></p>
+<p align="center">One task, three AI tools. Choose who plans, implements, reviews and signs off.</p>
+<p align="center"><a href="#english">English</a> · <a href="#한국어">한국어</a> · <a href="docs/english.md">Setup guide</a> · <a href="docs/usage.md">사용법</a></p>
 
-맥북에서 작업을 맡기고, 이동한 뒤 같은 프로젝트에서 결과를 확인하세요. LidRelay는 Claude Code, Codex, Antigravity CLI로 실행한 작업을 macOS 메뉴 막대와 프로젝트 창에 모아 보여 줍니다. 현재 앱 인터페이스는 한국어입니다.
+## English
+
+LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS pipeline. Start a project, attach files and send one request. Each stage receives the work from the previous stage. Follow progress, handle approvals and preview the result in one window.
+
+| Stage | Example assignment | What happens |
+| --- | --- | --- |
+| Plan | Claude Code | Read the request and propose a solution |
+| Implement | Codex | Build on the plan and produce a candidate |
+| Independent review | Antigravity | Check the candidate and flag issues |
+| Sign-off | Claude Code | Evaluate the result and decide whether to revise |
+
+These assignments are examples. In **⚙ → 모델 설정**, choose a preferred AI, model ID and reasoning effort for each stage of Eco, Balance and Deep. All stages start on Auto. A provider that wrote the code cannot independently review it. Availability and task requirements can change the lineup, and some requests use a shorter workflow.
+
+Both editions run the same pipeline. [Local](docs/english.md#local) runs on this Mac. [Remote](docs/english.md#remote) sends jobs over SSH to a second Mac. The interface is currently in Korean. The [English guide](docs/english.md) covers setup, [model choices](docs/english.md#pipeline-settings), [usage meters](docs/english.md#usage-meters) and updates.
+
+Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
+
+## 한국어
+
+**Claude Code, Codex, Antigravity가 한 작업을 이어서 처리합니다.** 프로젝트에 자료와 요청을 한 번 올리면 각 단계가 앞 단계의 결과를 이어받습니다. 진행 상황과 승인 요청, 최종 결과를 같은 창에서 확인하세요.
+
+| 단계 | 담당 AI 예시 | 역할 |
+| --- | --- | --- |
+| 계획 | Claude Code | 요구사항을 읽고 해결 방향 제안 |
+| 구현 | Codex | 계획에 따라 결과물 작성 |
+| 독립 검토 | Antigravity | 구현 결과를 점검하고 문제 제시 |
+| 최종 판단 | Claude Code | 검토 결과를 바탕으로 추가 수정 여부 판단 |
+
+위 조합은 예시입니다. 기본값은 **자동**이며, **설정 → 모델 설정**에서 Eco·Balance·Deep별로 각 단계의 우선 AI와 모델 ID, 추론 강도를 바꿀 수 있습니다. 코드 작성자는 독립 검토에서 제외됩니다. 작업 유형이나 사용 한도에 따라 실제 담당자와 단계 수가 달라질 수 있습니다.
+
+[단계별 모델 설정](docs/usage.md#단계별-모델-설정) · [사용량 연동](docs/usage.md#사용량-연동) · [설치 문제 해결](docs/usage.md#문제가-생기면)
+
+두 버전 모두 같은 파이프라인을 사용합니다. 앱 화면은 현재 한국어입니다.
 
 | | [LidRelay Local](docs/local.md) | [LidRelay](docs/remote.md) |
 | --- | --- | --- |

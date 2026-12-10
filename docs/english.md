@@ -57,12 +57,59 @@ open "$HOME/Applications/LidRelay.app"
 
 The remote runner lives in `~/.local/share/lidrelay`. Results go to `~/LidRelay-Results` on the execution Mac. Confirm a job ID before closing your laptop. Reconnect to refresh results.
 
-## First task and troubleshooting
+## First task
 
-Right-click the menu bar icon, choose **프로젝트 열기** (Open projects), press ⌘N and enter a request. Attach files by pasting or dropping them. Click the file name to preview it or the download button to save a copy. Choose **수동** (manual approval) for your first task. Turbo can automatically perform external writes. Treat untrusted files and generated code with care.
+Right-click the menu bar icon, choose **프로젝트 열기** (Open projects) and press ⌘N. Paste or drop a file, choose Balance and **수동** (Manual), then try “Summarize these notes in a Markdown table with a decision, owner and deadline for each item.” Click a result name to preview it or the download button to save a copy.
 
-- On the execution Mac, run `~/.local/bin/lidrelay-local quota --setup-claude` for Local or `~/.local/bin/lidrelay quota --setup-claude` for Remote. Review the dedicated empty usage directory before trusting it. Unavailable metrics are not estimates.
-- If a CLI cannot be found, check `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Hiding a service from the menu does not prevent routing to it. Multiple providers may receive your input.
-- Use the gear menu and **모델 설정** to configure models by profile and stage. The default model comes from each CLI. Independent review needs a provider that did not author the change.
-- To update, finish active jobs, run `git pull --ff-only` on each Mac and repeat its setup or build command. Keep your runner directory and its `models.json`. Do not publish logs, request files or account credentials.
-- Run `bash check.sh` to test both builds without installing them. This project is distributed as source. Local builds are ad-hoc signed and not notarized by Apple.
+For a terminal preview, run these commands on the execution Mac. For Remote use `runner="$HOME/.local/bin/lidrelay"`. Remove `--preview` to submit a real request, which can consume quota.
+
+```sh
+runner="$HOME/.local/bin/lidrelay-local"
+"$runner" "Draft a three-item agenda" --format md --profile balanced --preview
+"$runner" list
+```
+
+## Pipeline settings
+
+1. Open the menu bar gear → **모델 설정** (Model settings). Select Eco, Balance or Deep.
+2. Select a stage on the left, in order from planning through implementation, independent review and sign-off.
+3. Set **우선 AI** (Preferred AI) to **자동** (Auto) or a provider. Auto considers the task, recent performance and available quota information.
+4. For each provider, enter a **모델 ID** (Model ID) supported by your CLI and account or leave `default` for the CLI to choose. Select **추론 강도** (Reasoning effort). Configure alternatives too, since quota fallback uses their settings for that stage.
+5. Click **저장** (Save). New jobs use these choices. Run `"$runner" models` to inspect them. If another client changed the settings, use **다시 불러오기** (Reload) before editing again.
+
+For example, you can put Codex in charge of planning and Claude Code in charge of implementation. A preference does not force an ineligible provider to run. Independent review excludes providers that wrote code. If none qualify, review stays incomplete. Some tasks require a specific CLI for images or use the implementation settings for direct tool calls.
+
+The runner stores [models.json](../models.example.json) on the execution Mac. Within a profile, the optional `providers` array follows the four stages above. Each provider accepts one model/effort pair for all stages or four pairs in order. Existing files without `providers` keep automatic routing. This example changes Balance only.
+
+```json
+{"balanced":{"providers":["CODEX","CLAUDE","ANTIGRAVITY","AUTO"],"CODEX":["default","medium"]}}
+```
+
+## Usage meters
+
+Sign in with each CLI on the Mac running the jobs, under the same user as the runner. No separate token needs to be copied into LidRelay.
+
+| Service | How to connect |
+| --- | --- |
+| Codex | Automatic after login if the CLI app server supports `account/rateLimits/read` |
+| Antigravity | Automatic after login if `agy usage --json` returns usage data |
+| Claude Code | Install tmux and complete the one-time folder trust check below if usage is missing |
+
+Run on the execution Mac with the appropriate runner from the previous section.
+
+```sh
+brew install tmux
+"$runner" quota --setup-claude
+```
+
+Inspect the dedicated `usage-room` inside your runner directory before trusting it. Exit Claude Code and run `"$runner" quota`. In the project window press **⌘U** to see remaining quota and reset times. The menu bar gear → **사용량 표시** controls visibility only. Usage refreshes every five minutes and jobs every minute. Missing values mean unavailable data, never an estimate of zero. Check the remote connection, account login and CLI version if values are missing.
+
+## Privacy and approvals
+
+Requests and files may go to multiple providers, including fallbacks. Local still uses online AI services. The execution Mac stores job history, logs and attachment copies. Manual approval prompts for external tool requests. Auto permits eligible reads of specified HTTPS addresses and GitHub repositories. Turbo can also authorize writes, including creating repositories. Review permissions before using it.
+
+## Updates and troubleshooting
+
+- Finish active jobs. Run `git pull --ff-only` on each Mac. Repeat the matching setup command on the execution Mac first, then the build and install command on the client. Local uses one Mac for both. Keep the runner directory and its `models.json`.
+- If a CLI is missing, check `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. For SSH issues, repeat the batch check above. Check the job list before resubmitting.
+- Run `bash check.sh` to test both builds without installing them. Builds are ad-hoc signed and are not notarized by Apple.

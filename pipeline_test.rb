@@ -1,0 +1,88 @@
+# Run without a provider account or a network connection.
+require 'tmpdir'
+require 'json'
+require 'open3'
+require 'fileutils'
+require 'rbconfig'
+require 'minitest/autorun'
+
+TEST_HOME = Dir.mktmpdir
+ENV['HOME'] = TEST_HOME
+FileUtils.mkdir_p(File.join(TEST_HOME,'.local/bin'))
+%w[claude codex agy].each do |tool|
+  path = File.join(TEST_HOME,'.local/bin',tool)
+  File.write(path,"#!/bin/sh\nexit 1\n")
+  File.chmod(0700,path)
+end
+require_relative 'lidrelay'
+FileUtils.mkdir_p(BASE)
+Minitest.after_run { FileUtils.remove_entry_secure(TEST_HOME) }
+
+class PipelineTest < Minitest::Test
+  def setup
+    @policy = ModelSettings.defaults['balanced']
+    @policy['providers'] = %w[CODEX ANTIGRAVITY CLAUDE CODEX]
+    @state = {'model_policy'=>@policy, 'info'=>{'cycle'=>1,'stages'=>[]}, 'history'=>[],
+              'task'=>'document', 'files'=>{}, 'original'=>{}, 'next'=>0, 'quota'=>{}, 'kind'=>'run'}
+    @calls = []
+  end
+
+  def write_checkpoint(*) end
+  def reference_context(*) ['',[]] end
+  def advance_cycle(*) end
+  def guarded_answer(_,row,provider,_,_,_,spec,_)
+    @calls << [provider, spec]
+    case @state['next']
+    when 2 then {'review_ok'=>true,'files'=>{},'summary'=>'ok'}
+    when 3 then {'approve'=>true,'summary'=>'ok'}
+    else {'files'=>{'demo.rb'=>provider},'summary'=>'ok'}
+    end
+  end
+
+  def test_all_four_roles_and_model_values
+    @policy['CODEX'][0]=%w[planner high]
+    @policy['CODEX'][3]=%w[final low]
+    4.times { perform_phase(@state,BASE) }
+    assert_equal @policy['providers'], @calls.map(&:first)
+    assert_equal %w[planner high], @calls.first.last
+    assert_equal %w[final low], @calls.last.last
+    assert @state['info']['independent_review']
+  end
+
+  def test_reviewer_cannot_review_own_change
+    @policy['providers'][2]='CODEX'
+    3.times { perform_phase(@state,BASE) }
+    assert_equal 'CLAUDE', @calls.last.first
+    assert @state['info']['stages'].last['fallback']
+  end
+
+  def test_quota_and_legacy
+    @state['quota']['CODEX']='weekly'
+    perform_phase(@state,BASE)
+    refute_equal 'CODEX', @calls.first.first
+    assert @state['info']['stages'].first['fallback']
+    assert_equal 'ANTIGRAVITY', Routing.rank(@state,4,%w[CLAUDE ANTIGRAVITY]).first.first
+    @policy.delete('providers')
+    assert_equal 'CODEX', ModelSettings.preferred(@policy,1,'CODEX')
+  end
+
+  def request(packet)
+    out,err,st=Open3.capture3(RbConfig.ruby,File.join(__dir__,'menu-status.rb'),'models',stdin_data:JSON.generate(packet))
+    assert st.success?,err
+    JSON.parse(out)
+  end
+
+  def test_atomic_settings_and_stale_write
+    initial=request({}).fetch('profiles')
+    changed=JSON.parse(JSON.generate(initial))
+    changed['balanced']=@policy
+    assert_equal changed, request(before:initial,after:changed)['profiles']
+    assert request(before:initial,after:initial)['error']
+    [%w[CODEX], %w[AUTO AUTO AUTO bad], nil].each do |v|
+      bad=JSON.parse(JSON.generate(changed))
+      bad['deep']['providers']=v
+      assert request(before:changed,after:bad)['error']
+    end
+    assert_equal changed, request({})['profiles']
+  end
+end

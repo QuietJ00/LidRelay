@@ -10,6 +10,7 @@ for path in Path('.').glob('*.py'):
     ast.parse(path.read_text(), filename=str(path))
 PY
 /usr/bin/ruby test_model_settings.rb
+/usr/bin/ruby pipeline_test.rb
 /usr/bin/ruby status-test.rb
 /usr/bin/ruby regress.rb
 /usr/bin/ruby execution_policy.rb

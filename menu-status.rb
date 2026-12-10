@@ -55,6 +55,7 @@ if mode == 'models'
         begin
           File.open(temp, 'wx', 0600) { |file| file.write(JSON.pretty_generate(request.fetch('after'))) }
           profiles = ModelSettings.load(temp)
+          raise ModelSettings::Error unless profiles == request['after']
           File.rename(temp, path)
         ensure
           File.unlink(temp) if File.exist?(temp)
@@ -63,7 +64,7 @@ if mode == 'models'
       puts JSON.generate(profiles: profiles)
     end
   rescue JSON::ParserError, KeyError, ModelSettings::Error, SystemCallError
-    puts JSON.generate(error: '모델 ID와 추론 강도, 설정 파일 권한을 확인하세요.')
+    puts JSON.generate(error: '담당 AI, 모델 ID, 추론 강도와 설정 파일 권한을 확인하세요.')
   end
   exit
 end

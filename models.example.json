@@ -1,5 +1,11 @@
 {
   "economy": {
+    "providers": [
+      "AUTO",
+      "AUTO",
+      "AUTO",
+      "AUTO"
+    ],
     "CLAUDE": [
       "default",
       "low"
@@ -14,6 +20,12 @@
     ]
   },
   "balanced": {
+    "providers": [
+      "AUTO",
+      "AUTO",
+      "AUTO",
+      "AUTO"
+    ],
     "CLAUDE": [
       "default",
       "medium"
@@ -28,6 +40,12 @@
     ]
   },
   "deep": {
+    "providers": [
+      "AUTO",
+      "AUTO",
+      "AUTO",
+      "AUTO"
+    ],
     "CLAUDE": [
       "default",
       "high"
