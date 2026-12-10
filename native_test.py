@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from platform_worker import simulator, Unavailable
+from platform_worker import simulator, Unavailable, test_failure
 
 FILES = {
     "Package.swift": """// swift-tools-version: 5.9
@@ -44,6 +44,10 @@ final class LayoutTests: XCTestCase {
 
 
 def main():
+    assert test_failure("FAIL: test_login (LoginTests)")
+    assert not test_failure("sh: jest: command not found")
+    assert not test_failure("** BUILD FAILED **")
+    assert not test_failure("ModuleNotFoundError: example")
     target = sys.argv[1]
     assert target in ("macos", "ios")
     if target=="macos":

@@ -73,6 +73,20 @@ def choose(target, root):
     return fixed[target]
 
 
+def test_failure(output):
+    # A filtered snapshot may lack assets, signing data or dependencies.
+    # Only positive evidence of failing tests should send the model back to edit code.
+    if re.search(r"BUILD FAILED|TESTING FAILED:.*build failed|command not found|No such module|"
+                 r"ModuleNotFoundError|Cannot find module|failed to load test|could not resolve|"
+                 r"Testing cancelled because the build failed|AAPT: error", output, re.I):
+        return False
+    return bool(re.search(
+        r"FAILED \(failures=[1-9]|FAIL: test_|AssertionError|XCTAssert\w* failed|"
+        r"Test [Cc]ase .* failed \(|Tests:\s+[1-9]\d* failed|[1-9]\d* tests? failed|"
+        r"--- FAIL: |test result: FAILED|Failures: [1-9]|[1-9]\d* failures?,|"
+        r"\d+ tests? completed, [1-9]\d* failed|Failed!\s+- Failed:\s+[1-9]", output, re.I))
+
+
 def run_command(args, root, deadline):
     if not shutil.which(args[0]):
         raise Unavailable(args[0] + " 필요")
@@ -98,8 +112,10 @@ def run_command(args, root, deadline):
                 r"Found no destinations|Ineligible destinations|not configured for testing", tail, re.I):
             raise Unavailable("Xcode 대상 기기와 테스트 스킴을 확인하세요.")
         if code:
+            if code in (126,127) or not test_failure(tail):
+                return {"status":"partial","note":args[0]+f" 종료 코드 {code} · 빌드 환경과 의존성 확인 필요"}
             return {"status":"failed","note":args[0]+f" 종료 코드 {code}",
-                    "errors":["테스트 또는 빌드 실패 · 격리 실행 기록 확인"]}
+                    "errors":["테스트 실패 · 격리 실행 기록 확인"]}
         if re.search(r"Ran 0 tests|Executed 0 tests|(?<!\d)0 tests? (?:run|passed)|No tests found|NO-SOURCE\s*$", tail, re.I):
             raise Unavailable("실행된 테스트를 확인하세요.")
     return None

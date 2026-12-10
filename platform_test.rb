@@ -53,6 +53,17 @@ class PlatformTest < Minitest::Test
     refute safe_path?('../unsafe.swift')
   end
 
+  def test_incomplete_build_does_not_trigger_revision
+    worker=File.join(BASE,'check-worker')
+    File.write(worker,"#!/bin/sh\nexit 127\n")
+    File.chmod(0700,worker)
+    state={'info'=>{'verification'=>'passed: syntax'},'kind'=>'run','original'=>{},'files'=>{'App.swift'=>'import UIKit'}}
+    PlatformChecks.run(state,BASE)
+    assert_equal 'skipped',state['info']['platform_checks'].first['status']
+    assert_equal 'passed: syntax',state['info']['verification']
+    assert_nil state['failure_evidence']
+  end
+
   def test_opt_in_and_integrity
     state={'info'=>{'verification'=>'not run: fixture'},'kind'=>'run','original'=>{},'files'=>{'App.swift'=>'import UIKit'}}
     worker=File.join(BASE,'check-worker')
