@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-def web(url):
+def public_page(url, limit):
     parsed = urlsplit(url)
     if parsed.scheme != 'https' or parsed.username or parsed.port:
         raise ValueError('HTTPS only')
@@ -28,7 +28,10 @@ def web(url):
     response=conn.getresponse()
     if not 200 <= response.status < 300:
         raise ValueError(f'HTTP {response.status}')
-    print(response.read(16000).decode('utf-8','replace')[:5500])
+    return response.read(limit).decode('utf-8','replace')
+
+def web(url):
+    print(public_page(url,16000)[:5500])
 
 def github(a):
     paths = [Path.home()/'.local/bin/gh', Path('/opt/homebrew/bin/gh'), Path('/usr/local/bin/gh')]
@@ -52,11 +55,12 @@ def github(a):
             raise ValueError('GitHub request failed')
         print(data.decode('utf8','replace')[:5500] or 'OK')
 
-try:
-    action=json.loads(Path(sys.argv[1]).read_text())
-    if action['tool']=='web':
-        web(action['url'])
-    else:
-        github(action)
-except Exception as exc:
-    sys.exit(str(exc)[:240])
+if __name__ == '__main__':
+    try:
+        action=json.loads(Path(sys.argv[1]).read_text())
+        if action['tool']=='web':
+            web(action['url'])
+        else:
+            github(action)
+    except Exception as exc:
+        sys.exit(str(exc)[:240])

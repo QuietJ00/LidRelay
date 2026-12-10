@@ -1,3 +1,4 @@
+require_relative 'agent_extensions'
 require_relative 'permissions'
 require_relative 'agent_shell'
 require_relative 'auto-route'
@@ -46,6 +47,7 @@ def agent_prompt(s)
     The runtime enforces external permissions. Never request escalation or change the permission mode. Never repeat successful mutations. Never retry rejected or uncertain actions.
     {"tool":"finish","summary":"final answer in user's language with concrete results and evidence","files":["output.csv"]} selects existing verified deliverables, up to 20. Always perform a successful action before finish. No raw input, logs or secrets. Use [] for answer only. A Markdown answer will be included automatically.
     {"tool":"blocked","summary":"what is missing"} when impossible. Respect the remaining step budget.
+    #{AgentExtensions.instructions(s)}
     #{JSON.generate(data)}
   PROMPT
 end
@@ -86,6 +88,10 @@ def agent_next(s,job,work)
       end
     end
   end
+  if (digest=s.delete('browser_image')) && TOOLS['CODEX'] && !s['quota']['CODEX']
+    image=File.join(work,'screenshot.png')
+    paths<<image if File.file?(image) && File.realpath(image)==image && File.stat(image).nlink==1 && Digest::SHA256.file(image).hexdigest==digest
+  end
   preferred = ModelSettings.preferred(s.fetch('model_policy'), 1, 'CODEX')
   order,notes=Routing.rank(s,4,ORDERS[preferred].select { |key| TOOLS[key] })
   order.each do |provider|
@@ -101,7 +107,7 @@ def agent_next(s,job,work)
     begin
       a=guarded_answer(s,row,provider,prompt,job,"agent-#{info['stages'].size}",spec,paths)
       row['status']='ok'
-      row['stage']={'answer'=>'답변','handoff'=>'작업 방식 선택','shell'=>'명령 실행','web'=>'웹 조회','github'=>'GitHub','finish'=>'결과 정리','blocked'=>'확인 필요'}.fetch(a['tool'])
+      row['stage']={'answer'=>'답변','handoff'=>'작업 방식 선택','shell'=>'명령 실행','browser'=>'브라우저','mcp'=>'MCP','web'=>'웹 조회','github'=>'GitHub','finish'=>'결과 정리','blocked'=>'확인 필요'}.fetch(a['tool'])
       return a
     rescue QuotaReached=>e
       row['status']='quota'
@@ -267,10 +273,11 @@ def run_agent(s,job,override)
         rescue ArgumentError=>e
           step['error']=clean_note(e.message)
         end
-      when 'web','github'
+      when 'web','github','browser','mcp'
+        extension=%w[browser mcp].include?(action['tool'])
         unless authorized
           begin
-            pending=agent_external(action)
+            pending=extension ? AgentExtensions.pending(s,action,work) : agent_external(action)
             if pending['action'].fetch('method','GET')!='GET' && s['steps'].any?{|x|x['request']==pending['action'] && x.dig('result','exit')==0}
               raise '이미 성공한 변경입니다. 다시 실행하지 마세요.'
             end
@@ -295,12 +302,12 @@ def run_agent(s,job,override)
           s['inflight']=action
           write_checkpoint(job,s)
           step['request']=action
-          step['result']=agent_http(action,job)
+          step['result']=extension ? AgentExtensions.call(s,action,job,work) : agent_http(action,job)
           raise '외부 요청 결과 불명' unless step['result'].is_a?(Hash) && step['result']['exit'].is_a?(Integer)
           s.delete('inflight')
-          if step['result']['exit']!=0 && action.fetch('method','GET')!='GET'
+          if step['result']['exit']!=0 && !step['result']['not_started'] && action.fetch('method','GET')!='GET'
             s['steps']<<step
-            info.merge!('status'=>'needs_user','agent_summary'=>'외부 변경 결과를 GitHub에서 확인하세요. 중복 실행을 중단했습니다.','finished_utc'=>utc)
+            info.merge!('status'=>'needs_user','agent_summary'=>'해당 서비스에서 변경 결과를 확인하세요. 중복 실행을 중단했습니다.','finished_utc'=>utc)
             s['finished']=true
             break
           end

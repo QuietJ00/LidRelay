@@ -220,7 +220,7 @@ def cli_exchange(provider,policy_prompt,job,tag,spec,visuals=[])
   x=TOOLS.fetch(provider)
   case provider
   when 'CLAUDE'
-    capture([x,'-p',*model_args,'--effort',effort,'--tools','','--strict-mcp-config','--no-chrome','--no-session-persistence','--output-format','text',policy_prompt],exec_dir,600,tag,job)
+    capture([x,'-p',*model_args,'--effort',effort,'--tools','','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence','--output-format','text',policy_prompt],exec_dir,600,tag,job)
   when 'CODEX'
     dest=File.join(job,tag+'.final')
     c,o,e=capture([x,'-a','never','-c',%Q{model_reasoning_effort="#{effort}"},'exec',*model_args,'--sandbox','read-only','--ephemeral','--skip-git-repo-check','-o',dest,*visuals.flat_map {|p| ['--image',p]},*(visuals.empty? ? [] : ['--']),policy_prompt],exec_dir,600,tag,job)
@@ -313,6 +313,12 @@ end
 
 def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
   prompt=prompt+studio_context(s,job)
+  if prompt.bytesize<225000
+    prompt+=Capabilities.skills(s,provider,row,225000-prompt.bytesize)
+    row['capability_warning']=s['capability_warning'] if s['capability_warning']
+    advice=Delegation.run(s,row,provider,job,spec)
+    prompt+=advice if prompt.bytesize+advice.bytesize<=230000
+  end
   raise '프로젝트 지침 또는 추가 요청이 너무 큽니다.' if prompt.bytesize>230000
   attempts=Hash.new(0)
   begin
@@ -327,7 +333,7 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
       a=provider_answer(provider,prompt+correction,job,tag+suffix,spec,visuals)
     end
     valid=if s['kind']=='agent'
-            a.is_a?(Hash) && (%w[shell github web finish blocked].include?(a['tool']) ||
+            a.is_a?(Hash) && (%w[shell github web browser mcp finish blocked].include?(a['tool']) ||
               (s['automatic'] && (a['tool']=='handoff' || (a['tool']=='answer' && direct_answer?(s) &&
                 a['summary'].is_a?(String) && !a['summary'].strip.empty? && a.fetch('files',[])==[]))))
           else

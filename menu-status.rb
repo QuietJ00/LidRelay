@@ -39,6 +39,19 @@ rescue SystemCallError, JSON::ParserError, TypeError
   []
 end
 
+if mode == 'capabilities'
+  begin
+    input=STDIN.read(524289)
+    raise ArgumentError if input.bytesize>524288
+    puts JSON.generate(Capabilities.api(JSON.parse(input)))
+  rescue Capabilities::Error=>e
+    puts JSON.generate(error:e.message)
+  rescue StandardError
+    puts JSON.generate(error:'스킬과 도구 설정을 확인하세요.')
+  end
+  exit
+end
+
 if mode == 'models'
   begin
     request = JSON.parse(STDIN.read(65537))
@@ -162,7 +175,7 @@ if mode=='detail'
     n=PHASES.index{|p|p[0]==r['stage']}
     st=r['status'];st='interrupted' if st=='running' && status!='running'
     {name:n ? PHASE_NAMES[n] : r['stage']=='independent-recheck' ? '독립 재검토' : r['stage'],
-      cycle:r['cycle']||1,provider:r['actual']||r['provider_attempted']||'—',model:display_value(r['model_requested']),
+      cycle:r['cycle']||1,provider:r['actual']||r['provider_attempted']||'—',model:display_value(r['model_requested']),skills:r['skills'],helpers:r['helpers'],capabilityWarning:r['capability_warning'],
       status:LABELS.fetch(st,st=='retry_exhausted' ? '재시도 한도' : st),
       duration:st=='interrupted' && !r['finished_utc'] ? '—' : elapsed(r['started_utc'],r['finished_utc']),retries:Array(r['retries']).size}
   end

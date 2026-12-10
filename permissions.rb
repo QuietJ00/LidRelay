@@ -34,6 +34,8 @@ module RunPermission
   end
   # Called only on canonicalized requests after agent_external validates the tool and target.
   def automatic?(s,a)
+    return false if a['tool']=='mcp'
+    return true if a['tool']=='browser' && a.key?('file') && mode(s)!='manual'
     case mode(s)
     when 'turbo' then true
     when 'auto'

@@ -351,6 +351,10 @@ struct ComposeView: View {
                             measure()
                         }
                     })
+            if text.hasPrefix("/") && !text.contains(where: { $0.isWhitespace }) {
+                SkillCommands(text: $draft.text, scope: model.current?.folder ?? model.folder)
+                    .padding(.horizontal, 16).padding(.bottom, 6)
+            }
             if let ref = draft.reference {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.triangle.branch")
