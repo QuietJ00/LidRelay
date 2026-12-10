@@ -33,7 +33,7 @@ if [[ $variant == local ]]; then
   plutil -remove NSLocalNetworkUsageDescription "$dest/Info.plist"
 fi
 plutil -lint "$dest/Info.plist"
-swiftc -D "$flag" Endpoint.swift ModelPreferences.swift SkillPreferences.swift -swift-version 5 -target arm64-apple-macos14.0 -O Dashboard.swift SourcePages.swift Feedback.swift Activity.swift ProjectSpace.swift Usage.swift RichAnswer.swift Permissions.swift Changes.swift Revisions.swift ArtifactHistory.swift Preview.swift Library.swift Drafts.swift Paste.swift Compose.swift Downloads.swift Panel.swift Models.swift Detail.swift DetailBody.swift ReviewActions.swift main.swift -o "$dest/MacOS/LidRelay"
+swiftc -D "$flag" Endpoint.swift ModelPreferences.swift SkillPreferences.swift PlanPreview.swift -swift-version 5 -target arm64-apple-macos14.0 -O Dashboard.swift SourcePages.swift Feedback.swift Activity.swift ProjectSpace.swift Usage.swift RichAnswer.swift Permissions.swift Changes.swift Revisions.swift ArtifactHistory.swift Preview.swift Library.swift Drafts.swift Paste.swift Compose.swift Downloads.swift Panel.swift Models.swift Detail.swift DetailBody.swift ReviewActions.swift main.swift -o "$dest/MacOS/LidRelay"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 if [[ "$action" == --install ]]; then

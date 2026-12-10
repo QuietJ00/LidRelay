@@ -237,6 +237,15 @@ struct ComposeView: View {
         if picker.runModal() == .OK { attach(picker.urls) }
     }
 
+    @PanelState private var plan: PlanInput?
+
+    private func reviewPlan() {
+        draft.checkFiles()
+        guard canSend, !queuing else { return }
+        plan = PlanInput(text: text, profile: profile, files: files.map(\.lastPathComponent), stamps: draft.stamps,
+                         draftKey: draft.key, parent: model.current?.id ?? "", folder: model.folder)
+    }
+
     private func submit() {
         guard canSend else { return }
         if queuing { draft.permission = .manual }
@@ -401,6 +410,9 @@ struct ComposeView: View {
                             Label("Deep", systemImage: "square.3.layers.3d").tag("deep")
                         }.pickerStyle(.inline)
                         Divider()
+                        Button(action: reviewPlan) {
+                            Label("계획 먼저 검토…", systemImage: "list.number")
+                        }.disabled(!canSend).keyboardShortcut(.return, modifiers: [.command, .shift])
                         Toggle("사용량 초기화 후 자동 재개", isOn: $draft.resume)
                     } label: {
                         HStack(spacing: 5) {
@@ -411,7 +423,7 @@ struct ComposeView: View {
                             if autoResume { Image(systemName: "arrow.clockwise") }
                             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                         }.frame(height: 26).contentShape(Rectangle())
-                    }.buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().help("프로필과 자동 재개")
+                    }.buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().help("프로필 · 계획 검토 · 자동 재개")
                 }
                 Button(action: submit) {
                     ZStack {
@@ -480,6 +492,18 @@ struct ComposeView: View {
             }
         }.padding(.top, 7).padding(.bottom, 22)
             .frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
+            .sheet(item: $plan) { original in
+                PlanReview(input: original) { request in
+                    draft.checkFiles()
+                    guard canSend, !queuing, draft.key == original.draftKey, text == original.text,
+                          profile == original.profile, draft.stamps == original.stamps,
+                          files.map(\.lastPathComponent) == original.files, model.folder == original.folder,
+                          (model.current?.id ?? "") == original.parent else { return false }
+                    draft.text = request
+                    submit()
+                    return true
+                }
+            }
             .disabled(sending).onAppear {
                 draft.checkFiles()
                 measure()

@@ -39,6 +39,18 @@ rescue SystemCallError, JSON::ParserError, TypeError
   []
 end
 
+if mode == 'plan'
+  require_relative 'plan_preview'
+  begin
+    input=STDIN.read(131073)
+    raise ArgumentError if input.bytesize>131072
+    puts JSON.generate(PlanPreview.generate(JSON.parse(input)))
+  rescue StandardError
+    puts JSON.generate(error:'계획 요청 크기와 형식을 확인하세요.')
+  end
+  exit
+end
+
 if mode == 'capabilities'
   begin
     input=STDIN.read(524289)
