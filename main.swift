@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let popover = NSPopover()
     var item: NSStatusItem!
     private let activeMark = RelayMarkView(frame:.zero)
+    private var markLayout: [NSLayoutConstraint] = []
     var timers: [Timer] = []
     var wake: NSObjectProtocol?
     lazy var menu: NSMenu = {
@@ -189,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let b = item?.button else { return }
         let count = store.count
-        let running=store.problem==nil && store.jobs.contains{$0.status=="running"}
+        let running=count>0 && store.problem==nil && store.jobs.contains{$0.status=="running"}
         let simple=store.compact || store.groups.isEmpty
         var parts: [Part] = []
         var tip: String
@@ -235,12 +236,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         b.imagePosition = .imageOnly
         if running {
             let width:CGFloat=simple ? 16:14
-            if activeMark.superview !== b {b.addSubview(activeMark)}
-            activeMark.translatesAutoresizingMaskIntoConstraints=true
-            let x=(b.bounds.width-size.width)/2+(simple ? 0:size.width-width)
-            activeMark.frame=NSRect(x:x,y:(b.bounds.height-width)/2,width:width,height:width).integral
+            if activeMark.superview !== b {
+                b.addSubview(activeMark)
+                activeMark.translatesAutoresizingMaskIntoConstraints=false
+                markLayout=[activeMark.centerXAnchor.constraint(equalTo:b.centerXAnchor),
+                            activeMark.widthAnchor.constraint(equalToConstant:width),
+                            activeMark.heightAnchor.constraint(equalToConstant:width),
+                            activeMark.centerYAnchor.constraint(equalTo:b.centerYAnchor)]
+                NSLayoutConstraint.activate(markLayout)
+            }
+            markLayout[0].constant=(simple ? -1:1)*(size.width-width)/2
+            markLayout[1].constant=width;markLayout[2].constant=width
             activeMark.working=true
-        } else {activeMark.working=false;activeMark.removeFromSuperview()}
+        } else if activeMark.superview != nil {
+            activeMark.working=false
+            NSLayoutConstraint.deactivate(markLayout);markLayout=[]
+            activeMark.removeFromSuperview()
+        }
         b.toolTip = tip
         b.setAccessibilityLabel(tip)
     }
