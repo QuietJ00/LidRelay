@@ -10,6 +10,8 @@ exercise("⚽️ 분석 /te","⚽️ 분석 /te","team","⚽️ 분석 /team ")
 exercise("앞 /te 뒤","앞 /te","team","앞 /team 뒤")
 exercise("앞 /teeeee 뒤","앞 /te","team","앞 /team 뒤")
 exercise("줄\n/a","줄\n/a","astro","줄\n/astro ")
+exercise("검토 /codex:re", "검토 /codex:re", "codex:review", "검토 /codex:review ")
+exercise("/claude:review@abc", "/claude:review@abc", "claude:review@123456789abc", "/claude:review@123456789abc ")
 for s in ["https://","/tmp/a","path/hi","이미 /team ","일/이"] {
     precondition(SlashToken.at(s,NSRange(location:s.utf16.count,length:0))==nil)
 }

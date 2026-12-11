@@ -46,6 +46,22 @@ class CapabilitiesTest < Minitest::Test
     assert_raises(Capabilities::Error) {api('import','body'=>"---\nname: ../foo\n---\n")}
   end
 
+  def test_plugin_catalog_and_provider_specific_selection
+    plugins=%w[.claude/plugins/synced/account/package/skills .codex/plugins/cache/store/package/1.2/skills .codex/plugins/cache/store/package/1.10/skills]
+    paths=plugins.map{|root|File.join(Dir.home,root,'fixture','SKILL.md')}
+    paths.each{|path|FileUtils.mkdir_p(File.dirname(path));File.write(path,@guide)}
+    items=Capabilities.api({})[:skills]
+    assert_equal %w[CLAUDE CODEX],items.map{|item|item['provider']}.sort
+    assert_includes Capabilities.inventory.map{|x|x['path']},paths.last
+    api('save','scope'=>'','policy'=>Capabilities.defaults.merge('enabled'=>items.map{|x|x['id']}))
+    scoped=@state.merge('task'=>'/codex:fixture review','info'=>{'run_id'=>'plugin-fixture'})
+    assert_empty Capabilities.skills(scoped,'CLAUDE',{})
+    assert_includes Capabilities.skills(scoped,'CODEX',{}),'Example.'
+    assert_includes Capabilities.skills(scoped.merge('task'=>'/fixture'),'CLAUDE',{}),'Example.'
+  ensure
+    paths.to_a.each{|path|FileUtils.rm_f(path)}
+  end
+
   def test_limits_and_actual_workers
     assert_equal [0,2,4], %w[economy balanced deep].map{|p|Delegation.count(@state.merge('profile'=>p))}
     assert_equal 0,Delegation.count(@state.merge('task'=>'hello'))

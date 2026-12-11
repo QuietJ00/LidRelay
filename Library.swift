@@ -932,7 +932,7 @@ struct StudioView: View {
                     Color.clear.frame(height: 1).id("end").onAppear { followEnd = true }.onDisappear {
                         followEnd = false
                     }
-                }.frame(maxWidth: 688).padding(.horizontal, preview.visible ? 16 : 28).frame(maxWidth: .infinity)
+                }.background(TranscriptScrollSurface()).frame(maxWidth: 688).padding(.horizontal, preview.visible ? 16 : 28).frame(maxWidth: .infinity)
             }.onAppear {
                 followEnd = true
             }.onChange(of: model.turns.last?.id, initial: true) { _, _ in
