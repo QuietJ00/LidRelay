@@ -1,10 +1,12 @@
 # A model selects the next tool. The controller owns all local paths and permissions.
+require_relative 'deliverables'
 def automatic_instructions(s)
   hint=GeneralRoute.formats(s['task'])
   answer_rule=direct_answer?(s) ? 'For a straightforward conversational question that requires no actions, new files, tests, or live data, respond directly on the first step with {"tool":"answer","summary":"answer in the user language"}. Never claim work was performed in an answer.' : 'Inspect relevant inputs before answering. The direct answer tool is unavailable.'
   <<~PROMPT
     Automatic routing is enabled. Choose a workflow from the user's intent and attachment index.
     A local filename heuristic suggested #{hint.to_json}; correct it if needed. Source formats are not requested outputs.
+    Requested deliverables: #{s['deliverables'].to_json}. When several separate files of one type or an image or other media is requested, create the actual files with available tools, reopen and check each, then finish with all file paths. Use blocked if the requested media cannot be produced. A text description or a renamed text file cannot substitute for requested media.
     Existing editable PowerPoint available: #{!!s['deck_digest']}.
     You may also use {"tool":"handoff","target":"document","formats":["pdf"],"summary":"short routing reason"}.
     - #{answer_rule} For writing deliverables use document with md or txt. Use docx for reports, pptx for slides, xlsx for spreadsheets, pdf for PDF. Multiple explicit formats are supported.
@@ -31,6 +33,12 @@ def automatic_handoff(s,action)
   target=action['target']
   formats=action['formats']
   info=s['info']
+  requirements=s['deliverables'] || Deliverables.requirements(s['turn_text'] || s['task'])
+  if requirements.any?
+    raise ArgumentError,'Use shell and finish to publish the requested separate files or media.' if Deliverables.separate?(requirements)
+    raise ArgumentError,'Choose the requested document workflow.' if target=='code'
+    formats=requirements.fetch('formats')
+  end
   if target=='code'
     name="Project-#{info['run_id'].sub('dev-','')}"
     repo=File.join(PROJECTS,name)

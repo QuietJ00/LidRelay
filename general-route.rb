@@ -131,6 +131,10 @@ module GeneralRoute
     picked.map(&:format).uniq
   end
 
+  def self.named_outputs(text)
+    named_formats(normalize(text))
+  end
+
   def self.genre_formats(text)
     find_mentions(text, GENRE_WORDS)
       .reject do |mention|

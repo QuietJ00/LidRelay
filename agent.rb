@@ -3,8 +3,12 @@ require_relative 'permissions'
 require_relative 'agent_shell'
 require_relative 'auto-route'
 require 'base64'
+require 'shellwords'
+require 'tempfile'
+require 'tmpdir'
 
 def setup_agent(s,task)
+  s['deliverables']=Deliverables.requirements(s['turn_text'] || task)
   limit={'economy'=>8,'balanced'=>16,'deep'=>26}.fetch(s['profile'])
   s.merge!('kind'=>'agent','project'=>'자율 실행','task'=>task,'files'=>{},'original'=>{},
            'next'=>1,'steps'=>[],'history'=>[],'quota'=>{},'finished'=>false)
@@ -20,11 +24,11 @@ end
 def agent_path?(name)
   name.is_a?(String) && name.bytesize.between?(1,180) && !SENSITIVE.match?(name) &&
     name.split('/',-1).all?{|part|part.match?(/\A[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*\z/)} &&
-    (SOURCE.match?(name) || name.match?(/\.(csv|tsv|pdf|xlsx|pptx|docx|png|jpe?g|webp|zip|log)$/i))
+    (SOURCE.match?(name) || name.match?(/\.(csv|tsv|pdf|xlsx|pptx|docx|png|jpe?g|webp|gif|wav|mp3|mp4|zip|log)$/i))
 end
 
 def direct_answer?(s)
-  s['automatic'] && s['steps'].empty? && !s['base_artifact'] && Array(s['previous_outputs']).empty? &&
+  s['deliverables'].to_h.empty? && s['automatic'] && s['steps'].empty? && !s['base_artifact'] && Array(s['previous_outputs']).empty? &&
     Array(s.dig('info','references','ids')).empty? && Array(s.dig('info','references','visuals')).empty?
 end
 
@@ -195,10 +199,11 @@ end
 def agent_publish(s,work,answer)
   names=answer.fetch('files',[])
   raise '결과 파일은 최대 20개입니다.' unless names.is_a?(Array) && names.size<=20
+  Deliverables.validate!(s['deliverables'],names)
   changes={}
   total=0
   names.each do |name|
-    raise '결과 파일 경로를 확인하세요.' unless agent_path?(name) && name!='references.json' && !(s['indexed_refs'] && name.match?(/\AR\d+\.txt\z/))
+    raise '결과 파일 경로를 확인하세요.' unless agent_path?(name) && !%w[references.json previous-document.json].include?(name) && !(s['indexed_refs'] && name.match?(/\AR\d+\.txt\z/))
     path=File.join(work,name)
     raise '결과 파일이 없거나 링크입니다.' unless File.file?(path) && File.realpath(path)==path && File.stat(path).nlink==1
     size=File.size(path)
@@ -207,6 +212,21 @@ def agent_publish(s,work,answer)
     bytes=File.binread(path)
     raise '결과 파일에 민감정보가 포함됐습니다.' if SECRET.match?(bytes)
     changes[name]=bytes
+  end
+  media=names.grep(/\.(?:pdf|png|jpe?g|webp|gif|wav|mp3|mp4|zip|xlsx|pptx|docx)\z/i)
+  unless media.empty?
+    Dir.mktmpdir('verify-output-',File.join(BASE,'runs')) do |job|
+      verified=File.join(job,'work')
+      Dir.mkdir(verified,0700)
+      inputs=media.each_with_index.map do |name,index|
+        leaf="file#{index}"+File.extname(name)
+        File.binwrite(File.join(verified,leaf),changes.fetch(name))
+        leaf
+      end
+      python=File.join(BASE,'doc-runtime/bin/python')
+      result=AgentShell.run(verified,Shellwords.join([python,'-I','-c',Deliverables::VERIFY_MEDIA,*inputs]))
+      raise ArgumentError,"결과 파일 열기 검증 실패: #{clean_note(result['output'],350)}" unless result['exit']==0
+    end
   end
   summary=clean_note(answer['summary'],48000)
   raise '결과 요약이 필요합니다.' if summary.strip.empty?
@@ -225,6 +245,19 @@ def run_agent(s,job,override)
   work=File.join(job,'work')
   Dir.mkdir(work,0700) unless File.exist?(work)
   raise '작업 경로 오류' unless File.realpath(work)==work
+  if (draft=s.delete('previous_document'))
+    name='previous-document.json'
+    dest=File.join(work,name)
+    raise '잘못된 이전 문서' unless draft.is_a?(String)
+    Tempfile.create(['.prior-', '.json'],work) do |tmp|
+      tmp.binmode
+      tmp.write(draft)
+      tmp.close
+      File.rename(tmp.path,dest)
+    end
+    s['previous_outputs']=Array(s['previous_outputs']) | [name]
+    write_checkpoint(job,s)
+  end
   s['auto_wait']=override if override
   s['quota']={}
   s['resets']={}

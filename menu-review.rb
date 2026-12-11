@@ -1,3 +1,4 @@
+require_relative 'deliverables'
 # Separate human decisions from immutable run evidence.
 def review_dir(id)
   raise 'invalid id' unless id.is_a?(String) && RUN_PATTERN.match?(id)
@@ -24,7 +25,20 @@ def revision_checkpoint(s,parent,id,text)
   n.merge!('parent_run'=>parent,'task'=>task,'next'=>0,'quota'=>{},'verified_once'=>false,'finished'=>false)
   n['info']=s['info'].select{|k,_| %w[mode document_formats model_profile base_commit references].include?(k)}.merge(
     'run_id'=>id,'started_utc'=>utc,'stages'=>[],'status'=>'queued','verification'=>'not run','parent_run'=>parent)
-  setup_agent(n,task) if s['kind']=='agent'
+  requested=Deliverables.requirements(text)
+  if s['kind']=='document' && requested.any?
+    n.delete('slide_source') unless requested['formats']==['pptx']
+    n.delete('slide_runs') unless n['slide_source']
+    if Deliverables.separate?(requested)
+      n['previous_document']=s.dig('files','document.json')
+      setup_agent(n,task)
+      n['automatic']=true
+    else
+      n['document_formats']=n['info']['document_formats']=requested.fetch('formats')
+    end
+  elsif s['kind']=='agent'
+    setup_agent(n,task)
+  end
   init_cycles(n)
   n
 end
