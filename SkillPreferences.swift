@@ -65,31 +65,87 @@ private struct CatalogReply: Decodable {
 }
 
 private struct CommandItem: Identifiable {
-    let id:String, detail:String
+    let id, name, command, provider, detail: String
+    let enabled: Bool
+
+    var providerLabel: String {
+        switch provider {
+        case "CODEX": return "Codex"
+        case "CLAUDE": return "Claude"
+        case "ANTIGRAVITY": return "Antigravity"
+        case "SHARED": return tr("공용")
+        default: return ""
+        }
+    }
+
+    static func catalog(_ data: CatalogReply, scope: String, query: String) -> [Self] {
+        let policy = data.policy(scope)
+        let enabled = Set(policy.enabled)
+        let names = Dictionary(grouping: data.skills) { $0.name.lowercased() }
+        let team = Self(id: "team", name: "team", command: "team", provider: "",
+                        detail: tr("여러 AI에 병렬 분석 요청"), enabled: policy.team != "off")
+        let rows = data.skills.map { skill in
+            let duplicates = names[skill.name.lowercased()] ?? []
+            var command = skill.name
+            if duplicates.count > 1 {
+                command = skill.provider.lowercased() + ":" + command
+                if duplicates.filter({ $0.provider == skill.provider }).count > 1 {
+                    command += "@" + skill.id.prefix(12)
+                }
+            }
+            return Self(id: skill.id, name: skill.name, command: command, provider: skill.provider,
+                        detail: skill.description, enabled: enabled.contains(skill.id))
+        }
+        return ([team] + rows).filter { item in
+            query.isEmpty || item.command.lowercased().hasPrefix(query) || item.name.lowercased().contains(query)
+                || item.provider.lowercased().hasPrefix(query) || (query == "gpt" && item.provider == "CODEX")
+                || (query == "gemini" && item.provider == "ANTIGRAVITY")
+        }
+    }
 }
+
 private struct CommandRows: View {
-    let rows:[CommandItem], index:Int, pick:(String)->Void
-    var body:some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                VStack(spacing:1) {
-                    ForEach(Array(rows.enumerated()),id:\.element.id) { i, item in
-                        Button {pick(item.id)} label:{
-                            HStack(spacing:9) {
-                                Image(systemName:item.id=="team" ? "person.2" : "sparkle")
-                                    .frame(width:18).foregroundStyle(.secondary)
-                                Text("/"+item.id).fontWeight(.medium).lineLimit(1)
-                                Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                Spacer(minLength:0)
-                            }.padding(.horizontal,9).frame(height:32).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        .background(RoundedRectangle(cornerRadius:6).fill(i==index ? Color.primary.opacity(0.11) : .clear))
-                        .id(item.id)
-                    }
-                }.padding(5)
-            }.onChange(of:index,initial:true) { _,i in if rows.indices.contains(i) {reader.scrollTo(rows[i].id)} }
-        }.background(.regularMaterial,in:RoundedRectangle(cornerRadius:11))
-        .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(.primary.opacity(0.14)))
+    let rows: [CommandItem], index: Int, saving: Bool, issue: String?
+    let pick: (String) -> Void, toggle: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let issue { Text(issue).font(.caption).foregroundStyle(.secondary).lineLimit(2).padding(6) }
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 1) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, item in
+                            HStack(spacing: 4) {
+                                Button { pick(item.id) } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: item.id == "team" ? "person.2" : "sparkle")
+                                            .frame(width: 18).foregroundStyle(.secondary)
+                                        Text("/" + item.name).fontWeight(.medium).lineLimit(1)
+                                            .layoutPriority(1)
+                                        Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        Spacer(minLength: 0)
+                                        Text(item.providerLabel).font(.caption).foregroundStyle(.secondary)
+                                    }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                                }.help(item.command + " · " + item.detail)
+                                Button { toggle(item.id) } label: {
+                                    Image(systemName: item.enabled ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(item.enabled ? Color.accentColor : .secondary)
+                                        .frame(width: 24, height: 28).contentShape(Rectangle())
+                                }.accessibilityLabel(Text(item.name + " · " + tr(item.enabled ? "끄기" : "켜기")))
+                                    .help(tr(item.enabled ? "끄기" : "켜기"))
+                            }
+                            .buttonStyle(.plain).disabled(saving)
+                            .padding(.horizontal, 8).frame(height: 32)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(i == index ? Color.primary.opacity(0.11) : .clear))
+                            .id(item.id)
+                        }
+                    }.padding(5)
+                }.onChange(of: index, initial: true) { _, i in
+                    if rows.indices.contains(i) { reader.scrollTo(rows[i].id) }
+                }
+            }
+        }.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(0.14)))
     }
 }
 
@@ -98,11 +154,14 @@ private struct CommandRows: View {
     var scope="" {didSet {if oldValue != scope {reset();catalog=nil;schedule()}}}
     private var catalog:CatalogReply?, task:Task<Void,Never>?
     private var scheduled=false, index=0
+    private var saving = false, generation = 0
+    private var issue: String?
     private var token:SlashToken?, items:[CommandItem]=[]
     private var panel:NSPanel?, host:NSHostingView<CommandRows>?
     private var observation:[NSObjectProtocol]=[]
     init(_ editor:RequestTextView){self.editor=editor}
     func reset(){
+        generation += 1; issue = nil
         task?.cancel(); task=nil;dismissRows()
     }
     private func dismissRows(){
@@ -133,15 +192,7 @@ private struct CommandRows: View {
                 if let result {self.catalog=result;self.refresh()} else {self.reset()}
             };return
         }
-        let policy=data.policy(scope)
-        var unique=[String:CommandItem]()
-        for s in data.skills where policy.enabled.contains(s.id) {
-            unique[s.name]=CommandItem(id:s.name,detail:s.description)
-        }
-        if policy.team != "off" {unique["team"]=CommandItem(id:"team",detail:tr("여러 AI에 병렬 분석 요청"))}
-        items=unique.values.filter{$0.id.lowercased().hasPrefix(now.query)}.sorted{
-            if ($0.id=="team") != ($1.id=="team") {return $0.id=="team"};return $0.id<$1.id
-        }
+        items = CommandItem.catalog(data, scope: scope, query: now.query)
         guard !items.isEmpty else {reset();return}
         index=min(index,items.count-1);draw()
     }
@@ -149,11 +200,13 @@ private struct CommandRows: View {
         guard let v=editor,let scroll=v.enclosingScrollView,let w=v.window,let screen=w.screen else {reset();return}
         let anchor=w.convertToScreen(scroll.convert(scroll.bounds,to:nil)), usable=w.convertToScreen(w.contentLayoutRect).intersection(screen.visibleFrame).insetBy(dx:8,dy:8)
         let above=usable.maxY-anchor.maxY-5,below=anchor.minY-usable.minY-5
-        let full=CGFloat(min(items.count,6))*33+10, useAbove=above>=full || above>=below
+        let full=CGFloat(min(items.count,6))*33+10+(issue == nil ? 0 : 40), useAbove=above>=full || above>=below
         let height=min(full,useAbove ? above:below), width=min(anchor.width,usable.width)
         guard height>=40,width>80 else {reset();return}
         let rect=NSRect(x:min(max(anchor.minX,usable.minX),usable.maxX-width),y:useAbove ? anchor.maxY+5 : anchor.minY-5-height,width:width,height:height)
-        let view=CommandRows(rows:items,index:index,pick:{[weak self] name in self?.choose(name)})
+        let view = CommandRows(rows: items, index: index, saving: saving, issue: issue,
+                               pick: { [weak self] in self?.choose($0) },
+                               toggle: { [weak self] in self?.choose($0, toggleOnly: true) })
         if let h=host {h.rootView=view} else {
             let p=NSPanel(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=true;p.becomesKeyOnlyIfNeeded=true
@@ -167,12 +220,49 @@ private struct CommandRows: View {
         }
         panel?.setFrame(rect,display:true)
     }
-    private func choose(_ name:String){
-        guard let v=editor,let t=current(),t==token,items.contains(where:{$0.id==name}) else {reset();return}
-        let (word,caret)=t.insertion(name,in:v.string)
+    private func choose(_ id: String, toggleOnly: Bool = false) {
+        guard !saving, let v = editor, let token = current(), token == self.token,
+              let item = items.first(where: { $0.id == id }), let catalog else { return }
+        if item.enabled && !toggleOnly {
+            insert(item.command, token: token, editor: v)
+            return
+        }
+        let selectedScope = scope, draft = v.string, epoch = generation
+        var policy = catalog.policy(selectedScope)
+        if item.id == "team" { policy.team = item.enabled ? "off" : "manual" }
+        else if item.enabled { policy.enabled.removeAll { $0 == id } }
+        else { policy.enabled.append(id) }
+        saving = true
+        issue = nil
+        draw()
+        Task { [weak self, weak v] in
+            do {
+                let payload: [String: Any] = ["action": "save", "revision": catalog.revision,
+                    "scope": selectedScope, "policy": try JSONSerialization.jsonObject(with: JSONEncoder().encode(policy))]
+                let snapshot = try await CatalogReply.read(JSONSerialization.data(withJSONObject: payload))
+                CatalogReply.recent = (Date(), snapshot)
+                guard let self else { return }
+                self.catalog = snapshot
+                self.saving = false
+                if !toggleOnly, let v, self.generation == epoch, self.scope == selectedScope,
+                   self.current() == token, v.string == draft {
+                    self.insert(item.command, token: token, editor: v)
+                } else { self.schedule() }
+            } catch {
+                guard let self else { return }
+                self.saving = false
+                CatalogReply.recent = nil
+                if self.generation == epoch { self.issue = error.localizedDescription }
+                self.schedule()
+            }
+        }
+    }
+
+    private func insert(_ command: String, token: SlashToken, editor: RequestTextView) {
+        let (word, caret) = token.insertion(command, in: editor.string)
         reset()
-        v.insertText(word,replacementRange:t.range)
-        v.setSelectedRange(NSRange(location:caret,length:0))
+        editor.insertText(word, replacementRange: token.range)
+        editor.setSelectedRange(NSRange(location: caret, length: 0))
     }
     func handle(_ event:NSEvent)->Bool{
         guard event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,

@@ -3,6 +3,7 @@ require 'find'
 require 'json'
 require 'digest'
 require 'securerandom'
+require 'rubygems/version'
 
 module Capabilities
   module_function
@@ -10,10 +11,27 @@ module Capabilities
   NAME = /\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\z/
   LIMIT = 96 * 1024
   def roots
-    {'CLAUDE'=>%w[.claude/skills], 'CODEX'=>%w[.codex/skills .agents/skills],
+    dirs = {'CLAUDE'=>%w[.claude/skills], 'CODEX'=>%w[.codex/skills .agents/skills],
      'ANTIGRAVITY'=>%w[.gemini/antigravity-cli/builtin/skills .gemini/antigravity-cli/builtin/contrib/skills .gemini/antigravity/skills .gemini/antigravity-cli/skills],
      'SHARED'=>[]}.transform_values { |dirs| dirs.map { |d| File.join(Dir.home,d) } }
-       .merge('SHARED'=>[File.join(BASE,'skill-library')])
+    dirs['CLAUDE'].concat(Dir.glob(File.join(Dir.home,'.claude/plugins/synced/*/*/skills')))
+    dirs['CLAUDE'].concat(plugin_cache_skills('.claude/plugins/cache'))
+    dirs['CODEX'].concat(plugin_cache_skills('.codex/plugins/cache'))
+    dirs['SHARED']=[File.join(BASE,'skill-library')]
+    dirs
+  end
+
+  # Installed plugin caches may retain multiple releases. Marketplace checkouts are not installs.
+  def plugin_cache_skills(cache)
+    Dir.glob(File.join(Dir.home,cache,'*/*')).map do |plugin|
+      versions=Dir.glob(File.join(plugin,'*','skills'))
+      versions.max_by do |path|
+        version=File.basename(File.dirname(path))
+        [Gem::Version.correct?(version) ? Gem::Version.new(version) : Gem::Version.new('0'), File.mtime(path)]
+      end
+    rescue SystemCallError
+      nil
+    end.compact
   end
 
   def parse(body, fallback)
@@ -171,7 +189,7 @@ module Capabilities
     prefs=policy(s)
     return '' if prefs['enabled'].empty?
     request=text(s).downcase
-    mentions=request.scan(/(?:\A|\s)\/([a-z0-9_.-]+)/).flatten
+    mentions=request.scan(%r{(?:\A|\s)/(?:(claude|codex|antigravity|shared):)?([a-z0-9_.-]+)(?:@([a-f0-9]{12}))?})
     words=(request+' '+Array(s['turn_files']).join(' ').downcase).scan(/[a-z0-9_-]{2,}|[가-힣]{2,}/).uniq
     words<<'pptx' if request.match?(/발표|슬라이드|피피티|ppt/)
     words<<'xlsx' if request.match?(/엑셀|스프레드시트/)
@@ -182,8 +200,11 @@ module Capabilities
     candidates=@index.last.select{|x| prefs['enabled'].include?(x['id']) && [provider,'SHARED'].include?(x['provider'])}
     matches=candidates.map do |x|
       name=x['name'].downcase
-      score=if mentions.include?(name)
+      explicit=mentions.select{|_,skill,_|skill==name}
+      score=if explicit.any?{|source,_,digest| (!source || source==x['provider'].downcase) && (!digest || x['id'].start_with?(digest))}
               100
+            elsif !explicit.empty?
+              0
             elsif prefs['automatic'] && words.include?(name)
               50
             elsif prefs['automatic']

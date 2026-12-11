@@ -583,3 +583,5 @@
 "다크 모드" = "Dark";
 "자동은 Mac의 화면 모드를 따릅니다." = "Auto follows the appearance of this Mac.";
 "업데이트" = "Updates";
+"끄기" = "Turn off";
+"켜기" = "Turn on";

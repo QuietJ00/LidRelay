@@ -23,22 +23,7 @@ struct AnswerBody: View, Equatable {
     }
 }
 
-final class AnswerWebView: WKWebView {
-    private var vertical:Bool?
-    override func scrollWheel(with event: NSEvent) {
-        if event.phase == .began || event.phase == .mayBegin {vertical=nil}
-        let x=abs(event.scrollingDeltaX),y=abs(event.scrollingDeltaY)
-        if (vertical==nil || (event.phase.isEmpty && event.momentumPhase.isEmpty)) && max(x,y)>0 {
-            vertical = y>=x
-        }
-        defer {if event.momentumPhase == .ended || event.phase == .cancelled {vertical=nil}}
-        if vertical != false, let scroll = enclosingScrollView {
-            scroll.scrollWheel(with: event)
-        } else {
-            super.scrollWheel(with: event)
-        }
-    }
-}
+final class AnswerWebView: WKWebView {}
 
 struct AnswerWeb: NSViewRepresentable {
     let text: String

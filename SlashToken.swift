@@ -5,7 +5,7 @@ struct SlashToken: Equatable {
     static func at(_ text:String, _ caret:NSRange) -> Self? {
         let s=text as NSString
         guard caret.length==0, caret.location>0, caret.location<=s.length else {return nil}
-        func word(_ u:unichar)->Bool {(65...90).contains(u) || (97...122).contains(u) || (48...57).contains(u) || [45,46,95].contains(u)}
+        func word(_ u:unichar)->Bool {(65...90).contains(u) || (97...122).contains(u) || (48...57).contains(u) || [45,46,58,64,95].contains(u)}
         func space(_ u:unichar)->Bool {UnicodeScalar(u).map(CharacterSet.whitespacesAndNewlines.contains) == true}
         var start=caret.location-1
         while start>0 && word(s.character(at:start)) {start-=1}
