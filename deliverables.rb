@@ -2,7 +2,7 @@
 require_relative 'general-route'
 module Deliverables
   VERIFY_MEDIA = <<~PYTHON.freeze
-    import sys
+    import sys, subprocess, wave, zipfile
     from pathlib import Path
     from PIL import Image
     from pypdf import PdfReader
@@ -12,6 +12,20 @@ module Deliverables
             pdf = PdfReader(name, strict=False)
             if not len(pdf.pages):
                 raise ValueError("empty PDF")
+        elif ext in ("mp3", "mp4"):
+            mime = subprocess.check_output(["/usr/bin/file", "-b", "--mime-type", name], text=True).strip()
+            allowed = {"mp3": {"audio/mpeg"}, "mp4": {"video/mp4", "audio/mp4", "application/mp4"}}
+            if mime not in allowed[ext]:
+                raise ValueError("unexpected media type")
+        elif ext == "wav":
+            with wave.open(name, "rb") as audio:
+                if audio.getnframes() < 1 or not audio.readframes(1):
+                    raise ValueError("empty WAV")
+        elif ext in ("zip", "pptx", "docx", "xlsx"):
+            with zipfile.ZipFile(name) as archive:
+                entry = {"pptx": "ppt/presentation.xml", "docx": "word/document.xml", "xlsx": "xl/workbook.xml"}.get(ext)
+                if entry and entry not in archive.namelist():
+                    raise ValueError("missing Office document")
         else:
             with Image.open(name) as image:
                 if image.format.lower() != ("jpeg" if ext == "jpg" else ext):

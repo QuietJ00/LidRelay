@@ -1,3 +1,4 @@
+require_relative 'deliverables'
 # Separate human decisions from immutable run evidence.
 def review_dir(id)
   raise 'invalid id' unless id.is_a?(String) && RUN_PATTERN.match?(id)

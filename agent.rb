@@ -4,6 +4,8 @@ require_relative 'agent_shell'
 require_relative 'auto-route'
 require 'base64'
 require 'shellwords'
+require 'tempfile'
+require 'tmpdir'
 
 def setup_agent(s,task)
   s['deliverables']=Deliverables.requirements(s['turn_text'] || task)
@@ -211,7 +213,7 @@ def agent_publish(s,work,answer)
     raise '결과 파일에 민감정보가 포함됐습니다.' if SECRET.match?(bytes)
     changes[name]=bytes
   end
-  media=names.grep(/\.(?:pdf|png|jpe?g|webp|gif)\z/i)
+  media=names.grep(/\.(?:pdf|png|jpe?g|webp|gif|wav|mp3|mp4|zip|xlsx|pptx|docx)\z/i)
   unless media.empty?
     Dir.mktmpdir('verify-output-',File.join(BASE,'runs')) do |job|
       verified=File.join(job,'work')
@@ -246,12 +248,15 @@ def run_agent(s,job,override)
   if (draft=s.delete('previous_document'))
     name='previous-document.json'
     dest=File.join(work,name)
-    if File.exist?(dest)
-      raise '이전 문서 불일치' unless File.realpath(dest)==dest && File.binread(dest)==draft.b
-    else
-      File.open(dest,'wx',0600){|io|io.write(draft)}
+    raise '잘못된 이전 문서' unless draft.is_a?(String)
+    Tempfile.create(['.prior-', '.json'],work) do |tmp|
+      tmp.binmode
+      tmp.write(draft)
+      tmp.close
+      File.rename(tmp.path,dest)
     end
     s['previous_outputs']=Array(s['previous_outputs']) | [name]
+    write_checkpoint(job,s)
   end
   s['auto_wait']=override if override
   s['quota']={}
