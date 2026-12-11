@@ -63,6 +63,10 @@ struct ProjectSpace: View {
             issue = tr("프로젝트 자료는 최대 128개입니다.")
             return
         }
+        if autoAttach && profile.assets.filter({ $0.autoAttach != false }).count + uploads.count + added.count > 64 {
+            issue = tr("자동 첨부는 64개까지입니다. 자동 첨부를 끄면 원본을 보관할 수 있습니다.")
+            return
+        }
         uploads.append(contentsOf: added)
         issue = ""
     }

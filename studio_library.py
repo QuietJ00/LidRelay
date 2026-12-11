@@ -90,6 +90,9 @@ def library(req,stream):
                 raise ValueError('같은 이름의 자료가 있습니다.')
             if len(assets)>128 or sum(a['bytes'] for a in assets)>MAX:
                 raise ValueError('자료는 최대 128개, 합계 512 MiB입니다.')
+            automatic=[a for a in assets if a.get('autoAttach',True)]
+            if len(automatic)>64 or sum(Path(a['name']).suffix.lower() in ('.png','.jpg','.jpeg','.webp','.bmp','.gif') for a in automatic)>48:
+                raise ValueError('자동 첨부는 64개, 이미지 파일은 48개까지입니다. 추가할 파일의 자동 첨부를 끄면 원본을 보관할 수 있습니다.')
             profile=dict(version=secrets.token_hex(8),instructions=rules,memory=note,assets=assets,dismissed=rejected)
             tmp=Path(folder)/'profile.json'
             tmp.write_text(json.dumps(profile,ensure_ascii=False))
