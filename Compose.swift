@@ -217,8 +217,8 @@ struct ComposeView: View {
         }
         var updated = files
         for url in urls where url.isFileURL && !updated.contains(url) { updated.append(url) }
-        guard updated.count <= 12 else {
-            message = "최대 12개까지 첨부할 수 있습니다."
+        guard updated.count <= 64 else {
+            message = "최대 64개까지 첨부할 수 있습니다."
             return
         }
         receipt = nil

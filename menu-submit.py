@@ -43,8 +43,8 @@ def submit(data, stream=None):
     if profile not in ('economy', 'balanced', 'deep') or kind not in (
             'agent','auto','pdf','pptx','xlsx','docx','md','txt','code','edit'):
         raise ValueError('형식 또는 프로필을 확인하세요.')
-    if len(files)>12:
-        raise ValueError('파일은 최대 12개입니다.')
+    if len(files)>64:
+        raise ValueError('파일은 최대 64개입니다.')
     command = ['/usr/bin/ruby',str(BASE/'lidrelay.rb'),'ask',request,'--profile',profile]
     permission=data.get('permission','manual')
     if permission not in ('manual','auto','turbo'): raise ValueError('권한 설정을 확인하세요.')

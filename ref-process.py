@@ -96,8 +96,8 @@ class Packet:
 
     def image(self, im, loc):
         check(
-            len(self.images) < 12,
-            "이미지/페이지 최대 12개. --ref-pages 또는 --text-only 사용",
+            len(self.images) < 48,
+            "분석용 이미지/페이지 최대 48개. --ref-pages 또는 --text-only 사용",
         )
         im.thumbnail((1800, 1800))
         im = ImageOps.exif_transpose(im).convert("RGBA")
@@ -208,14 +208,14 @@ class Packet:
             mode = "PDF"
             sel = pages(spec, len(doc))
             check(len(sel)<=1000,"--ref-pages로 최대 1000페이지 선택")
-            if not args.text_only and len(sel)+start>12:
+            if not args.text_only and len(sel)+start>48:
                 print("긴 PDF는 텍스트로 색인하고 텍스트가 없는 페이지를 우선 이미지로 첨부합니다.")
             for k in sel:
                 page = doc[k - 1]
                 loc = "p." + str(k)
                 txt = page.get_textpage().get_text_bounded()
                 put(loc, txt)
-                if not args.text_only and (len(sel)+start<=12 or not txt.strip()):
+                if not args.text_only and (len(sel)+start<=48 or not txt.strip()):
                     w, h = page.get_size()
                     pic(page.render(scale=min(2.2, 1800 / max(w, h))).to_pil(), loc)
                 elif not txt.strip():

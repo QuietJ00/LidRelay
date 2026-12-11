@@ -1101,10 +1101,10 @@ struct StudioView: View {
                             return
                         }
                         if let file, !draft.files.contains(file) {
-                            if draft.files.count < 12 {
+                            if draft.files.count < 64 {
                                 draft.files.append(file)
                             } else {
-                                model.error = "첨부 한도 12개에 도달해 의견만 추가했습니다."
+                                model.error = "첨부 한도 64개에 도달해 의견만 추가했습니다."
                             }
                         }
                         if let version = preview.current.version { draft.reference = version.ref }
