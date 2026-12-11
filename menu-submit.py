@@ -43,8 +43,11 @@ def submit(data, stream=None):
     if profile not in ('economy', 'balanced', 'deep') or kind not in (
             'agent','auto','pdf','pptx','xlsx','docx','md','txt','code','edit'):
         raise ValueError('형식 또는 프로필을 확인하세요.')
-    if len(files)>12:
-        raise ValueError('파일은 최대 12개입니다.')
+    shared=studio_library.shared(data['folderID']) if data.get('folderID') and not data.get('parentID') else []
+    if len(files)+len(shared)>64 and shared:
+        raise ValueError('직접 첨부와 프로젝트 자동 첨부는 합계 64개까지입니다.')
+    if len(files)>64:
+        raise ValueError('파일은 최대 64개입니다.')
     command = ['/usr/bin/ruby',str(BASE/'lidrelay.rb'),'ask',request,'--profile',profile]
     permission=data.get('permission','manual')
     if permission not in ('manual','auto','turbo'): raise ValueError('권한 설정을 확인하세요.')
@@ -98,7 +101,7 @@ def submit(data, stream=None):
         if stream is not None and stream.read(1):
             raise ValueError('첨부 파일 크기가 일치하지 않습니다.')
         if data.get('folderID') and not data.get('parentID'):
-            for path in studio_library.shared(data['folderID']):
+            for path in shared:
                 total+=path.stat().st_size
                 if total>MAX_BYTES:
                     raise ValueError('프로젝트 자료와 첨부 합계는 512 MiB까지입니다.')

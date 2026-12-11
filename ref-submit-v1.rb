@@ -11,7 +11,7 @@ def receive_reference_job
   raise 'Bad request version' unless packet['version']==1
   items=packet.fetch('items')
   images=packet.fetch('images')
-  raise 'Reference limit' unless items.size<=3000 && JSON.generate(items).bytesize<=4*1024*1024 && images.size<=12
+  raise 'Reference limit' unless items.size<=3000 && JSON.generate(items).bytesize<=4*1024*1024 && images.size<=48
   items.each_with_index do |e,i|
     raise 'Invalid reference' unless e['id']=="R#{i+1}" && e['sha256']=~/\A[a-f0-9]{64}\z/ && !SECRET.match?(e.fetch('text')) && !SECRET.match?(e.fetch('name'))
   end
@@ -148,7 +148,7 @@ def receive_reference_job
     state['base_artifact']=reference if reference
     state['turn_text']=packet['request']
     RunPermission.set(state,ENV.delete('LIDRELAY_PERMISSION') || 'manual')
-    state['turn_files']=items.map{|e|e['name']}.take(12)
+    state['turn_files']=items.map{|e|e['name']}.take(64)
     state['turn_files'].unshift("소스 폴더 · #{sources.size}개") if bundle
     state['folder_id']=folder
     state['info']['status']='queued'

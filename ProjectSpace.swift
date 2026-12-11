@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SharedAsset: Decodable, Identifiable {
     let id: String, name: String, bytes: Int
+    var autoAttach: Bool? = nil
 }
 struct MemorySuggestion: Decodable, Identifiable {
     let id:String, text:String, sources:[String]
@@ -19,13 +20,13 @@ enum ProjectTransport {
         let dismissed: [String], keep: [String]
         let files: [Submission.Attachment]
     }
-    static func exchange(_ key: String, _ save: ProjectProfile? = nil, _ urls: [URL] = []) async throws
+    static func exchange(_ key: String, _ save: ProjectProfile? = nil, _ urls: [URL] = [], originalsOnly: Bool = false) async throws
         -> ProjectProfile
     {
         try await Task.detached(priority: .userInitiated) {
             let p = save ?? ProjectProfile()
             let packet = Packet(
-                method: save == nil ? "read" : "save", folderID: key, version: p.version,
+                method: save == nil ? "read" : (originalsOnly ? "store-originals" : "save"), folderID: key, version: p.version,
                 instructions: p.instructions, memory: p.memory, dismissed: p.dismissed ?? [], keep: p.assets.map(\.id),
                 files: try Submission.read(urls))
             var header = Data("MP2 ".utf8)
@@ -46,6 +47,7 @@ struct ProjectSpace: View {
     @Environment(\.dismiss) private var dismiss
     @PanelState var profile = ProjectProfile()
     @PanelState var suggestions: [MemorySuggestion] = []
+    @PanelState private var autoAttach = true
     @PanelState private var uploads: [URL] = []
     @PanelState var section = 0
     @PanelState private var issue = ""
@@ -55,7 +57,18 @@ struct ProjectSpace: View {
         let p = NSOpenPanel()
         p.allowsMultipleSelection = true
         p.canChooseDirectories = false
-        if p.runModal() == .OK { for url in p.urls where !uploads.contains(url) { uploads.append(url) } }
+        guard p.runModal() == .OK else { return }
+        let added = p.urls.filter { !uploads.contains($0) }
+        guard profile.assets.count + uploads.count + added.count <= 128 else {
+            issue = tr("프로젝트 자료는 최대 128개입니다.")
+            return
+        }
+        if autoAttach && profile.assets.filter({ $0.autoAttach != false }).count + uploads.count + added.count > 64 {
+            issue = tr("자동 첨부는 64개까지입니다. 자동 첨부를 끄면 원본을 보관할 수 있습니다.")
+            return
+        }
+        uploads.append(contentsOf: added)
+        issue = ""
     }
     private func editor(_ title: String, _ text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -86,14 +99,13 @@ struct ProjectSpace: View {
                 if section == 0 {
                     editor("이 프로젝트의 모든 대화에 적용할 작업 원칙과 선호 사항", $profile.instructions)
                 } else if section == 1 {
-                    Text("새 대화에 자동 첨부되어 AI에 전달됩니다. 기존 대화는 당시 첨부본을 유지합니다.").font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Toggle("추가할 파일을 새 대화에 자동 첨부", isOn: $autoAttach)
                     ScrollView {
                         VStack(spacing: 5) {
                             ForEach(profile.assets) { a in
                                 row(
                                     a.name,
-                                    ByteCountFormatter.string(fromByteCount: Int64(a.bytes), countStyle: .file)
+                                    (a.autoAttach == false ? tr("원본 보관") + " · " : "") + ByteCountFormatter.string(fromByteCount: Int64(a.bytes), countStyle: .file)
                                 ) { profile.assets.removeAll { $0.id == a.id } }
                             }
                             ForEach(uploads, id: \.self) { u in
@@ -102,7 +114,7 @@ struct ProjectSpace: View {
                         }
                     }
                     Button(action: pick) { Label("자료 선택", systemImage: "plus") }.disabled(
-                        profile.assets.count + uploads.count >= 12)
+                        profile.assets.count + uploads.count >= 128)
                 } else {
                     editor("다음 요청에서 참고할 확정 사항", $profile.memory)
                     if !suggestions.isEmpty {
@@ -138,7 +150,7 @@ struct ProjectSpace: View {
                 Text(
                     issue.isEmpty
                         ? (section == 1
-                            ? "\(profile.assets.count+uploads.count) / 12개"
+                            ? "\(profile.assets.count+uploads.count) / 128개"
                             : "\((profile.memory+profile.instructions).utf8.count) / 16,000 B") : issue
                 )
                 .font(.caption).foregroundStyle(issue.isEmpty ? Color.secondary : .orange).lineLimit(3).help(issue)
@@ -148,7 +160,7 @@ struct ProjectSpace: View {
                     busy = true
                     Task {
                         do {
-                            _ = try await ProjectTransport.exchange(folder.id, profile, uploads)
+                            _ = try await ProjectTransport.exchange(folder.id, profile, uploads, originalsOnly: !autoAttach)
                             dismiss()
                         } catch {
                             issue = error.localizedDescription

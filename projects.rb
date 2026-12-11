@@ -256,7 +256,7 @@ def continue_project(state,job,parent,request,reference=nil)
     raise '원본 첨부가 변경됐습니다.' unless Digest::SHA256.hexdigest(source)==old['refs_digest']
     new_data=JSON.parse(File.binread(File.join(dir,'manifest.json')))
     data=JSON.parse(source)
-    raise '누적 첨부 자료가 너무 많습니다.' if data['images'].size+new_data['images'].size>12 || data['items'].size+new_data['items'].size>3000
+    raise '누적 첨부 자료가 너무 많습니다.' if data['images'].size+new_data['images'].size>48 || data['items'].size+new_data['items'].size>3000
     merged=File.join(job,'merged')
     Dir.mkdir(merged,0700)
     all={'images'=>[],'items'=>[],'omitted'=>0}

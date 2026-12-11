@@ -34,14 +34,14 @@ def shared(key):
     if not key:
         return []
     root=directory(key)
-    return [file_path(root,a) for a in load(root)['assets']]
+    return [file_path(root,a) for a in load(root)['assets'] if a.get('autoAttach',True)]
 
 def library(req,stream):
     key=req['folderID']
     root=directory(key)
     if req['method']=='read':
         return load(root)
-    if req['method']!='save':
+    if req['method'] not in ('save','store-originals'):
         raise ValueError('잘못된 요청입니다.')
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
     rejected=req.get('dismissed',load(root).get('dismissed',[]))
@@ -59,8 +59,8 @@ def library(req,stream):
             size=item['bytes']
             if not name or name.startswith('.') or Path(name).name!=name or re.search(r'[\\:\x00-\x1f]|credential|password|private.key|secret',name,re.I):
                 raise ValueError('공용 자료 이름을 확인하세요.')
-            if type(size)!=int or size<0 or total+size>MAX or len(added)>=12:
-                raise ValueError('자료는 최대 12개, 합계 512 MiB입니다.')
+            if type(size)!=int or size<0 or total+size>MAX or len(added)>=128:
+                raise ValueError('자료는 최대 128개, 합계 512 MiB입니다.')
             total+=size
             uid=secrets.token_hex(12)
             target=Path(folder)/uid
@@ -76,7 +76,7 @@ def library(req,stream):
                     tail=block[-128:]
                     out.write(block)
                     size-=len(block)
-            added.append(dict(id=uid,name=name,bytes=item['bytes']))
+            added.append(dict(id=uid,name=name,bytes=item['bytes'],autoAttach=req['method']!='store-originals'))
         if stream.read(1):
             raise ValueError('자료 크기를 확인하세요.')
         with (BASE/'projects.lock').open('a') as lock:
@@ -88,8 +88,11 @@ def library(req,stream):
             assets=retained+added
             if len({a['name'].casefold() for a in assets})!=len(assets):
                 raise ValueError('같은 이름의 자료가 있습니다.')
-            if len(assets)>12 or sum(a['bytes'] for a in assets)>MAX:
-                raise ValueError('자료는 최대 12개, 합계 512 MiB입니다.')
+            if len(assets)>128 or sum(a['bytes'] for a in assets)>MAX:
+                raise ValueError('자료는 최대 128개, 합계 512 MiB입니다.')
+            automatic=[a for a in assets if a.get('autoAttach',True)]
+            if len(automatic)>64 or sum(Path(a['name']).suffix.lower() in ('.png','.jpg','.jpeg','.webp','.bmp','.gif') for a in automatic)>48:
+                raise ValueError('자동 첨부는 64개, 이미지 파일은 48개까지입니다. 추가할 파일의 자동 첨부를 끄면 원본을 보관할 수 있습니다.')
             profile=dict(version=secrets.token_hex(8),instructions=rules,memory=note,assets=assets,dismissed=rejected)
             tmp=Path(folder)/'profile.json'
             tmp.write_text(json.dumps(profile,ensure_ascii=False))

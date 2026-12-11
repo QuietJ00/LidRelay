@@ -115,3 +115,7 @@ Requests and files may go to multiple providers, including fallbacks. Local stil
 - Finish active jobs. Run `git pull --ff-only` on each Mac. Repeat the matching setup command on the execution Mac first, then the build and install command on the client. Local uses one Mac for both. Keep the runner directory and its `models.json`.
 - If a CLI is missing, check `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. For SSH issues, repeat the batch check above. Check the job list before resubmitting.
 - Run `bash check.sh` to test both builds without installing them. Builds are ad-hoc signed and are not notarized by Apple.
+
+### Store original files
+
+Open the project menu → Instructions and shared files → Shared files. Turn off automatic attachment for new files, select the originals and save. Stored originals are excluded from future AI requests. Each project can store 128 files totaling 512 MiB. A request accepts 64 direct attachments totaling 512 MiB, with up to 48 analysis images or rendered pages.
