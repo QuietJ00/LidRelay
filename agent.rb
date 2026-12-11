@@ -22,7 +22,7 @@ end
 def agent_path?(name)
   name.is_a?(String) && name.bytesize.between?(1,180) && !SENSITIVE.match?(name) &&
     name.split('/',-1).all?{|part|part.match?(/\A[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*\z/)} &&
-    (SOURCE.match?(name) || name.match?(/\.(csv|tsv|pdf|xlsx|pptx|docx|png|jpe?g|webp|gif|svg|wav|mp3|mp4|zip|log)$/i))
+    (SOURCE.match?(name) || name.match?(/\.(csv|tsv|pdf|xlsx|pptx|docx|png|jpe?g|webp|gif|wav|mp3|mp4|zip|log)$/i))
 end
 
 def direct_answer?(s)
@@ -212,8 +212,18 @@ def agent_publish(s,work,answer)
   end
   media=names.grep(/\.(?:pdf|png|jpe?g|webp|gif)\z/i)
   unless media.empty?
-    result=AgentShell.run(work,Shellwords.join(['python3','-I','-c',Deliverables::VERIFY_MEDIA,*media]))
-    raise ArgumentError,"결과 파일 열기 검증 실패: #{clean_note(result['output'],350)}" unless result['exit']==0
+    Dir.mktmpdir('verify-output-',File.join(BASE,'runs')) do |job|
+      verified=File.join(job,'work')
+      Dir.mkdir(verified,0700)
+      inputs=media.each_with_index.map do |name,index|
+        leaf="file#{index}"+File.extname(name)
+        File.binwrite(File.join(verified,leaf),changes.fetch(name))
+        leaf
+      end
+      python=File.join(BASE,'doc-runtime/bin/python')
+      result=AgentShell.run(verified,Shellwords.join([python,'-I','-c',Deliverables::VERIFY_MEDIA,*inputs]))
+      raise ArgumentError,"결과 파일 열기 검증 실패: #{clean_note(result['output'],350)}" unless result['exit']==0
+    end
   end
   summary=clean_note(answer['summary'],48000)
   raise '결과 요약이 필요합니다.' if summary.strip.empty?
@@ -240,7 +250,7 @@ def run_agent(s,job,override)
     else
       File.open(dest,'wx',0600){|io|io.write(draft)}
     end
-    (s['previous_outputs']||=[]) << name
+    s['previous_outputs']=Array(s['previous_outputs']) | [name]
   end
   s['auto_wait']=override if override
   s['quota']={}

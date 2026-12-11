@@ -29,7 +29,7 @@ def revision_checkpoint(s,parent,id,text)
     n.delete('slide_source') unless requested['formats']==['pptx']
     n.delete('slide_runs') unless n['slide_source']
     if Deliverables.separate?(requested)
-      n['previous_document']=s.fetch('files').fetch('document.json')
+      n['previous_document']=s.dig('files','document.json')
       setup_agent(n,task)
       n['automatic']=true
     else

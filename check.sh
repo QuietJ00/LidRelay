@@ -11,6 +11,7 @@ for path in Path('.').glob('*.py'):
 PY
 /usr/bin/ruby test_model_settings.rb
 /usr/bin/ruby pipeline_test.rb
+/usr/bin/ruby tests/requested_outputs.rb
 /usr/bin/ruby capabilities_test.rb
 /usr/bin/ruby platform_test.rb
 /usr/bin/ruby mission_test.rb
