@@ -469,29 +469,6 @@ private struct CopyResponse: View {
         .help(copied ? "복사됨" : "답변 복사").accessibilityLabel("답변 복사")
     }
 }
-private struct PulseGlyph: View {
-    let unit: CGFloat
-    var working = false
-    private func bars(_ time: Double?) -> some View {
-        HStack(alignment: .bottom, spacing: unit * 0.25) {
-            ForEach(0..<3, id: \.self) { i in
-                let rest = 1.55 + Double(i) * 0.5
-                let lift = time.map { sin($0 * 4.6 - Double(i) * 1.18) } ?? 0
-                let h = time == nil ? rest : 1.69 + 0.18 * Double(i) + lift * 0.61
-                RoundedRectangle(cornerRadius: unit * 0.24, style: .continuous).frame(width: unit, height: unit * h)
-            }
-        }.frame(height: unit * 2.7, alignment: .bottom).accessibilityHidden(true)
-    }
-    var body: some View {
-        if working {
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
-                bars(tick.date.timeIntervalSinceReferenceDate)
-            }
-        } else {
-            bars(nil)
-        }
-    }
-}
 struct StudioView: View {
     @StateObject var preview = PreviewBoard()
     @AppStorage("studio.preview.ratio") private var ratio = 0.49
@@ -868,7 +845,7 @@ struct StudioView: View {
                     Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 16))
             }
             HStack(spacing: 8) {
-                PulseGlyph(unit: 4.2, working: c?.status == "running" && c?.finished == false)
+                RelayGlyph(working: c?.status == "running" && c?.finished == false).frame(width:16,height:16).accessibilityHidden(true)
                 Text(Endpoint.name).font(.system(size: 13, weight: .semibold))
                 if let c {
                     Text(Date(timeIntervalSince1970: c.time), format: .dateTime.month().day().hour().minute()).font(
@@ -923,7 +900,7 @@ struct StudioView: View {
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
             if !t.answer.isEmpty {
-                AnswerBody(text:t.answer,board:preview).id(t.answer)
+                AnswerBody(text:t.answer,board:preview).equatable()
             } else if let c, !c.finished, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             }
@@ -958,11 +935,10 @@ struct StudioView: View {
                 }.frame(maxWidth: 688).padding(.horizontal, preview.visible ? 16 : 28).frame(maxWidth: .infinity)
             }.onAppear {
                 followEnd = true
-                scroll.scrollTo(searchTarget ?? "end", anchor: searchTarget == nil ? .bottom : .top)
             }.onChange(of: model.turns.last?.id, initial: true) { _, _ in
-                guard followEnd || model.turns.count <= 1 else { return }
-                DispatchQueue.main.async { scroll.scrollTo(searchTarget ?? "end", anchor: searchTarget == nil ? .bottom : .top) }
-            }.onChange(of: model.turns.map(\.id) + [searchTarget ?? ""]) { _, _ in
+                guard searchTarget == nil, followEnd, !model.turns.isEmpty else { return }
+                DispatchQueue.main.async { if searchTarget == nil && followEnd {scroll.scrollTo("end",anchor:.bottom)} }
+            }.onChange(of: model.turns.map(\.id) + [searchTarget ?? ""], initial:true) { _, _ in
                 if let id = searchTarget, model.turns.contains(where:{ $0.id == id }) {
                     DispatchQueue.main.async { scroll.scrollTo(id, anchor:.top); searchTarget = nil }
                 }

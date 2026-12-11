@@ -165,6 +165,7 @@ new ResizeObserver(measure).observe(root);
 async function renderAnswer(source){
   const math=[];
   try {
+    if(window.Chart) root.querySelectorAll('canvas').forEach(c=>window.Chart.getChart(c)?.destroy());
     root.innerHTML=markdown(source,math);
     polishEmphasis();
     for(const node of root.querySelectorAll('input')){
