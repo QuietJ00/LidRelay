@@ -69,8 +69,12 @@ final class TranscriptScrollView: NSView {
             if discrete && !webGesture && hit.enclosingScrollView !== scroll { return false }
         }
         if discrete {
-            guard inside, abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
-                  !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return false }
+            guard inside, abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return false }
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                guard webGesture else { return false }
+                scroll.scrollWheel(with: event)
+                return true
+            }
             return ease(event.scrollingDeltaY, in: scroll)
         }
         stopEasing()

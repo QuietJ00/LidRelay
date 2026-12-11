@@ -98,6 +98,7 @@ private struct CommandItem: Identifiable {
         }
         return ([team] + rows).filter { item in
             query.isEmpty || item.command.lowercased().hasPrefix(query) || item.name.lowercased().contains(query)
+                || (item.provider + ":" + item.name).lowercased().hasPrefix(query)
                 || item.provider.lowercased().hasPrefix(query) || (query == "gpt" && item.provider == "CODEX")
                 || (query == "gemini" && item.provider == "ANTIGRAVITY")
         }
@@ -220,7 +221,7 @@ private struct CommandRows: View {
         guard height>=40,width>80 else {reset();return}
         let rect=NSRect(x:min(max(anchor.minX,usable.minX),usable.maxX-width),y:useAbove ? anchor.maxY+5 : anchor.minY-5-height,width:width,height:height)
         let view = CommandRows(rows: items, index: index, saving: saving, issue: issue,
-                               retry: { [weak self] in self?.schedule() },
+                               retry: { [weak self] in self?.issue = nil; self?.schedule() },
                                pick: { [weak self] in self?.choose($0) },
                                toggle: { [weak self] in self?.choose($0, toggleOnly: true) })
         if let h=host {h.rootView=view} else {
@@ -263,14 +264,14 @@ private struct CommandRows: View {
                 if !toggleOnly, let v, self.generation == epoch, self.scope == selectedScope,
                    self.current() == token, v.string == draft {
                     self.insert(item.command, token: token, editor: v)
-                } else { self.schedule() }
+                } else if self.token != nil { self.schedule() }
             } catch {
                 guard let self else { return }
                 self.saving = false
                 self.catalog = nil
                 CatalogReply.recent = nil
                 if self.generation == epoch { self.issue = error.localizedDescription }
-                self.schedule()
+                if self.token != nil { self.schedule() }
             }
         }
     }
