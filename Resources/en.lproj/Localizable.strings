@@ -577,3 +577,4 @@
 "휴지통에서 작업 복원" = "Restore task from Trash";
 "%lld단계 · 질문 %lld개 남음" = "%lld steps · %lld open questions";
 "계획 생성 1회 · 실행 시 기본 1~4회 예상\n도구·재검토·하위 분석 별도" = "1 planning call · typically 1–4 execution calls\nTools, rechecks and subagents are extra";
+"여러 AI에 병렬 분석 요청" = "Ask multiple AIs to analyze in parallel";

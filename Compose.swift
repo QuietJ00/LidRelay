@@ -360,7 +360,7 @@ struct ComposeView: View {
                     .foregroundStyle(.secondary).padding(.leading, 17).padding(.top, 16)
                     .allowsHitTesting(false)
                 }
-                RequestEditor(text: $draft.text, typing: $typing, draft: draft, receive: paste)
+                RequestEditor(text: $draft.text, typing: $typing, draft: draft, scope: model.current?.folder ?? model.folder, receive: paste)
                     .padding(.horizontal, 12).padding(.top, 15).padding(.bottom, 8)
             }.font(.system(size: 15)).frame(height: editorHeight)
                 .background(
@@ -370,10 +370,6 @@ struct ComposeView: View {
                             measure()
                         }
                     })
-            if text.hasPrefix("/") && !text.contains(where: { $0.isWhitespace }) {
-                SkillCommands(text: $draft.text, scope: model.current?.folder ?? model.folder)
-                    .padding(.horizontal, 16).padding(.bottom, 6)
-            }
             if let ref = draft.reference {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.triangle.branch")
