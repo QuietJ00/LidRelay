@@ -15,3 +15,6 @@ for s in ["https://","/tmp/a","path/hi","이미 /team ","일/이"] {
 }
 precondition(SlashToken.at("/team",NSRange(location:1,length:2))==nil)
 print("PASS slash insertion, suffix, Unicode, URL/path and selection")
+
+let beforeBreak=SlashToken.at("/t\n다음",NSRange(location:2,length:0))!
+precondition(beforeBreak.insertion("team",in:"/t\n다음").1==5)

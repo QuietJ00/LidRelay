@@ -103,7 +103,10 @@ private struct CommandRows: View {
     private var observation:[NSObjectProtocol]=[]
     init(_ editor:RequestTextView){self.editor=editor}
     func reset(){
-        task?.cancel(); task=nil;token=nil;index=0;items=[]
+        task?.cancel(); task=nil;dismissRows()
+    }
+    private func dismissRows(){
+        token=nil; index=0; items=[]
         if let panel {panel.parent?.removeChildWindow(panel)};panel?.orderOut(nil);panel=nil;host=nil
         observation.forEach(NotificationCenter.default.removeObserver);observation=[]
     }
@@ -121,6 +124,7 @@ private struct CommandRows: View {
         if token != now {index=0}; token=now
         guard let data=catalog, let recent=CatalogReply.recent,
               recent.1.revision==data.revision, Date().timeIntervalSince(recent.0)<30 else {
+            dismissRows()
             guard task==nil else {return}
             task=Task { [weak self] in
                 let result=try? await CatalogReply.commands()

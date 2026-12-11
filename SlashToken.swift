@@ -17,6 +17,7 @@ struct SlashToken: Equatable {
     }
     func insertion(_ name:String, in text:String) -> (String,Int) {
         let addSpace=NSMaxRange(range)==text.utf16.count
-        return ("/"+name+(addSpace ? " " : ""),range.location+name.utf16.count+2)
+        let skip=addSpace || (text as NSString).character(at:NSMaxRange(range))==32 ? 1 : 0
+        return ("/"+name+(addSpace ? " " : ""),range.location+1+name.utf16.count+skip)
     }
 }
