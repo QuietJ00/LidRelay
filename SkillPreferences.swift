@@ -106,11 +106,17 @@ private struct CommandItem: Identifiable {
 
 private struct CommandRows: View {
     let rows: [CommandItem], index: Int, saving: Bool, issue: String?
-    let pick: (String) -> Void, toggle: (String) -> Void
+    let retry: () -> Void, pick: (String) -> Void, toggle: (String) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            if let issue { Text(issue).font(.caption).foregroundStyle(.secondary).lineLimit(2).padding(6) }
+            if let issue {
+                HStack {
+                    Text(issue).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer(minLength: 4)
+                    if rows.isEmpty { Button(tr("다시 시도"), action: retry).controlSize(.small) }
+                }.padding(8)
+            }
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(spacing: 1) {
@@ -186,10 +192,19 @@ private struct CommandRows: View {
             dismissRows()
             guard task==nil else {return}
             task=Task { [weak self] in
-                let result=try? await CatalogReply.commands()
-                guard let self,!Task.isCancelled else {return}
-                self.task=nil
-                if let result {self.catalog=result;self.refresh()} else {self.reset()}
+                do {
+                    let result = try await CatalogReply.commands()
+                    guard let self, !Task.isCancelled else { return }
+                    self.task = nil
+                    self.catalog = result
+                    self.refresh()
+                } catch {
+                    guard let self, !Task.isCancelled, let current = self.current() else { return }
+                    self.task = nil
+                    self.token = current
+                    self.issue = error.localizedDescription
+                    self.draw()
+                }
             };return
         }
         items = CommandItem.catalog(data, scope: scope, query: now.query)
@@ -205,6 +220,7 @@ private struct CommandRows: View {
         guard height>=40,width>80 else {reset();return}
         let rect=NSRect(x:min(max(anchor.minX,usable.minX),usable.maxX-width),y:useAbove ? anchor.maxY+5 : anchor.minY-5-height,width:width,height:height)
         let view = CommandRows(rows: items, index: index, saving: saving, issue: issue,
+                               retry: { [weak self] in self?.schedule() },
                                pick: { [weak self] in self?.choose($0) },
                                toggle: { [weak self] in self?.choose($0, toggleOnly: true) })
         if let h=host {h.rootView=view} else {
@@ -251,6 +267,7 @@ private struct CommandRows: View {
             } catch {
                 guard let self else { return }
                 self.saving = false
+                self.catalog = nil
                 CatalogReply.recent = nil
                 if self.generation == epoch { self.issue = error.localizedDescription }
                 self.schedule()
@@ -266,12 +283,13 @@ private struct CommandRows: View {
     }
     func handle(_ event:NSEvent)->Bool{
         guard event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,
-              panel != nil,!items.isEmpty,token==current() else {return false}
+              panel != nil,token==current() else {return false}
+        if event.keyCode == 53 { reset(); return true }
+        guard !items.isEmpty else {return false}
         switch event.keyCode {
         case 125:index=min(index+1,items.count-1);draw()
         case 126:index=max(index-1,0);draw()
         case 36,76,48:choose(items[index].id)
-        case 53:reset()
         default:return false
         }
         return true
