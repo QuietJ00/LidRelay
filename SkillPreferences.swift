@@ -64,37 +64,130 @@ private struct CatalogReply: Decodable {
     }
 }
 
-struct SkillCommands: View {
-    @Binding var text: String
-    let scope: String
-    @PanelState private var names: [String] = []
-    @PanelState private var loaded = false
-
-    var body: some View {
-        let matches = names.filter { $0.lowercased().hasPrefix(text.lowercased()) }
-        HStack {
-            if !matches.isEmpty {
-                Menu("명령 선택") {
-                    ForEach(matches, id: \.self) { name in Button(name) { text = name + " " } }
-                }.fixedSize()
-                Text(matches.prefix(3).joined(separator: "   ")).lineLimit(1)
-            } else {
-                Text(loaded ? "일치하는 명령 없음" : "명령 확인 중…")
-            }
-            Spacer()
-            Button("스킬 및 도구") { SkillPreferences.shared.show() }.buttonStyle(.link)
-        }.font(.caption).foregroundStyle(.secondary).controlSize(.small)
-        .task(id: scope) {
-            names = []
-            loaded = false
-            defer { loaded = true }
-            guard let data = try? await CatalogReply.commands(), !Task.isCancelled else { return }
-            let settings = data.policy(scope)
-            let active = data.skills.filter { settings.enabled.contains($0.id) }.map { "/" + $0.name }
-            names = Array(Set(active + (settings.team == "off" ? [] : ["/team"]))).sorted()
-        }
+private struct CommandItem: Identifiable {
+    let id:String, detail:String
+}
+private struct CommandRows: View {
+    let rows:[CommandItem], index:Int, pick:(String)->Void
+    var body:some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing:1) {
+                    ForEach(Array(rows.enumerated()),id:\.element.id) { i, item in
+                        Button {pick(item.id)} label:{
+                            HStack(spacing:9) {
+                                Image(systemName:item.id=="team" ? "person.2" : "sparkle")
+                                    .frame(width:18).foregroundStyle(.secondary)
+                                Text("/"+item.id).fontWeight(.medium).lineLimit(1)
+                                Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Spacer(minLength:0)
+                            }.padding(.horizontal,9).frame(height:32).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        .background(RoundedRectangle(cornerRadius:6).fill(i==index ? Color.primary.opacity(0.11) : .clear))
+                        .id(item.id)
+                    }
+                }.padding(5)
+            }.onChange(of:index,initial:true) { _,i in if rows.indices.contains(i) {reader.scrollTo(rows[i].id)} }
+        }.background(.regularMaterial,in:RoundedRectangle(cornerRadius:11))
+        .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(.primary.opacity(0.14)))
     }
 }
+
+@MainActor final class ComposerCommands {
+    private weak var editor:RequestTextView?
+    var scope="" {didSet {if oldValue != scope {reset();catalog=nil;schedule()}}}
+    private var catalog:CatalogReply?, task:Task<Void,Never>?
+    private var scheduled=false, index=0
+    private var token:SlashToken?, items:[CommandItem]=[]
+    private var panel:NSPanel?, host:NSHostingView<CommandRows>?
+    private var observation:[NSObjectProtocol]=[]
+    init(_ editor:RequestTextView){self.editor=editor}
+    func reset(){
+        task?.cancel(); task=nil;dismissRows()
+    }
+    private func dismissRows(){
+        token=nil; index=0; items=[]
+        if let panel {panel.parent?.removeChildWindow(panel)};panel?.orderOut(nil);panel=nil;host=nil
+        observation.forEach(NotificationCenter.default.removeObserver);observation=[]
+    }
+    func schedule(){
+        guard !scheduled else {return}; scheduled=true
+        DispatchQueue.main.async {[weak self] in self?.scheduled=false;self?.refresh()}
+    }
+    private func current()->SlashToken? {
+        guard let v=editor, v.window?.isKeyWindow==true, v.window?.firstResponder===v,
+              v.isEditable, !v.hasMarkedText() else {return nil}
+        return .at(v.string,v.selectedRange())
+    }
+    private func refresh(){
+        guard let now=current() else {reset();return}
+        if token != now {index=0}; token=now
+        guard let data=catalog, let recent=CatalogReply.recent,
+              recent.1.revision==data.revision, Date().timeIntervalSince(recent.0)<30 else {
+            dismissRows()
+            guard task==nil else {return}
+            task=Task { [weak self] in
+                let result=try? await CatalogReply.commands()
+                guard let self,!Task.isCancelled else {return}
+                self.task=nil
+                if let result {self.catalog=result;self.refresh()} else {self.reset()}
+            };return
+        }
+        let policy=data.policy(scope)
+        var unique=[String:CommandItem]()
+        for s in data.skills where policy.enabled.contains(s.id) {
+            unique[s.name]=CommandItem(id:s.name,detail:s.description)
+        }
+        if policy.team != "off" {unique["team"]=CommandItem(id:"team",detail:tr("여러 AI에 병렬 분석 요청"))}
+        items=unique.values.filter{$0.id.lowercased().hasPrefix(now.query)}.sorted{
+            if ($0.id=="team") != ($1.id=="team") {return $0.id=="team"};return $0.id<$1.id
+        }
+        guard !items.isEmpty else {reset();return}
+        index=min(index,items.count-1);draw()
+    }
+    private func draw(){
+        guard let v=editor,let scroll=v.enclosingScrollView,let w=v.window,let screen=w.screen else {reset();return}
+        let anchor=w.convertToScreen(scroll.convert(scroll.bounds,to:nil)), usable=w.convertToScreen(w.contentLayoutRect).intersection(screen.visibleFrame).insetBy(dx:8,dy:8)
+        let above=usable.maxY-anchor.maxY-5,below=anchor.minY-usable.minY-5
+        let full=CGFloat(min(items.count,6))*33+10, useAbove=above>=full || above>=below
+        let height=min(full,useAbove ? above:below), width=min(anchor.width,usable.width)
+        guard height>=40,width>80 else {reset();return}
+        let rect=NSRect(x:min(max(anchor.minX,usable.minX),usable.maxX-width),y:useAbove ? anchor.maxY+5 : anchor.minY-5-height,width:width,height:height)
+        let view=CommandRows(rows:items,index:index,pick:{[weak self] name in self?.choose(name)})
+        if let h=host {h.rootView=view} else {
+            let p=NSPanel(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+            p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=true;p.becomesKeyOnlyIfNeeded=true
+            p.isReleasedWhenClosed=false
+            let h=NSHostingView(rootView:view);p.contentView=h;host=h;panel=p
+            w.addChildWindow(p,ordered:.above)
+            for event in [NSWindow.willCloseNotification,NSWindow.didResignKeyNotification,NSWindow.willMiniaturizeNotification] {
+                observation.append(NotificationCenter.default.addObserver(forName:event,object:w,queue:.main){[weak self] _ in MainActor.assumeIsolated{self?.reset()}})
+            }
+            observation.append(NotificationCenter.default.addObserver(forName:NSWindow.didResizeNotification,object:w,queue:.main){[weak self] _ in MainActor.assumeIsolated{self?.schedule()}})
+        }
+        panel?.setFrame(rect,display:true)
+    }
+    private func choose(_ name:String){
+        guard let v=editor,let t=current(),t==token,items.contains(where:{$0.id==name}) else {reset();return}
+        let (word,caret)=t.insertion(name,in:v.string)
+        reset()
+        v.insertText(word,replacementRange:t.range)
+        v.setSelectedRange(NSRange(location:caret,length:0))
+    }
+    func handle(_ event:NSEvent)->Bool{
+        guard event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,
+              panel != nil,!items.isEmpty,token==current() else {return false}
+        switch event.keyCode {
+        case 125:index=min(index+1,items.count-1);draw()
+        case 126:index=max(index-1,0);draw()
+        case 36,76,48:choose(items[index].id)
+        case 53:reset()
+        default:return false
+        }
+        return true
+    }
+}
+
 
 private struct SkillEditor: View {
     @PanelState private var catalog: CatalogReply?

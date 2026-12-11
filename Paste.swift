@@ -53,6 +53,15 @@ final class PasteFiles {
 }
 
 final class RequestTextView: NSTextView {
+    lazy var commands = ComposerCommands(self)
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow != window { commands.reset() }
+        super.viewWillMove(toWindow:newWindow)
+    }
+    override func keyDown(with event:NSEvent) {
+        if !hasMarkedText(), commands.handle(event) { return }
+        super.keyDown(with:event)
+    }
     var receive: ((NSPasteboard) -> Void)?
     var focusChanged: ((Bool) -> Void)?
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
@@ -85,7 +94,7 @@ final class RequestTextView: NSTextView {
     }
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { focusChanged?(false) }
+        if ok { commands.reset(); focusChanged?(false) }
         return ok
     }
 }
@@ -94,10 +103,12 @@ struct RequestEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var typing: Bool
     let draft: Studio.Draft
+    let scope: String
     let receive: (NSPasteboard) -> Void
     final class Coordinator: NSObject, NSTextViewDelegate {
         weak var draft: Studio.Draft?
         func textViewDidChangeSelection(_ notification: Notification) {
+            (notification.object as? RequestTextView)?.commands.schedule()
             if let v = notification.object as? NSTextView, !v.hasMarkedText(), v.string == draft?.text {
                 draft?.cursor = v.selectedRange().location
             }
@@ -105,6 +116,7 @@ struct RequestEditor: NSViewRepresentable {
         var value: Binding<String>
         init(_ value: Binding<String>) { self.value = value }
         func textDidChange(_ notification: Notification) {
+            (notification.object as? RequestTextView)?.commands.schedule()
             if let view = notification.object as? NSTextView, value.wrappedValue != view.string {
                 value.wrappedValue = view.string
             }
@@ -142,7 +154,9 @@ struct RequestEditor: NSViewRepresentable {
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? RequestTextView else { return }
+        view.commands.scope = scope
         view.isEditable = context.environment.isEnabled
+        if !view.isEditable {view.commands.reset()}
         view.receive = receive
         if !view.hasMarkedText(), view.string != text {
             let caret = view.string.isEmpty ? min(max(0, draft.cursor), text.utf16.count) : text.utf16.count
