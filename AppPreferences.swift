@@ -8,13 +8,26 @@ struct DevTool: Decodable, Identifiable {
 
 func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
 
+enum AppAppearance {
+    static let key = "interfaceAppearance"
+    @MainActor static func apply(_ value:String) {
+        switch value {
+        case "light": NSApp.appearance = NSAppearance(named:.aqua)
+        case "dark": NSApp.appearance = NSAppearance(named:.darkAqua)
+        default: NSApp.appearance = nil
+        }
+    }
+}
+
 @MainActor final class AppPreferences {
     static let shared = AppPreferences()
     private var window: NSWindow?
     func show(run: String? = nil) {
         let w = window ?? NSWindow(contentRect:NSRect(x:0,y:0,width:470,height:450),
                                    styleMask:[.titled,.closable], backing:.buffered, defer:false)
-        w.contentViewController = NSHostingController(rootView: EnvironmentEditor(run:run))
+        let controller=NSHostingController(rootView:EnvironmentEditor(run:run))
+        controller.sizingOptions = [.preferredContentSize]
+        w.contentViewController = controller
         w.title = tr("환경 및 앱 설정")
         w.isReleasedWhenClosed = false
         if window == nil { w.center() }
@@ -32,6 +45,7 @@ private struct EnvironmentEditor: View {
     @PanelState private var selected: DevTool?
     @PanelState private var tab = 0
     @AppStorage("interfaceLanguage") private var language = "system"
+    @AppStorage(AppAppearance.key) private var appearance = "system"
     @AppStorage("automaticUpdates") private var automatic = false
     @ObservedObject private var updater = AppUpdater.shared
 
@@ -87,40 +101,71 @@ private struct EnvironmentEditor: View {
         }.font(.callout)
     }
     private var application: some View {
-        VStack(alignment:.leading,spacing:14) {
-            Picker("언어",selection:$language) {
-                Text("시스템 설정").tag("system")
-                Text("한국어").tag("ko")
-                Text("English").tag("en")
-            }.pickerStyle(.segmented).onChange(of:language) { _,code in
-                if code == "system" { UserDefaults.standard.removeObject(forKey:"AppleLanguages") }
-                else { UserDefaults.standard.set([code], forKey:"AppleLanguages") }
+        Grid(alignment:.topLeading,horizontalSpacing:18,verticalSpacing:14) {
+            GridRow(alignment:.center) {
+                Text("화면 모드")
+                Picker("화면 모드",selection:$appearance) {
+                    Text("라이트 모드").tag("light")
+                    Text("다크 모드").tag("dark")
+                    Text("자동").tag("system")
+                }.labelsHidden().pickerStyle(.segmented)
+                .help("자동은 Mac의 화면 모드를 따릅니다.")
+                .onChange(of:appearance) { _, value in AppAppearance.apply(value) }
             }
-            Text("언어 변경은 앱을 다시 열면 적용됩니다.").font(.caption).foregroundStyle(.secondary)
-            Divider()
-            Toggle("자동 업데이트",isOn:$automatic).onChange(of:automatic) { _,value in
-                if value { updater.check() } else { updater.cancelAutomatic() }
+            GridRow {
+                Text("언어").padding(.top,3)
+                VStack(alignment:.leading,spacing:6) {
+                    Picker("언어",selection:$language) {
+                        Text("시스템 설정").tag("system")
+                        Text("한국어").tag("ko")
+                        Text("English").tag("en")
+                    }.labelsHidden().pickerStyle(.segmented).onChange(of:language) { _,code in
+                        if code == "system" { UserDefaults.standard.removeObject(forKey:"AppleLanguages") }
+                        else { UserDefaults.standard.set([code], forKey:"AppleLanguages") }
+                    }
+                    Text("언어 변경은 앱을 다시 열면 적용됩니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            Text("시작할 때 새 버전을 확인하고 서명 검증 후 종료할 때 설치합니다.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            HStack {
-                Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-                Spacer()
-                if updater.busy { ProgressView().controlSize(.small) }
-                Button("업데이트 확인") { updater.check(manual:true) }.disabled(updater.busy)
+            Divider().gridCellColumns(2)
+            GridRow {
+                Text("업데이트").padding(.top,1)
+                VStack(alignment:.leading,spacing:6) {
+                    Toggle("자동 업데이트",isOn:$automatic).toggleStyle(.checkbox)
+                        .onChange(of:automatic) { _,value in
+                            if value { updater.check() } else { updater.cancelAutomatic() }
+                        }
+                    Text("시작할 때 새 버전을 확인하고 서명 검증 후 종료할 때 설치합니다.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                }
             }
-            Text(updater.status).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            Spacer()
+            GridRow {
+                Text("버전").padding(.top,3)
+                VStack(alignment:.leading,spacing:6) {
+                    HStack {
+                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
+                            .monospacedDigit()
+                        Spacer()
+                        if updater.busy { ProgressView().controlSize(.small) }
+                        Button("업데이트 확인") { updater.check(manual:true) }.disabled(updater.busy)
+                    }
+                    if !updater.status.isEmpty {
+                        Text(updater.status).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal:false,vertical:true)
+                    }
+                }
+            }
         }
     }
     var body: some View {
-        VStack(alignment:.leading,spacing:16) {
+        VStack(spacing:18) {
             Picker("",selection:$tab) {
                 Text("개발 환경").tag(0)
                 Text("앱 설정").tag(1)
-            }.labelsHidden().pickerStyle(.segmented)
-            if tab == 0 { tools } else { application }
-        }.padding(20).frame(width:470,height:450).task { await refresh() }
+            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            if tab == 0 { tools.frame(height:364) } else { application }
+        }.padding(20).frame(width:470).fixedSize(horizontal:false,vertical:true)
+        .task { await refresh() }
         .alert(item:$selected) { tool in
             Alert(title:Text("실행 Mac에 설치할까요?"),
                   message:Text(verbatim:"brew install --formula " + tool.id + "\n" + tr("공용 개발 도구와 의존성이 추가됩니다.")),

@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return m
     }()
     func applicationDidFinishLaunching(_ n: Notification) {
+        AppAppearance.apply(UserDefaults.standard.string(forKey:AppAppearance.key) ?? "system")
         if UserDefaults.standard.bool(forKey:"automaticUpdates") { AppUpdater.shared.check() }
         let menus = NSMenu()
         let edit = NSMenu(title: "편집")
