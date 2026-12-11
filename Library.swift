@@ -825,7 +825,7 @@ struct StudioView: View {
             }
         }.padding(.horizontal, inset).padding(.top, 42).padding(.bottom, 10).background(SideMaterial())
     }
-    private func message(_ t: Turn) -> some View {
+    private func message(_ t: Turn, deferWebView: Bool) -> some View {
         let c = model.byID[t.id]
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -900,7 +900,7 @@ struct StudioView: View {
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
             if !t.answer.isEmpty {
-                AnswerBody(text:t.answer,board:preview).equatable()
+                AnswerBody(text: t.answer, board: preview, deferWebView: deferWebView).equatable()
             } else if let c, !c.finished, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             }
@@ -922,25 +922,33 @@ struct StudioView: View {
     }
     @PanelState private var followEnd = true
     private var conversation: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if model.loadingThread && model.turns.isEmpty {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 28)
+        let recent = Set(model.turns.suffix(4).map(\.id))
+        return GeometryReader { viewport in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if model.loadingThread && model.turns.isEmpty {
+                            ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 28)
+                        }
+                        ForEach(model.turns) { turn in
+                            message(turn, deferWebView: !recent.contains(turn.id))
+                        }
+                        Color.clear.frame(height: 1).id("end")
+                            .onGeometryChange(for: Bool.self) { geometry in
+                                guard let viewport = geometry.bounds(of: .scrollView) else { return false }
+                                return viewport.insetBy(dx: 0, dy: -16).intersects(CGRect(origin: .zero, size: geometry.size))
+                            } action: { followEnd = $0 }
+                    }.frame(minHeight: viewport.size.height, alignment: .top)
+                    .background(TranscriptScrollSurface()).frame(maxWidth: 688).padding(.horizontal, preview.visible ? 16 : 28).frame(maxWidth: .infinity)
+                }.defaultScrollAnchor(.bottom).onAppear {
+                    followEnd = true
+                }.onChange(of: model.turns.last?.id, initial: true) { previous, _ in
+                    guard searchTarget == nil, previous == nil || followEnd, !model.turns.isEmpty else { return }
+                    DispatchQueue.main.async { if searchTarget == nil && (previous == nil || followEnd) {scroll.scrollTo("end",anchor:.bottom)} }
+                }.onChange(of: model.turns.map(\.id) + [searchTarget ?? ""], initial:true) { _, _ in
+                    if let id = searchTarget, model.turns.contains(where:{ $0.id == id }) {
+                        DispatchQueue.main.async { scroll.scrollTo(id, anchor:.top); searchTarget = nil }
                     }
-                    ForEach(model.turns) { turn in message(turn) }
-                    Color.clear.frame(height: 1).id("end").onAppear { followEnd = true }.onDisappear {
-                        followEnd = false
-                    }
-                }.background(TranscriptScrollSurface()).frame(maxWidth: 688).padding(.horizontal, preview.visible ? 16 : 28).frame(maxWidth: .infinity)
-            }.onAppear {
-                followEnd = true
-            }.onChange(of: model.turns.last?.id, initial: true) { _, _ in
-                guard searchTarget == nil, followEnd, !model.turns.isEmpty else { return }
-                DispatchQueue.main.async { if searchTarget == nil && followEnd {scroll.scrollTo("end",anchor:.bottom)} }
-            }.onChange(of: model.turns.map(\.id) + [searchTarget ?? ""], initial:true) { _, _ in
-                if let id = searchTarget, model.turns.contains(where:{ $0.id == id }) {
-                    DispatchQueue.main.async { scroll.scrollTo(id, anchor:.top); searchTarget = nil }
                 }
             }
         }

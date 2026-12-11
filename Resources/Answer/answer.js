@@ -158,6 +158,7 @@ async function enhanceCode(pre,index){
 }
 let lastHeight=0;
 function measure(){
+  if(!root.hasChildNodes())return;
   const height=Math.ceil(root.getBoundingClientRect().height);
   if(height!==lastHeight&&height>0){lastHeight=height;send('height',height)}
 }
