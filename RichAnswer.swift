@@ -1,7 +1,9 @@
 import SwiftUI
 import WebKit
 
-struct AnswerBody: View {
+struct AnswerBody: View, Equatable {
+    static func ==(a:Self,b:Self)->Bool {a.text==b.text && a.board===b.board}
+
     let text: String
     let board: PreviewBoard
     @PanelState private var height: CGFloat = 44
@@ -16,14 +18,21 @@ struct AnswerBody: View {
             AnswerWeb(text: text, board: board, height: $height, failed: $failed)
                 .frame(maxWidth: .infinity).frame(height: height)
         } else {
-            Text(verbatim: text).lineSpacing(6).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: text).onChange(of:text) { _,_ in if failed {failed=false} }.lineSpacing(6).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
 final class AnswerWebView: WKWebView {
+    private var vertical:Bool?
     override func scrollWheel(with event: NSEvent) {
-        if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), let scroll = enclosingScrollView {
+        if event.phase == .began || event.phase == .mayBegin {vertical=nil}
+        let x=abs(event.scrollingDeltaX),y=abs(event.scrollingDeltaY)
+        if (vertical==nil || (event.phase.isEmpty && event.momentumPhase.isEmpty)) && max(x,y)>0 {
+            vertical = y>=x
+        }
+        defer {if event.momentumPhase == .ended || event.phase == .cancelled {vertical=nil}}
+        if vertical != false, let scroll = enclosingScrollView {
             scroll.scrollWheel(with: event)
         } else {
             super.scrollWheel(with: event)
@@ -59,8 +68,12 @@ struct AnswerWeb: NSViewRepresentable {
         }
         return web
     }
-    func updateNSView(_ web: AnswerWebView, context: Context) {}
+    func updateNSView(_ web: AnswerWebView, context: Context) {
+        context.coordinator.owner=self
+        context.coordinator.render(web)
+    }
     static func dismantleNSView(_ web: AnswerWebView, coordinator: Handler) {
+        coordinator.ready=false
         web.navigationDelegate = nil
         web.configuration.userContentController.removeScriptMessageHandler(forName: "answer")
         web.stopLoading()
@@ -77,10 +90,22 @@ struct AnswerWeb: NSViewRepresentable {
                     && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            webView.callAsyncJavaScript(
-                "return await renderAnswer(source)", arguments: ["source": owner.text], in: nil, in: .page
-            ) { [weak self] result in
-                if case .failure = result { self?.owner.failed = true }
+            ready=true
+            render(webView)
+        }
+        var ready=false
+        private var rendering=false
+        private var last:String?
+        func render(_ web:WKWebView) {
+            guard ready,!rendering,last != owner.text else {return}
+            let value=owner.text
+            rendering=true
+            web.callAsyncJavaScript("return await renderAnswer(source)",arguments:["source":value],in:nil,in:.page) {
+                [weak self,weak web] result in
+                guard let self,let web,self.ready else {return}
+                self.rendering=false;self.last=value
+                if case .failure = result, self.owner.text==value { self.owner.failed=true;return }
+                self.render(web)
             }
         }
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { owner.failed = true }

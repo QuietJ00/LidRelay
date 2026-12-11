@@ -6,6 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
     let popover = NSPopover()
     var item: NSStatusItem!
+    private let activeMark = RelayMarkView(frame:.zero)
+    private var markLayout: [NSLayoutConstraint] = []
     var timers: [Timer] = []
     var wake: NSObjectProtocol?
     lazy var menu: NSMenu = {
@@ -188,6 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let b = item?.button else { return }
         let count = store.count
+        let running=count>0 && store.problem==nil && store.jobs.contains{$0.status=="running"}
+        let simple=store.compact || store.groups.isEmpty
         var parts: [Part] = []
         var tip: String
         if store.problem != nil {
@@ -198,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store.enabled.isEmpty
                 ? "\(Endpoint.name) · 작업 모니터링" : (store.groups.isEmpty ? "\(Endpoint.name) · 불러오는 중" : Endpoint.name)
             if count > 0 { tip += " · 작업 \(count)개" }
-            var p = [icon(Self.compactMark, 16)].compactMap { $0 }
+            var p:[Part] = running ? [(16,{ _ in })] : [icon(Self.compactMark, 16)].compactMap { $0 }
             if count > 0 { p.append(text("\(count)")) }
             parts.append(join(p, 3))
         } else {
@@ -217,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         var all = parts
         if store.problem == nil && !(store.compact || store.groups.isEmpty) && count > 0 {
-            all = [join(parts, 11), dot()]
+            all = [join(parts, 11), running ? (14,{ _ in }) : dot()]
         }
         let body = join(all, count > 0 && all.count == 2 ? 6 : 11)
         let size = NSSize(width: max(ceil(body.w), 1), height: barH)
@@ -230,6 +234,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         b.title = ""
         b.image = image
         b.imagePosition = .imageOnly
+        if running {
+            let width:CGFloat=simple ? 16:14
+            if activeMark.superview !== b {
+                b.addSubview(activeMark)
+                activeMark.translatesAutoresizingMaskIntoConstraints=false
+                markLayout=[activeMark.centerXAnchor.constraint(equalTo:b.centerXAnchor),
+                            activeMark.widthAnchor.constraint(equalToConstant:width),
+                            activeMark.heightAnchor.constraint(equalToConstant:width),
+                            activeMark.centerYAnchor.constraint(equalTo:b.centerYAnchor)]
+                NSLayoutConstraint.activate(markLayout)
+            }
+            markLayout[0].constant=(simple ? -1:1)*(size.width-width)/2
+            markLayout[1].constant=width;markLayout[2].constant=width
+            activeMark.working=true
+        } else if activeMark.superview != nil {
+            activeMark.working=false
+            NSLayoutConstraint.deactivate(markLayout);markLayout=[]
+            activeMark.removeFromSuperview()
+        }
         b.toolTip = tip
         b.setAccessibilityLabel(tip)
     }
