@@ -295,6 +295,8 @@ def continue_project(state,job,parent,request,reference=nil)
         all['images'] << image.merge('id'=>target,'source'=>image['source'].to_s.sub(/\AR\d+/){|r|ids.fetch(r,r)})
       end
     end
+    # Keep stable reference IDs while showing this turn's visuals first.
+    all['images'].rotate!(data['images'].size)
     if old['slide_source']
       original=File.join(previous_refs,'original.pptx')
       raise '원본 PPTX 변경' unless File.realpath(original)==original && Digest::SHA256.file(original).hexdigest==old['slide_source']

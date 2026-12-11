@@ -118,6 +118,4 @@ Requests and files may go to multiple providers, including fallbacks. Local stil
 
 ### Store original files
 
-Open the project menu → Instructions and shared files → Shared files. Turn off automatic attachment for new files, select the originals and save. Stored originals are excluded from future AI requests. Each project can store 128 files totaling 512 MiB. A request accepts 64 direct attachments totaling 512 MiB, with up to 512 analysis images or rendered pages within a shared 31 MiB encoded-image budget. When a document exceeds the visual budget, its text and a count of omitted visuals are still included.
-
-Direct visual input is limited to 48 images per Codex call.
+Open the project menu → Instructions and shared files → Shared files. Turn off automatic attachment for new files, select the originals and save. Stored originals are excluded from future AI requests. Up to 512 visuals can be indexed. Only the first 48 are sent to Codex, with new attachments first on follow-up turns. Additional indexed images are not automatically sent later. Each project can store 128 files totaling 512 MiB. A request accepts 64 direct attachments totaling 512 MiB, with up to 512 analysis images or rendered pages within a shared 31 MiB encoded-image budget. When a document exceeds the visual budget, its text and a count of omitted visuals are still included.

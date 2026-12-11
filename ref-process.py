@@ -197,6 +197,8 @@ class Packet:
 
         def pic(load, loc, optional=False):
             nonlocal omitted_visuals
+            if args.text_only:
+                return
             if len(self.images) < MAX_VISUALS and self.visual_bytes < MAX_VISUAL_BYTES:
                 if self.image(load(), idx + " " + loc):
                     return
@@ -221,14 +223,14 @@ class Packet:
             mode = "PDF"
             sel = pages(spec, len(doc))
             check(len(sel)<=1000,"--ref-pages로 최대 1000페이지 선택")
-            if not args.text_only and len(sel)+start>MAX_VISUALS:
+            if not args.text_only and len(sel)+start>48:
                 print("긴 PDF는 텍스트로 색인하고 텍스트가 없는 페이지를 우선 이미지로 첨부합니다.")
             for k in sel:
                 page = doc[k - 1]
                 loc = "p." + str(k)
                 txt = page.get_textpage().get_text_bounded()
                 put(loc, txt)
-                if not args.text_only and (len(sel)+start<=MAX_VISUALS or not txt.strip()):
+                if not args.text_only and (len(sel)+start<=48 or not txt.strip()):
                     w, h = page.get_size()
                     pic(lambda: page.render(scale=min(2.2, 1800 / max(w, h))).to_pil(), loc, optional=True)
                 elif not txt.strip():
