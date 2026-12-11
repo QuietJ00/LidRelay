@@ -23,6 +23,8 @@ def receive_reference_job
   else
     raise 'Missing spool' if items.any?{|e|e['stored']}
   end
+  raise 'Invalid image metadata' unless images.is_a?(Array) && images.all?{|im| im.is_a?(Hash) && im['data'].is_a?(String) && im['sha256'].is_a?(String) && im['source'].is_a?(String)}
+  raise 'Image byte limit' if images.sum{|im| im['data'].bytesize}>31*1024*1024
   blobs=images.each_with_index.map do |e,i|
     b=Base64.strict_decode64(e.delete('data'))
     raise 'Invalid image' unless e['id']=="V#{i+1}" && b.start_with?("\xff\xd8".b) && Digest::SHA256.hexdigest(b)==e['sha256']

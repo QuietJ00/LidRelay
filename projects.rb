@@ -261,6 +261,7 @@ def continue_project(state,job,parent,request,reference=nil)
     Dir.mkdir(merged,0700)
     all={'images'=>[],'items'=>[],'omitted'=>0}
     indexed=old['indexed_refs'] || state['indexed_refs'] || [data,new_data].sum{|d| JSON.generate(d['items']).bytesize}>32000
+    encoded_total=0
     [[data,previous_refs],[new_data,dir]].each do |set,src|
       all['omitted']+=set['omitted'].to_i
       ids={}
@@ -288,6 +289,8 @@ def continue_project(state,job,parent,request,reference=nil)
         target="V#{all['images'].size+1}"
         input=File.join(src,key+'.jpg')
         raise 'Bad image' unless File.realpath(input)==input && Digest::SHA256.file(input).hexdigest==image['sha256']
+        encoded_total+=4*((File.size(input)+2)/3)
+        raise '누적 이미지 전송량 31 MiB 초과' if encoded_total>31*1024*1024
         File.link(input,File.join(merged,target+'.jpg'))
         all['images'] << image.merge('id'=>target,'source'=>image['source'].to_s.sub(/\AR\d+/){|r|ids.fetch(r,r)})
       end

@@ -195,13 +195,14 @@ def reference_context(state, job, provider, row)
   full=state['next']==1 || (state['next']==0 && provider=='CODEX')
   full=false if prior.any? {|x| x['reference_input']=='full-text'}
   visuals=provider=='CODEX' && !prior.any? {|x| x['visual_input'] && !x['visual_input'].empty?}
-  paths=data['images'].map do |im|
+  send_images=visuals ? data['images'].first(48) : []
+  paths=send_images.map do |im|
     raise 'Invalid visual id' unless im['id'].match?(/\AV\d+\z/)
     path=File.join(root,im['id']+'.jpg')
     raise 'Visual changed; restore before resume' unless !File.symlink?(path) && Digest::SHA256.file(path).hexdigest==im['sha256']
     path
   end
-  row['visual_input']=visuals ? data['images'].map {|v| v['id']} : []
+  row['visual_input']=send_images.map {|v| v['id']}
   row['reference_input']=full ? 'full-text' : (state['next']==0 ? 'preview' : 'index+handoff')
   if state['indexed_refs']
     row['reference_input']='searchable'

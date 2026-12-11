@@ -109,3 +109,5 @@ bash check.sh
 이 소스 빌드는 개인 실행용 ad-hoc 서명을 사용합니다. `--package`는 로컬 테스트용 ZIP을 생성합니다. 외부 배포용 바이너리의 Developer ID 서명과 Apple 공증은 별도 절차입니다.
 
 앱 소스는 [MIT](../LICENSE)로 무료 제공됩니다. AI 서비스 이용 비용과 한도는 사용자의 계정 계약에 따릅니다. 각 서비스와 독립적으로 개발한 프로젝트입니다. [아이콘과 상표](../BRANDING.md) · [외부 구성요소](../THIRD_PARTY_NOTICES.md)
+
+직접 시각 입력은 Codex 호출당 최대 48개입니다.
