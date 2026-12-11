@@ -83,6 +83,10 @@ def pages(spec, count):
     return sorted(set(nums))
 
 
+MAX_VISUALS = 512
+MAX_VISUAL_BYTES = 31 * Mi
+
+
 class Packet:
     def __init__(self):
         self.spool=tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent,prefix="extract-")
@@ -90,15 +94,14 @@ class Packet:
         self.items = []
         self.skip = []
         self.images = []
+        self.visual_bytes = 0
         self.total = 0
         self.count = 0
         self.expanded = 0
 
     def image(self, im, loc):
-        check(
-            len(self.images) < 48,
-            "분석용 이미지/페이지 최대 48개. --ref-pages 또는 --text-only 사용",
-        )
+        if len(self.images) >= MAX_VISUALS or self.visual_bytes >= MAX_VISUAL_BYTES:
+            return False
         im.thumbnail((1800, 1800))
         im = ImageOps.exif_transpose(im).convert("RGBA")
         rgb = Image.new("RGB", im.size, "white")
@@ -106,6 +109,10 @@ class Packet:
         f = io.BytesIO()
         rgb.save(f, "JPEG", quality=91)
         b = f.getvalue()
+        size = 4 * ((len(b) + 2) // 3)
+        if self.visual_bytes + size > MAX_VISUAL_BYTES:
+            return False
+        self.visual_bytes += size
         self.images.append(
             dict(
                 id="V%d" % (len(self.images) + 1),
@@ -114,6 +121,8 @@ class Packet:
                 data=base64.b64encode(b).decode(),
             )
         )
+
+        return True
 
     def file(self, p, n, spec=None, lines=None):
         if (
@@ -184,13 +193,17 @@ class Packet:
                     )
                 parts.append((loc, v))
 
-        def pic(im, loc):
-            if not args.text_only:
-                self.image(im, idx + " " + loc)
-                check(
-                    sum(len(v["data"]) for v in self.images) <= 31 * Mi,
-                    "이미지 용량 초과",
-                )
+        omitted_visuals = 0
+
+        def pic(load, loc, optional=False):
+            nonlocal omitted_visuals
+            if len(self.images) < MAX_VISUALS and self.visual_bytes < MAX_VISUAL_BYTES:
+                if self.image(load(), idx + " " + loc):
+                    return
+            if optional:
+                omitted_visuals += 1
+            else:
+                raise ValueError("이미지 전송량을 초과했습니다. 단독 이미지는 요청을 나누어 첨부하세요.")
 
         check(not spec or b"%PDF-" in b[:1024], "--ref-pages에는 PDF만 지정하세요")
         if lines:
@@ -208,16 +221,16 @@ class Packet:
             mode = "PDF"
             sel = pages(spec, len(doc))
             check(len(sel)<=1000,"--ref-pages로 최대 1000페이지 선택")
-            if not args.text_only and len(sel)+start>48:
+            if not args.text_only and len(sel)+start>MAX_VISUALS:
                 print("긴 PDF는 텍스트로 색인하고 텍스트가 없는 페이지를 우선 이미지로 첨부합니다.")
             for k in sel:
                 page = doc[k - 1]
                 loc = "p." + str(k)
                 txt = page.get_textpage().get_text_bounded()
                 put(loc, txt)
-                if not args.text_only and (len(sel)+start<=48 or not txt.strip()):
+                if not args.text_only and (len(sel)+start<=MAX_VISUALS or not txt.strip()):
                     w, h = page.get_size()
-                    pic(page.render(scale=min(2.2, 1800 / max(w, h))).to_pil(), loc)
+                    pic(lambda: page.render(scale=min(2.2, 1800 / max(w, h))).to_pil(), loc, optional=True)
                 elif not txt.strip():
                     self.skip.append(n + " " + loc + " 텍스트 없음")
             doc.close()
@@ -301,7 +314,7 @@ class Packet:
                     )
                     and not args.text_only
                 ):
-                    pic(Image.open(io.BytesIO(z.read(x))), x)
+                    pic(lambda: Image.open(io.BytesIO(z.read(x))), x, optional=True)
         elif ext in (".tar", ".tgz", ".gz", ".bz2", ".xz"):
             check(not depth, "중첩 압축 제한")
             import bz2, lzma
@@ -434,7 +447,7 @@ class Packet:
                 im = Image.open(stream)
                 if getattr(im, "n_frames", 1) > 1:
                     self.skip.append(n + " 첫 프레임만 처리")
-                pic(im, "image")
+                pic(lambda: im, "image")
         elif ext == ".ipynb":
             mode = "notebook-source"
             for i, c in enumerate(json.loads(b)["cells"]):
@@ -454,6 +467,10 @@ class Packet:
                     v = ""
             if not re.search("[\x00-\x08\x0e-\x1f]", v):
                 put("", v)
+        if omitted_visuals:
+            notice = f"시각 자료 {omitted_visuals}개는 전송 한도로 분석에서 제외되었습니다."
+            put("첨부 처리 내역", notice)
+            print(n, notice)
         txt = "\n".join(("[" + k + "]\n" if k else "") + v for k, v in parts)
         if not txt and len(self.images) == start:
             self.skip.append(n + " 읽을 내용 없음/미지원")

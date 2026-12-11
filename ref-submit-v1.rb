@@ -11,7 +11,7 @@ def receive_reference_job
   raise 'Bad request version' unless packet['version']==1
   items=packet.fetch('items')
   images=packet.fetch('images')
-  raise 'Reference limit' unless items.size<=3000 && JSON.generate(items).bytesize<=4*1024*1024 && images.size<=48
+  raise 'Reference limit' unless items.size<=3000 && JSON.generate(items).bytesize<=4*1024*1024 && images.size<=512
   items.each_with_index do |e,i|
     raise 'Invalid reference' unless e['id']=="R#{i+1}" && e['sha256']=~/\A[a-f0-9]{64}\z/ && !SECRET.match?(e.fetch('text')) && !SECRET.match?(e.fetch('name'))
   end
