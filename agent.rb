@@ -81,7 +81,8 @@ def agent_next(s,job,work)
     prompt+="\nReference index (first 24): "+JSON.generate(refs['items'].take(24).map{|r|r.slice('id','name','size')})
     prompt+="\nFor large inputs text is empty. Open each item's file field in references.json (R1.txt etc) as UTF-8; stream or search it. Do not deliver these source files." if s['indexed_refs']
     if s['steps'].empty?
-      paths=refs['images'].map do |item|
+      prompt+="\nEmbedded image input is partial: first 48 of #{refs['images'].size} available on this call." if refs['images'].size>48
+      paths=refs['images'].first(48).map do |item|
         path=File.join(job,'refs',item['id']+'.jpg')
         raise '첨부 이미지 오류' unless Digest::SHA256.file(path).hexdigest==item['sha256']
         path
