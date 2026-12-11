@@ -2,11 +2,13 @@ import SwiftUI
 import WebKit
 
 struct AnswerBody: View, Equatable {
-    static func ==(a:Self,b:Self)->Bool {a.text==b.text && a.board===b.board}
+    static func ==(a:Self,b:Self)->Bool {a.text==b.text && a.board===b.board && a.deferWebView == b.deferWebView}
 
     let text: String
     let board: PreviewBoard
-    @PanelState private var height: CGFloat = 44
+    var deferWebView = false
+    @PanelState private var nearViewport = false
+    @PanelState private var height: CGFloat = 0
     @PanelState private var failed = false
 
     var body: some View {
@@ -15,8 +17,26 @@ struct AnswerBody: View, Equatable {
                 of: #"[|$<\x60]|\\[\[(]|\*[^*]+\*|__|~~|\]\(|(?m)^\s*(?:#{1,6} |[-*+>] |\d+\. )"#,
                 options: .regularExpression) != nil
         {
-            AnswerWeb(text: text, board: board, height: $height, failed: $failed)
-                .frame(maxWidth: .infinity).frame(height: height)
+            // The row owns its height even while its offscreen web view is released.
+            ZStack {
+                if height > 0 {
+                    Color.clear.frame(height: height)
+                } else {
+                    Text(verbatim: text).lineSpacing(6).fixedSize(horizontal: false, vertical: true).hidden()
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .overlay {
+                if !deferWebView || nearViewport {
+                    AnswerWeb(text: text, board: board, height: $height, failed: $failed)
+                }
+            }
+            .onGeometryChange(for: Bool.self) { geometry in
+                guard deferWebView else { return true }
+                guard let viewport = geometry.bounds(of: .scrollView) else { return true }
+                let prefetch = viewport.insetBy(dx: 0, dy: -viewport.height)
+                return prefetch.intersects(CGRect(origin: .zero, size: geometry.size))
+            } action: { nearViewport = $0 }
         } else {
             Text(verbatim: text).onChange(of:text) { _,_ in if failed {failed=false} }.lineSpacing(6).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
