@@ -39,7 +39,7 @@ module Deliverables
             if count:
                 for page in pdf.pages:
                     text=page.extract_text() or ""
-                    for label, num in re.findall(r"(?m)^\s*(문제|해설)\s*([0-9]+)\b",text):
+                    for label, num in re.findall(r"(?m)^\s*(문제|해설)\s*([0-9]+)(?![0-9])",text):
                         (seen if label=="문제" else solutions).add(int(num))
             for index in sorted({0, len(pdf.pages)//2, len(pdf.pages)-1}):
                 page = pdf.pages[index]
@@ -83,8 +83,9 @@ module Deliverables
       formats=['image']
     end
     return {} if formats.empty?
-    count=text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*(?:정확히|총)?\s*(\d+)\s*개(?=\s*(?:(?:를|로)?\s*(?:만들|생성|출력|제작|작성|내보내)|야|입니다|로\s*나눠))/i,1]
-    count ||= text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*정확히\s*(\d+)\s*개(?=[.!\n]|$)/i,1]
+    # Accept an explicit output declaration or a complete imperative, never a noun prefix.
+    count=text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*정확히\s*(\d+)\s*개(?:야|입니다)?(?=[.!\n]|$)/i,1]
+    count ||= text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*(?:정확히|총)?\s*(\d+)\s*개(?:를|로)?\s*(?:만들어|생성해|출력해|제작해|작성해|내보내)\s*(?:줘|주세요|주십시오|라)?(?=[.!?\n]|$)/i,1]
     count ||= text[/(\d+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)/,1]
     count ||= text[/\b(?:create|generate|make|export)\s+(\d+)\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b/i,1]
     count ||= '2' if text.match?(/두\s*개로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b/i)

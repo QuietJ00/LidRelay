@@ -37,7 +37,7 @@ module Routing
   end
   def quality(state,review)
     writers=Array(state['info']['stages']).select{|r| (state['kind']=='agent' || r['cycle']==state['info']['cycle']) && r['status']=='ok' && r['stage']!='독립 검토'}
-    writer=writers.reverse.find{|r| %w[claude-plan-code codex-implement].include?(r['stage']) || %w[명령 실행 답변].include?(r['stage'])}
+    writer=writers.reverse.find{|r| %w[claude-plan-code codex-implement].include?(r['stage']) || ['명령 실행','답변'].include?(r['stage'])}
     return unless writer && writer['model_requested']
     cache do |data|
       data['reviews']=(Array(data['reviews'])+[[writer['model_requested'],review['review_ok']==true,Time.now.to_i]]).last(120)

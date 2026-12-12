@@ -109,7 +109,7 @@ def agent_next(s,job,work)
   preferred = ModelSettings.preferred(s.fetch('model_policy'), 1, 'CODEX')
   order,notes=Routing.rank(s,4,ORDERS[preferred].select { |key| TOOLS[key] })
   writer=s['primary_writer']
-  order=[writer]+(order-[writer]) if writer && !s.dig('model_policy','providers',1) && paths.empty? && order.include?(writer) && !s['repair']
+  order=[writer]+(order-[writer]) if writer && ModelSettings.preferred(s['model_policy'],1,nil).nil? && paths.empty? && order.include?(writer) && !s['repair']
   order=['CODEX']+(order-['CODEX']) if !paths.empty? && order.include?('CODEX')
   order.each do |provider|
     next if s['quota'][provider]
@@ -384,7 +384,10 @@ def run_agent(s,job,override)
       when 'shell'
         command=action['command'].to_s
         if s['changed_strategy'] && s['steps'].last.to_h['failure_key'] && s['steps'].last['command']==clean_note(command,1800)
-          step['error']='반복 실패한 명령입니다. 다른 방법을 사용하세요.'
+          info.merge!('status'=>'tests_failed','verification'=>'failed: repeated tool error',
+                      'agent_summary'=>'반복 실패한 명령을 다시 실행하지 않고 중단했습니다.','finished_utc'=>utc)
+          s['finished']=true
+          break
         elsif command.empty? || command.bytesize>40000 || command.include?("\0") || SECRET.match?(command)
           step['error']='명령 길이나 민감정보를 확인하세요.'
         else

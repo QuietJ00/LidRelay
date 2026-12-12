@@ -5,6 +5,9 @@ class QualityTest < Minitest::Test
   def test_source_quantities
     assert_equal 1,Deliverables.requirements('PDF 25개 요약해서 보고서 PDF로 만들어줘')['count']
     assert_equal 1,Deliverables.requirements('PDF 3개에서 핵심만 뽑아 PDF 하나로 만들어줘')['count']
+    %w[작성자별로 생성일순으로 출력물을 만들어진].each do |noun|
+      assert_equal 1,Deliverables.requirements("첨부한 PDF 3개 #{noun} 정리해서 PDF 하나로 만들어줘")['count']
+    end
     assert_equal 3,Deliverables.requirements('보고서 PDF 3개 만들어줘')['count']
   end
   def test_unavailable_review
