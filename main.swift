@@ -69,6 +69,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         render()
         store.all()
         timers = [every(60, "jobs"), every(300, "usage")]
+        let cliCheck = Timer.scheduledTimer(withTimeInterval: 21600, repeats: true) { _ in
+            Task { _ = try? await libraryCall(["action":"toolchain","check":"periodic"]) }
+        }
+        cliCheck.tolerance = 300
+        timers.append(cliCheck)
+        cliCheck.fire()
         wake = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.store.all() }

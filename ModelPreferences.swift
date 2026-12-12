@@ -124,7 +124,7 @@ struct ModelEditor: View {
         let data = await Task.detached { fetch("models", body: Data(#"{"catalog":true}"#.utf8)).0 }.value
         if let data, let result = try? JSONDecoder().decode([String: Catalog].self, from: data),
            let rows = result["catalog"] {
-            for (key, models) in rows where !models.isEmpty { catalog[key] = models }
+            catalog = rows.filter { !$0.value.isEmpty }
         }
     }
 
