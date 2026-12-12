@@ -183,11 +183,32 @@ module Deliverables
     print("Verified",len(files),"files")
   PYTHON
   module_function
+  # Match destinations independently from source phrases, including filenames
+  # that sit between "save ... as" and the extension.
+  def destinations(text)
+    formats=[]
+    extensions='pdf|pptx|docx|xlsx|txt|md|csv|tsv|json|html|png|jpg|jpeg|webp|gif|wav|mp3|mp4|zip'
+    text.scan(/(?<![a-z0-9])(?:[\p{L}\p{N}_.-]{1,200}\.)?(#{extensions})(?![a-z0-9])/i) do |ext,|
+      match=Regexp.last_match
+      before=match.pre_match[-160..-1] || match.pre_match
+      after=match.post_match
+      next if after.match?(/\A\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|저장|작성|생성|제작|출력)지\s*마/)
+      if before.match?(/\b(?:save|export|convert|render)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)\s+(?:an?\s+)?["'`]*\z/i) ||
+         before.match?(/\b(?:write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|named|called)\s+(?:an?\s+)?["'`]*\z/i) ||
+         before.match?(/\b(?:write|output)\s+(?:(?:the|my|your)\s+)?(?:results?|summary|conclusions?|findings?|data|report|answer|output|it)\s+(?:to|into)\s+["'`]*\z/i) ||
+         before.match?(/\b(?:save|write|export|create|generate|produce|deliver|return|make|give)\s+(?:me\s+)?(?:an?\s+)?["'`]*\z/i) ||
+         after.match?(/\A["'`]*\s*(?:파일|형식)?\s*(?:으로|로|에|을|를)?\s*(?:결과(?:물)?를?\s*)?(?:저장(?!된|되어)|내보내|변환해|만들어|생성해|작성해|출력해|제작해)/)
+        formats<<ext.downcase
+      end
+    end
+    formats.uniq
+  end
+
   def requirements(text)
     text=text.to_s.gsub(%r{/(?:codex|claude|antigravity):[\w-]+}i,'').strip
-    return {} unless text.match?(/만들|뽑|생성|작성|저장(?!된|되어)|출력|변환|내보내|그려|제작|바꿔|합쳐|\b(?:generate|create|make|export|convert|save|draw|produce|give)\b/i)
+    return {} unless text.match?(/만들|뽑|생성|작성|저장(?!된|되어)|출력|변환|내보내|그려|제작|바꿔|합쳐|\b(?:generate|create|make|export|convert|save|draw|produce|give|write|render|output|deliver|return)\b/i)
     return {} if GeneralRoute.formats(text)==['code']
-    formats=GeneralRoute.named_outputs(text)
+    formats=GeneralRoute.named_outputs(text) | destinations(text)
     %w[png jpg jpeg webp csv tsv json html gif wav mp3 mp4 zip].each do |ext|
       formats << ext if text.match?(/(?<![a-z0-9])#{ext}(?![a-z0-9])(?:\s*(?:파일|형식))?\s*(?:으로|로|를|을)?\s*(?:만들|생성|뽑|저장(?!된|되어)|출력|내보내|바꿔|변환)|(?:export|convert|save)[^.!?\n]{0,100}?\b(?:as|to)\s+(?:an?\s+)?#{ext}\b|(?:generate|create|make)\s+(?:an?\s+)?#{ext}\b/i)
     end

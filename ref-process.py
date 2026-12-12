@@ -70,6 +70,33 @@ def flatten(root):
     )
 
 
+def speaker_notes(archive, slide, seen):
+    # Relationship IDs, slide parts and notes part numbers need not coincide.
+    rels = "ppt/slides/_rels/" + slide.split("/")[-1] + ".rels"
+    if rels not in archive.NameToInfo:
+        return ""
+    for rel in xml(archive.read(rels)):
+        if not rel.get("Type", "").endswith("/notesSlide") or rel.get("TargetMode") == "External":
+            continue
+        match = re.fullmatch(r"(?:\.\./|/ppt/)(notesSlides/notesSlide\d+\.xml)", rel.get("Target", ""))
+        if not match:
+            continue
+        name = "ppt/" + match[1]
+        if name in seen or name not in archive.NameToInfo:
+            continue
+        seen.add(name)
+        root = xml(archive.read(name))
+        bodies = []
+        for shape in root.iter():
+            if tag(shape) != "sp":
+                continue
+            role = next((v.get("type") for v in shape.iter() if tag(v) == "ph"), None)
+            if role in ("body", None):
+                bodies.append(flatten(shape))
+        return "\n".join(bodies).strip()
+    return ""
+
+
 def pages(spec, count):
     if not spec:
         return list(range(1, count + 1))
@@ -266,12 +293,15 @@ class Packet:
                 or any(re.match("Contents/section[0-9]+.xml", x) for x in names)
             ):
                 mode = "document-text+media"
+                seen_notes = set()
                 for x in names:
                     if re.fullmatch(
                         r"word/(document|header\d+|footer\d+|footnotes|endnotes).xml|ppt/slides/slide\d+.xml|Contents/section\d+.xml",
                         x,
                     ):
                         put(x, flatten(xml(z.read(x))))
+                        if x.startswith("ppt/slides/"):
+                            put("speaker notes for " + x, speaker_notes(z, x, seen_notes))
             elif "xl/workbook.xml" in names:
                 import openpyxl
 

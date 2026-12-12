@@ -2,6 +2,28 @@
 
 module AgentShell
   OUTPUT_LIMIT = 6_000
+  # Retain both headers and final totals without buffering unbounded output.
+  class Capture
+    def initialize
+      @front="".b
+      @tail="".b
+    end
+
+    def append(chunk)
+      n=[OUTPUT_LIMIT - @front.bytesize, chunk.bytesize].min
+      @front << chunk.byteslice(0,n)
+      return if n==chunk.bytesize
+      @tail << chunk.byteslice(n..-1)
+      @tail=@tail.byteslice(-2400,2400) if @tail.bytesize>2400
+    end
+
+    def text
+      return @front if @tail.empty?
+      ending=(@front+@tail).byteslice(-2400,2400)
+      @front.byteslice(0,3500)+"\n[output truncated: save to a workspace file and query smaller ranges]\n"+ending
+    end
+  end
+
   RUN_LIMIT = 45.0
   TERM_GRACE = 0.25
 
@@ -45,7 +67,7 @@ module AgentShell
 
   class << self
     def run(workspace, command, parser: false)
-      output = "".b
+      output = Capture.new
       timed_out = false
       work = File.realpath(workspace)
       runs = File.join(BASE, 'runs')
@@ -76,9 +98,7 @@ module AgentShell
           chunk = reader.read_nonblock(4096, exception: false)
           eof = chunk.nil?
           # Keep draining after the cap so a full pipe cannot stall the command.
-          if chunk.is_a?(String) && output.bytesize < OUTPUT_LIMIT
-            output << chunk.byteslice(0, OUTPUT_LIMIT - output.bytesize)
-          end
+          output.append(chunk) if chunk.is_a?(String)
         end
 
         if eof && !timed_out
@@ -103,7 +123,7 @@ module AgentShell
       end
 
       code = timed_out ? 124 : (status.exitstatus || 128 + status.termsig)
-      result(code, output, timed_out)
+      result(code, output.text, timed_out)
     rescue ArgumentError, SystemCallError, IOError => error
       result(125, "AgentShell: #{error.class}: #{error.message}\n", timed_out)
     ensure
