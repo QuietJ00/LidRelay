@@ -17,6 +17,11 @@ class AttachmentReviewTest < Minitest::Test
   def test_explicit_contract_still_required
     {
       '첨부한 ZIP과 PPTX를 검토하고 PDF와 DOCX로 만들어줘'=>%w[pdf docx],
+      'Review the code and save the results to results.csv'=>['csv'],
+      'Check data.xlsx and save the cleaned version as clean.xlsx'=>['xlsx'],
+      'Review the PDF and write the conclusions to `findings.md`'=>['md'],
+      'Compare a.csv and b.csv and export the merged dataset to final.json'=>['json'],
+      '발표.pdf를 확인하고 검토 결과를 결과표.csv에 저장해줘'=>['csv'],
       'Summarize and give me a PDF'=>['pdf'],
       'Review draft.docx and create a new XLSX'=>['xlsx'],
       'Compare table.xlsx and export to CSV'=>['csv'],

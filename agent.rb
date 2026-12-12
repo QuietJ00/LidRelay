@@ -95,7 +95,7 @@ def agent_next(s,job,work)
     raw=File.binread(manifest)
     raise '첨부 자료가 변경됐습니다.' unless Digest::SHA256.hexdigest(raw)==s['refs_digest']
     refs=JSON.parse(raw)
-    images=refs.fetch('images')
+    images=Array(refs['images'])
     unless images.empty?
       labels=refs.fetch('items').to_h{|item|[item['id'],item['name']]}
       images.each{|v|v['name']=labels[v['source'].to_s.split.first]}
@@ -128,6 +128,7 @@ def agent_next(s,job,work)
     prompt+="\nReference index (first 24): "+JSON.generate(refs['items'].take(24).map{|r|r.slice('id','name','size')})
     prompt+="\nUse each item's file field when present for UTF-8 extracts. For images use visual_ids and .lr-visuals.json. If visual_ids are missing, no preview is available for that item. Do not deliver these source files." if s['indexed_refs']
     batch=Quality.visual_batch(images,s['steps'])
+    prompt+="\nOnly the first 48 of #{images.size} images are attached directly. See additional batch coverage separately." if s['steps'].empty? && images.size>48
     pin=ModelSettings.preferred(s.fetch('model_policy'),1,nil)
     if !s['steps'].empty? && batch.any? && ((pin && pin!='CODEX') || s.dig('collaboration','visual_evidence'))
       batch=[]

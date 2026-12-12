@@ -98,7 +98,7 @@ module Quality
   def visual_path(job,item)
     id=item.fetch('id')
     raise 'Invalid visual id' unless /\AV[1-9]\d*\z/.match?(id)
-    path=File.join(job,'refs',id+'.jpg')
+    path=File.join(File.realpath(job),'refs',id+'.jpg')
     raise 'Visual changed' unless File.realpath(path)==path && File.file?(path) && Digest::SHA256.file(path).hexdigest==item['sha256']
     path
   end
