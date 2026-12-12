@@ -206,15 +206,17 @@ struct Panel: View {
                 Button {
                     launch()
                 } label: {
-                    HStack(alignment: .center, spacing: 6) {
-                        Image(systemName: "sidebar.left").frame(width: 16, height: 16)
+                    HStack(alignment: .center, spacing: 4) {
+                        Image(systemName: "sidebar.left").font(.system(size: 11)).frame(width: 16, height: 16)
+                            .offset(y: -0.5)
                         Text("프로젝트").font(.system(size: 11.5, weight: .medium)).lineLimit(1)
                     }.frame(height: 24).contentShape(Rectangle())
                 }.foregroundStyle(.primary).help("프로젝트 및 전체 기록")
                 Button {
                     launch(new: true)
                 } label: {
-                    Image(systemName: "square.and.pencil").font(.system(size: 12)).frame(width: 22, height: 24)
+                    Image(systemName: "square.and.pencil").font(.system(size: 12))
+                        .offset(y: -1).frame(width: 22, height: 24)
                         .contentShape(Rectangle())
                 }.foregroundStyle(.primary).help("새 작업 (⌘N)").keyboardShortcut("n")
             }.font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().frame(height: 24)
