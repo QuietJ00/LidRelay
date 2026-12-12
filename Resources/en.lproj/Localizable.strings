@@ -589,3 +589,6 @@
 "원본 보관" = "Stored original";
 "프로젝트 자료는 최대 128개입니다." = "A project can store up to 128 files.";
 "자동 첨부는 64개까지입니다. 자동 첨부를 끄면 원본을 보관할 수 있습니다." = "Up to 64 files can be attached automatically. Turn off automatic attachment to store originals.";
+
+"설정…" = "Settings…";
+"시스템" = "System";

@@ -1,25 +1,6 @@
 import AppKit
 import SwiftUI
 
-@MainActor
-final class ModelPreferences {
-    static let shared = ModelPreferences()
-    private var window: NSWindow?
-
-    func show() {
-        if window == nil {
-            let panel = NSWindow(contentViewController: NSHostingController(rootView: ModelEditor()))
-            panel.title = tr("모델 설정")
-            panel.styleMask = [.titled, .closable]
-            panel.isReleasedWhenClosed = false
-            panel.center()
-            window = panel
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-    }
-}
-
 private struct PipelineProfile: Codable, Equatable {
     var providers: [String]
     var CLAUDE, CODEX, ANTIGRAVITY: [[String]]
@@ -74,10 +55,10 @@ private struct PipelinePopup: NSViewRepresentable {
     }
 }
 
-private struct ModelEditor: View {
-    typealias Profiles = [String: PipelineProfile]
-    typealias Rows = WritableKeyPath<PipelineProfile, [[String]]>
-    struct Reply: Decodable {
+struct ModelEditor: View {
+    private typealias Profiles = [String: PipelineProfile]
+    private typealias Rows = WritableKeyPath<PipelineProfile, [[String]]>
+    private struct Reply: Decodable {
         let profiles: Profiles?
         let error: String?
     }
