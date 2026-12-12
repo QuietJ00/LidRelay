@@ -1,17 +1,49 @@
 # Only the current turn can change the requested deliverables.
 require_relative 'general-route'
 module Deliverables
-  VERIFY_MEDIA = <<~PYTHON.freeze
-    import sys, subprocess, wave, zipfile
+  VERIFY_MEDIA = <<~'PYTHON'.freeze
+    import sys, subprocess, wave, zipfile, re
     from pathlib import Path
     from PIL import Image
     from pypdf import PdfReader
-    for name in sys.argv[1:]:
+    files=sys.argv[1:]
+    count=int(files.pop(0)) if files and files[0].isdigit() else 0
+    samples=[]
+    seen=set()
+    solutions=set()
+    for name in files:
         ext = Path(name).suffix.lower()[1:]
         if ext == "pdf":
             pdf = PdfReader(name, strict=False)
             if not len(pdf.pages):
                 raise ValueError("empty PDF")
+            samples.append(f"{name}: {len(pdf.pages)} pages")
+            if len(pdf.pages)>300:
+                raise ValueError("PDF review limit 300 pages")
+            import pypdfium2 as pdfium
+            rendered=pdfium.PdfDocument(name)
+            blanks=[]
+            for number, page in enumerate(rendered):
+                w,h=page.get_size()
+                bitmap=page.render(scale=320/max(w,h))
+                image=bitmap.to_pil().convert("L")
+                if image.getextrema()[0] == image.getextrema()[1]:
+                    blanks.append(number+1)
+                bitmap.close()
+                page.close()
+            rendered.close()
+            if len(blanks)==len(pdf.pages):
+                raise ValueError("PDF has no visible content")
+            if blanks:
+                samples.append(f"Check possibly intentional blank pages {blanks[:10]}")
+            if count:
+                for page in pdf.pages:
+                    text=page.extract_text() or ""
+                    for label, num in re.findall(r"(?m)^\s*(문제|해설)\s*([0-9]+)(?![0-9])",text):
+                        (seen if label=="문제" else solutions).add(int(num))
+            for index in sorted({0, len(pdf.pages)//2, len(pdf.pages)-1}):
+                page = pdf.pages[index]
+                samples.append(str(index+1)+" "+(page.extract_text() or "")[:400])
         elif ext in ("mp3", "mp4"):
             mime = subprocess.check_output(["/usr/bin/file", "-b", "--mime-type", name], text=True).strip()
             allowed = {"mp3": {"audio/mpeg"}, "mp4": {"video/mp4", "audio/mp4", "application/mp4"}}
@@ -31,6 +63,12 @@ module Deliverables
                 if image.format.lower() != ("jpeg" if ext == "jpg" else ext):
                     raise ValueError("unexpected image format")
                 image.verify()
+    for label, actual in (("문제",seen),("해설",solutions)):
+        missing=sorted(set(range(1,count+1))-actual)
+        if missing:
+            print(label,"누락",missing[:20])
+            sys.exit(2)
+    print("\n".join(samples))
   PYTHON
   module_function
   def requirements(text)
@@ -45,19 +83,31 @@ module Deliverables
       formats=['image']
     end
     return {} if formats.empty?
-    count=text[/(\d+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)/,1]
+    # Accept an explicit output declaration or a complete imperative, never a noun prefix.
+    count=text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*정확히\s*(\d+)\s*개(?:야|입니다)?(?=[.!\n]|$)/i,1]
+    count ||= text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*(?:정확히|총)?\s*(\d+)\s*개(?:를|로)?\s*(?:만들어|생성해|출력해|제작해|작성해|내보내)\s*(?:줘|주세요|주십시오|라)?(?=[.!?\n]|$)/i,1]
+    count ||= text[/(\d+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)/,1]
     count ||= text[/\b(?:create|generate|make|export)\s+(\d+)\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b/i,1]
     count ||= '2' if text.match?(/두\s*개로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b/i)
     raise ArgumentError,'한 요청에 결과 파일은 최대 20개입니다.' if count.to_i>20
-    {'formats'=>formats.uniq,'count'=>[count.to_i,formats.uniq.size].max}
+    result={'formats'=>formats.uniq,'count'=>[count.to_i,formats.uniq.size].max}
+    questions=text[/(?:신규|예상|새로운|새)\s*(?:연습)?문제\s*(?:정확히|총)?\s*(\d+)\s*(?:문제|개|문항)/,1].to_i
+    result['questions']=questions if questions.between?(1,500) && formats.include?('pdf')
+    result['solutions']=true if result['questions'] && text.match?(/해설|풀이/) && !text.match?(/(?:해설|풀이)\s*(?:없이|제외|생략)/)
+    result['exact']=true if count && text.match?(/정확히|exactly/i)
+    names=text.scan(/(?:파일명|filename)\s*[:：]\s*([\p{L}\p{N}_. -]+\.(?:pdf|docx|pptx|xlsx|png|jpg))(?=\s|$)/i).flatten.uniq
+    result['names']=names unless names.empty?
+    result
   end
 
   def separate?(r)
-    r.any? && (r['count']>r['formats'].size || (r['formats']-DOC_TYPES).any?)
+    r.any? && (r['questions'] || r['names'] || r['count']>r['formats'].size || (r['formats']-DOC_TYPES).any?)
   end
 
   def validate!(r,names)
     return if r.nil? || r.empty?
+    raise ArgumentError,'정확한 파일 개수를 확인하세요.' if r['exact'] && names.uniq.size!=r['count']
+    raise ArgumentError,'지정한 파일명을 사용하세요.' unless (Array(r['names'])-names.map{|n|File.basename(n)}).empty?
     exts=names.uniq.map{|n|File.extname(n).downcase.delete_prefix('.')}
     matches=lambda{|fmt,ext| fmt=='image' ? %w[png jpg jpeg webp gif].include?(ext) : (fmt==ext || (%w[jpeg jpg].include?(fmt) && %w[jpeg jpg].include?(ext)))}
     wanted=r.fetch('formats')

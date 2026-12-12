@@ -35,6 +35,14 @@ module Routing
   rescue StandardError
     nil
   end
+  def quality(state,review)
+    writers=Array(state['info']['stages']).select{|r| (state['kind']=='agent' || r['cycle']==state['info']['cycle']) && r['status']=='ok' && r['stage']!='독립 검토'}
+    writer=writers.reverse.find{|r| %w[claude-plan-code codex-implement].include?(r['stage']) || ['명령 실행','답변'].include?(r['stage'])}
+    return unless writer && writer['model_requested']
+    cache do |data|
+      data['reviews']=(Array(data['reviews'])+[[writer['model_requested'],review['review_ok']==true,Time.now.to_i]]).last(120)
+    end
+  end
   def rank(s,ix,allowed)
     data=cache
     phase=ix==4 ? 1 : ix
@@ -61,10 +69,18 @@ module Routing
       samples=Array(data['samples']).select{|m,i,_,_,t|m==model && ix==i && t>now-604800}.last(12)
       score=(p==target ? 3 : 0)-allowed.index(p)*0.25
       factors=[reason]
+      demanding=task.length>500 || Array(s.dig('info','references','ids')).size>4 || s['smart_reason']=='complex'
+      reviews=Array(data['reviews']).select{|m,_,t| m==model && t>now-604800}.last(12)
+      if [0,1,4].include?(ix) && reviews.size>=2
+        fraction=reviews.count{|r|r[1]}.to_f/reviews.size
+        score+=(fraction-0.5)*(demanding ? 8 : 4)
+        factors<<"검토 통과 #{(100*fraction).round}% (#{reviews.size}건)"
+      end
+      score-=2 if demanding && s['model_policy'][p][phase][1]=='low'
       if samples.size>=3
         rate=samples.count{|a|a[2]}.to_f/samples.size
         median=samples.map{|a|a[3]}.sort[samples.size/2]
-        score-=(1-rate)*7+[median/60.0,4].min
+        score-=(1-rate)*7+[median/60.0,demanding ? 0.5 : 4].min
         factors<<"최근 #{samples.size}회 성공 #{(rate*100).round}% · 중앙값 #{median}초"
       end
       left,expiry=data.dig('quota',p)
