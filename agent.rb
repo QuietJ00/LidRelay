@@ -246,7 +246,7 @@ def inspect_outputs(s,names,changes)
     verified=File.join(job,'work')
     Dir.mkdir(verified,0700)
     inputs=media.each_with_index.map do |name,index|
-      leaf="file#{index}"+File.extname(name)
+      leaf="file#{index}"+File.extname(name).downcase
       File.binwrite(File.join(verified,leaf),changes.fetch(name))
       leaf
     end

@@ -15,6 +15,14 @@ class VisualEvidenceTest < Minitest::Test
     end
   end
 
+  def test_review_matches_files_to_current_sample_order
+    @s['review_media']=['second.PDF','first.pdf']
+    VisualReview.inspect_samples(@s,'unused',@paths,{'CODEX'=>'test'}) do |prompt,_|
+      assert_equal({'file0.pdf.p2'=>'second.PDF','file1.pdf.p7'=>'first.pdf'},JSON.parse(prompt.lines.last)['sample_files'])
+      {'pages'=>@rows}
+    end
+  end
+
   def test_all_samples_required
     [[],@rows.reverse,@rows.take(1),[nil,nil]].each do |pages|
       assert_equal 'unavailable',observe(pages)['state']

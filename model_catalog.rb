@@ -70,7 +70,10 @@ module ModelCatalog
     path=File.join(BASE,'models.json')
     policy=MODEL_PROFILES.fetch(profile)
     return policy unless ModelSettings::AGENTS.any?{|p|policy[p].any?{|id,_|id.start_with?('gpt-','gemini-','claude-')}}
-    catalog=read
+    sources={'CODEX'=>'gpt-', 'ANTIGRAVITY'=>'gemini-'}.select do |provider,prefix|
+      policy[provider].any?{|id,_|id.start_with?(prefix)}
+    end
+    catalog=read(sources.keys)
     File.open(path+'.lock','a',0600) do |lock|
       lock.flock(File::LOCK_EX)
       profiles=ModelSettings.load(path)
@@ -92,17 +95,20 @@ module ModelCatalog
     policy
   end
 
-  def read
+  def read(providers=ModelSettings::AGENTS)
     # Both commands are metadata-only. Do not hold models.json.lock while waiting.
-    queries = {
-      'CODEX' => Thread.new { quota_process('CODEX', 'app-server') { |i,o| codex(i,o) } },
-      'ANTIGRAVITY' => Thread.new do
+    queries = {}
+    if providers.include?('CODEX')
+      queries['CODEX']=Thread.new { quota_process('CODEX', 'app-server') { |i,o| codex(i,o) } }
+    end
+    if providers.include?('ANTIGRAVITY')
+      queries['ANTIGRAVITY']=Thread.new do
         quota_process('ANTIGRAVITY', 'models') do |i,o|
           i.close
           antigravity(o.read(256 * 1024).to_s)
         end
       end
-    }
+    end
     queries.transform_values { |thread| thread.value.is_a?(Hash) ? thread.value : {} }
   end
 end
