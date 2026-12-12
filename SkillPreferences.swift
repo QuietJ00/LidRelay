@@ -36,6 +36,7 @@ private struct CatalogReply: Decodable {
     let folders: [ProjectFolder]
     let skills: [Skill]
     let servers: [Server]
+    let adaptiveTeams: Bool?
     let browserReady: Bool
 
     func policy(_ scope: String) -> SkillPolicy {
@@ -424,29 +425,38 @@ private struct SkillEditor: View {
     }
 
     private var helpers: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("보조 분석").fontWeight(.medium)
+                Text("실행 방식").fontWeight(.medium)
                 Spacer()
                 Picker("실행 방식", selection: $value.team) {
-                    Text("끔").tag("off")
-                    Text("직접 요청").tag("manual")
                     Text("자동").tag("auto")
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 238)
+                    Text("직접 요청").tag("manual")
+                    Text("끔").tag("off")
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 260, alignment: .trailing)
+                    .disabled(catalog?.adaptiveTeams != true)
             }
-            Text(value.team == "off" ? "하위 에이전트를 실행하지 않습니다." :
-                (value.team == "auto" ? "복잡한 요청을 감지하거나 /team을 입력하면 병렬로 분석합니다." :
-                    "요청에 /team을 넣으면 실행합니다."))
-                .foregroundStyle(.secondary)
-            Divider()
-            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 14) {
-                GridRow { Text("Eco"); Text("없음"); Text("기본 파이프라인") }
-                GridRow { Text("Balance"); Text("최대 2개"); Text("요구사항과 테스트 검토") }
-                GridRow { Text("Deep"); Text("최대 4개"); Text("보안과 사용성 검토 추가") }
+            if catalog?.adaptiveTeams != true {
+                Text("실행 Mac의 LidRelay 도구를 7.0으로 업데이트하면 AI 협업을 사용할 수 있습니다.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(value.team == "auto" ? "AI가 요청과 첨부 자료를 보고 단독 처리할지, 다른 AI와 나눌지 결정합니다." :
+                    (value.team == "manual" ? "요청에 /team을 넣으면 실행합니다." :
+                        "추가 분석 없이 기존 실행과 검토 단계를 사용합니다."))
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if value.team != "off" {
+                    Divider()
+                    Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 9) {
+                        GridRow { Text("Eco"); Text("기본 실행") }
+                        GridRow { Text("Balance"); Text("분석 1개까지") }
+                        GridRow { Text("Deep"); Text("분석 2개까지") }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("작업 분배에 1회, 각 분석에 1회씩 사용합니다. Deep은 실패한 분석을 한 번 더 시도할 수 있습니다.")
+                        Text("요청과 자료 일부를 다른 AI에 보내 읽기 전용으로 분석합니다.")
+                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Text("별도 모델 호출로 사용량이 늘어납니다. 하위 에이전트는 직접 수정하거나 다시 위임하지 않습니다.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Spacer()
         }.padding(.top, 4)
     }
 
@@ -498,7 +508,7 @@ private struct SkillEditor: View {
             }
             Picker("설정", selection: $selection) {
                 Text("스킬").tag(0)
-                Text("하위 에이전트").tag(1)
+                Text("AI 협업").tag(1)
                 Text("도구").tag(2)
             }.labelsHidden().pickerStyle(.segmented)
             SwiftUI.Group {

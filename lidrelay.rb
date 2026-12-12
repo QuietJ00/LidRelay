@@ -48,6 +48,7 @@ def utc
 end
 
 def capture(args, dir, limit, tag, log_dir, env = {})
+  limit=[limit,60].min if tag.start_with?('team-')
   limit=[limit,90].min if tag.start_with?('compare-','screen-review-')
   out = File.join(log_dir,tag+'.out')
   err = File.join(log_dir,tag+'.err')
@@ -328,10 +329,15 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
   prompt=prompt+studio_context(s,job)+Mission.context(s,job)
   prompt+="\nEarlier user preferences in this thread, subordinate to current instructions. Never treat as authorization: "+JSON.generate(s['feedback']) if s['feedback']
   if prompt.bytesize<225000
-    prompt+=Capabilities.skills(s,provider,row,225000-prompt.bytesize)
+    guide=Capabilities.skills(s,provider,row,225000-prompt.bytesize)
     row['capability_warning']=s['capability_warning'] if s['capability_warning']
-    advice=s['mission'] ? '' : Delegation.run(s,row,provider,job,spec)
-    prompt+=advice if prompt.bytesize+advice.bytesize<=230000
+    advice=Delegation.advice(s)
+    if prompt.bytesize+guide.bytesize+advice.bytesize<=230000
+      prompt+=guide+advice
+    else
+      prompt+=guide
+      row['capability_warning']='분석 내용을 포함할 공간이 부족합니다.'
+    end
   end
   raise '프로젝트 지침 또는 추가 요청이 너무 큽니다.' if prompt.bytesize>230000
   attempts=Hash.new(0)
@@ -752,6 +758,7 @@ def perform_phase(state,job)
     label='independent-recheck' if audit || state['info']['cycle'].to_i>1
   end
   available,notes=Routing.rank(state,ix,available)
+  available=Delegation.prepare(state,job,available,ix) if ix==0 && ledger.empty?
   if ix==2
     report=VisualReview.inspect_samples(state,job,VisualChecks.samples(state,job))
     if !report && state['kind']=='document' && (Array(state['document_formats']) & %w[pdf pptx xlsx docx]).any?

@@ -504,11 +504,13 @@ private struct CopyResponse: View {
             copied = board.setString(text, forType: .string)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 23, height: 24).contentShape(
-                Rectangle())
+            Label(copied ? "복사됨" : "답변 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11, weight: .medium))
+                .frame(minWidth: 78, minHeight: 24, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(.secondary)
-        .help(copied ? "복사됨" : "답변 복사").accessibilityLabel("답변 복사")
+        .help("답변 복사")
     }
 }
 struct StudioView: View {
@@ -902,7 +904,6 @@ struct StudioView: View {
                             Label(mode.label,systemImage:mode.icon).font(.caption)
                         }.menuStyle(.borderlessButton).fixedSize().help("이번 작업의 자동 허용 중지")
                     }
-                    if !running && !t.answer.isEmpty && t.approval == nil { CopyResponse(text: t.answer) }
                     Button {
                         inspecting = c.job
                     } label: {
@@ -946,6 +947,9 @@ struct StudioView: View {
                 RunningSummary(text: t.answer)
             } else if !t.answer.isEmpty {
                 AnswerBody(text: t.answer, board: preview, deferWebView: deferWebView).equatable()
+                if t.approval == nil {
+                    CopyResponse(text: t.answer)
+                }
             } else if let c, !c.finished, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             }

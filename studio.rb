@@ -136,6 +136,18 @@ def studio_events(s)
     summary=clean_note(step['summary'],180) if step && step['tool']=='shell'
     {title:stage.to_s,detail:[summary,r['provider_attempted'],r['model_requested'],r['routing'],r['reads'] && "조회 #{r['reads']}회",Array(r['retries']).any? ? "재시도 #{Array(r['retries']).length}회":nil].compact.join(' · '),state:r['status'].to_s,time:r['started_utc'].to_s}
   end
+  team=s['collaboration']
+  if team && team['run']==i['run_id']
+    names={'CLAUDE'=>'Claude','CODEX'=>'Codex','ANTIGRAVITY'=>'Antigravity'}
+    state=team['status']
+    labels={'planning'=>'분배 중','analyzing'=>'분석 중','fallback'=>'기본 경로','partial'=>'일부 분석 완료','done'=>'완료'}
+    running=%w[planning analyzing].include?(state) && !s['finished']
+    stages.unshift({title:'작업 분배',detail:[names[team['planner']],labels[state]].compact.join(' · '),
+                    state:running ? 'running' : 'info',time:''})
+    Array(team['notes']).reverse_each do |provider,question,_|
+      stages.insert(1,{title:names.fetch(provider,provider),detail:clean_note(question,180),state:'ok',time:''})
+    end
+  end
   steps.last(12).each do |step|
     next unless %w[github web browser mcp].include?(step['tool'])
     code=step.dig('result','exit')

@@ -62,16 +62,84 @@ class CapabilitiesTest < Minitest::Test
     paths.to_a.each{|path|FileUtils.rm_f(path)}
   end
 
-  def test_limits_and_actual_workers
-    assert_equal [0,2,4], %w[economy balanced deep].map{|p|Delegation.count(@state.merge('profile'=>p))}
-    assert_equal 0,Delegation.count(@state.merge('task'=>'hello'))
-    row={}
-    notes=Delegation.run(@state,row,'CLAUDE',BASE,['default','low'])
-    assert_equal 2,row['helpers']['completed']
-    assert_includes notes,'checked'
-    assert_equal notes,Delegation.run(@state,{},'CLAUDE',BASE,['default','low'])
-    assert_empty Delegation.run(@state.merge('next'=>2),{},'CLAUDE',BASE,['default','low'])
-    assert_equal 2,Dir.glob(File.join(BASE,'helper-*.out')).size
+  def team_state(task='검토해줘')
+    api('save','scope'=>'','policy'=>Capabilities.defaults.merge('team'=>'auto')) if Capabilities.read.empty?
+    @state.merge('task'=>task,'profile'=>'deep','kind'=>'agent','next'=>1,'quota'=>{},
+      'files'=>{},'model_policy'=>ModelSettings.defaults['deep'])
+  end
+
+  def dispatch(s,plan,images=false)
+    calls=Queue.new
+    mock=lambda do |_,_,provider,phase,prompt|
+      calls << [provider,phase,prompt]
+      next plan if phase==0
+      block_given? ? yield(provider) : {'summary'=>"checked #{provider}"}
+    end
+    order=Delegation.stub(:ask,mock){Delegation.prepare(s,BASE,%w[CODEX CLAUDE ANTIGRAVITY],1,images)}
+    [order,Array.new(calls.size){calls.pop}]
+  end
+
+  def test_short_deck_and_restart
+    s=team_state
+    raw=JSON.generate('items'=>[{'id'=>'R1','name'=>'sample.pptx','text'=>'slide text'}],'images'=>[{},{}])
+    FileUtils.mkdir_p(File.join(BASE,'refs'))
+    File.write(File.join(BASE,'refs','manifest.json'),raw)
+    s['refs_digest']=Digest::SHA256.hexdigest(raw)
+    plan={'lead'=>'CLAUDE','assignments'=>[
+      {'provider'=>'CLAUDE','question'=>'claims'}, {'provider'=>'ANTIGRAVITY','question'=>'numbers'},
+      {'provider'=>'CODEX','question'=>'duplicate'}, {'provider'=>'OTHER','question'=>'unavailable'}]}
+    order,calls=dispatch(s,plan,true)
+    assert_equal 'CODEX',order.first
+    assert_equal %w[ANTIGRAVITY CLAUDE CODEX],calls.map(&:first).sort
+    assert calls.all?{|_,_,prompt|prompt.include?('slide text')}
+    restored=JSON.parse(File.read(File.join(BASE,'checkpoint.json')))
+    assert_empty dispatch(restored,plan,true).last
+    assert_includes Delegation.advice(restored),'checked CLAUDE'
+    assert_includes Delegation.advice(restored),'checked ANTIGRAVITY'
+    assert_empty Delegation.advice(restored.merge('kind'=>'run','next'=>2))
+    restored['info']['run_id']='next'
+    assert_empty Delegation.advice(restored)
+    assert_equal 1,dispatch(restored,{'lead'=>'CODEX'}).last.size
+  end
+
+  def test_unsaved_settings_do_not_dispatch
+    s=@state.merge('task'=>'검토해줘','model_policy'=>ModelSettings.defaults['balanced'])
+    assert_equal 'manual',Capabilities.policy(s)['team']
+    assert_empty dispatch(s,{}).last
+  end
+
+  def test_policy_and_fallback
+    s=team_state('a'*500)
+    order,calls=dispatch(s,{'lead'=>'CLAUDE','assignments'=>[]})
+    assert_equal 'CLAUDE',order.first
+    assert_equal 1,calls.size
+    assert_empty Delegation.advice(s)
+    assert_empty dispatch(team_state.merge('profile'=>'economy'),{}).last
+    assert_empty dispatch(team_state.merge('mission'=>{}),{}).last
+    assert_empty dispatch(team_state.merge('quota'=>{'CLAUDE'=>'quota','CODEX'=>'quota'}),{}).last
+    broken=team_state
+    assert_equal 'CODEX',dispatch(broken,nil).first.first
+    assert_equal 'fallback',broken['collaboration']['status']
+    api('save','scope'=>'','policy'=>Capabilities.defaults.merge('team'=>'manual'))
+    assert_empty dispatch(team_state,{}).last
+    assert_equal 2,dispatch(team_state('/team test'),{'lead'=>'CODEX'}).last.size
+    api('save','scope'=>'','policy'=>Capabilities.defaults.merge('team'=>'off'))
+    assert_empty dispatch(team_state('/team test'),{}).last
+  end
+
+  def test_pin_retry_and_bounded_parallelism
+    s=team_state
+    s['model_policy']['providers'][1]='CLAUDE'
+    plan={'lead'=>'ANTIGRAVITY','assignments'=>[{'provider'=>'CODEX','question'=>'compare'}]}
+    order,calls=dispatch(s,plan){|key| {'summary'=>'recovered'} unless key=='CODEX'}
+    assert_equal 'CLAUDE',order.first
+    assert_equal 3,calls.size
+    assert_includes Delegation.advice(s),'recovered'
+    s=team_state.merge('profile'=>'balanced')
+    order,calls=dispatch(s,plan){nil}
+    assert_equal 2,calls.size
+    assert_equal 'partial',s['collaboration']['status']
+    assert_empty Delegation.advice(s)
   end
 
   def test_browser_binding

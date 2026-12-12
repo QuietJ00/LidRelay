@@ -158,7 +158,7 @@ module Capabilities
         end
       end
       {revision:Digest::SHA256.hexdigest(JSON.generate([all,skills.map{|x|x['id']},available])),
-       policies:all,folders:folders,skills:skills.map{|x|x.reject{|k,_|k=='path'}},servers:available,
+       adaptiveTeams:true,policies:all,folders:folders,skills:skills.map{|x|x.reject{|k,_|k=='path'}},servers:available,
        browserReady:File.executable?(File.join(BASE,'browser-runtime/bin/python'))}
     end
   end
@@ -168,6 +168,7 @@ module Capabilities
     return s['capabilities'] if key && s['capability_run']==key && s['capabilities']
     s['capability_run']=key
     s.delete('helpers')
+    s.delete('collaboration')
     all=read
     folder=s['folder_id'].to_s
     if key
