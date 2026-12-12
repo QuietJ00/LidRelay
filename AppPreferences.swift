@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 import AppKit
 
@@ -23,12 +24,18 @@ enum AppAppearance {
     static let shared = AppPreferences()
     private var window: NSWindow?
     func show(run: String? = nil) {
-        let w = window ?? NSWindow(contentRect:NSRect(x:0,y:0,width:470,height:450),
+        guard let store = (NSApp.delegate as? AppDelegate)?.store else { return }
+        if let window, run == nil, window.isVisible {
+            NSApp.activate(ignoringOtherApps:true)
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let w = window ?? NSWindow(contentRect:NSRect(x:0,y:0,width:672,height:454),
                                    styleMask:[.titled,.closable], backing:.buffered, defer:false)
-        let controller=NSHostingController(rootView:EnvironmentEditor(run:run))
+        let controller=NSHostingController(rootView:EnvironmentEditor(run:run, s:store))
         controller.sizingOptions = [.preferredContentSize]
         w.contentViewController = controller
-        w.title = tr("환경 및 앱 설정")
+        w.title = tr("설정")
         w.isReleasedWhenClosed = false
         if window == nil { w.center() }
         window = w
@@ -39,6 +46,24 @@ enum AppAppearance {
 
 private struct EnvironmentEditor: View {
     let run: String?
+    @ObservedObject var s: Store
+    @PanelState private var openedModels = false
+    @AppStorage("jobAlerts") private var alerts = false
+    @AppStorage("showSharedPool") private var showSharedPool = true
+    @PanelState private var login = SMAppService.mainApp.status == .enabled
+    @PanelState private var loginError = false
+    @AppStorage("installedIcons") private var installedIcons = true
+
+    private func switchRow(_ title:String, _ value:Binding<Bool>) -> some View {
+        HStack {
+            Text(tr(title))
+            Spacer()
+            Toggle(tr(title), isOn:value).labelsHidden()
+        }.frame(height:24)
+    }
+    private func providerToggle(_ key: String, _ name: String) -> some View {
+        switchRow(name, Binding(get: { s.enabled.contains(key) }, set: { s.setEnabled(key, $0) }))
+    }
     @PanelState private var data: LibraryReply?
     @PanelState private var error = ""
     @PanelState private var installing = ""
@@ -100,6 +125,31 @@ private struct EnvironmentEditor: View {
             Spacer(minLength:0)
         }.font(.callout)
     }
+    private var display: some View {
+        VStack(alignment:.leading, spacing:16) {
+            SwiftUI.Group {
+                providerToggle("CLAUDE", "Claude Code")
+                providerToggle("CODEX", "Codex")
+                providerToggle("ANTIGRAVITY", "Antigravity · Gemini")
+                switchRow("Antigravity · Claude / GPT 추가 표시", $showSharedPool)
+                    .disabled(!s.enabled.contains("ANTIGRAVITY"))
+            }
+            Divider()
+            switchRow("서비스 로고 표시", $installedIcons)
+                .onChange(of:installedIcons) { _, _ in s.update() }
+            switchRow("메뉴 막대 간략히 표시", $s.compact)
+        }.toggleStyle(.switch).controlSize(.small)
+    }
+    private var launchAtLogin: Binding<Bool> {
+        Binding(get:{ login }, set:{ on in
+            do {
+                if on { try SMAppService.mainApp.register() }
+                else { try SMAppService.mainApp.unregister() }
+                login = SMAppService.mainApp.status == .enabled
+                loginError = login != on
+            } catch { loginError = true }
+        })
+    }
     private var application: some View {
         Grid(alignment:.topLeading,horizontalSpacing:18,verticalSpacing:14) {
             GridRow(alignment:.center) {
@@ -126,6 +176,17 @@ private struct EnvironmentEditor: View {
                     Text("언어 변경은 앱을 다시 열면 적용됩니다.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            Divider().gridCellColumns(2)
+            GridRow {
+                Text("시스템")
+                VStack(alignment:.leading,spacing:10) {
+                    Toggle("작업 및 사용량 알림", isOn:Binding(get:{ alerts }, set:{ JobAlerts.shared.enable($0) }))
+                    Toggle("로그인 시 실행", isOn:launchAtLogin)
+                    if loginError {
+                        Text("시스템 설정에서 로그인 항목을 확인하세요.").font(.caption).foregroundStyle(.orange)
+                    }
+                }.toggleStyle(.checkbox)
             }
             Divider().gridCellColumns(2)
             GridRow {
@@ -158,14 +219,33 @@ private struct EnvironmentEditor: View {
         }
     }
     var body: some View {
-        VStack(spacing:18) {
-            Picker("",selection:$tab) {
-                Text("개발 환경").tag(0)
-                Text("앱 설정").tag(1)
-            }.labelsHidden().pickerStyle(.segmented).fixedSize()
-            if tab == 0 { tools.frame(height:364) } else { application }
-        }.padding(20).frame(width:470).fixedSize(horizontal:false,vertical:true)
-        .task { await refresh() }
+        VStack(spacing:0) {
+            Picker("설정",selection:$tab) {
+                Text("일반").tag(0)
+                Text("사용량 표시").tag(1)
+                Text("모델 설정").tag(2)
+                Text("개발 환경").tag(3)
+            }.labelsHidden().pickerStyle(.segmented).frame(width:490).padding(.vertical,16)
+            Divider()
+            ZStack(alignment:.top) {
+                if tab == 0 {
+                    application.frame(width:490).padding(.top,22)
+                        .onAppear { login = SMAppService.mainApp.status == .enabled }
+                } else if tab == 1 {
+                    display.frame(width:490).padding(.top,22)
+                } else if tab == 3 {
+                    tools.frame(width:490,height:356).padding(.top,16)
+                        .task { if data == nil && installing.isEmpty { await refresh() } }
+                }
+                // Retain edits when switching tabs without fetching models on window open.
+                if openedModels {
+                    ModelEditor().opacity(tab == 2 ? 1 : 0)
+                        .disabled(tab != 2).allowsHitTesting(tab == 2).accessibilityHidden(tab != 2)
+                }
+            }.frame(width:672,height:396,alignment:.top)
+        }.frame(width:672)
+        .onAppear { if run != nil { tab = 3 } }
+        .onChange(of:tab) { _, value in if value == 2 { openedModels = true } }
         .alert(item:$selected) { tool in
             Alert(title:Text("실행 Mac에 설치할까요?"),
                   message:Text(verbatim:"brew install --formula " + tool.id + "\n" + tr("공용 개발 도구와 의존성이 추가됩니다.")),

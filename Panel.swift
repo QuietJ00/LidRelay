@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 import SwiftUI
 
 private struct JobLine: View {
@@ -71,19 +70,11 @@ private struct JobLine: View {
 struct Panel: View {
     @ObservedObject var s: Store
 
-    @PanelState private var login = SMAppService.mainApp.status == .enabled
-    @PanelState private var loginError = false
-    @AppStorage("installedIcons") private var installedIcons = true
-
     init(s: Store) { _s = ObservedObject(wrappedValue: s) }
 
-    @AppStorage("jobAlerts") private var alerts = false
     @AppStorage("showSharedPool") private var showSharedPool = true
     private var usageGroups: [Group] {
         s.visibleUsage(shared: showSharedPool)
-    }
-    private func providerToggle(_ key: String, _ name: String) -> some View {
-        Toggle(name, isOn: Binding(get: { s.enabled.contains(key) }, set: { s.setEnabled(key, $0) }))
     }
     var maxPanelHeight: CGFloat { min(660, max(360, (NSScreen.main?.visibleFrame.height ?? 800) - 48)) }
     var ordered: [Job] {
@@ -125,11 +116,7 @@ struct Panel: View {
                 }.keyboardShortcut("r", modifiers: .command).disabled(s.busy.count == 2).help("모두 새로고침 (⌘R)")
                     .accessibilityLabel(Text("모두 새로고침"))
                 Menu {
-                    Button("모델 설정…") {
-                        (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
-                        ModelPreferences.shared.show()
-                    }
-                    Button("환경 및 앱 설정…") {
+                    Button("설정…") {
                         (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
                         AppPreferences.shared.show()
                     }
@@ -139,36 +126,7 @@ struct Panel: View {
                     }
                     #if !LOCAL_ONLY
                     Button("SSH 호스트 설정…") { DispatchQueue.main.async { Endpoint.configure() } }
-                    Divider()
                     #endif
-                    Section("사용량 표시") {
-                        providerToggle("CLAUDE", "Claude Code")
-                        providerToggle("CODEX", "Codex")
-                        providerToggle("ANTIGRAVITY", "Antigravity · Gemini")
-                        if s.enabled.contains("ANTIGRAVITY") {
-                            Toggle("Antigravity · Claude / GPT 추가 표시", isOn: $showSharedPool)
-                        }
-                    }
-                    Divider()
-                    Toggle("서비스 로고 표시", isOn: $installedIcons)
-                        .onChange(of: installedIcons) { _, _ in s.update() }
-                    Toggle("메뉴 막대 간략히 표시", isOn: $s.compact)
-                    Toggle("작업 및 사용량 알림", isOn: Binding(get: { alerts }, set: { JobAlerts.shared.enable($0) }))
-                    Toggle(
-                        "로그인 시 실행",
-                        isOn: Binding(
-                            get: { login },
-                            set: { on in
-                                do {
-                                    if on {
-                                        try SMAppService.mainApp.register()
-                                    } else {
-                                        try SMAppService.mainApp.unregister()
-                                    }
-                                    login = SMAppService.mainApp.status == .enabled
-                                    loginError = login != on
-                                } catch { loginError = true }
-                            }))
                     Divider()
                     Button(Endpoint.name + " 종료") { NSApp.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
                 } label: {
@@ -268,11 +226,9 @@ struct Panel: View {
                 }.padding(.trailing, -Col.inset).scrollBounceBehavior(.basedOnSize)
                     .frame(height: CGFloat(ordered.prefix(3).reduce(0) { $0 + ($1.active ? 60 : 44) } - 6))
             }
-            if loginError { Text("시스템 설정에서 로그인 항목을 확인하세요.").font(.system(size: 11)).foregroundStyle(.orange) }
         }
         .buttonStyle(.plain).padding(.horizontal, Col.inset).padding(.vertical, 14)
         .frame(width: 356)
         .frame(maxHeight: maxPanelHeight).fixedSize(horizontal: false, vertical: true)
-        .onAppear { login = SMAppService.mainApp.status == .enabled }
     }
 }

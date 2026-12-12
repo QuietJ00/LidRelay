@@ -71,7 +71,7 @@ runner="$HOME/.local/bin/lidrelay-local"
 
 ## Pipeline settings
 
-1. Open the menu bar gear → **모델 설정** (Model settings). Select Eco, Balance or Deep.
+1. Open the menu bar gear → **Settings… → Model settings**. Select Eco, Balance or Deep.
 2. The icon beside each stage shows its assigned provider. In Auto, it shows the default provider. Hover over the stage to see its name. Gemini runs through Antigravity.
 3. Select a stage on the left, from **1 계획** (Plan) to **4 최종 판단** (Sign-off). Use **담당 AI** on the right to choose its provider. Choose **자동** (Auto) to let the runner consider the task, recent performance and quota.
 4. Choose **모델** (Model) and **추론 강도** (Reasoning effort) from the menus. All three providers appear in the same pane, including fallbacks. Your choices stay in place as you switch stages. **CLI 기본 모델** lets that CLI choose.
