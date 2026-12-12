@@ -68,10 +68,10 @@ class CapabilitiesTest < Minitest::Test
       'files'=>{},'model_policy'=>ModelSettings.defaults['deep'])
   end
 
-  def dispatch(s,plan,images=false)
+  def dispatch(s,plan,images=[])
     calls=Queue.new
-    mock=lambda do |_,_,provider,phase,prompt|
-      calls << [provider,phase,prompt]
+    mock=lambda do |_,_,provider,phase,prompt,paths=[]|
+      calls << [provider,phase,prompt,paths]
       next plan if phase==0
       block_given? ? yield(provider) : {'summary'=>"checked #{provider}"}
     end
@@ -88,18 +88,47 @@ class CapabilitiesTest < Minitest::Test
     plan={'lead'=>'CLAUDE','assignments'=>[
       {'provider'=>'CLAUDE','question'=>'claims'}, {'provider'=>'ANTIGRAVITY','question'=>'numbers'},
       {'provider'=>'CODEX','question'=>'duplicate'}, {'provider'=>'OTHER','question'=>'unavailable'}]}
-    order,calls=dispatch(s,plan,true)
-    assert_equal 'CODEX',order.first
-    assert_equal %w[ANTIGRAVITY CLAUDE CODEX],calls.map(&:first).sort
+    order,calls=dispatch(s,plan,['slide.jpg'])
+    assert_equal 'CLAUDE',order.first
+    assert_equal ['CODEX'],calls.select{|c|c.last.any?}.map(&:first)
+    assert s.dig('collaboration','visual_evidence')
     assert calls.all?{|_,_,prompt|prompt.include?('slide text')}
     restored=JSON.parse(File.read(File.join(BASE,'checkpoint.json')))
-    assert_empty dispatch(restored,plan,true).last
-    assert_includes Delegation.advice(restored),'checked CLAUDE'
+    assert_empty dispatch(restored,plan,['slide.jpg']).last
+    assert_includes Delegation.advice(restored),'checked CODEX'
     assert_includes Delegation.advice(restored),'checked ANTIGRAVITY'
     assert_empty Delegation.advice(restored.merge('kind'=>'run','next'=>2))
     restored['info']['run_id']='next'
     assert_empty Delegation.advice(restored)
     assert_equal 1,dispatch(restored,{'lead'=>'CODEX'}).last.size
+  end
+
+  def test_quota_and_missing_visuals
+    s=team_state
+    order,calls=dispatch(s,{'lead'=>'CLAUDE'},['x.jpg']){|_|QuotaReached.new('limit')}
+    assert_equal %w[CLAUDE ANTIGRAVITY],order
+    assert_equal 2,calls.size
+    refute s.dig('collaboration','visual_evidence')
+    assert_equal 'limit',s['quota']['CODEX']
+    s=team_state
+    order,calls=dispatch(s,QuotaReached.new('limit'))
+    refute_includes order,calls.first.first
+    assert_equal 'fallback',s.dig('collaboration','status')
+  end
+
+  def test_independent_team_inheritance
+    team_state
+    orig=Capabilities.api({})[:revision]
+    api('teams','changes'=>{'abc'=>'off'})
+    assert_raises(Capabilities::Error){api('save','scope'=>'abc','policy'=>Capabilities.defaults)}
+    assert_raises(Capabilities::Error){api('teams','revision'=>orig,'changes'=>{''=>'off'})}
+    assert_raises(Capabilities::Error){api('teams','changes'=>{'bad'=>'auto'})}
+    api('save','skillsOnly'=>true,'scope'=>'abc','policy'=>Capabilities.defaults.merge('automatic'=>false))
+    assert_equal 'off',Capabilities.policy(@state.merge('folder_id'=>'abc'))['team']
+    api('teams','changes'=>{'abc'=>'inherit'})
+    val=Capabilities.policy(@state.merge('folder_id'=>'abc'))
+    assert_equal 'auto',val['team']
+    refute val['automatic']
   end
 
   def test_unsaved_settings_do_not_dispatch

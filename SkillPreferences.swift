@@ -20,7 +20,7 @@ final class SkillPreferences {
     }
 }
 
-private struct SkillPolicy: Codable, Equatable {
+struct SkillPolicy: Codable, Equatable {
     var enabled: [String] = []
     var automatic = true
     var team = "manual"
@@ -28,7 +28,7 @@ private struct SkillPolicy: Codable, Equatable {
     var servers: [String] = []
 }
 
-private struct CatalogReply: Decodable {
+struct CatalogReply: Decodable {
     struct Skill: Decodable, Identifiable { let id, name, provider, description: String }
     struct Server: Decodable, Identifiable { let id, name: String, tools: [String] }
     let revision: String
@@ -36,11 +36,12 @@ private struct CatalogReply: Decodable {
     let folders: [ProjectFolder]
     let skills: [Skill]
     let servers: [Server]
-    let adaptiveTeams: Bool?
+    let teamModes: [String: String]?
     let browserReady: Bool
 
     func policy(_ scope: String) -> SkillPolicy {
         var value = policies[scope] ?? policies[""] ?? SkillPolicy()
+        if let teamModes { value.team = teamModes[scope] ?? teamModes[""] ?? "manual" }
         let known = Set(skills.map(\.id)), connected = Set(servers.map(\.id))
         value.enabled.removeAll { !known.contains($0) }
         value.servers.removeAll { !connected.contains($0) }
@@ -97,7 +98,7 @@ private struct CommandItem: Identifiable {
             return Self(id: skill.id, name: skill.name, command: command, provider: skill.provider,
                         detail: skill.description, enabled: enabled.contains(skill.id))
         }
-        return ([team] + rows).filter { item in
+        return ((team.enabled ? [team] : []) + rows).filter { item in
             query.isEmpty || item.command.lowercased().hasPrefix(query) || item.name.lowercased().contains(query)
                 || (item.provider + ":" + item.name).lowercased().hasPrefix(query)
                 || item.provider.lowercased().hasPrefix(query) || (query == "gpt" && item.provider == "CODEX")
@@ -135,12 +136,14 @@ private struct CommandRows: View {
                                         Text(item.providerLabel).font(.caption).foregroundStyle(.secondary)
                                     }.frame(maxWidth: .infinity).contentShape(Rectangle())
                                 }.help(item.command + " · " + item.detail)
-                                Button { toggle(item.id) } label: {
-                                    Image(systemName: item.enabled ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(item.enabled ? Color.accentColor : .secondary)
-                                        .frame(width: 24, height: 28).contentShape(Rectangle())
-                                }.accessibilityLabel(Text(item.name + " · " + tr(item.enabled ? "끄기" : "켜기")))
-                                    .help(tr(item.enabled ? "끄기" : "켜기"))
+                                if item.id != "team" {
+                                    Button { toggle(item.id) } label: {
+                                        Image(systemName: item.enabled ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(item.enabled ? Color.accentColor : .secondary)
+                                            .frame(width: 24, height: 28).contentShape(Rectangle())
+                                    }.accessibilityLabel(Text(item.name + " · " + tr(item.enabled ? "끄기" : "켜기")))
+                                        .help(tr(item.enabled ? "끄기" : "켜기"))
+                                }
                             }
                             .buttonStyle(.plain).disabled(saving)
                             .padding(.horizontal, 8).frame(height: 32)
@@ -247,15 +250,15 @@ private struct CommandRows: View {
         }
         let selectedScope = scope, draft = v.string, epoch = generation
         var policy = catalog.policy(selectedScope)
-        if item.id == "team" { policy.team = item.enabled ? "off" : "manual" }
-        else if item.enabled { policy.enabled.removeAll { $0 == id } }
+        guard item.id != "team" else { return }
+        if item.enabled { policy.enabled.removeAll { $0 == id } }
         else { policy.enabled.append(id) }
         saving = true
         issue = nil
         draw()
         Task { [weak self, weak v] in
             do {
-                let payload: [String: Any] = ["action": "save", "revision": catalog.revision,
+                let payload: [String: Any] = ["action": "save", "skillsOnly": true, "revision": catalog.revision,
                     "scope": selectedScope, "policy": try JSONSerialization.jsonObject(with: JSONEncoder().encode(policy))]
                 let snapshot = try await CatalogReply.read(JSONSerialization.data(withJSONObject: payload))
                 CatalogReply.recent = (Date(), snapshot)
@@ -331,6 +334,7 @@ private struct SkillEditor: View {
             var payload: [String: Any] = ["action": action, "revision": catalog?.revision ?? ""]
             if action == "import" { payload["body"] = body }
             if action == "save" {
+                payload["skillsOnly"] = true
                 payload["scope"] = scope
                 if !inherit { payload["policy"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
             }
@@ -424,42 +428,6 @@ private struct SkillEditor: View {
         }
     }
 
-    private var helpers: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("실행 방식").fontWeight(.medium)
-                Spacer()
-                Picker("실행 방식", selection: $value.team) {
-                    Text("자동").tag("auto")
-                    Text("직접 요청").tag("manual")
-                    Text("끔").tag("off")
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 260, alignment: .trailing)
-                    .disabled(catalog?.adaptiveTeams != true)
-            }
-            if catalog?.adaptiveTeams != true {
-                Text("실행 Mac의 LidRelay 도구를 7.0으로 업데이트하면 AI 협업을 사용할 수 있습니다.")
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(value.team == "auto" ? "AI가 요청과 첨부 자료를 보고 단독 처리할지, 다른 AI와 나눌지 결정합니다." :
-                    (value.team == "manual" ? "요청에 /team을 넣으면 실행합니다." :
-                        "추가 분석 없이 기존 실행과 검토 단계를 사용합니다."))
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if value.team != "off" {
-                    Divider()
-                    Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 9) {
-                        GridRow { Text("Eco"); Text("기본 실행") }
-                        GridRow { Text("Balance"); Text("분석 1개까지") }
-                        GridRow { Text("Deep"); Text("분석 2개까지") }
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("작업 분배에 1회, 각 분석에 1회씩 사용합니다. Deep은 실패한 분석을 한 번 더 시도할 수 있습니다.")
-                        Text("요청과 자료 일부를 다른 AI에 보내 읽기 전용으로 분석합니다.")
-                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }.padding(.top, 4)
-    }
-
     private var tools: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -508,13 +476,11 @@ private struct SkillEditor: View {
             }
             Picker("설정", selection: $selection) {
                 Text("스킬").tag(0)
-                Text("AI 협업").tag(1)
-                Text("도구").tag(2)
+                Text("도구").tag(1)
             }.labelsHidden().pickerStyle(.segmented)
             SwiftUI.Group {
                 switch selection {
-                case 1: helpers
-                case 2: tools
+                case 1: tools
                 default: skills
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

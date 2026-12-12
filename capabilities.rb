@@ -124,21 +124,53 @@ module Capabilities
     write(File.join(folder,'SKILL.md'),body)
   end
 
+  # Separate collaboration inheritance from skill and tool overrides. Until the
+  # first edit, existing scope choices remain authoritative without a migration.
+  def team_modes(all)
+    path=File.join(BASE,'team-modes.json')
+    return all.transform_values{|v|v.fetch('team')} unless File.exist?(path)
+    raise Error,'AI 협업 설정 오류' if File.symlink?(path) || File.size(path)>524288
+    modes=JSON.parse(File.read(path))
+    raise Error,'AI 협업 설정 오류' unless modes.is_a?(Hash) && modes.values.all?{|v|%w[manual auto off].include?(v)}
+    modes
+  end
+
   def api(req)
     raise Error,'잘못된 요청' unless req.is_a?(Hash)
     File.open(File.join(BASE,'capabilities.lock'),'a',0600) do |lock|
       lock.flock(File::LOCK_EX)
       all=read
+      modes=team_modes(all)
       folders=catalog['folders'].map{|id,f| {'id'=>id,'name'=>f['name']}}
       skills=inventory
       available=servers.map{|k,v| {'name'=>k,'id'=>server_id(k,v),'tools'=>v['tools']}}
-      revision=Digest::SHA256.hexdigest(JSON.generate([all,skills.map{|x|x['id']},available]))
-      if req['action']=='save' || req['action']=='import'
+      revision=Digest::SHA256.hexdigest(JSON.generate([all,modes,skills.map{|x|x['id']},available]))
+      if req['action']=='teams'
+        raise Error,'설정이 변경되었습니다. 다시 불러오세요.' unless revision==req['revision']
+        changes=req['changes']
+        valid=['']+folders.map{|f|f['id']}
+        raise Error,'AI 협업 설정 오류' unless changes.is_a?(Hash) && (changes.keys-valid).empty?
+        changes.each do |scope,value|
+          if value=='inherit' && scope!=''
+            modes.delete(scope)
+          elsif %w[auto manual off].include?(value)
+            modes[scope]=value
+          else
+            raise Error,'AI 협업 설정 오류'
+          end
+        end
+        payload=JSON.generate(modes)
+        raise Error,'설정 크기 한도 초과' if payload.bytesize>524288
+        write(File.join(BASE,'team-modes.json'),payload)
+      elsif req['action']=='save' || req['action']=='import'
         raise Error,'설정이 변경되었습니다. 다시 불러오세요.' unless revision==req['revision']
         if req['action']=='import'
           import(req['body'])
           skills=inventory
         else
+          if req['skillsOnly']!=true && File.exist?(File.join(BASE,'team-modes.json'))
+            raise Error,'LidRelay 7.1 이상에서 설정을 변경하세요.'
+          end
           scope=req['scope']
           raise Error,'프로젝트를 찾지 못했습니다.' unless scope=='' || folders.any?{|f|f['id']==scope}
           v=req['policy']
@@ -154,11 +186,16 @@ module Capabilities
           end
           payload=JSON.generate(all)
           raise Error,'설정 크기 한도 초과' if payload.bytesize>524288
+          # A skills-only edit must not create or erase a team override.
+          if req['skillsOnly']==true && !File.exist?(File.join(BASE,'team-modes.json'))
+            write(File.join(BASE,'team-modes.json'),JSON.generate(modes))
+          end
           write(File.join(BASE,'capabilities.json'),payload)
+          modes=team_modes(all)
         end
       end
-      {revision:Digest::SHA256.hexdigest(JSON.generate([all,skills.map{|x|x['id']},available])),
-       adaptiveTeams:true,policies:all,folders:folders,skills:skills.map{|x|x.reject{|k,_|k=='path'}},servers:available,
+      {revision:Digest::SHA256.hexdigest(JSON.generate([all,modes,skills.map{|x|x['id']},available])),
+       teamModes:modes,adaptiveTeams:true,policies:all,folders:folders,skills:skills.map{|x|x.reject{|k,_|k=='path'}},servers:available,
        browserReady:File.executable?(File.join(BASE,'browser-runtime/bin/python'))}
     end
   end
@@ -176,7 +213,8 @@ module Capabilities
       root=db['runs'][key] || db['runs'][s['parent_run']]
       folder=db.dig('threads',root,'folder') || folder
     end
-    s['capabilities']=all[folder] || all[''] || defaults
+    modes=team_modes(all)
+    s['capabilities']=(all[folder] || all[''] || defaults).merge('team'=>modes[folder] || modes[''] || 'manual')
   rescue StandardError
     s['capability_warning']='스킬 및 도구 설정을 읽지 못해 확장을 끕니다.'
     s['capabilities']=defaults.merge('team'=>'off')

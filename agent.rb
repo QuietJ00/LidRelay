@@ -126,7 +126,11 @@ def agent_next(s,job,work)
   preferred = ModelSettings.preferred(s.fetch('model_policy'), 1, 'CODEX')
   order,notes=Routing.rank(s,4,ORDERS[preferred].select { |key| TOOLS[key] })
   if s['steps'].empty?
-    order=Delegation.prepare(s,job,order,1,!paths.empty?)
+    order=Delegation.prepare(s,job,order,1,paths)
+    if paths.any? && s.dig('collaboration','visual_evidence') && !Delegation.advice(s).empty?
+      prompt+="\nImages inspected separately. Use only the supplied specialist evidence for visual claims. Disclose any gaps."
+      paths=[]
+    end
   end
   writer=s['primary_writer'] unless s['steps'].empty?
   order=[writer]+(order-[writer]) if writer && ModelSettings.preferred(s['model_policy'],1,nil).nil? && paths.empty? && order.include?(writer) && !s['repair']

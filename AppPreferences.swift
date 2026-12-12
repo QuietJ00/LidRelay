@@ -258,8 +258,8 @@ private struct EnvironmentEditor: View {
         VStack(spacing:0) {
             Picker("설정",selection:$tab) {
                 Text("일반").tag(0)
-                Text("사용량 표시").tag(1)
-                Text("모델 설정").tag(2)
+                Text("사용량").tag(1)
+                Text("AI 및 모델").tag(2)
                 Text("개발 환경").tag(3)
             }.labelsHidden().pickerStyle(.segmented).frame(width:490).padding(.vertical,16)
             Divider()

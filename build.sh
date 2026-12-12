@@ -34,7 +34,7 @@ if [[ $variant == local ]]; then
   plutil -remove NSLocalNetworkUsageDescription "$dest/Info.plist"
 fi
 plutil -lint "$dest/Info.plist"
-swiftc -D "$flag" SlashToken.swift Endpoint.swift ModelPreferences.swift SkillPreferences.swift PlanPreview.swift Mission.swift AppPreferences.swift RelayGlyph.swift TranscriptScroll.swift AppUpdater.swift PlatformReport.swift -swift-version 5 -target arm64-apple-macos14.0 -O Dashboard.swift SourcePages.swift Feedback.swift Activity.swift ProjectSpace.swift Usage.swift RichAnswer.swift Permissions.swift Changes.swift Revisions.swift ArtifactHistory.swift Preview.swift Library.swift Drafts.swift Paste.swift Compose.swift Downloads.swift Panel.swift Models.swift Detail.swift DetailBody.swift ReviewActions.swift main.swift -o "$dest/MacOS/LidRelay"
+swiftc -D "$flag" SlashToken.swift ConversationState.swift Endpoint.swift ModelPreferences.swift SkillPreferences.swift PlanPreview.swift Mission.swift AppPreferences.swift RelayGlyph.swift TranscriptScroll.swift AppUpdater.swift PlatformReport.swift -swift-version 5 -target arm64-apple-macos14.0 -O Dashboard.swift SourcePages.swift Feedback.swift Activity.swift ProjectSpace.swift Usage.swift RichAnswer.swift Permissions.swift Changes.swift Revisions.swift ArtifactHistory.swift Preview.swift Library.swift Drafts.swift Paste.swift Compose.swift Downloads.swift Panel.swift Models.swift Detail.swift DetailBody.swift ReviewActions.swift main.swift -o "$dest/MacOS/LidRelay"
 swiftc -target arm64-apple-macos14.0 -O Update.swift -o "$dest/MacOS/InstallUpdate"
 codesign --force --sign - "$dest/MacOS/InstallUpdate"
 codesign --force --sign - "$app"
