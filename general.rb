@@ -75,9 +75,34 @@ def document_prompt(s,data,format)
     pdf/docx/md/txt require sections:[{"heading":"...","paragraphs":["..."],"bullets":["..."],"table":[["header","header"],["value","value"]]}]. Each section needs content. Bullets, paragraphs and table individually optional. Tables rectangular, at most 6 columns.
     pptx requires slides:[{"title":"...","bullets":["..."]}] including any title slide in requested count. Use 1-5 short lines per slide (max 60 characters each), title <=40 characters.
     xlsx requires sheets:[{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}]. First row headers, up to 30 columns. Use JSON numbers. Only SUM,AVERAGE,MIN,MAX,COUNT over a single local A1:B2 range are computed. No external links.
+    For PDF/DOCX sections, PPTX slides and XLSX sheets add an optional visual field on each relevant item. When actually useful, illustrate a process, comparison or trend. Always include requested visuals. Plan placement, write short supporting text and avoid repetition. Use only real supplied numbers with units in the chart title. Match the source and label in the user's language. Do not invent data or pass off a diagram as a photograph.
+    visual forms: {"kind":"image","id":"V1"} for a relevant verified visual from visual_index, {"kind":"bar","title":"...","labels":["A","B"],"values":[3,7]} or kind line for trends, {"kind":"flow","title":"...","labels":["first step","next step"]}. Use 2–7 short labels, fewer than 6 Korean characters for chart ticks. Slides with visuals allow 20 Korean or 40 Latin characters per bullet. Use only IDs provided, never paths. If a necessary asset is unavailable state that explicitly in remaining.
     #{format}
     #{JSON.generate(data)}
   PROMPT
+end
+
+def stage_visuals(s,job,dir,raw)
+  doc=JSON.parse(raw)
+  ids=s.fetch('document_formats').flat_map do |fmt|
+    key={'pdf'=>'sections','docx'=>'sections','pptx'=>'slides','xlsx'=>'sheets'}[fmt]
+    next [] unless key
+    Array(doc[key]).map{|item|item['visual']}.compact.select{|v|v['kind']=='image'}.map{|v|v.fetch('id')}
+  end.uniq
+  return if ids.empty?
+  raise 'Too many visual references' if ids.size>80
+  refs=File.join(job,'refs')
+  manifest=File.binread(File.join(refs,'manifest.json'))
+  raise 'Reference manifest changed' unless Digest::SHA256.hexdigest(manifest)==s['refs_digest']
+  index=JSON.parse(manifest).fetch('images').map{|v|[v['id'],v['sha256']]}.to_h
+  ids.each do |id|
+    raise 'Unknown visual ID' unless id.is_a?(String) && id.match?(/\AV[1-9]\d*\z/) && index.key?(id)
+    path=File.join(refs,id+'.jpg')
+    raise 'Invalid reference path' unless File.realpath(path)==path
+    bytes=File.binread(path)
+    raise 'Visual reference changed' unless Digest::SHA256.hexdigest(bytes)==index[id]
+    File.binwrite(File.join(dir,id+'.jpg'),bytes)
+  end
 end
 
 def verify_document(s,job)
@@ -88,6 +113,7 @@ def verify_document(s,job)
     dir=File.join(job,"render-#{SecureRandom.hex(8)}")
     Dir.mkdir(dir,0700)
     raw=s['files'].fetch('document.json')
+    stage_visuals(s,job,dir,raw) unless s['slide_source']
     File.write(File.join(dir,'input.json'),raw)
     renderer=[File.join(BASE,'doc-render.py'),*s.fetch('document_formats')]
     if s['slide_source']

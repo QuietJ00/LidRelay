@@ -36,3 +36,70 @@ class QualityTest < Minitest::Test
     assert_equal 1,state['steps'].size
   end
 end
+
+class ReviewRecoveryTest < Minitest::Test
+  def setup
+    @state={'profile'=>'balanced','steps'=>[], 'info'=>{'cycle'=>32,'max_cycles'=>32,'review_fixes'=>['해설 57']}}
+  end
+
+  def publish(id,info,summary,changes,*)
+    @files=changes
+  end
+
+  def test_review_budget_and_no_summary_only_retry
+    assert Quality.retry_review?(@state,'first',{'a.pdf'=>'a'})
+    assert_equal 40,@state['info']['max_cycles']
+    refute Quality.retry_review?(@state,'rewritten',{'a.pdf'=>'a'})
+    @state['info']['cycle']=40
+    assert Quality.retry_review?(@state,'second',{'a.pdf'=>'b'})
+    assert_equal 48,@state['info']['max_cycles']
+    refute Quality.retry_review?(@state,'third',{'a.pdf'=>'c'})
+    assert_includes Quality.review_instructions(@state),'해설 57'
+    assert_includes unreviewed_summary(@state,'ok'),'해설 57'
+  end
+
+  def test_snapshot_integrity_and_cleanup
+    Dir.mktmpdir do |tmp|
+      job=File.realpath(tmp)
+      remember_draft(@state,job,{'a.pdf'=>'checked'})
+      dir=draft_path(@state,job)
+      File.binwrite(File.join(dir,'0'),'changed')
+      refute recover_draft(@state,job)
+      assert_nil @files
+      remember_draft(@state,job,{'a.pdf'=>'checked'})
+      refute File.exist?(dir)
+      assert recover_draft(@state,job)
+      assert_equal 'review_incomplete',@state['info']['status']
+      assert_equal 'checked',@files['a.pdf']
+      assert_includes @state['info']['agent_summary'],'해설 57'
+      forget_draft(@state,job)
+      refute @state.key?('checked_draft')
+    end
+  end
+end
+
+class DeliveryTest < Minitest::Test
+  def test_review_needs_support
+    refute Quality.substantiated?({'checks'=>[],'remaining'=>[]})
+    refute Quality.substantiated?({'checks'=>['ok'],'remaining'=>['bug']})
+    goals=[{'title'=>'calculate'}]
+    review={'answer'=>'The product is 42','evidence'=>'','files'=>[]}
+    refute Quality.goals_supported?(goals,review,{'goalEvidence'=>['fabricated']})
+    assert Quality.goals_supported?(goals,review,{'goalEvidence'=>['product is 42']})
+    assert_equal 'product is 42',goals.first['evidence']
+  end
+
+  def test_samples_preserve_conclusion
+    sample=Quality.excerpt('start'+'a'*500+'middle'+'b'*500+'end',160)
+    %w[start middle end].each{|key| assert_includes sample,key}
+  end
+
+  def test_draft_answer_and_status_are_distinct
+    state={'finished'=>true,'info'=>{'delivery'=>'answer','independent_review'=>false}}
+    assert_equal '답변 완료',delivery_label(state,'review_incomplete')
+    state['info']['review_fixes']=['missing section']
+    assert_equal '초안 제공',delivery_label(state,'review_incomplete')
+    assert unreviewed_summary(state,'answer text').start_with?('answer text')
+    assert_equal '실행 승인 필요',delivery_label(state,'awaiting_action')
+  end
+end

@@ -35,7 +35,7 @@ class PipelineTest < Minitest::Test
   def guarded_answer(_,row,provider,_,_,_,spec,_)
     @calls << [provider, spec]
     case @state['next']
-    when 2 then {'review_ok'=>true,'files'=>{},'summary'=>'ok'}
+    when 2 then {'review_ok'=>true,'checks'=>['demo.rb contents inspected'],'remaining'=>[],'files'=>{},'summary'=>'ok'}
     when 3 then {'approve'=>true,'summary'=>'ok'}
     else {'files'=>{'demo.rb'=>provider},'summary'=>'ok'}
     end

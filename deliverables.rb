@@ -8,12 +8,70 @@ module Deliverables
     from pypdf import PdfReader
     files=sys.argv[1:]
     count=int(files.pop(0)) if files and files[0].isdigit() else 0
+    import json, csv, warnings
+    warnings.simplefilter("error", Image.DecompressionBombWarning)
     samples=[]
+    def sample(text,limit):
+        if len(text)<=limit: return text
+        n=max(1,limit//3)
+        mid=(len(text)-n)//2
+        return " … ".join([text[:n],text[mid:mid+n],text[-n:]])
+    def office(name,ext,limit):
+        if ext=="docx":
+            from docx import Document
+            doc=Document(name)
+            body=[p.text for p in doc.paragraphs]
+            body.extend(" | ".join(c.text for c in row.cells) for t in doc.tables for row in t.rows)
+            return f"{len(doc.inline_shapes)} inline shapes, {len(doc.tables)} tables. "+sample("\n".join(body),limit)
+        if ext=="pptx":
+            from pptx import Presentation
+            slides=Presentation(name).slides
+            if not slides: raise ValueError("No slides")
+            parts=[]
+            for i,slide in enumerate(slides,1):
+                text=" ".join(getattr(x,"text","") for x in slide.shapes)
+                parts.append(f"slide {i} ({len(slide.shapes)} shapes) "+sample(text,max(30,limit//len(slides))))
+            return "\n".join(parts)
+        from openpyxl import load_workbook
+        book=load_workbook(name,read_only=True,keep_links=False)
+        parts=[]
+        try:
+            for sheet in book.worksheets:
+                rows=[]
+                for row in sheet.iter_rows(max_col=min(sheet.max_column or 48,48)):
+                    if len(rows)>100000: break
+                    cells=[str(c.value)[:160] for c in row if c.value is not None]
+                    if any(c.data_type=="e" for c in row) and len(parts)<16:
+                        parts.append(f"{sheet.title}: inspect error cell "+next(c.coordinate for c in row if c.data_type=="e"))
+                    if cells: rows.append(" | ".join(cells)[:480])
+                parts.append(sheet.title+" "+sample("\n".join(rows),max(60,limit//len(book.worksheets))))
+        finally:
+            book.close()
+        return "\n".join(parts)
+    budget=36000//max(1,len(files))
+    previews=0
     seen=set()
     solutions=set()
     for name in files:
         ext = Path(name).suffix.lower()[1:]
-        if ext == "pdf":
+        samples.append(name)
+        if not Path(name).stat().st_size: raise ValueError("empty output")
+        if ext in ("csv","tsv","json","jsonl"):
+            with open(name,encoding="utf-8-sig",newline="") as src:
+                if ext=="json":
+                    obj=json.load(src,parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+                    samples.append("JSON "+type(obj).__name__)
+                elif ext=="jsonl":
+                    for line in src:
+                        if line.strip(): json.loads(line)
+                else:
+                    csv.field_size_limit(32000000)
+                    widths=set()
+                    for index,row in enumerate(csv.reader(src,delimiter="," if ext=="csv" else "\t",strict=True),1):
+                        if row: widths.add(len(row))
+                    if not widths: raise ValueError("no data rows")
+                    samples.append(f"{index} rows, observed column counts {sorted(widths)[:10]}")
+        elif ext == "pdf":
             pdf = PdfReader(name, strict=False)
             if not len(pdf.pages):
                 raise ValueError("empty PDF")
@@ -36,14 +94,18 @@ module Deliverables
                 raise ValueError("PDF has no visible content")
             if blanks:
                 samples.append(f"Check possibly intentional blank pages {blanks[:10]}")
-            if count:
-                for page in pdf.pages:
-                    text=page.extract_text() or ""
+            samples.append(f"Rendered {len(pdf.pages)} pages. Layout not certified.")
+            # Give every page a share of the audit budget, including late solutions.
+            per_page=max(1,budget//len(pdf.pages))
+            for index,page in enumerate(pdf.pages):
+                text=page.extract_text() or ""
+                if count:
                     for label, num in re.findall(r"(?m)^\s*(문제|해설)\s*([0-9]+)(?![0-9])",text):
                         (seen if label=="문제" else solutions).add(int(num))
-            for index in sorted({0, len(pdf.pages)//2, len(pdf.pages)-1}):
-                page = pdf.pages[index]
-                samples.append(str(index+1)+" "+(page.extract_text() or "")[:400])
+                if len(text)>per_page:
+                    cut=per_page*2//3
+                    text=text[:cut]+" … "+text[-(per_page-cut):]
+                samples.append(f"p.{index+1} "+text)
         elif ext in ("mp3", "mp4"):
             mime = subprocess.check_output(["/usr/bin/file", "-b", "--mime-type", name], text=True).strip()
             allowed = {"mp3": {"audio/mpeg"}, "mp4": {"video/mp4", "audio/mp4", "application/mp4"}}
@@ -55,20 +117,34 @@ module Deliverables
                     raise ValueError("empty WAV")
         elif ext in ("zip", "pptx", "docx", "xlsx"):
             with zipfile.ZipFile(name) as archive:
+                entries=archive.infolist()
+                if not entries or len(entries)>20000 or sum(e.file_size for e in entries)>256*1024**2:
+                    raise ValueError("archive empty or exceeds safe inspection budget")
+                if archive.testzip(): raise ValueError("damaged archive")
+                if ext=="zip": samples.append(sample("\n".join(archive.namelist()),budget))
                 entry = {"pptx": "ppt/presentation.xml", "docx": "word/document.xml", "xlsx": "xl/workbook.xml"}.get(ext)
                 if entry and entry not in archive.namelist():
                     raise ValueError("missing Office document")
+            if ext!="zip": samples.append(sample(office(name,ext,budget),budget))
         else:
             with Image.open(name) as image:
                 if image.format.lower() != ("jpeg" if ext == "jpg" else ext):
                     raise ValueError("unexpected image format")
                 image.verify()
+            with Image.open(name) as image:
+                image.load()
+                samples.append(f"{image.width}x{image.height}, {getattr(image,'n_frames',1)} frames")
+                if previews<8:
+                    image.thumbnail((1024,1024))
+                    image.convert("RGBA").save(name+".preview.png")
+                    previews+=1
     for label, actual in (("문제",seen),("해설",solutions)):
         missing=sorted(set(range(1,count+1))-actual)
         if missing:
             print(label,"누락",missing[:20])
             sys.exit(2)
-    print("\n".join(samples))
+    Path("review.txt").write_text(sample("\n".join(samples),40000),encoding="utf-8")
+    print("Verified",len(files),"files")
   PYTHON
   module_function
   def requirements(text)

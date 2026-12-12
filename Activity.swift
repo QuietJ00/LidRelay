@@ -6,6 +6,7 @@ struct RunEvent: Decodable {
     private static let clock = ISO8601DateFormatter()
     var timestamp: Date? { Self.clock.date(from: time) }
     var symbol: String {
+        if title == "결과 비교" { return "arrow.left.arrow.right" }
         switch state {
         case "running": return "circle.dotted"
         case "ok", "passed": return "checkmark"
@@ -40,7 +41,7 @@ struct ActivityList: View {
                             item.state == "running" ? Color.accentColor : .secondary)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
-                                Text(item.title).fontWeight(.medium).foregroundStyle(.primary)
+                                Text(tr(item.title)).fontWeight(.medium).foregroundStyle(.primary)
                                 Spacer(minLength: 3)
                                 if let date = item.timestamp {
                                     Text(date, style: .time).monospacedDigit().font(.caption)
@@ -177,7 +178,8 @@ final class JobAlerts: NSObject, UNUserNotificationCenterDelegate {
             if let old {
                 for j in store.jobs where j.archived != true && old[j.id] != j.status {
                     if let title = Self.notice(j.status) {
-                        post(title, j.name + " · " + j.label, id: j.id)
+                        let delivered = ["답변 완료", "파일 생성 완료", "초안 제공", "부분 답변"].contains(j.label)
+                        post(tr(delivered ? j.label : title), delivered ? j.name : j.name + " · " + tr(j.label), id: j.id)
                     } else if j.status == "running", ["waiting_reset", "paused_quota"].contains(old[j.id] ?? "") {
                         post("작업 재개", j.name, id: j.id)
                     }

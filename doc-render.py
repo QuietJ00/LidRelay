@@ -21,6 +21,24 @@ def seq(v,maxn=300):
     return v
 def units(s):
     return sum(2 if east_asian_width(c) in 'WF' else 1 for c in str(s))
+# -I excludes the script directory. Load only our bundled renderer.
+import importlib.util
+spec=importlib.util.spec_from_file_location("document_figures",root/"document_figures.py")
+figures=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(figures)
+assets={}
+def asset(s):
+    if not s.get("visual"): return None
+    key=id(s)
+    if key not in assets:
+        check(len(assets)<80,"Too many figures")
+        path=figures.figure(s["visual"],len(assets))
+        with figures.Image.open(path) as image:
+            assets[key]=(str(path),image.width,image.height)
+    return assets[key]
+def fit(img,w,h):
+    factor=min(w/img[1],h/img[2])
+    return img[1]*factor,img[2]*factor
 title=string(d['title'])
 sub=string(d['subtitle']) if d.get('subtitle') else ''
 def sections():
@@ -33,8 +51,12 @@ def sections():
         yield h,p,b,t
 def textfile(path,md):
     parts=[('# ' if md else '')+title,sub]
-    for h,p,b,t in sections():
+    for section,(h,p,b,t) in zip(d["sections"],sections()):
         parts.extend([('## ' if md else '')+h,*p])
+        if section.get("visual"):
+            vis=section["visual"]
+            parts.append(str(vis.get("title",vis.get("id","")))+" "+", ".join(str(x) for x in vis.get("labels",[])))
+            if vis.get("values"): parts.append(" / ".join(map(str,vis["values"])))
         if b: parts.append('\n'.join('- '+x for x in b))
         if t:
             lines=[' | '.join(c.replace('|','／').replace('\n',' ') for c in row) for row in t]
@@ -62,16 +84,20 @@ def pdf(path):
         c.setFont('Regular',9);c.setFillColor(colors.HexColor('#'+teal));c.drawRightString(540,32,'%02d'%doc.page)
     items=[para(title,23,True)]
     if sub: items.append(para(sub,12,False,teal))
-    for h,p,b,t in sections():
+    for section,(h,p,b,t) in zip(d["sections"],sections()):
         items.append(para(h,15,True,teal,6,10,True))
         items.extend(para(v) for v in p)
         items.extend(para('•  '+v,11,False,navy,4) for v in b)
         if t:
             rows=[[para(c,9,i==0,'FFFFFF' if i==0 else navy,0) for c in row] for i,row in enumerate(t)]
             items.extend([LongTable(rows,colWidths=[(doc.width-13)/len(t[0])]*len(t[0]),repeatRows=1,splitInRow=1,style=TableStyle([('BACKGROUND',(0,0),(-1,0),'#'+navy),('ROWBACKGROUNDS',(0,1),(-1,-1),['#F1F6F7','#FFFFFF']),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)])),Spacer(1,9)])
+        img=asset(section)
+        if img:
+            from reportlab.platypus import Image
+            items.extend([Image(img[0],*fit(img,doc.width-16,342)),Spacer(1,12)])
     doc.build(items,onFirstPage=page,onLaterPages=page)
     r=PdfReader(path)
-    check(len(r.pages)>0 and all(p.extract_text().strip() for p in r.pages),'PDF readback failed')
+    check(len(r.pages)>0 and all(p.extract_text().strip() or p.get('/Resources',{}).get('/XObject') for p in r.pages),'PDF readback failed')
 def docx(path):
     from docx import Document
     from docx.shared import Pt,RGBColor
@@ -82,7 +108,7 @@ def docx(path):
         style.element.rPr.rFonts.set(qn('w:eastAsia'),font)
     doc.add_heading(title,0)
     if sub: doc.add_paragraph(sub)
-    for h,p,b,t in sections():
+    for section,(h,p,b,t) in zip(d["sections"],sections()):
         doc.add_heading(h,1)
         for v in p: doc.add_paragraph(v)
         for v in b: doc.add_paragraph(v,'List Bullet')
@@ -90,8 +116,15 @@ def docx(path):
             table=doc.add_table(rows=0,cols=len(t[0]));table.style='Light Shading Accent 1'
             for row in t:
                 for cell,v in zip(table.add_row().cells,row): cell.text=v
+        img=asset(section)
+        if img:
+            w,h=fit(img,425,330)
+            doc.add_picture(img[0],width=Pt(w),height=Pt(h))
+            doc.paragraphs[-1].alignment=1
     doc.save(path)
-    check(Document(path).paragraphs[0].text==title,'DOCX readback failed')
+    loaded=Document(path)
+    check(len(loaded.inline_shapes)==sum(bool(x.get("visual")) for x in d["sections"]),"Missing Word figure")
+    check(loaded.paragraphs[0].text==title,'DOCX readback failed')
 def pptx(path):
     from pptx import Presentation
     from pptx.util import Inches,Pt
@@ -115,13 +148,20 @@ def pptx(path):
         check(len(heading)<=40 and '\n' not in heading,'Slide title exceeds 40 characters')
         box(.8,.48,10,.4,' / '.join(['%02d'%i,'%02d'%len(slides)]),15,accent,True)
         box(.78,1,11.8,1.35,heading,32 if units(heading)<48 else 26,fg,True)
+        img=asset(s)
+        if img:
+            w,h=fit(img,6.38,4.36)
+            slide.shapes.add_picture(img[0],Inches(9.38-w/2),Inches(4.63-h/2),Inches(w),Inches(h))
         for j,v in enumerate(lines):
+            if img: check(units(v)<=40,"Shorten slide text beside figure to 40 Latin or 20 Korean characters")
             check(len(v)<=60 and '\n' not in v,'Slide item exceeds 60 characters')
             y=2.55+j*.92
             box(.8,y,.6,.5,'%02d'%(j+1),16,accent,True)
-            box(1.52,y-.04,10.98,.9,v,21 if units(v)<66 else 17,fg)
+            box(1.52,y-.04,4.25 if img else 10.98,.9,v,17 if img or units(v)>=66 else 21,fg)
     doc.save(path)
-    check(len(Presentation(path).slides)==len(slides),'PPTX readback failed')
+    loaded=Presentation(path)
+    check(all(not s.get("visual") or any(x.shape_type==13 for x in slide.shapes) for s,slide in zip(slides,loaded.slides)),"Missing slide figure")
+    check(len(loaded.slides)==len(slides),'PPTX readback failed')
 def xlsx(path):
     from openpyxl import Workbook,load_workbook
     from openpyxl.styles import Font,PatternFill,Alignment
@@ -148,8 +188,16 @@ def xlsx(path):
             ws.row_dimensions[i].height=24*max(1,max(math.ceil(units(v)/47) for v in row))
         for j,w in widths.items(): ws.column_dimensions[get_column_letter(j)].width=w
         ws.auto_filter.ref=ws.dimensions
+        img=asset(s)
+        if img:
+            from openpyxl.drawing.image import Image
+            obj=Image(img[0])
+            obj.width,obj.height=fit(img,760,480)
+            ws.add_image(obj,"A"+str(ws.max_row+3))
     wb.save(path)
-    check(load_workbook(path).sheetnames==wb.sheetnames,'XLSX readback failed')
+    loaded=load_workbook(path)
+    check(all(not s.get("visual") or sheet._images for s,sheet in zip(d["sheets"],loaded.worksheets)),"Missing sheet figure")
+    check(loaded.sheetnames==wb.sheetnames,'XLSX readback failed')
 for fmt in formats:
     check(fmt in ('md','txt','pdf','docx','pptx','xlsx'),'Unknown format')
     path=Path('document.'+fmt)

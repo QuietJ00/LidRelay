@@ -149,6 +149,9 @@ def studio_events(s)
   stages << {title:"파일 변경 #{names.size}개",detail:clean_note(names.take(8).join(', '),360),state:'ok',time:''} unless names.empty?
   stages << {title:'격리 환경',detail:i['environment'],state:'info',time:''} if i['environment']
   stages << {title:'화면 검사',detail:i['layout'],state:'info',time:''} if i['layout']
+  if i['comparison']
+    stages << {title:'결과 비교',detail:clean_note(i['comparison'],300),state:'info',time:''}
+  end
   v=i['verification'].to_s
   stages << {title:'검증',detail:clean_note(v,360),state:v.split(':').first,time:''} unless v.empty? || v=='not run'
   stages

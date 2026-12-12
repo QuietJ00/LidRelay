@@ -119,3 +119,15 @@ Requests and files may go to multiple providers, including fallbacks. Local stil
 ### Store original files
 
 Open the project menu → Instructions and shared files → Shared files. Turn off automatic attachment for new files, select the originals and save. Stored originals are excluded from future AI requests. Up to 512 visuals can be indexed. Beyond the first 48, Codex can summarize batches of up to 24 visuals. This uses additional calls and depends on availability and budget. Each project can store 128 files totaling 512 MiB. A request accepts 64 direct attachments totaling 512 MiB, with up to 512 analysis images or rendered pages within a shared 31 MiB encoded-image budget. When a document exceeds the visual budget, its text and a count of omitted visuals are still included.
+
+### Update the Codex CLI
+
+Choose the gear → Settings → Developer tools → **Codex CLI → Update**. This targets the execution Mac (the SSH host in Remote, this Mac in Local). Install the updated runner first. The button supports the standalone installation. For Homebrew and npm, use the original package manager.
+
+After confirmation the execution Mac waits for active LidRelay runs, then runs `codex update` once. Closing Settings does not cancel it. Check again after a reboot. Reopen Model settings to refresh the available models. This preserves saved choices and does not change account access.
+
+### 6.0 candidate selection
+
+Send tasks normally. The activity list shows alternative generation, blind comparison and the reason for selection when used. Eco skips the extra comparison. Balance considers first-turn questions of at least 320 characters. Deep considers questions of at least 80 characters or analysis, comparison and evaluation requests. This path can add two model calls. It requires three available providers and available budget. Attachments, follow-ups, slash commands and external actions are excluded. Local calculations may supply evidence. A tie or failure keeps the first answer for review.
+
+For document and code revisions, the runner can retain a previously checked candidate based on platform checks, independent review and outstanding defects. Check the indicated revision and review status. Passing automated checks does not guarantee factual or visual accuracy.

@@ -194,7 +194,7 @@ def project_list
           elsif s['audit_pending'] then '독립 재검토'
           else PHASE_NAMES[s['next']] end
     {outputs:(s['finished'] && respond_to?(:published_files,true) ? published_files(id).map{|r|r[:name]} : []),id:id,thread:root,folder:t['folder'],title:t['title'],pinned:t['pinned'],archived:m['archived']==true,finished:s['finished']==true,
-     phase:phase,provider:live && live['provider_attempted'],status:st,label:m['approved_at'] ? '승인 완료' : LABELS.fetch(st,st),profile:s['profile'] || 'balanced',time:Time.iso8601(i['started_utc']).to_i}
+     phase:phase,provider:live && live['provider_attempted'],status:st,label:m['approved_at'] ? '승인 완료' : delivery_label(s,st),profile:s['profile'] || 'balanced',time:Time.iso8601(i['started_utc']).to_i}
   rescue StandardError
     nil
   end
@@ -206,9 +206,13 @@ def project_timeline(root)
   rows=db['runs'].select{|_,r|r==root}.keys.sort.map do |id|
     s=snapshot(id);i=s['info']
     prompt=s['turn_text'] || s['task'].to_s.split('User revision request (apply to the supplied previous result):').last
-    answer=i['agent_summary'] || Array(s['history']).last.to_h['summary'] || i['error']
+    selected=i['retained_cycle'] ? result_snapshot(s) : s
+    answer=selected.dig('info','final_answer') || i['agent_summary'] || Array(s['history']).last.to_h['summary'] || i['error']
+    if i['status']=='failed' && !s['finished']
+      answer=[i['final_answer'],i['error']].compact.join("\n\n")
+    end
     if s['kind']=='document' && s['finished'] && !s['slide_source']
-      doc=JSON.parse(s['files']['document.json']) rescue {}
+      doc=JSON.parse(selected['files']['document.json']) rescue {}
       parts=Array(doc['sections']).first(12).map{|section|[section['heading'],*Array(section['paragraphs']),*Array(section['bullets'])].compact.join("\n")}
       answer=([doc['title']]+parts).compact.join("\n\n") unless parts.empty?
     end
