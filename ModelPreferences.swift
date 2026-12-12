@@ -11,14 +11,12 @@ private struct PipelinePopup: NSViewRepresentable {
     let title: String
     @Binding var choice: String
     let items: [(String, String)]
-    let hint: String?
     @Environment(\.isEnabled) private var enabled
 
-    init(_ title: String, _ choice: Binding<String>, _ items: [(String, String)], hint: String? = nil) {
+    init(_ title: String, _ choice: Binding<String>, _ items: [(String, String)]) {
         self.title = title
         self._choice = choice
         self.items = items
-        self.hint = hint
     }
 
     final class Coordinator: NSObject {
@@ -54,7 +52,7 @@ private struct PipelinePopup: NSViewRepresentable {
         if let index = items.firstIndex(where: { $0.0 == choice }) { button.selectItem(at: index) }
         button.isEnabled = enabled
         button.setAccessibilityLabel(title)
-        button.toolTip = hint ?? button.titleOfSelectedItem
+        button.toolTip = button.titleOfSelectedItem
     }
 }
 
@@ -65,6 +63,7 @@ struct ModelEditor: View {
     private struct Reply: Decodable {
         let profiles: Profiles?
         let error: String?
+        let adaptiveModels: Bool?
     }
     @PanelState private var current: Profiles = [:]
     @PanelState private var saved: Profiles = [:]
@@ -72,27 +71,17 @@ struct ModelEditor: View {
     typealias Catalog = [String: [String: [String]]]
     @PanelState private var catalog: Catalog = [:]
     @PanelState private var reading = false
-    @PanelState private var phase = 0
+    @PanelState private var compatible = false
     @PanelState private var busy = false
     @PanelState private var message = ""
     @PanelState private var teams: CatalogReply?
     @PanelState private var changes: [String: String] = [:]
     @PanelState private var scope = ""
-    @PanelState private var advanced = false
-    private let stages = ["계획", "구현", "독립 검토", "최종 판단"]
     private let providers: [(String, String, Rows)] = [
         ("CLAUDE", "Claude Code", \.CLAUDE), ("CODEX", "Codex", \.CODEX),
         ("ANTIGRAVITY", "Antigravity", \.ANTIGRAVITY)
     ]
     private let efforts = ["minimal", "low", "medium", "high", "xhigh", "max"]
-
-    private func primary(_ stage: Int) -> Binding<String> {
-        let selected = profile
-        return Binding(get: { current[selected]?.providers[stage] ?? "AUTO" }, set: { value in
-            current[selected]?.providers[stage] = value
-            message = ""
-        })
-    }
 
     private func models(_ key: String, _ path: Rows) -> [String] {
         let aliases = key == "CLAUDE" ? ["opus", "sonnet", "haiku", "fable"] : []
@@ -108,25 +97,21 @@ struct ModelEditor: View {
         return Array(efforts.dropFirst())
     }
 
-    // A mixed field is a display value only. Never flatten another field on load or save.
-    private func setting(_ key: String, _ rows: Rows, _ stage: Int?, _ index: Int) -> Binding<String> {
+    // The implementation pair is the base for new requests. Keep older
+    // records intact until this provider is explicitly edited.
+    private func setting(_ key: String, _ rows: Rows, _ index: Int) -> Binding<String> {
         let selected = profile
         return Binding(get: {
-            guard let data = current[selected] else { return index == 0 ? "default" : "medium" }
-            let pairs = data[keyPath: rows]
-            if let stage { return pairs[stage][index] }
-            return Set(pairs.map { $0[index] }).count == 1 ? pairs[0][index] : ""
+            current[selected]?[keyPath: rows][1][index] ?? (index == 0 ? "default" : "medium")
         }, set: { value in
             guard !value.isEmpty, var data = current[selected] else { return }
-            for i in data.providers.indices where stage == nil || stage == i {
-                data[keyPath: rows][i][index] = value
-                if index == 0 {
-                    let allowed = levels(key, value)
-                    if !allowed.contains(data[keyPath: rows][i][1]) {
-                        data[keyPath: rows][i][1] = allowed.contains("medium") ? "medium" : allowed[0]
-                    }
-                }
+            var pair = data[keyPath: rows][1]
+            pair[index] = value
+            let allowed = levels(key, pair[0])
+            if index == 0 && !allowed.contains(pair[1]) {
+                pair[1] = allowed.contains("medium") ? "medium" : allowed[0]
             }
+            data[keyPath: rows] = Array(repeating: pair, count: data.providers.count)
             current[selected] = data
             message = ""
         })
@@ -200,6 +185,7 @@ struct ModelEditor: View {
                 let reply = try JSONDecoder().decode(Reply.self, from: result)
                 if let error = reply.error { message = error; return }
                 guard let profiles = reply.profiles, valid(profiles) else { message = "모델 설정 형식을 확인하세요."; return }
+                compatible = reply.adaptiveModels == true
                 current = profiles
                 saved = profiles
             }
@@ -208,25 +194,16 @@ struct ModelEditor: View {
         } catch { message = "실행 Mac의 실행기를 업데이트하고 다시 불러오세요." }
     }
 
-    private func modelFields(_ key: String, _ label: String, _ path: Rows, _ stage: Int?) -> some View {
-        let model = setting(key, path, stage, 0)
-        let effort = setting(key, path, stage, 1)
-        let ids = stage == nil ? current[profile]?[keyPath: path].map { $0[0] } ?? [] : [model.wrappedValue]
-        let common = efforts.filter { level in ids.allSatisfy { levels(key, $0).contains(level) } }
-        func hint(_ field: Int) -> String? {
-            guard stage == nil, let pairs = current[profile]?[keyPath: path],
-                  Set(pairs.map({ $0[field] })).count > 1 else { return nil }
-            return stages.indices.map { tr(stages[$0]) + " · " + pairs[$0][field] }.joined(separator: "\n")
-        }
-        let mixed = [("", tr("단계별 설정"))]
+    private func modelFields(_ key: String, _ label: String, _ path: Rows) -> some View {
+        let model = setting(key, path, 0)
+        let effort = setting(key, path, 1)
         let options = models(key, path).map { ($0, $0 == "default" ? tr("CLI 기본 모델") : $0) }
-        let extra = common.contains(effort.wrappedValue) ? [] :
-            (effort.wrappedValue.isEmpty ? mixed : [(effort.wrappedValue, effort.wrappedValue)])
+        let allowed = levels(key, model.wrappedValue)
+        let values = allowed.contains(effort.wrappedValue) ? allowed : [effort.wrappedValue] + allowed
         return HStack(spacing: 12) {
-            PipelinePopup(label + tr(" 모델"), model, (model.wrappedValue.isEmpty ? mixed : []) + options, hint: hint(0))
-                .frame(maxWidth: .infinity)
-            PipelinePopup(label + tr(" 추론 강도"), effort, extra + common.map { ($0, $0) }, hint: hint(1))
-                .frame(width: 152).disabled(common.count + extra.count <= 1)
+            PipelinePopup(label + tr(" 모델"), model, options).frame(maxWidth: .infinity)
+            PipelinePopup(label + tr(" 추론 강도"), effort, values.map { ($0, $0) })
+                .frame(width: 152).disabled(values.count <= 1)
         }
     }
 
@@ -264,18 +241,12 @@ struct ModelEditor: View {
         }
     }
 
-    private func providerPicker(_ stage: Int) -> some View {
-        PipelinePopup(tr(stages[stage]), primary(stage),
-                      [("AUTO", tr("자동"))] + providers.map { ($0.0, $0.1) })
-            .frame(width: 152)
-    }
-
-    private func matrix(_ stage: Int?) -> some View {
+    private var matrix: some View {
         VStack(spacing: 9) {
             HStack(spacing: 12) {
                 Text("제공자").frame(width: 146, alignment: .leading)
-                Text("모델").frame(maxWidth: .infinity, alignment: .leading)
-                Text("추론 강도").frame(width: 152, alignment: .leading)
+                Text("기본 모델").frame(maxWidth: .infinity, alignment: .leading)
+                Text("기본 추론 강도").frame(width: 152, alignment: .leading)
             }.font(.caption).foregroundStyle(.secondary)
             ForEach(providers, id: \.0) { key, label, path in
                 HStack(spacing: 12) {
@@ -283,7 +254,7 @@ struct ModelEditor: View {
                         BrandMark(key: key).frame(width: 16)
                         Text(label)
                     }.frame(width: 146, alignment: .leading)
-                    modelFields(key, label, path, stage)
+                    modelFields(key, label, path)
                 }.frame(height: 24)
             }
         }
@@ -293,12 +264,6 @@ struct ModelEditor: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 Text("모델 구성").font(.headline)
-                if profile == "economy" {
-                    Text("Eco에서는 추가 분석 없이 실행합니다.").font(.caption).foregroundStyle(.secondary)
-                } else if teams?.teamModes != nil && effectiveMode != "off" {
-                    Text(profile == "deep" ? "추가 분석 최대 2개" : "추가 분석 최대 1개")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 Spacer()
                 Picker("프로필", selection: $profile) {
                     Text("Eco").tag("economy")
@@ -306,38 +271,17 @@ struct ModelEditor: View {
                     Text("Deep").tag("deep")
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            if advanced {
-                HStack {
-                    PipelinePopup(tr("단계"), phaseChoice, stages.indices.map { (String($0), tr(stages[$0])) })
-                        .frame(width: 146)
-                    Spacer()
-                    Text("담당 AI").foregroundStyle(.secondary)
-                    providerPicker(phase)
-                }
-            } else {
-                HStack {
-                    Text("독립 검토").fontWeight(.medium)
-                    Spacer()
-                    providerPicker(2)
-                }.help("코드를 작성한 AI는 독립 검토에서 제외됩니다.")
-            }
-            matrix(advanced ? phase : nil)
-            HStack(spacing: 12) {
-                Button { advanced.toggle() } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: advanced ? "chevron.left" : "slider.horizontal.3")
-                        Text(advanced ? "공통 설정" : "고급 설정")
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                Text(advanced ? "선택한 단계에만 적용됩니다." : "변경한 항목은 이 프로필의 모든 단계에 적용됩니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-            }.frame(height: 21)
+            Text(profile == "economy" ? "추가 분석 없이 진행합니다." :
+                 effectiveMode == "off" ? "현재 범위에서는 추가 분석을 사용하지 않습니다." :
+                 profile == "deep" ? "필요하면 다른 AI 최대 2개가 분석을 돕습니다." :
+                 "필요하면 다른 AI 1개가 분석을 돕습니다.")
+                .font(.caption).foregroundStyle(.secondary)
+            matrix.disabled(!compatible)
+            Text(compatible ? "간단한 작업에는 더 가벼운 모델이나 낮은 추론 강도를 사용합니다. 검토와 재작업에는 기본 설정을 사용합니다." :
+                "모델 자동 조절을 사용하려면 실행기를 7.2 이상으로 업데이트하세요.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }.disabled(current.isEmpty)
-    }
-
-    private var phaseChoice: Binding<String> {
-        Binding(get: { String(phase) }, set: { phase = Int($0) ?? 0 })
     }
 
     var body: some View {

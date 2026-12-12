@@ -5,7 +5,7 @@
 
 ## English
 
-**7.1** · Update the app and run `bash setup.sh local` on the Local Mac or `bash setup.sh remote` on the SSH host from the same source version. Choose **Settings → AI & Models → Task allocation** to control collaboration globally or by project.
+**7.2** · Update the app and run `bash setup.sh local` on the Local Mac or `bash setup.sh remote` on the SSH host from the same source version. Choose **Settings → AI & Models → Task allocation** to control collaboration globally or by project.
 
 [Workspace guide · goals, debate, search, branching and updates](docs/workspace.md#english)
 
@@ -22,7 +22,7 @@ LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS
 | Independent review | Antigravity | Check the candidate and flag issues |
 | Sign-off | Claude Code | Evaluate the result and decide whether to revise |
 
-Choose Eco, Balance or Deep under **Settings → AI & Models**. Set the independent reviewer and adjust models and reasoning effort for each provider. **Advanced settings** lets you override one stage. Authors cannot independently review their own code.
+Choose a base model and reasoning effort for each provider under **Settings → AI & Models**. Eco, Balance and Deep can all use lighter models for simple work. Review and repair use the base settings. Code authors cannot approve their own changes.
 
 ### Run here or hand off to another Mac
 
@@ -35,7 +35,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**7.1** · 앱과 같은 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 SSH 호스트에서 `bash setup.sh remote`를 실행하세요. **설정 → AI 및 모델 → 작업 분배**에서 전체 또는 프로젝트별로 협업 방식을 선택할 수 있습니다.
+**7.2** · 앱과 같은 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 SSH 호스트에서 `bash setup.sh remote`를 실행하세요. **설정 → AI 및 모델 → 작업 분배**에서 전체 또는 프로젝트별로 협업 방식을 선택할 수 있습니다.
 
 [작업실 안내 · 목표, 토론, 검색, 분기, 업데이트](docs/workspace.md#한국어)
 
@@ -52,7 +52,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 | 독립 검토 | Antigravity | 구현 결과를 점검하고 문제 제시 |
 | 최종 판단 | Claude Code | 검토 결과를 바탕으로 추가 수정 여부 판단 |
 
-**설정 → AI 및 모델**에서 Eco·Balance·Deep별로 독립 검토 담당자와 제공자별 모델, 추론 강도를 선택합니다. **고급 설정**에서는 특정 단계의 담당 AI와 모델을 바꿀 수 있습니다. 코드를 작성한 AI는 독립 검토에서 제외됩니다.
+**설정 → AI 및 모델**에서 Eco·Balance·Deep별로 제공자의 기본 모델과 추론 강도를 선택하세요. 세 프로필 모두 간단한 작업에는 가벼운 모델을 사용할 수 있습니다. 검토와 재작업에는 기본 설정을 사용합니다. 코드 작성자는 독립 검토에서 제외됩니다.
 
 [단계별 모델 설정](docs/usage.md#단계별-모델-설정) · [사용량 연동](docs/usage.md#사용량-연동) · [설치 문제 해결](docs/usage.md#문제가-생기면)
 

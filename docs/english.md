@@ -73,15 +73,15 @@ runner="$HOME/.local/bin/lidrelay-local"
 
 1. Open **Settings → AI & Models**. Choose task allocation globally or by project. Auto lets AI decide whether to delegate. Direct request requires `/team`. Off skips extra analysis.
 2. Model choices apply across projects by profile. Eco skips specialist analysis. Balance can use one specialist and Deep can use two in parallel.
-3. Select the independent reviewer. Edited model and effort fields apply to all stages of the profile. Hover over **Varies by stage** to inspect individual values.
-4. Use **Advanced settings** to change only one stage. Auto considers task requirements and quota. CLI default lets the CLI choose its model.
+3. Select the base model and effort for each provider. All profiles may use lighter models within the provider for simple tasks. The planner assigns workload levels to the lead and individual specialists.
+4. The runner can return to base settings for invalid responses or requests for deeper reasoning. Review and repair use the base. CLI default leaves model selection to the CLI.
 5. Click **저장** (Save). New jobs use these choices. Run `"$runner" models` to inspect them. If another client changed the settings, use **다시 불러오기** (Reload) before editing again.
 
 The execution Mac queries Codex through `model/list` and Antigravity through `agy models`. Claude Code offers aliases and saved names. Account access can vary. If discovery fails, you can still choose CLI defaults and saved models. For Antigravity models with an effort suffix, selecting the model also sets its effort.
 
 For example, you can put Codex in charge of planning and Claude Code in charge of implementation. A preference does not force an ineligible provider to run. Independent review excludes providers that wrote code. If none qualify, review stays incomplete. Some tasks require a specific CLI for images or use the implementation settings for direct tool calls.
 
-The runner stores [models.json](../models.example.json) on the execution Mac. Within a profile, the optional `providers` array follows the four stages above. Each provider accepts one model/effort pair for all stages or four pairs in order. Existing files without `providers` keep automatic routing. This example changes Balance only.
+The runner stores [models.json](../models.example.json) on the execution Mac. Within a profile, the optional `providers` array follows the four stages above. Each provider accepts one model/effort pair for all stages or four legacy pairs with the second pair used as the base for new runs. Existing files without `providers` keep automatic routing. This example changes Balance only.
 
 ```json
 {"balanced":{"providers":["CODEX","CLAUDE","ANTIGRAVITY","AUTO"],"CODEX":["default","medium"]}}

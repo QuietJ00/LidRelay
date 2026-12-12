@@ -134,7 +134,9 @@ def studio_events(s)
     stage={'claude-plan-code'=>'계획','codex-implement'=>'구현','antigravity-review-refine'=>'독립 검토','claude-final-signoff'=>'최종 판단','independent-recheck'=>'재검토'}[r['stage']] || r['stage']
     step=steps[r['cycle']-1] if r['cycle'].is_a?(Integer) && r['cycle']>0 && stage=='명령 실행'
     summary=clean_note(step['summary'],180) if step && step['tool']=='shell'
-    {title:stage.to_s,detail:[summary,r['provider_attempted'],r['model_requested'],r['routing'],r['reads'] && "조회 #{r['reads']}회",Array(r['retries']).any? ? "재시도 #{Array(r['retries']).length}회":nil].compact.join(' · '),state:r['status'].to_s,time:r['started_utc'].to_s}
+    model=[r['model_requested'],r['effort']].compact.join(' ')
+    model=[r['promoted_from'].join(' '),model].join(' → ') if r['promoted_from']
+    {title:stage.to_s,detail:[summary,r['provider_attempted'],model.empty? ? nil : model,r['routing'],r['reads'] && "조회 #{r['reads']}회",Array(r['retries']).any? ? "재시도 #{Array(r['retries']).length}회":nil].compact.join(' · '),state:r['status'].to_s,time:r['started_utc'].to_s}
   end
   team=s['collaboration']
   if team && team['run']==i['run_id']
@@ -146,7 +148,7 @@ def studio_events(s)
     stages.unshift({title:'작업 분배',detail:[route,labels[state]].compact.join(' · '),
                     state:running ? 'running' : 'info',time:''})
     Array(team['notes']).reverse_each do |provider,question,_|
-      stages.insert(1,{title:names.fetch(provider,provider),detail:clean_note(question,180),state:'ok',time:''})
+      stages.insert(1,{title:names.fetch(provider,provider),detail:(Array(team.dig('specs',provider))+[clean_note(question,180)]).join(' · '),state:'ok',time:''})
     end
   end
   steps.last(12).each do |step|

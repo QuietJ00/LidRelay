@@ -66,10 +66,48 @@ module ModelCatalog
     profiles
   end
 
+  # Resolve tiers once, on the execution Mac. Only the runner selects model IDs.
+  def adaptive(policy,catalog)
+    result={'providers'=>policy.fetch('providers').dup,'tiers'=>{}}
+    ModelSettings::AGENTS.each do |key|
+      id,effort=policy.fetch(key).fetch(1)
+      result[key]=Array.new(4){[id,effort]}
+      rows=catalog[key] || {}
+      result['tiers'][key]=%w[light normal].map do |level|
+        target=level=='light' ? 'low' : 'medium'
+        cap=ModelSettings::EFFORTS
+        target=effort if cap.index(effort)<cap.index(target)
+        candidate=id
+        case key
+        when 'CLAUDE'
+          candidate='haiku' if level=='light' && %w[sonnet opus].include?(id)
+          candidate='sonnet' if level=='normal' && id=='opus'
+          next [id,effort] unless %w[opus sonnet haiku default].include?(id)
+        when 'CODEX'
+          if id.match?(/\Agpt-[\d.]+-(astra|sol|luna)\z/)
+            family=level=='light' || id.end_with?('-luna') ? 'luna' : 'sol'
+            candidate=rows.keys.select{|k| k.match?(/\Agpt-[\d.]+-#{family}\z/) && rows[k].include?(target)}
+                          .max_by{|k| k.scan(/\d+/).map(&:to_i)} || id
+          end
+          next [id,effort] unless id=='default' || Array(rows[candidate]).include?(target)
+        when 'ANTIGRAVITY'
+          match=/\A(gemini-[\d.]+)-(hydrogen|neon|carbon)-\w+\z/.match(id)
+          if match
+            family=level=='light' || match[2]=='hydrogen' ? 'hydrogen' : 'neon'
+            candidate="#{match[1]}-#{family}-#{target}"
+          end
+          next [id,effort] unless id=='default' || Array(rows[candidate]).include?(target)
+        end
+        [candidate,target]
+      end
+    end
+    result
+  end
+
   def for_request(profile)
     path=File.join(BASE,'models.json')
     policy=MODEL_PROFILES.fetch(profile)
-    return policy unless ModelSettings::AGENTS.any?{|p|policy[p].any?{|id,_|id.start_with?('gpt-','gemini-','claude-')}}
+    return adaptive(policy,{}) unless ModelSettings::AGENTS.any?{|p|policy[p].any?{|id,_|id.start_with?('gpt-','gemini-','claude-')}}
     sources={'CODEX'=>'gpt-', 'ANTIGRAVITY'=>'gemini-'}.select do |provider,prefix|
       policy[provider].any?{|id,_|id.start_with?(prefix)}
     end
@@ -89,10 +127,10 @@ module ModelCatalog
           File.unlink(temp) if File.exist?(temp)
         end
       end
-      profiles.fetch(profile)
+      adaptive(profiles.fetch(profile),catalog)
     end
   rescue SystemCallError,ModelSettings::Error
-    policy
+    adaptive(policy,{})
   end
 
   def read(providers=ModelSettings::AGENTS)
