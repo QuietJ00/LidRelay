@@ -1417,7 +1417,8 @@ def claude_windows(screen)
       rows << current
     end
     if (m=line.match(/\bresets?\s+(.+)/i))
-      label=m[1].strip.sub(/\s*\(Asia\/Seoul\)\z/,' KST')
+      # Newer /usage screens append window progress after a middle dot.
+      label=m[1].split('·',2).first.strip.sub(/\s*\(Asia\/Seoul\)\z/,' KST')
       current['reset']=claude_reset_epoch(label)
       current['reset_text']=label if label.match?(/\A[a-zA-Z0-9:, .()\/+\-]{1,54}\z/)
     end

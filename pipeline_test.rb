@@ -132,3 +132,26 @@ class AutomaticCatalogTest < Minitest::Test
     assert_equal 'gpt-6.3-astra',ModelCatalog.latest('CODEX','gpt-6.3-astra','medium',{'gpt-6-astra'=>['medium']})
   end
 end
+
+class ClaudeUsageWindowTest < Minitest::Test
+  def quota_clock
+    Time.new(2026,12,13,1,4,0,'+09:00').to_i
+  end
+
+  def test_reset_with_and_without_progress
+    screen=<<~TEXT
+      Current session
+      6% used
+      Resets 5:20am (Asia/Seoul) · 45m of 5h
+      Current week (all models)
+      16% used
+      Resets Dec 19 at 5pm (Asia/Seoul) · day 1 of 7
+    TEXT
+    rows=claude_windows(screen)
+    assert_equal claude_windows(screen.gsub(/ · .+$/,'')),rows
+    assert_equal [94,84],rows.map{|r|r['remaining']}
+    assert_equal [Time.new(2026,12,13,5,20,0,'+09:00').to_i,
+                  Time.new(2026,12,19,17,0,0,'+09:00').to_i],rows.map{|r|r['reset']-60}
+    assert_nil claude_windows("Current session\n6% used\nResets unknown · 45m of 5h").first['reset']
+  end
+end
