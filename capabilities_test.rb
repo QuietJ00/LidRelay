@@ -232,3 +232,80 @@ class CapabilitiesTest < Minitest::Test
     assert_empty AgentExtensions.available(@state)
   end
 end
+
+class CapabilitiesTest
+  def adaptive_policy(profile)
+    policy=ModelSettings.defaults.fetch(profile)
+    policy['CLAUDE'][1]=%w[opus high]
+    policy['CLAUDE'][2]=%w[opus high]
+    policy['CODEX'][1]=%w[gpt-6-astra high]
+    policy['ANTIGRAVITY'][1]=%w[gemini-4-carbon-medium medium]
+    ModelCatalog.adaptive(policy,{'CODEX'=>{'gpt-6-luna'=>['low'],'gpt-6-sol'=>['medium']},
+      'ANTIGRAVITY'=>{'gemini-4-hydrogen-low'=>['low'],'gemini-4-neon-medium'=>['medium']}})
+  end
+
+  def test_adaptive_levels_and_review_floor
+    ModelSettings::PROFILES.each do |profile|
+      policy=adaptive_policy(profile)
+      s=team_state('맞춤법 고쳐줘').merge('profile'=>profile,'model_policy'=>policy)
+      assert_empty dispatch(s,{}).last
+      assert_equal 'light',Delegation.workload(s,1)
+      assert_equal %w[haiku low],Delegation.spec(s,'CLAUDE',1,'light')
+      assert_equal %w[gpt-6-luna low],Delegation.spec(s,'CODEX',1,'light')
+      assert_equal %w[gemini-4-neon-medium medium],Delegation.spec(s,'ANTIGRAVITY',1,'normal')
+      assert_equal %w[opus high],Delegation.spec(s,'CLAUDE',2,'light')
+      assert_equal 'full',Delegation.workload(s,3)
+      s['steps']=[{'next_load'=>'normal'}]
+      assert_equal 'normal',Delegation.workload(s,1)
+      s['repair']=['failed']
+      assert_equal 'full',Delegation.workload(s,1)
+    end
+    p=ModelSettings.defaults['economy']
+    p['CODEX'][1]=%w[custom low]
+    assert_equal [%w[custom low]]*2,ModelCatalog.adaptive(p,{})['tiers']['CODEX']
+  end
+
+  def test_distinct_planner_assignments
+    s=team_state.merge('model_policy'=>adaptive_policy('deep'))
+    dispatch(s,{'lead'=>'CLAUDE','load'=>'normal','assignments'=>[
+      {'provider'=>'CODEX','load'=>'light','question'=>'list'},
+      {'provider'=>'ANTIGRAVITY','load'=>'arbitrary','question'=>'verify'}]})
+    assert_equal 'normal',Delegation.workload(s,1)
+    assert_equal %w[gpt-6-luna low],s.dig('collaboration','specs','CODEX')
+    assert_equal %w[gemini-4-carbon-medium medium],s.dig('collaboration','specs','ANTIGRAVITY')
+  end
+
+  def test_legacy_review_is_preserved_without_pins
+    p=ModelSettings.defaults['deep']
+    p.delete('providers')
+    p['CLAUDE']=[%w[sonnet low],%w[sonnet medium],%w[opus high],%w[opus max]]
+    resolved=ModelCatalog.adaptive(p,{})
+    assert_equal Array.new(4,'AUTO'),resolved['providers']
+    assert_equal [%w[opus high],%w[opus max]],resolved['CLAUDE'].last(2)
+  end
+
+  def test_promote_before_tool_execution
+    ModelSettings::PROFILES.each do |profile|
+      s=team_state.merge('model_policy'=>adaptive_policy(profile),'profile'=>profile)
+      setup_agent(s,'번역 요청')
+      calls=[]
+      mock=lambda do |key,prompt,job,tag,spec,images|
+        calls<<spec
+        if calls.length==1
+          next {'tool'=>'github','method'=>'POST'} if profile=='economy'
+          next {'tool'=>'shell','command'=>'echo unchecked'} if profile=='balanced'
+          next {'escalate'=>true}
+        end
+        {'tool'=>'shell','command'=>'echo test','summary'=>'ok'}
+      end
+      row={}
+      result=stub(:provider_answer,mock) do
+        guarded_answer(s,row,'CLAUDE','test',BASE,'sample',%w[haiku low],[])
+      end
+      assert_equal 'echo test',result['command']
+      assert_equal [%w[haiku low],%w[opus high]],calls
+      assert_equal 'opus',row['model_requested']
+      assert_equal 'full',Delegation.workload(s,1)
+    end
+  end
+end

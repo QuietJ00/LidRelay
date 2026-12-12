@@ -340,10 +340,14 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
     end
   end
   raise '프로젝트 지침 또는 추가 요청이 너무 큽니다.' if prompt.bytesize>230000
+  phase=s['kind']=='agent' ? 1 : s['next']
+  ceiling=s.dig('model_policy',provider,phase) if s.dig('model_policy','tiers')
   attempts=Hash.new(0)
   begin
+    adaptive=ceiling && spec!=ceiling
     suffix=attempts.empty? ? '' : "-retry#{attempts.values.sum}"
     correction=attempts['invalid_json']>0 ? "\nReturn one valid JSON object in the required schema only. Do not invoke tools or emit XML. Encode any action as a JSON field. No Markdown." : ''
+    correction+="\nIf this needs deeper reasoning, return only {\"escalate\":true} instead of guessing." if adaptive
     if s['kind']!='agent' && (s['indexed_refs'] || s['source_index'] || (s['kind']=='run' && !bounded_files(s['files']).equal?(s['files'])))
       view=WorkspaceView.new(s,job,provider,spec)
       a=view.answer(prompt+correction,row) do |request,n|
@@ -353,6 +357,12 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
     else
       Mission.charge(s,job)
       a=provider_answer(provider,prompt+correction,job,tag+suffix,spec,visuals)
+    end
+    if adaptive && a.is_a?(Hash)
+      # Reconsider before executing a potentially mutating action, never after.
+      needs_base=s['kind']=='agent' && (%w[blocked shell browser mcp].include?(a['tool']) ||
+        (a['tool']=='github' && a.fetch('method','GET')!='GET'))
+      raise TransientCLI.new('invalid_json') if needs_base || a['escalate']==true
     end
     valid=if s['kind']=='agent'
             a.is_a?(Hash) && (%w[shell github web browser mcp finish blocked].include?(a['tool']) ||
@@ -377,6 +387,15 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
     row.delete('retry_at')
     a
   rescue TransientCLI=>e
+    if adaptive && e.kind=='invalid_json'
+      row['promoted_from']=spec
+      spec=ceiling
+      row['model_requested'],row['effort']=spec
+      s['promoted_run']=s.dig('info','run_id')
+      tag+='-promoted'
+      write_checkpoint(job,s)
+      retry
+    end
     n=attempts[e.kind]+=1
     cap={'rate_limit'=>2,'network'=>2,'timeout'=>1,'invalid_json'=>1}.fetch(e.kind)
     delay=e.delay || {'rate_limit'=>15*n,'network'=>3*n,'timeout'=>2,'invalid_json'=>0}[e.kind]
@@ -772,7 +791,7 @@ def perform_phase(state,job)
     end
   end
   available.each do |provider|
-    spec=state.fetch('model_policy').fetch(provider).fetch(ix)
+    spec=Delegation.spec(state,provider,ix,Delegation.workload(state,ix))
     tag=label+'-'+provider.downcase+'-'+(ledger.length+1).to_s
     row={'cycle'=>state['info']['cycle'],'stage'=>label,'requested'=>preferred,'provider_attempted'=>provider,'model_requested'=>spec[0],'effort'=>spec[1],'actual'=>nil,'started_utc'=>utc,'status'=>'running'}
     row['routing']=notes[provider]
@@ -796,7 +815,12 @@ def perform_phase(state,job)
         prompt=render_prompt(state.reject {|k,_| k=='failure_evidence'},phase,provider,preferred)+extra
       end
       raise 'Combined prompt exceeds safe limit; narrow --scope or references' if !extra.empty? && prompt.bytesize>210000
+      if visuals.any?
+        spec=state['model_policy'][provider][ix]
+        row['model_requested'],row['effort']=spec
+      end
       a=guarded_answer(state,row,provider,prompt,job,tag,spec,visuals)
+      spec=[row['model_requested'],row['effort']]
       candidate=state['files'].dup
       if label=='claude-final-signoff'
         raise 'approve must be true or false' unless [true,false].include?(a['approve'])
