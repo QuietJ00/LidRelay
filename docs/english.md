@@ -71,10 +71,10 @@ runner="$HOME/.local/bin/lidrelay-local"
 
 ## Pipeline settings
 
-1. Open the menu bar gear → **Settings… → Model settings**. Select Eco, Balance or Deep.
-2. The icon beside each stage shows its assigned provider. In Auto, it shows the default provider. Hover over the stage to see its name. Gemini runs through Antigravity.
-3. Select a stage on the left, from **1 계획** (Plan) to **4 최종 판단** (Sign-off). Use **담당 AI** on the right to choose its provider. Choose **자동** (Auto) to let the runner consider the task, recent performance and quota.
-4. Choose **모델** (Model) and **추론 강도** (Reasoning effort) from the menus. All three providers appear in the same pane, including fallbacks. Your choices stay in place as you switch stages. **CLI 기본 모델** lets that CLI choose.
+1. Open **Settings → AI & Models**. Choose task allocation globally or by project. Auto lets AI decide whether to delegate. Direct request requires `/team`. Off skips extra analysis.
+2. Model choices apply across projects by profile. Eco skips specialist analysis. Balance can use one specialist and Deep can use two in parallel.
+3. Select the independent reviewer. Edited model and effort fields apply to all stages of the profile. Hover over **Varies by stage** to inspect individual values.
+4. Use **Advanced settings** to change only one stage. Auto considers task requirements and quota. CLI default lets the CLI choose its model.
 5. Click **저장** (Save). New jobs use these choices. Run `"$runner" models` to inspect them. If another client changed the settings, use **다시 불러오기** (Reload) before editing again.
 
 The execution Mac queries Codex through `model/list` and Antigravity through `agy models`. Claude Code offers aliases and saved names. Account access can vary. If discovery fails, you can still choose CLI defaults and saved models. For Antigravity models with an effort suffix, selecting the model also sets its effort.
@@ -124,7 +124,7 @@ Open the project menu → Instructions and shared files → Shared files. Turn o
 
 Choose the gear → Settings → Developer tools → **Codex CLI → Update**. This targets the execution Mac (the SSH host in Remote, this Mac in Local). Install the updated runner first. The button supports the standalone installation. For Homebrew and npm, use the original package manager.
 
-After confirmation the execution Mac waits for active LidRelay runs, then runs `codex update` once. Closing Settings does not cancel it. Check again after a reboot. Reopen Model settings to refresh the available models. This preserves saved choices and does not change account access.
+After confirmation the execution Mac waits for active LidRelay runs, then runs `codex update` once. Closing Settings does not cancel it. Check again after a reboot. Reopen AI & Models to refresh the available models. This preserves saved choices and does not change account access.
 
 ### 6.0 candidate selection
 

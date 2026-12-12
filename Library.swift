@@ -44,6 +44,7 @@ struct Conversation: Codable, Identifiable {
     let time: Double
     var outputs: [String]? = nil
     var phase: String? = nil, provider: String? = nil
+    var isActive: Bool { ConversationState.active(status, finished: finished) }
     var job: Job {
         Job(
             id: id, name: title, status: status, label: label, phase: finished ? "종료" : label, cycle: 1, max: 1,
@@ -110,7 +111,7 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     private var inFlight = false
     var running: Bool {
         queue.contains { $0.state != "error" }
-            || latest.contains { !$0.finished && ["running", "queued"].contains($0.status) }
+            || latest.contains { $0.isActive }
     }
 
     @Published var queue: [WaitingItem] = []
@@ -621,7 +622,7 @@ struct StudioView: View {
             alert.addButton(withTitle: tr("취소"))
             alert.addButton(withTitle: tr("삭제")).hasDestructiveAction = true
             if alert.runModal() == .alertSecondButtonReturn { model.changeTrash(c.thread, head: c.id, store: store) }
-        } label: { Text("삭제").foregroundStyle(.red) }.disabled(model.sending || (!c.finished && !["failed", "interrupted"].contains(c.status)))
+        } label: { Text("삭제").foregroundStyle(.red) }.disabled(model.sending || !ConversationState.canTrash(c.status, finished: c.finished))
     }
     private func row(_ c: Conversation, _ nested: Bool = false) -> some View {
         SidebarItem(
@@ -634,7 +635,7 @@ struct StudioView: View {
                     Image(systemName: "ellipsis").frame(width: 24, height: 26).contentShape(Rectangle())
                         .accessibilityLabel(c.title + " 작업 메뉴")
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            ), running: !c.finished
+            ), running: c.isActive
         ).contextMenu { actions(c) }
     }
     @ViewBuilder private func folderActions(_ f: ProjectFolder) -> some View {
@@ -908,7 +909,7 @@ struct StudioView: View {
                         inspecting = c.job
                     } label: {
                         HStack(spacing: 5) {
-                            if !c.finished && t.approval == nil {
+                            if c.isActive && t.approval == nil {
                                 Image(systemName: "clock")
                             }
                             Text(tr(t.approval == nil ? c.label : "작업 상세")).lineLimit(1)
@@ -928,7 +929,7 @@ struct StudioView: View {
             if let events = t.events, !events.isEmpty {
                 ActivityList(
                     events: events,
-                    current: c?.finished == false
+                    current: c?.isActive == true
                         ? [c?.phase, c?.provider].compactMap { $0 }.joined(separator: " · ") : nil)
             }
             if let parent = t.parent, let i = model.turns.firstIndex(where: { $0.id == parent }),
@@ -950,7 +951,7 @@ struct StudioView: View {
                 if t.approval == nil {
                     CopyResponse(text: t.answer)
                 }
-            } else if let c, !c.finished, t.events?.isEmpty != false {
+            } else if let c, c.isActive, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             }
             if let request = t.approval {

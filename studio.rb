@@ -142,7 +142,8 @@ def studio_events(s)
     state=team['status']
     labels={'planning'=>'분배 중','analyzing'=>'분석 중','fallback'=>'기본 경로','partial'=>'일부 분석 완료','done'=>'완료'}
     running=%w[planning analyzing].include?(state) && !s['finished']
-    stages.unshift({title:'작업 분배',detail:[names[team['planner']],labels[state]].compact.join(' · '),
+    route=[team['planner'],team['lead']].compact.uniq.map{|k|names[k]}.join(' → ')
+    stages.unshift({title:'작업 분배',detail:[route,labels[state]].compact.join(' · '),
                     state:running ? 'running' : 'info',time:''})
     Array(team['notes']).reverse_each do |provider,question,_|
       stages.insert(1,{title:names.fetch(provider,provider),detail:clean_note(question,180),state:'ok',time:''})

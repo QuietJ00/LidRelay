@@ -5,7 +5,7 @@
 
 ## English
 
-**7.0** · Update the app and run `bash setup.sh local` on the Local Mac or `bash setup.sh remote` on the SSH host from the [7.0 source](https://github.com/QuietJ00/LidRelay/archive/refs/tags/v7.0.0.zip). In Skills & Tools → AI collaboration, choose Auto to let a model split a request into independent questions. Copy the original Markdown below any completed answer.
+**7.1** · Update the app and run `bash setup.sh local` on the Local Mac or `bash setup.sh remote` on the SSH host from the same source version. Choose **Settings → AI & Models → Task allocation** to control collaboration globally or by project.
 
 [Workspace guide · goals, debate, search, branching and updates](docs/workspace.md#english)
 
@@ -22,7 +22,7 @@ LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS
 | Independent review | Antigravity | Check the candidate and flag issues |
 | Sign-off | Claude Code | Evaluate the result and decide whether to revise |
 
-Open **⚙ → 모델 설정** and choose a stage on the left. Set **담당 AI** (Assigned AI) on the right. For example, let Codex plan, Claude Code implement and Gemini review through Antigravity. Pick the final decision maker separately. Each profile has its own AI, model and effort menus. All stages start on Auto. Their icons show the default assignments. A provider that wrote the code cannot independently review it. Availability and task requirements can change the lineup, and some requests use a shorter workflow.
+Choose Eco, Balance or Deep under **Settings → AI & Models**. Set the independent reviewer and adjust models and reasoning effort for each provider. **Advanced settings** lets you override one stage. Authors cannot independently review their own code.
 
 ### Run here or hand off to another Mac
 
@@ -35,7 +35,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**7.0** · 앱을 업데이트하고 [7.0 소스](https://github.com/QuietJ00/LidRelay/archive/refs/tags/v7.0.0.zip)에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 SSH 호스트에서 `bash setup.sh remote`를 실행하세요. 스킬 및 도구 → AI 협업 → 자동을 선택하면 AI가 요청에 따라 분석을 분담합니다. 답변 아래에서 마크다운 원문 전체를 복사할 수 있습니다.
+**7.1** · 앱과 같은 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 SSH 호스트에서 `bash setup.sh remote`를 실행하세요. **설정 → AI 및 모델 → 작업 분배**에서 전체 또는 프로젝트별로 협업 방식을 선택할 수 있습니다.
 
 [작업실 안내 · 목표, 토론, 검색, 분기, 업데이트](docs/workspace.md#한국어)
 
@@ -52,7 +52,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 | 독립 검토 | Antigravity | 구현 결과를 점검하고 문제 제시 |
 | 최종 판단 | Claude Code | 검토 결과를 바탕으로 추가 수정 여부 판단 |
 
-**설정 → 모델 설정**에서 왼쪽 단계를 선택하고 오른쪽 **담당 AI**를 바꾸세요. 자동일 때는 단계 옆 아이콘으로 기본 담당자를 확인할 수 있습니다. 예를 들어 Codex가 계획하고 Claude Code가 구현한 뒤 Antigravity에서 Gemini가 검토하게 할 수 있습니다. 최종 판단은 따로 지정합니다. 기본값은 **자동**이며 Eco·Balance·Deep별로 담당 AI, 모델과 추론 강도를 목록에서 고릅니다. 코드 작성자는 독립 검토에서 제외됩니다. 작업 유형이나 사용 한도에 따라 실제 담당자와 단계 수가 달라질 수 있습니다.
+**설정 → AI 및 모델**에서 Eco·Balance·Deep별로 독립 검토 담당자와 제공자별 모델, 추론 강도를 선택합니다. **고급 설정**에서는 특정 단계의 담당 AI와 모델을 바꿀 수 있습니다. 코드를 작성한 AI는 독립 검토에서 제외됩니다.
 
 [단계별 모델 설정](docs/usage.md#단계별-모델-설정) · [사용량 연동](docs/usage.md#사용량-연동) · [설치 문제 해결](docs/usage.md#문제가-생기면)
 

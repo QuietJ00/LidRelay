@@ -74,7 +74,9 @@ extension Studio {
         }
         var cursor = 0 { didSet { if cursor != oldValue { schedule() } } }
         var stamps: [String] = [], parent: String?, folder: String?, waitFor: String?
-        var hasContent: Bool { !text.isEmpty || !files.isEmpty || reference != nil || forkID != nil }
+        var hasContent: Bool {
+            ConversationState.hasDraft(text, hasFiles: !files.isEmpty, hasReference: reference != nil, hasFork: forkID != nil)
+        }
         var onFirstSave: (() -> Void)?
         private var work: DispatchWorkItem?
         init(key: String = "", profile: String = "balanced", record: DraftShelf.Record? = nil) {

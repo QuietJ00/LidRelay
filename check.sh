@@ -25,6 +25,7 @@ PY
 /usr/bin/ruby execution_policy.rb
 /usr/bin/ruby studio.rb --test-requests
 python3 receipt_test.py
+cat ConversationState.swift tests/conversation-state.swift | /usr/bin/swift -
 cat SlashToken.swift tests/composer-commands.swift | /usr/bin/swift -
 bash build.sh local --check
 bash build.sh remote --check

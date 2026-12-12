@@ -11,12 +11,14 @@ private struct PipelinePopup: NSViewRepresentable {
     let title: String
     @Binding var choice: String
     let items: [(String, String)]
+    let hint: String?
     @Environment(\.isEnabled) private var enabled
 
-    init(_ title: String, _ choice: Binding<String>, _ items: [(String, String)]) {
+    init(_ title: String, _ choice: Binding<String>, _ items: [(String, String)], hint: String? = nil) {
         self.title = title
         self._choice = choice
         self.items = items
+        self.hint = hint
     }
 
     final class Coordinator: NSObject {
@@ -41,17 +43,18 @@ private struct PipelinePopup: NSViewRepresentable {
 
     func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.selection = $choice
-        if button.itemArray.compactMap({ $0.representedObject as? String }) != items.map({ $0.0 }) {
+        if button.itemTitles != items.map({ $0.1 }) || button.itemArray.compactMap({ $0.representedObject as? String }) != items.map({ $0.0 }) {
             button.removeAllItems()
             for (id, name) in items {
-                button.addItem(withTitle: name)
-                button.lastItem?.representedObject = id
+                let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+                item.representedObject = id
+                button.menu?.addItem(item)
             }
         }
         if let index = items.firstIndex(where: { $0.0 == choice }) { button.selectItem(at: index) }
         button.isEnabled = enabled
         button.setAccessibilityLabel(title)
-        button.toolTip = button.titleOfSelectedItem
+        button.toolTip = hint ?? button.titleOfSelectedItem
     }
 }
 
@@ -72,6 +75,10 @@ struct ModelEditor: View {
     @PanelState private var phase = 0
     @PanelState private var busy = false
     @PanelState private var message = ""
+    @PanelState private var teams: CatalogReply?
+    @PanelState private var changes: [String: String] = [:]
+    @PanelState private var scope = ""
+    @PanelState private var advanced = false
     private let stages = ["계획", "구현", "독립 검토", "최종 판단"]
     private let providers: [(String, String, Rows)] = [
         ("CLAUDE", "Claude Code", \.CLAUDE), ("CODEX", "Codex", \.CODEX),
@@ -101,17 +108,23 @@ struct ModelEditor: View {
         return Array(efforts.dropFirst())
     }
 
-    private func setting(_ key: String, _ rows: Rows, _ stage: Int, _ index: Int) -> Binding<String> {
+    // A mixed field is a display value only. Never flatten another field on load or save.
+    private func setting(_ key: String, _ rows: Rows, _ stage: Int?, _ index: Int) -> Binding<String> {
         let selected = profile
         return Binding(get: {
-            current[selected]?[keyPath: rows][stage][index] ?? (index == 0 ? "default" : "medium")
+            guard let data = current[selected] else { return index == 0 ? "default" : "medium" }
+            let pairs = data[keyPath: rows]
+            if let stage { return pairs[stage][index] }
+            return Set(pairs.map { $0[index] }).count == 1 ? pairs[0][index] : ""
         }, set: { value in
-            guard var data = current[selected] else { return }
-            data[keyPath: rows][stage][index] = value
-            if index == 0 {
-                let allowed = levels(key, value)
-                if !allowed.contains(data[keyPath: rows][stage][1]) {
-                    data[keyPath: rows][stage][1] = allowed.contains("medium") ? "medium" : allowed[0]
+            guard !value.isEmpty, var data = current[selected] else { return }
+            for i in data.providers.indices where stage == nil || stage == i {
+                data[keyPath: rows][i][index] = value
+                if index == 0 {
+                    let allowed = levels(key, value)
+                    if !allowed.contains(data[keyPath: rows][i][1]) {
+                        data[keyPath: rows][i][1] = allowed.contains("medium") ? "medium" : allowed[0]
+                    }
                 }
             }
             current[selected] = data
@@ -148,128 +161,209 @@ struct ModelEditor: View {
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        let packet = save ? ["before": saved, "after": current] : [:]
+        message = ""
+        var partial = false
+        defer {
+            if partial {
+                message = tr("작업 분배만 저장되었습니다. 모델 설정을 다시 확인하세요.") + " " + tr(message)
+            }
+        }
         do {
-            let payload = try JSONEncoder().encode(packet)
-            let (result, problem) = await Task.detached { fetch("models", body: payload) }.value
-            guard let result else { message = problem ?? "설정을 불러오지 못했습니다."; return }
-            let reply = try JSONDecoder().decode(Reply.self, from: result)
-            if let error = reply.error { message = error; return }
-            guard let profiles = reply.profiles, valid(profiles) else { message = "모델 설정 형식을 확인하세요."; return }
-            current = profiles
-            saved = profiles
+            if !save || !changes.isEmpty {
+                var data = Data("{}".utf8)
+                if save, let teams {
+                    data = try JSONSerialization.data(withJSONObject: [
+                        "action": "teams", "revision": teams.revision, "changes": changes
+                    ])
+                }
+                do {
+                    let snapshot = try await CatalogReply.read(data)
+                    if save && !changes.allSatisfy({ key, mode in
+                        snapshot.teamModes?[key] == (mode == "inherit" ? nil : mode)
+                    }) { message = "실행기의 협업 설정을 확인하세요."; return }
+                    CatalogReply.recent = (Date(), snapshot)
+                    teams = snapshot
+                    if !snapshot.folders.contains(where: { $0.id == scope }) { scope = "" }
+                    changes.removeAll()
+                    partial = save
+                } catch {
+                    if save { message = error.localizedDescription; return }
+                    teams = nil
+                    changes.removeAll()
+                }
+            }
+            if !save || current != saved {
+                let packet = save ? ["before": saved, "after": current] : [:]
+                let payload = try JSONEncoder().encode(packet)
+                let (result, problem) = await Task.detached { fetch("models", body: payload) }.value
+                guard let result else { message = problem ?? "설정을 불러오지 못했습니다."; return }
+                let reply = try JSONDecoder().decode(Reply.self, from: result)
+                if let error = reply.error { message = error; return }
+                guard let profiles = reply.profiles, valid(profiles) else { message = "모델 설정 형식을 확인하세요."; return }
+                current = profiles
+                saved = profiles
+            }
+            partial = false
             message = save ? "새 작업부터 적용됩니다." : ""
         } catch { message = "실행 Mac의 실행기를 업데이트하고 다시 불러오세요." }
     }
 
-    private func modelFields(_ key: String, _ label: String, _ path: Rows, _ stage: Int) -> some View {
+    private func modelFields(_ key: String, _ label: String, _ path: Rows, _ stage: Int?) -> some View {
         let model = setting(key, path, stage, 0)
         let effort = setting(key, path, stage, 1)
-        let allowed = levels(key, model.wrappedValue)
-        let values = allowed.contains(effort.wrappedValue) ? allowed : allowed + [effort.wrappedValue]
-        let context = stages[stage] + " " + label
-        return HStack(spacing: 10) {
-            PipelinePopup(context + " 모델", model, models(key, path).map {
-                ($0, $0 == "default" ? "CLI 기본 모델" : $0)
-            }).frame(width: 246)
-            PipelinePopup(context + " 추론 강도", effort, values.map { ($0, $0) })
-                .frame(width: 88).disabled(values.count == 1)
+        let ids = stage == nil ? current[profile]?[keyPath: path].map { $0[0] } ?? [] : [model.wrappedValue]
+        let common = efforts.filter { level in ids.allSatisfy { levels(key, $0).contains(level) } }
+        func hint(_ field: Int) -> String? {
+            guard stage == nil, let pairs = current[profile]?[keyPath: path],
+                  Set(pairs.map({ $0[field] })).count > 1 else { return nil }
+            return stages.indices.map { tr(stages[$0]) + " · " + pairs[$0][field] }.joined(separator: "\n")
+        }
+        let mixed = [("", tr("단계별 설정"))]
+        let options = models(key, path).map { ($0, $0 == "default" ? tr("CLI 기본 모델") : $0) }
+        let extra = common.contains(effort.wrappedValue) ? [] :
+            (effort.wrappedValue.isEmpty ? mixed : [(effort.wrappedValue, effort.wrappedValue)])
+        return HStack(spacing: 12) {
+            PipelinePopup(label + tr(" 모델"), model, (model.wrappedValue.isEmpty ? mixed : []) + options, hint: hint(0))
+                .frame(maxWidth: .infinity)
+            PipelinePopup(label + tr(" 추론 강도"), effort, extra + common.map { ($0, $0) }, hint: hint(1))
+                .frame(width: 152).disabled(common.count + extra.count <= 1)
         }
     }
 
-    // PHASES gives the starting preference. Live routing also considers the task and quota.
-    private func displayProvider(_ index: Int) -> String {
-        let configured = primary(index).wrappedValue
-        return configured == "AUTO" ? ["CLAUDE", "CODEX", "ANTIGRAVITY", "CLAUDE"][index] : configured
+    private var teamChoice: Binding<String> {
+        let id = scope
+        let original = teams?.teamModes?[id] ?? (id.isEmpty ? "manual" : "inherit")
+        return Binding(get: { changes[id] ?? original }, set: { choice in
+            changes[id] = choice == original ? nil : choice
+            message = ""
+        })
     }
 
-    private func stageButton(_ index: Int) -> some View {
-        let selected = index == phase
-        let automatic = primary(index).wrappedValue == "AUTO"
-        let key = displayProvider(index)
-        let provider = providers.first { $0.0 == key }?.1 ?? key
-        let name = automatic ? "자동 · 기본 " + provider : provider
-        return Button { phase = index } label: {
-            HStack(spacing: 8) {
-                Text(String(index + 1)).monospacedDigit().foregroundStyle(.secondary)
-                Text(stages[index]).fontWeight(selected ? .semibold : .regular)
-                Spacer(minLength: 2)
-                BrandMark(key: key).opacity(automatic ? 0.75 : 1)
-            }
-            .padding(.horizontal, 10).frame(width: 128, height: 34)
-            .background(selected ? Color.primary.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(Rectangle())
+    private var effectiveMode: String {
+        let mode = teamChoice.wrappedValue
+        return mode == "inherit" ? (changes[""] ?? teams?.teamModes?[""] ?? "manual") : mode
+    }
+
+    private var distribution: some View {
+        let scopes = [("", tr("전체 프로젝트"))] + (teams?.folders.map { ($0.id, $0.name) } ?? [])
+        let options = (scope.isEmpty ? [] : [("inherit", tr("전체 설정 사용"))])
+            + [("auto", tr("자동")), ("manual", tr("직접 요청")), ("off", tr("끔"))]
+        let effective = effectiveMode
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text("작업 분배").fontWeight(.medium)
+                Spacer()
+                PipelinePopup(tr("적용 범위"), $scope, scopes).frame(width: 204)
+                PipelinePopup(tr("작업 분배"), teamChoice, options).frame(width: 152)
+            }.disabled(teams?.teamModes == nil)
+            Text(teams?.teamModes == nil ? "작업 분배를 사용하려면 실행기를 7.1 이상으로 업데이트하세요." :
+                effective == "auto" ? "AI가 분배합니다. 요청과 자료 일부를 다른 AI에 보내며 사용량이 늘 수 있습니다." :
+                effective == "off" ? "추가 분석 없이 기존 실행과 검토 단계를 사용합니다." :
+                "요청에 /team을 넣으면 다른 AI에도 자료 일부를 보내 분석합니다.")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
         }
-        .buttonStyle(.plain)
-        .help(stages[index] + " · " + name)
-        .accessibilityLabel("\(index + 1) \(stages[index]), \(name)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var stageEditor: some View {
-        let selection = primary(phase)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Text("담당 AI").fontWeight(.medium).frame(width: 116, alignment: .leading)
-                PipelinePopup(stages[phase] + " 담당 AI", selection,
-                              [("AUTO", "자동")] + providers.map { ($0.0, $0.1) })
-                    .frame(width: 154)
-            }.frame(height: 26)
-            HStack(spacing: 10) {
-                Text("제공자").frame(width: 116, alignment: .leading)
-                Text("모델").frame(width: 246, alignment: .leading)
-                Text("추론 강도").frame(width: 88, alignment: .leading)
+    private func providerPicker(_ stage: Int) -> some View {
+        PipelinePopup(tr(stages[stage]), primary(stage),
+                      [("AUTO", tr("자동"))] + providers.map { ($0.0, $0.1) })
+            .frame(width: 152)
+    }
+
+    private func matrix(_ stage: Int?) -> some View {
+        VStack(spacing: 9) {
+            HStack(spacing: 12) {
+                Text("제공자").frame(width: 146, alignment: .leading)
+                Text("모델").frame(maxWidth: .infinity, alignment: .leading)
+                Text("추론 강도").frame(width: 152, alignment: .leading)
             }.font(.caption).foregroundStyle(.secondary)
             ForEach(providers, id: \.0) { key, label, path in
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        BrandMark(key: key)
-                        Text(label).fontWeight(displayProvider(phase) == key ? .semibold : .regular)
-                    }.frame(width: 116, alignment: .leading)
-                    modelFields(key, label, path, phase)
-                }.frame(height: 26)
+                HStack(spacing: 12) {
+                    HStack(spacing: 7) {
+                        BrandMark(key: key).frame(width: 16)
+                        Text(label)
+                    }.frame(width: 146, alignment: .leading)
+                    modelFields(key, label, path, stage)
+                }.frame(height: 24)
             }
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 13) {
             HStack {
-                Text("작업 파이프라인").font(.headline)
+                Text("모델 구성").font(.headline)
+                if profile == "economy" {
+                    Text("Eco에서는 추가 분석 없이 실행합니다.").font(.caption).foregroundStyle(.secondary)
+                } else if teams?.teamModes != nil && effectiveMode != "off" {
+                    Text(profile == "deep" ? "추가 분석 최대 2개" : "추가 분석 최대 1개")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Picker("프로필", selection: $profile) {
                     Text("Eco").tag("economy")
                     Text("Balance").tag("balanced")
                     Text("Deep").tag("deep")
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 224)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            Divider()
-            HStack(alignment: .top, spacing: 16) {
-                VStack(spacing: 7) {
-                    ForEach(stages.indices, id: \.self) { index in stageButton(index) }
+            if advanced {
+                HStack {
+                    PipelinePopup(tr("단계"), phaseChoice, stages.indices.map { (String($0), tr(stages[$0])) })
+                        .frame(width: 146)
+                    Spacer()
+                    Text("담당 AI").foregroundStyle(.secondary)
+                    providerPicker(phase)
                 }
-                Divider().frame(height: 158)
-                stageEditor.padding(.top, 4)
-            }.disabled(current.isEmpty)
-            Text(phase == 2 ? "코드를 작성한 AI는 독립 검토에서 제외됩니다." :
-                 primary(phase).wrappedValue == "AUTO" ? "아이콘은 기본 담당 AI입니다. 작업과 잔여 한도에 따라 달라질 수 있습니다." :
-                 "담당 AI를 사용할 수 없으면 다른 제공자의 모델 설정을 사용합니다.")
-                .font(.callout).foregroundStyle(.secondary)
-                .padding(.leading, 161)
+            } else {
+                HStack {
+                    Text("독립 검토").fontWeight(.medium)
+                    Spacer()
+                    providerPicker(2)
+                }.help("코드를 작성한 AI는 독립 검토에서 제외됩니다.")
+            }
+            matrix(advanced ? phase : nil)
+            HStack(spacing: 12) {
+                Button { advanced.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: advanced ? "chevron.left" : "slider.horizontal.3")
+                        Text(advanced ? "공통 설정" : "고급 설정")
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Text(advanced ? "선택한 단계에만 적용됩니다." : "변경한 항목은 이 프로필의 모든 단계에 적용됩니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }.frame(height: 21)
+        }.disabled(current.isEmpty)
+    }
+
+    private var phaseChoice: Binding<String> {
+        Binding(get: { String(phase) }, set: { phase = Int($0) ?? 0 })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            distribution
+            Divider()
+            editor
+            Spacer(minLength: 0)
             Divider()
             HStack {
                 if busy || reading { ProgressView().controlSize(.small) }
-                Text(!message.isEmpty ? message : reading ? "모델 목록 조회 중…" :
-                     (catalog["CODEX"] == nil || catalog["ANTIGRAVITY"] == nil ? "일부 목록을 불러오지 못해 기본값과 저장된 모델을 표시합니다." : ""))
-                    .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                Text(!message.isEmpty ? tr(message) : reading ? tr("모델 목록 조회 중…") :
+                     (catalog["CODEX"] == nil || catalog["ANTIGRAVITY"] == nil ? tr("일부 목록을 불러오지 못해 기본값과 저장된 모델을 표시합니다.") : ""))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer()
                 Button("다시 불러오기") { Task { await load(); await readCatalog() } }
                 Button("저장") { Task { await load(save: true) } }
-                    .keyboardShortcut(.defaultAction).disabled(current == saved || !valid(current))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled((current == saved && changes.isEmpty) || (current != saved && !valid(current)))
             }
         }
-        .padding(20).frame(width: 672).disabled(busy)
-        .task { if current.isEmpty { await load() } }
-        .task(id:active) { if active { await readCatalog() } }
+        .padding(.horizontal, 24).padding(.vertical, 16).frame(width: 672, height: 396).disabled(busy)
+        .task(id: active) {
+            guard active else { return }
+            if current == saved && changes.isEmpty { await load() }
+            await readCatalog()
+        }
     }
 }
