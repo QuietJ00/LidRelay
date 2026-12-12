@@ -616,3 +616,18 @@
 "사용량 새로고침 (⌘R)" = "Refresh usage (⌘R)";
 
 "다시 연결" = "Reconnect";
+
+"AI 협업" = "AI collaboration";
+"작업 분배" = "Task allocation";
+"분배 중" = "Planning";
+"분석 중" = "Analyzing";
+"기본 경로" = "Standard routing";
+"일부 분석 완료" = "Partial analysis";
+"AI가 요청과 첨부 자료를 보고 단독 처리할지, 다른 AI와 나눌지 결정합니다." = "AI uses the request and attachments to decide whether to work alone or split the analysis.";
+"추가 분석 없이 기존 실행과 검토 단계를 사용합니다." = "Uses the existing execution and review stages without additional analysis.";
+"기본 실행" = "Standard workflow";
+"분석 1개까지" = "Up to 1 analysis";
+"분석 2개까지" = "Up to 2 analyses";
+"작업 분배에 1회, 각 분석에 1회씩 사용합니다. Deep은 실패한 분석을 한 번 더 시도할 수 있습니다." = "Planning uses one call, plus one per analysis. Deep can retry one failed analysis.";
+"실행 Mac의 LidRelay 도구를 7.0으로 업데이트하면 AI 협업을 사용할 수 있습니다." = "Update the runner on the execution Mac to version 7.0 to enable AI collaboration.";
+"분석은 읽기 전용이며 독립 검토와 별개입니다." = "Analysis is read-only and separate from independent review.";

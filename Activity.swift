@@ -5,7 +5,12 @@ struct RunEvent: Decodable {
     let title: String, detail: String, state: String, time: String
     private static let clock = ISO8601DateFormatter()
     var timestamp: Date? { Self.clock.date(from: time) }
+    var displayDetail: String {
+        guard title == "작업 분배" else { return detail }
+        return detail.components(separatedBy: " · ").map { tr($0) }.joined(separator: " · ")
+    }
     var symbol: String {
+        if title == "작업 분배" && state != "running" { return "person.2" }
         if title == "시각 검토" && state == "ok" { return "viewfinder" }
         if title == "결과 비교" { return "arrow.left.arrow.right" }
         switch state {
@@ -49,7 +54,7 @@ struct ActivityList: View {
                                 }
                             }
                             if !item.detail.isEmpty {
-                                Text(item.detail).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                Text(item.displayDetail).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }

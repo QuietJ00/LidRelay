@@ -5,11 +5,13 @@
 
 ## English
 
+**7.0** · Update the app and run `bash setup.sh local` on the Local Mac or `bash setup.sh remote` on the SSH host from the [7.0 source](https://github.com/QuietJ00/LidRelay/archive/refs/tags/v7.0.0.zip). In Skills & Tools → AI collaboration, choose Auto to let a model split a request into independent questions. Copy the original Markdown below any completed answer.
+
 [Workspace guide · goals, debate, search, branching and updates](docs/workspace.md#english)
 
 [Review plans and test across platforms](docs/verification.md)
 
-[Skills, subagents, browser checks and MCP setup](docs/tools.md)
+[Skills, AI collaboration, browser checks and MCP setup](docs/tools.md)
 
 LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS pipeline. Start a project, attach files and send one request. Each stage receives the work from the previous stage. Follow progress, handle approvals and preview the result in one window.
 
@@ -33,11 +35,13 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
+**7.0** · 앱을 업데이트하고 [7.0 소스](https://github.com/QuietJ00/LidRelay/archive/refs/tags/v7.0.0.zip)에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 SSH 호스트에서 `bash setup.sh remote`를 실행하세요. 스킬 및 도구 → AI 협업 → 자동을 선택하면 AI가 요청에 따라 분석을 분담합니다. 답변 아래에서 마크다운 원문 전체를 복사할 수 있습니다.
+
 [작업실 안내 · 목표, 토론, 검색, 분기, 업데이트](docs/workspace.md#한국어)
 
 [실행 계획 검토와 플랫폼별 테스트](docs/verification.md#한국어)
 
-[스킬, 하위 에이전트, 브라우저 검사 및 MCP 설정](docs/tools.md#한국어)
+[스킬, AI 협업, 브라우저 검사 및 MCP 설정](docs/tools.md#한국어)
 
 **Claude Code, Codex, Antigravity가 한 작업을 이어서 처리합니다.** 프로젝트에 자료와 요청을 한 번 올리면 각 단계가 앞 단계의 결과를 이어받습니다. 진행 상황과 승인 요청, 최종 결과를 같은 창에서 확인하세요.
 
