@@ -2,6 +2,16 @@ require_relative '../lidrelay'
 require_relative '../menu-review'
 require 'minitest/autorun'
 class QualityTest < Minitest::Test
+  def test_source_quantities
+    assert_equal 1,Deliverables.requirements('PDF 25개 요약해서 보고서 PDF로 만들어줘')['count']
+    assert_equal 1,Deliverables.requirements('PDF 3개에서 핵심만 뽑아 PDF 하나로 만들어줘')['count']
+    assert_equal 3,Deliverables.requirements('보고서 PDF 3개 만들어줘')['count']
+  end
+  def test_unavailable_review
+    state={'info'=>{},'steps'=>[],'answer_provider'=>'CLAUDE','quota'=>TOOLS.keys.map{|k|[k,true]}.to_h}
+    assert_equal :unreviewed,Quality.audit(state,'unused','ok')
+    assert_equal false,state['info']['independent_review']
+  end
   def test_requested_pair
     request="기말 자료를 만들어줘. 한국어 PDF 파일 정확히 2개야.\n1권 파일명: 개념.pdf\n2권 파일명: 기출.pdf\n신규 예상문제 60문제"
     req=Deliverables.requirements(request)

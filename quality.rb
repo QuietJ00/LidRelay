@@ -11,7 +11,7 @@ module Quality
       if stat.directory?
         Dir.each_child(path) do |child|
           visited+=1
-          raise '작업 파일 수가 검토 한도를 초과했습니다.' if visited>20000
+          return nil if visited>20000
           pending << File.join(path,child)
         end
         next
@@ -20,7 +20,8 @@ module Quality
       result[path.delete_prefix(work+'/')]=[stat.ino,stat.size,stat.mtime.to_r.to_s,stat.ctime.to_r.to_s]
     end
     result
-
+  rescue SystemCallError
+    nil
   end
 
   def plan(s)
@@ -38,6 +39,7 @@ module Quality
     authors=files.keys.map{|key|s.dig('output_authors',key)}.compact.uniq
     excluded=authors | [owner]
     allowed=TOOLS.keys.reject{|p|excluded.include?(p) || s['quota'][p] || !TOOLS[p] || !File.executable?(TOOLS[p])}
+    allowed=[] if s['unknown_authorship'] && !files.empty?
     order,_=Routing.rank(s,2,allowed)
     info['phase']='독립 검토'
     info['review_fixes']=[]
@@ -75,13 +77,14 @@ module Quality
         row['finished_utc']=utc
       end
     end
-    raise Mission::Limit,'독립 검토 가능 모델이 없습니다. 결과 승인을 보류했습니다.'
+    info['review_note']='Independent review unavailable'
+    :unreviewed
   end
 
   def visuals(s,job,images)
     return '' if images.size<=48
     notes=s['visual_notes']||={}
-    return 'Additional visuals could not be read; disclose incomplete coverage.' if s['visual_notes_failed'] && notes.empty?
+    return "\nAdditional visuals could not be read; disclose incomplete coverage." if s['visual_notes_failed'] && notes.empty?
     spec=s['model_policy']['CODEX'][1]
     images.drop(48).each_slice(24).with_index do |batch,i|
       break if s['visual_notes_failed']
@@ -100,7 +103,11 @@ module Quality
         break if result['summary'].to_s.strip.empty?
         notes[i.to_s]=clean_note(result['summary'],550)
         write_checkpoint(job,s)
-      rescue TransientCLI,QuotaReached,RetryElsewhere
+      rescue QuotaReached=>e
+        s['quota']['CODEX']=e.message
+        s['visual_notes_failed']=true
+        break
+      rescue TransientCLI,RetryElsewhere
         s['visual_notes_failed']=true
         break
       end

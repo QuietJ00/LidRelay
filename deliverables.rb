@@ -8,6 +8,7 @@ module Deliverables
     from pypdf import PdfReader
     files=sys.argv[1:]
     count=int(files.pop(0)) if files and files[0].isdigit() else 0
+    samples=[]
     seen=set()
     solutions=set()
     for name in files:
@@ -16,20 +17,25 @@ module Deliverables
             pdf = PdfReader(name, strict=False)
             if not len(pdf.pages):
                 raise ValueError("empty PDF")
-            print(name, len(pdf.pages), "pages")
+            samples.append(f"{name}: {len(pdf.pages)} pages")
             if len(pdf.pages)>300:
                 raise ValueError("PDF review limit 300 pages")
             import pypdfium2 as pdfium
             rendered=pdfium.PdfDocument(name)
+            blanks=[]
             for number, page in enumerate(rendered):
                 w,h=page.get_size()
                 bitmap=page.render(scale=320/max(w,h))
                 image=bitmap.to_pil().convert("L")
                 if image.getextrema()[0] == image.getextrema()[1]:
-                    raise ValueError(f"blank PDF page {number+1}")
+                    blanks.append(number+1)
                 bitmap.close()
                 page.close()
             rendered.close()
+            if len(blanks)==len(pdf.pages):
+                raise ValueError("PDF has no visible content")
+            if blanks:
+                samples.append(f"Check possibly intentional blank pages {blanks[:10]}")
             if count:
                 for page in pdf.pages:
                     text=page.extract_text() or ""
@@ -37,7 +43,7 @@ module Deliverables
                         (seen if label=="문제" else solutions).add(int(num))
             for index in sorted({0, len(pdf.pages)//2, len(pdf.pages)-1}):
                 page = pdf.pages[index]
-                print(index+1, (page.extract_text() or "")[:400])
+                samples.append(str(index+1)+" "+(page.extract_text() or "")[:400])
         elif ext in ("mp3", "mp4"):
             mime = subprocess.check_output(["/usr/bin/file", "-b", "--mime-type", name], text=True).strip()
             allowed = {"mp3": {"audio/mpeg"}, "mp4": {"video/mp4", "audio/mp4", "application/mp4"}}
@@ -62,6 +68,7 @@ module Deliverables
         if missing:
             print(label,"누락",missing[:20])
             sys.exit(2)
+    print("\n".join(samples))
   PYTHON
   module_function
   def requirements(text)
@@ -76,7 +83,8 @@ module Deliverables
       formats=['image']
     end
     return {} if formats.empty?
-    count=text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*(?:정확히|총)?\s*(\d+)\s*개(?!\s*(?:를|를?\s*합|의\s*원본|입력|첨부|분석|참고))/i,1]
+    count=text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*(?:정확히|총)?\s*(\d+)\s*개(?=\s*(?:(?:를|로)?\s*(?:만들|생성|출력|제작|작성|내보내)|야|입니다|로\s*나눠))/i,1]
+    count ||= text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*정확히\s*(\d+)\s*개(?=[.!\n]|$)/i,1]
     count ||= text[/(\d+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)/,1]
     count ||= text[/\b(?:create|generate|make|export)\s+(\d+)\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b/i,1]
     count ||= '2' if text.match?(/두\s*개로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b/i)
