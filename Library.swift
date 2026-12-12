@@ -1,6 +1,42 @@
 import AppKit
 import SwiftUI
 
+// Keep the animation inside the progress text, independent of transcript layout.
+private struct RunningSummary: View {
+    let text: String
+    @PanelState private var sweeping = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: 13))
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(.primary)
+            .mask {
+                if reduceMotion {
+                    Color.white.opacity(0.72)
+                } else {
+                    GeometryReader { bounds in
+                        let width = bounds.size.width
+                        let band = min(180, width * 0.6)
+                        ZStack(alignment: .leading) {
+                            Color.white.opacity(0.62)
+                            LinearGradient(colors: [.clear, .white, .clear],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(width: band)
+                                .offset(x: sweeping ? width : -band)
+                                .animation(.linear(duration: 2.4).repeatForever(autoreverses: false),
+                                           value: sweeping)
+                        }
+                        .onAppear { sweeping = true }
+                        .onDisappear { sweeping = false }
+                    }
+                }
+            }
+    }
+}
+
 struct ProjectFolder: Codable, Identifiable { let id: String, name: String }
 struct Conversation: Codable, Identifiable {
     let id: String, thread: String, folder: String, title: String, status: String, label: String, profile: String
@@ -833,6 +869,7 @@ struct StudioView: View {
     }
     private func message(_ t: Turn, deferWebView: Bool) -> some View {
         let c = model.byID[t.id]
+        let running = c?.status == "running" && c?.finished == false && t.approval == nil
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Spacer(minLength: 44)
@@ -851,7 +888,7 @@ struct StudioView: View {
                     Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 16))
             }
             HStack(spacing: 8) {
-                RelayGlyph(working: c?.status == "running" && c?.finished == false).frame(width:16,height:16).accessibilityHidden(true)
+                RelayGlyph(working: running).frame(width:16,height:16).accessibilityHidden(true)
                 Text(Endpoint.name).font(.system(size: 13, weight: .semibold))
                 if let c {
                     Text(Date(timeIntervalSince1970: c.time), format: .dateTime.month().day().hour().minute()).font(
@@ -865,7 +902,7 @@ struct StudioView: View {
                             Label(mode.label,systemImage:mode.icon).font(.caption)
                         }.menuStyle(.borderlessButton).fixedSize().help("이번 작업의 자동 허용 중지")
                     }
-                    if !t.answer.isEmpty && t.approval == nil { CopyResponse(text: t.answer) }
+                    if !running && !t.answer.isEmpty && t.approval == nil { CopyResponse(text: t.answer) }
                     Button {
                         inspecting = c.job
                     } label: {
@@ -905,7 +942,9 @@ struct StudioView: View {
                 )
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
-            if !t.answer.isEmpty {
+            if running && !t.answer.isEmpty {
+                RunningSummary(text: t.answer)
+            } else if !t.answer.isEmpty {
                 AnswerBody(text: t.answer, board: preview, deferWebView: deferWebView).equatable()
             } else if let c, !c.finished, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
