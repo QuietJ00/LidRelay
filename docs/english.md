@@ -74,7 +74,7 @@ runner="$HOME/.local/bin/lidrelay-local"
 1. Open **Settings → AI & Models**. Choose task allocation globally or by project. Auto lets AI decide whether to delegate. Direct request requires `/team`. Off skips extra analysis.
 2. Model choices apply across projects by profile. Eco skips specialist analysis. Balance can use one specialist and Deep can use two in parallel.
 3. Select the base model and effort for each provider. All profiles may use lighter models within the provider for simple tasks. The planner assigns workload levels to the lead and individual specialists.
-4. The runner can return to base settings for invalid responses or requests for deeper reasoning. Review and repair use the base. CLI default leaves model selection to the CLI.
+4. The runner can return to base settings for invalid responses or requests for deeper reasoning. Reviews retain previous overrides until you edit that provider. CLI default leaves model selection to the CLI.
 5. Click **저장** (Save). New jobs use these choices. Run `"$runner" models` to inspect them. If another client changed the settings, use **다시 불러오기** (Reload) before editing again.
 
 The execution Mac queries Codex through `model/list` and Antigravity through `agy models`. Claude Code offers aliases and saved names. Account access can vary. If discovery fails, you can still choose CLI defaults and saved models. For Antigravity models with an effort suffix, selecting the model also sets its effort.

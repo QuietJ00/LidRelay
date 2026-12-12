@@ -625,8 +625,6 @@
 "요청과 자료 일부를 다른 AI에 보내 읽기 전용으로 분석합니다." = "The request and excerpts are shared with other AI providers for read-only analysis.";
 "AI 및 모델" = "AI & Models";
 "모델 구성" = "Model configuration";
-"공통 설정" = "Common settings";
-"고급 설정" = "Advanced settings";
 "실행기의 협업 설정을 확인하세요." = "Check the runner’s collaboration settings.";
 "작업 분배만 저장되었습니다. 모델 설정을 다시 확인하세요." = "Only task allocation was saved. Check model settings.";
 "작업 분배를 사용하려면 실행기를 7.1 이상으로 업데이트하세요." = "Update the runner to 7.1 or later for task allocation.";
@@ -639,5 +637,6 @@
 "현재 범위에서는 추가 분석을 사용하지 않습니다." = "Extra analysis is off for this scope.";
 "필요하면 다른 AI 최대 2개가 분석을 돕습니다." = "Up to two other providers can assist when needed.";
 "필요하면 다른 AI 1개가 분석을 돕습니다." = "One other provider can assist when needed.";
-"간단한 작업에는 더 가벼운 모델이나 낮은 추론 강도를 사용합니다. 검토와 재작업에는 기본 설정을 사용합니다." = "Simple tasks can use a lighter model or lower effort. Reviews and repairs use the base settings.";
 "모델 자동 조절을 사용하려면 실행기를 7.2 이상으로 업데이트하세요." = "Update the runner to 7.2 or later for adaptive models.";
+"간단한 작업은 더 가벼운 모델이나 낮은 추론 강도로 처리합니다." = "Simple tasks can use a lighter model or lower effort.";
+"이전 검토 설정을 유지합니다. 해당 AI의 기본값을 바꾸면 검토에도 적용됩니다." = "Previous review settings stay in effect until you edit that provider’s base settings.";

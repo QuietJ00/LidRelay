@@ -68,10 +68,11 @@ module ModelCatalog
 
   # Resolve tiers once, on the execution Mac. Only the runner selects model IDs.
   def adaptive(policy,catalog)
-    result={'providers'=>policy.fetch('providers').dup,'tiers'=>{}}
+    result={'providers'=>policy.fetch('providers'){Array.new(4,'AUTO')}.dup,'tiers'=>{}}
     ModelSettings::AGENTS.each do |key|
       id,effort=policy.fetch(key).fetch(1)
-      result[key]=Array.new(4){[id,effort]}
+      # Keep explicit legacy review and sign-off choices until a user opts in.
+      result[key]=[[id,effort],[id,effort],policy[key][2].dup,policy[key][3].dup]
       rows=catalog[key] || {}
       result['tiers'][key]=%w[light normal].map do |level|
         target=level=='light' ? 'low' : 'medium'

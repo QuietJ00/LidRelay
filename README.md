@@ -22,7 +22,7 @@ LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS
 | Independent review | Antigravity | Check the candidate and flag issues |
 | Sign-off | Claude Code | Evaluate the result and decide whether to revise |
 
-Choose a base model and reasoning effort for each provider under **Settings → AI & Models**. Eco, Balance and Deep can all use lighter models for simple work. Review and repair use the base settings. Code authors cannot approve their own changes.
+Choose a base model and reasoning effort for each provider under **Settings → AI & Models**. Eco, Balance and Deep can all use lighter models for simple work. Reviews retain previous overrides until you edit that provider. Code authors cannot approve their own changes.
 
 ### Run here or hand off to another Mac
 
@@ -52,7 +52,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 | 독립 검토 | Antigravity | 구현 결과를 점검하고 문제 제시 |
 | 최종 판단 | Claude Code | 검토 결과를 바탕으로 추가 수정 여부 판단 |
 
-**설정 → AI 및 모델**에서 Eco·Balance·Deep별로 제공자의 기본 모델과 추론 강도를 선택하세요. 세 프로필 모두 간단한 작업에는 가벼운 모델을 사용할 수 있습니다. 검토와 재작업에는 기본 설정을 사용합니다. 코드 작성자는 독립 검토에서 제외됩니다.
+**설정 → AI 및 모델**에서 Eco·Balance·Deep별로 제공자의 기본 모델과 추론 강도를 선택하세요. 세 프로필 모두 간단한 작업에는 가벼운 모델을 사용할 수 있습니다. 이전 검토 설정은 해당 제공자의 기본값을 변경할 때까지 유지합니다. 코드 작성자는 독립 검토에서 제외됩니다.
 
 [단계별 모델 설정](docs/usage.md#단계별-모델-설정) · [사용량 연동](docs/usage.md#사용량-연동) · [설치 문제 해결](docs/usage.md#문제가-생기면)
 

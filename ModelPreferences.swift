@@ -260,6 +260,18 @@ struct ModelEditor: View {
         }
     }
 
+    private var legacyDetails: String {
+        guard let data = current[profile] else { return "" }
+        var lines: [String] = []
+        for (_, name, path) in providers {
+            let pairs = data[keyPath: path]
+            for i in [2, 3] where pairs[i] != pairs[1] {
+                lines.append([name, tr(i == 2 ? "독립 검토" : "최종 판단"), pairs[i].joined(separator: " ")].joined(separator: " · "))
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private var editor: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
@@ -277,10 +289,19 @@ struct ModelEditor: View {
                  "필요하면 다른 AI 1개가 분석을 돕습니다.")
                 .font(.caption).foregroundStyle(.secondary)
             matrix.disabled(!compatible)
-            Text(compatible ? "간단한 작업에는 더 가벼운 모델이나 낮은 추론 강도를 사용합니다. 검토와 재작업에는 기본 설정을 사용합니다." :
+            Text(compatible ? "간단한 작업은 더 가벼운 모델이나 낮은 추론 강도로 처리합니다." :
                 "모델 자동 조절을 사용하려면 실행기를 7.2 이상으로 업데이트하세요.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if compatible && !legacyDetails.isEmpty {
+                HStack {
+                    Text("이전 검토 설정을 유지합니다. 해당 AI의 기본값을 바꾸면 검토에도 적용됩니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: "info.circle").foregroundStyle(.secondary)
+                        .accessibilityLabel(legacyDetails)
+                }.help(legacyDetails)
+            }
         }.disabled(current.isEmpty)
     }
 

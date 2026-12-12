@@ -358,8 +358,11 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
       Mission.charge(s,job)
       a=provider_answer(provider,prompt+correction,job,tag+suffix,spec,visuals)
     end
-    if adaptive && a.is_a?(Hash) && (a['escalate']==true || a['tool']=='blocked')
-      raise TransientCLI.new('invalid_json')
+    if adaptive && a.is_a?(Hash)
+      # Reconsider before executing a potentially mutating action, never after.
+      needs_base=s['kind']=='agent' && (%w[blocked shell browser mcp].include?(a['tool']) ||
+        (a['tool']=='github' && a.fetch('method','GET')!='GET'))
+      raise TransientCLI.new('invalid_json') if needs_base || a['escalate']==true
     end
     valid=if s['kind']=='agent'
             a.is_a?(Hash) && (%w[shell github web browser mcp finish blocked].include?(a['tool']) ||
