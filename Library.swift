@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-
 // Keep the animation inside the progress text, independent of transcript layout.
 private struct RunningSummary: View {
     let text: String
