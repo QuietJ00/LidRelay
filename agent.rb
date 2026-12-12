@@ -574,7 +574,8 @@ def run_agent(s,job,override)
           step['error']=clean_note(e.message)
         end
       when 'blocked'
-        break if close_with_answer(s,job)
+        # Keep the blocker visible. Never synthesize success or publish workspace files here.
+        info['independent_review']=false
         info['status']='needs_user'
         info['finished_utc']=utc
         s['finished']=true

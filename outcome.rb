@@ -74,12 +74,12 @@ module Outcome
     end
   end
 
-  def choose_answer(s,job,original)
+  def choose_answer(s,job,original,tools=TOOLS)
     return original unless compare?(s) && room?(s)
     owner=s['answer_provider']
-    others=TOOLS.keys.select{|k|k!=owner && !s['quota'][k] && TOOLS[k] && File.executable?(TOOLS[k])}
+    others=tools.keys.select{|k|k!=owner && !s['quota'][k] && tools[k] && File.executable?(tools[k])}
     return original if others.size<2
-    judge=Routing.rank(s,2,others).first.first
+    judge=Routing.rank(s,2,others).dig(0,0)
     writer=(others-[judge]).first
     return original unless writer && judge
     s['comparison_attempted']=true

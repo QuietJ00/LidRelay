@@ -85,7 +85,13 @@ class DeliveryTest < Minitest::Test
     goals=[{'title'=>'calculate'}]
     review={'answer'=>'The product is 42','evidence'=>'','files'=>[]}
     refute Quality.goals_supported?(goals,review,{'goalEvidence'=>['fabricated']})
-    assert Quality.goals_supported?(goals,review,{'goalEvidence'=>['product is 42']})
+    quote={'goalEvidence'=>['product is 42']}
+    refute Quality.goals_supported?(goals,review,quote)
+    review['observations']=[{'exit'=>1,'sample'=>'product is 42'}]
+    refute Quality.goals_supported?(goals,review,quote)
+    review['observations'][0]['exit']=0
+    refute Quality.goals_supported?(goals,review,{'goalEvidence'=>['42']})
+    assert Quality.goals_supported?(goals,review,quote)
     assert_equal 'product is 42',goals.first['evidence']
   end
 

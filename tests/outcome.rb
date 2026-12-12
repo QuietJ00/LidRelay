@@ -77,13 +77,15 @@ class AnswerComparisonTest < Minitest::Test
         {'winner'=>answers.key(winner) || winner,'reason'=>'Recalculated the total.'}
       end
     end
-    File.stub(:executable?,true) do
-      Routing.stub(:rank,[%w[CLAUDE ANTIGRAVITY],{}]) do
-        Outcome.stub(:query,query) do
-          value=Outcome.choose_answer(@s,'unused','original')
-          assert_equal %w[ANTIGRAVITY CLAUDE],calls
-          value
-        end
+    tools=TOOLS.keys.map{|key|[key,'/usr/bin/true']}.to_h
+    Routing.stub(:rank,[[],{}]) do
+      assert_equal 'original',Outcome.choose_answer(@s,'unused','original',tools)
+    end
+    Routing.stub(:rank,[%w[CLAUDE ANTIGRAVITY],{}]) do
+      Outcome.stub(:query,query) do
+        value=Outcome.choose_answer(@s,'unused','original',tools)
+        assert_equal %w[ANTIGRAVITY CLAUDE],calls
+        value
       end
     end
   end
