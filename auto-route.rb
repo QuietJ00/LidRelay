@@ -1,11 +1,12 @@
 # A model selects the next tool. The controller owns all local paths and permissions.
 require_relative 'deliverables'
 def automatic_instructions(s)
-  hint=GeneralRoute.formats(s['task'])
+  request=s['turn_text'] || s['task']
+  hint=GeneralRoute.analysis?(request) ? s.dig('deliverables','formats') || [] : GeneralRoute.formats(request)
   answer_rule=direct_answer?(s) ? 'For a straightforward conversational question that requires no actions, new files, tests, or live data, respond directly on the first step with {"tool":"answer","summary":"answer in the user language"}. Never claim work was performed in an answer.' : 'Inspect relevant inputs before answering. The direct answer tool is unavailable.'
   <<~PROMPT
     Automatic routing is enabled. Choose a workflow from the user's intent and attachment index.
-    A local filename heuristic suggested #{hint.to_json}; correct it if needed. Source formats are not requested outputs.
+    A local filename heuristic suggested #{hint.to_json}; correct it if needed. Source formats are not requested outputs. For analysis or review without an explicit file request, use finish with files=[] and the complete response inline.
     Requested deliverables: #{s['deliverables'].to_json}. When several separate files of one type or an image or other media is requested, create the actual files with available tools, reopen and check each, then finish with all file paths. Use blocked if the requested media cannot be produced. A text description or a renamed text file cannot substitute for requested media.
     Existing editable PowerPoint available: #{!!s['deck_digest']}.
     You may also use {"tool":"handoff","target":"document","formats":["pdf"],"summary":"short routing reason"}.

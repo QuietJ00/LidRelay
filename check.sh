@@ -17,6 +17,7 @@ PY
 /usr/bin/ruby tests/visual_review.rb
 /usr/bin/ruby tests/codex_update.rb
 /usr/bin/ruby tests/attachment_budget.rb
+/usr/bin/ruby tests/attachment_review.rb
 /usr/bin/ruby capabilities_test.rb
 /usr/bin/ruby platform_test.rb
 /usr/bin/ruby mission_test.rb
