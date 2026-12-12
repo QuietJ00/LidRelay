@@ -110,3 +110,25 @@ class PipelineTest < Minitest::Test
     assert_equal changed, request({})['profiles']
   end
 end
+
+class AutomaticCatalogTest < Minitest::Test
+  def test_family_version_and_effort
+    rows={'gpt-6.9-astra'=>['medium'],'gpt-6.10-astra'=>['medium'],'gpt-7-astra'=>['max'],
+          'gpt-8-sol'=>['medium'],'gpt-9-astra-preview'=>['medium']}
+    profiles=ModelSettings.defaults
+    profiles.each_value do |p|
+      p['CODEX'][1]=['gpt-6.2-astra','medium']
+      p['ANTIGRAVITY'][2]=['gemini-4-neon-medium','medium']
+      p['CLAUDE'][0]=['claude-opus-5-5','high']
+    end
+    ModelCatalog.upgrade(profiles,{'CODEX'=>rows,'ANTIGRAVITY'=>{'gemini-5-neon-medium'=>['medium']}})
+    profiles.each_value do |p|
+      assert_equal %w[gpt-6.10-astra medium],p['CODEX'][1]
+      assert_equal %w[gemini-5-neon-medium medium],p['ANTIGRAVITY'][2]
+      assert_equal %w[opus high],p['CLAUDE'][0]
+      assert_equal 'default',p['CODEX'][0][0]
+    end
+    assert_equal 'gpt-6.3-astra',ModelCatalog.latest('CODEX','gpt-6.3-astra','medium',{})
+    assert_equal 'gpt-6.3-astra',ModelCatalog.latest('CODEX','gpt-6.3-astra','medium',{'gpt-6-astra'=>['medium']})
+  end
+end

@@ -35,6 +35,63 @@ module ModelCatalog
     end
   end
 
+  # Resolve once for a new request. Resumes use the checkpoint's concrete policy.
+  def latest(provider,id,effort,rows)
+    if provider=='CLAUDE'
+      return id[/\Aclaude-(opus|sonnet|haiku|fable)-\d+(?:-\d+)*\z/,1] || id
+    end
+    pattern=provider=='CODEX' ? /\Agpt-(\d+(?:\.\d+)*)(-[a-z][a-z0-9]*)\z/ : /\Agemini-(\d+(?:\.\d+)*)(-[a-z][a-z0-9]*-(?:low|medium|high|xhigh|max))\z/
+    current=pattern.match(id)
+    return id unless current
+    version=lambda{|m|m[1].split('.').map(&:to_i)}
+    best=version.call(current)
+    rows.each do |candidate,levels|
+      m=pattern.match(candidate)
+      next unless m && m[2]==current[2] && levels.include?(effort)
+      next unless (version.call(m)<=>best)==1
+      best=version.call(m)
+      id=candidate
+    end
+    id
+  end
+
+  def upgrade(profiles,catalog)
+    profiles.each_value do |policy|
+      ModelSettings::AGENTS.each do |provider|
+        policy.fetch(provider).each do |pair|
+          pair[0]=latest(provider,pair[0],pair[1],catalog[provider] || {})
+        end
+      end
+    end
+    profiles
+  end
+
+  def for_request(profile)
+    path=File.join(BASE,'models.json')
+    policy=MODEL_PROFILES.fetch(profile)
+    return policy unless ModelSettings::AGENTS.any?{|p|policy[p].any?{|id,_|id.start_with?('gpt-','gemini-','claude-')}}
+    catalog=read
+    File.open(path+'.lock','a',0600) do |lock|
+      lock.flock(File::LOCK_EX)
+      profiles=ModelSettings.load(path)
+      before=JSON.generate(profiles)
+      upgrade(profiles,catalog)
+      if before!=JSON.generate(profiles)
+        temp=path+'.'+SecureRandom.hex(10)
+        begin
+          File.open(temp,'wx',0600){|f|f.write(JSON.pretty_generate(profiles))}
+          raise ModelSettings::Error unless ModelSettings.load(temp)==profiles
+          File.rename(temp,path)
+        ensure
+          File.unlink(temp) if File.exist?(temp)
+        end
+      end
+      profiles.fetch(profile)
+    end
+  rescue SystemCallError,ModelSettings::Error
+    policy
+  end
+
   def read
     # Both commands are metadata-only. Do not hold models.json.lock while waiting.
     queries = {

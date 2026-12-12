@@ -187,6 +187,9 @@ def project_list
   jobs=ids.reverse.map do |id|
     s=snapshot(id);i=s['info'];root=db['runs'].fetch(id);t=db['threads'].fetch(root);m=review_record(id)
     st=run_display_status(s)
+    label=delivery_label(s,st)
+    count=Array(i['review_fixes']).size
+    label+=" · 검토 의견 #{count}건" if st=='review_incomplete' && count>0 && %w[files answer].include?(i['delivery'])
     live=i['stages'].reverse.find{|r|r['status']=='running'}
     phase=if s['finished'] then nil
           elsif s['kind']=='agent' then agent_phase(s)
@@ -194,12 +197,24 @@ def project_list
           elsif s['audit_pending'] then '독립 재검토'
           else PHASE_NAMES[s['next']] end
     {outputs:(s['finished'] && respond_to?(:published_files,true) ? published_files(id).map{|r|r[:name]} : []),id:id,thread:root,folder:t['folder'],title:t['title'],pinned:t['pinned'],archived:m['archived']==true,finished:s['finished']==true,
-     phase:phase,provider:live && live['provider_attempted'],status:st,label:m['approved_at'] ? '승인 완료' : delivery_label(s,st),profile:s['profile'] || 'balanced',time:Time.iso8601(i['started_utc']).to_i}
+     phase:phase,provider:live && live['provider_attempted'],status:st,label:m['approved_at'] ? '승인 완료' : label,profile:s['profile'] || 'balanced',time:Time.iso8601(i['started_utc']).to_i}
   rescue StandardError
     nil
   end
   {trashStamp:trash_stamp(db),trash:trash,folders:db['folders'].map{|key,f|{id:key,name:f['name']}},jobs:jobs.compact,skipped:ids.size-jobs.compact.size}
 end
+# Strip only known runtime-generated suffixes. Never edit the model's own prose.
+def conversation_answer(s,answer)
+  suffix=review_warning(s)
+  prefixes=[suffix,suffix.sub('**확인할 부분**','수정 필요 · 독립 검토에서 확인할 항목이 남았습니다.'),
+            unreviewed_summary(s,'').strip,'초안 · 파일 확인을 마쳤지만 최종 검토를 마치지 못했습니다.']
+  prefixes.each do |note|
+    body=answer.to_s.delete_suffix("\n\n"+note)
+    return body if body!=answer && !body.strip.empty?
+  end
+  answer
+end
+
 def project_timeline(root)
   db=catalog
   raise 'Not found' unless db['threads'].key?(root) && !db.dig('threads',root,'trashed_at')
@@ -208,6 +223,9 @@ def project_timeline(root)
     prompt=s['turn_text'] || s['task'].to_s.split('User revision request (apply to the supplied previous result):').last
     selected=i['retained_cycle'] ? result_snapshot(s) : s
     answer=selected.dig('info','final_answer') || i['agent_summary'] || Array(s['history']).last.to_h['summary'] || i['error']
+    if s['kind']=='agent' && s['finished'] && i['status']=='review_incomplete' && %w[files answer].include?(i['delivery'])
+      answer=conversation_answer(s,answer)
+    end
     if i['status']=='failed' && !s['finished']
       answer=[i['final_answer'],i['error']].compact.join("\n\n")
     end
@@ -347,13 +365,13 @@ def projects_sync(req)
       end
     end
   end
-  revision=Digest::SHA256.hexdigest(JSON.generate([stamps,db]))
+  revision=Digest::SHA256.hexdigest(JSON.generate(['6.2',stamps,db]))
   thread=req['thread']
   data={revision:revision}
   data.merge!(project_list) if req['revision']!=revision
   if thread && db['threads'].key?(thread) && !db.dig('threads',thread,'trashed_at')
     data[:queue]=inbox(thread)
-    stamp=Digest::SHA256.hexdigest(JSON.generate(stamps.select{|id,_|db['runs'][id]==thread}))
+    stamp=Digest::SHA256.hexdigest(JSON.generate(['6.2',stamps.select{|id,_|db['runs'][id]==thread}]))
     data[:stamp]=stamp
     data.merge!(project_timeline(thread)) unless req['stamp']==stamp
   end

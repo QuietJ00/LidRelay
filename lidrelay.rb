@@ -123,6 +123,7 @@ ORDERS = {'CLAUDE'=>%w[CLAUDE CODEX ANTIGRAVITY],
           'ANTIGRAVITY'=>%w[ANTIGRAVITY CLAUDE CODEX]}.freeze
 
 MODEL_PROFILES = ModelSettings.load(File.join(BASE, 'models.json'))
+require_relative 'model_catalog'
 
 def show_model_profiles
   MODEL_PROFILES.each do |profile,policy|
@@ -1254,7 +1255,7 @@ def initial_checkpoint(kind)
     original={'greet.rb'=>"def greet(name)\n  \"Hello, #{'#{name}'}!\"\nend\n"}
   end
   run_id='dev-'+Time.now.utc.strftime('%Y%m%d-%H%M%S')+'-'+SecureRandom.hex(3)
-  state={'version'=>1,'kind'=>kind,'task'=>task,'profile'=>profile,'model_policy'=>MODEL_PROFILES.fetch(profile),'next'=>0,'original'=>original,'files'=>original.dup,'history'=>[],'quota'=>{},'verified_once'=>false,'finished'=>false,
+  state={'version'=>1,'kind'=>kind,'task'=>task,'profile'=>profile,'model_policy'=>ModelCatalog.for_request(profile),'next'=>0,'original'=>original,'files'=>original.dup,'history'=>[],'quota'=>{},'verified_once'=>false,'finished'=>false,
          'info'=>{'run_id'=>run_id,'mode'=>kind,'model_profile'=>profile,'started_utc'=>utc,'base_commit'=>base_commit,'stages'=>[],'status'=>'running','verification'=>'not run'}}
   state['source_index']=source_index if source_index
   state['project']=repo ? File.basename(File.expand_path(repo)) : 'pilot'

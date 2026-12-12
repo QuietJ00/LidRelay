@@ -190,7 +190,7 @@ if mode=='detail'
   v=i['verification'].to_s
   case status
   when 'review_incomplete'
-    reasons << (review || '독립 검토가 완료되지 않았습니다.')
+    reasons << (s['kind']=='agent' ? review_explanation(s) : review || '독립 검토가 완료되지 않았습니다.')
   when 'needs_fix'
     reasons << '최종 검토에서 수정이 필요한 항목이 남았습니다.'
     reasons << display_value(i['stop_reason']) if i['stop_reason'] && i['stop_reason']!='최종 판단 통과'
@@ -220,7 +220,11 @@ if mode=='detail'
   end
   path=result_path(id)
   files=s['finished'] ? published_files(id).map{|item|item.reject{|key,_|key==:path}} : []
-  reasons.unshift(i['agent_summary']) if i['agent_summary']
+  if s['kind']=='agent' && status=='review_incomplete'
+    reasons.concat(Array(i['review_fixes']).map{|v|'• '+clean_note(v,400)})
+  elsif i['agent_summary']
+    reasons.unshift(i['agent_summary'])
+  end
   approval=RunPermission.pending(s)
   puts JSON.generate(id:id,mission:Mission.report(s),platformChecks:i['platform_checks'],baselines:Array(s['baseline_images']).map{|r|!r.nil?},screenNames:Array(s['platform_images']).map{|r|r[1]},approval:approval,agent:s['kind']=='agent',files:files,version:m['version'],finished:s['finished'],archived:m['archived'],approvedAt:m['approved_at'],parent:s['parent_run'],child:m['child'],originalLabel:LABELS.fetch(status,status),name:display_value(s['project']||s['kind'])[0,60],label:(m['approved_at'] ? '사용자 승인 완료' : delivery_label(s,status)),phase:phase,cycle:i['cycle']||1,max:i['max_cycles']||1,
     elapsed:elapsed(i['started_utc'],i['finished_utc']),started:Time.iso8601(i['started_utc']).localtime.strftime('%Y-%m-%d %H:%M'),

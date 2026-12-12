@@ -3,7 +3,11 @@ import SwiftUI
 
 private struct JobLine: View {
     let job: Job, open: () -> Void
+    private var delivered: Bool {
+        job.status == "review_incomplete" && ["파일 생성 완료", "답변 완료"].contains(job.label)
+    }
     var symbol: String {
+        if delivered { return job.label == "파일 생성 완료" ? "doc" : "text.alignleft" }
         if job.label == "사용자 승인 완료" { return "checkmark" }
         switch job.status {
         case "running": return "circle.fill"
@@ -19,6 +23,7 @@ private struct JobLine: View {
         }
     }
     var tone: Color {
+        if delivered { return .secondary }
         if job.label == "사용자 승인 완료" { return .secondary }
         switch job.status {
         case "verified", "agent_done": return .green
