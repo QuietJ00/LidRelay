@@ -5,7 +5,7 @@
 
 ## English
 
-**7.2** · Update the app and run `bash setup.sh local` on the Local Mac or `bash setup.sh remote` on the SSH host from the same source version. Choose **Settings → AI & Models → Task allocation** to control collaboration globally or by project.
+**7.3** · Check CLI updates in Settings → Developer tools. Update the app and run `bash setup.sh local` on the Local Mac or `bash setup.sh remote` on the SSH host from the same source version. Choose **Settings → AI & Models → Task allocation** to control collaboration globally or by project.
 
 [Workspace guide · goals, debate, search, branching and updates](docs/workspace.md#english)
 
@@ -35,7 +35,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**7.2** · 앱과 같은 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 SSH 호스트에서 `bash setup.sh remote`를 실행하세요. **설정 → AI 및 모델 → 작업 분배**에서 전체 또는 프로젝트별로 협업 방식을 선택할 수 있습니다.
+**7.3** · 설정 → 개발 환경에서 CLI 업데이트를 확인하세요. 앱과 같은 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 SSH 호스트에서 `bash setup.sh remote`를 실행하세요. **설정 → AI 및 모델 → 작업 분배**에서 전체 또는 프로젝트별로 협업 방식을 선택할 수 있습니다.
 
 [작업실 안내 · 목표, 토론, 검색, 분기, 업데이트](docs/workspace.md#한국어)
 

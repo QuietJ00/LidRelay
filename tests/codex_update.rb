@@ -54,3 +54,66 @@ class UpdateTest < Minitest::Test
     assert_raises(RuntimeError){ CodexUpdate.request }
   end
 end
+
+class UpdateTest
+  def test_channel_and_cache
+    assert CodexUpdate.newer?('1.10.0','1.9.9')
+    refute CodexUpdate.newer?('1.2.3-beta','1.2.2')
+    refute CodexUpdate.newer?(nil,'1.2.2')
+    CodexUpdate.stub(:download,'{"tag_name":"rust-v1.2.3"}') do
+      refute CodexUpdate.inspect_cli('codex','refresh',true)[:available]
+    end
+    CodexUpdate.stub(:download,'bad') do
+      assert_equal '1.2.3',CodexUpdate.latest('codex',false)
+      assert_nil CodexUpdate.latest('codex',true)
+      assert_nil CodexUpdate.latest('codex',false)
+    end
+    refute File.exist?(File.join(Dir.home,'log'))
+    assert_raises(ArgumentError){ CodexUpdate.executable('../tool') }
+  end
+
+  def test_native_updates
+    %w[claude agy].each do |id|
+      file=CodexUpdate.executable(id)
+      if id=='claude'
+        native=File.join(Dir.home,'.local/share/claude/versions/1.0.0')
+        FileUtils.mkdir_p(File.dirname(native))
+        File.symlink(native,file)
+      end
+      File.write(file,<<~'SH')
+        #!/bin/sh
+        case "$1" in
+          --version) if test -e "$0.done"; then echo 1.1.0; else echo 1.0.0; fi;;
+          update) touch "$0.done";;
+        esac
+      SH
+      File.chmod(0700,file)
+      CodexUpdate.stub(:download,id=='agy' ? '{"version":"1.1.0"}' : '1.1.0') do
+        CodexUpdate.automatic(false)
+        assert CodexUpdate.inspect_cli(id,'periodic',false)[:available]
+        assert_nil CodexUpdate.status(id)[:state]
+        CodexUpdate.automatic(true)
+        CodexUpdate.during_run do
+          assert_equal 'waiting',CodexUpdate.inspect_cli(id,'periodic',false)[:state]
+          assert_equal '1.0.0',CodexUpdate.status(id)[:version]
+        end
+        Timeout.timeout(6){ sleep 0.1 until CodexUpdate.status(id)[:state]=='complete' }
+        refute CodexUpdate.inspect_cli(id,'periodic',false)[:available]
+      end
+    end
+  end
+
+  def test_unverified_install_and_opt_out
+    CodexUpdate.stub(:download,'{"tag_name":"rust-v1.3.0"}') do
+      CodexUpdate.automatic(true)
+      CodexUpdate.during_run do
+        CodexUpdate.inspect_cli('codex','periodic',false)
+        CodexUpdate.automatic(false)
+      end
+      Timeout.timeout(6){ sleep 0.1 until CodexUpdate.status[:state]=='cancelled' }
+      refute File.exist?(File.join(Dir.home,'log'))
+      CodexUpdate.inspect_cli('codex',nil,true)
+      Timeout.timeout(6){ sleep 0.1 until CodexUpdate.status[:state]=='failed' }
+    end
+  end
+end

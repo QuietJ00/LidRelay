@@ -640,3 +640,10 @@
 "모델 자동 조절을 사용하려면 실행기를 7.2 이상으로 업데이트하세요." = "Update the runner to 7.2 or later for adaptive models.";
 "간단한 작업은 더 가벼운 모델이나 낮은 추론 강도로 처리합니다." = "Simple tasks can use a lighter model or lower effort.";
 "이전 검토 설정을 유지합니다. 해당 AI의 기본값을 바꾸면 검토에도 적용됩니다." = "Previous review settings stay in effect until you edit that provider’s base settings.";
+"CLI 자동 업데이트" = "Auto-update CLIs";
+"확인 불가" = "Check unavailable";
+"최신 버전" = "Up to date";
+"설치 버전이 더 높음" = "Ahead of channel";
+"실행 Mac에서 작업이 끝나면 새 CLI 버전을 설치합니다." = "Install new CLI versions after active jobs finish on the execution Mac.";
+"CLI를 업데이트할까요?" = "Update CLI?";
+"진행 중인 작업이 끝나면 업데이트합니다. 저장한 모델은 유지됩니다." = "Updates after active jobs finish. Saved model choices are preserved.";

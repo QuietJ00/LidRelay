@@ -61,12 +61,22 @@ struct Turn: Decodable, Identifiable {
 struct DeletedThread: Decodable, Identifiable { let id: String, title: String }
 struct SearchHit: Decodable, Identifiable { let id, kind, snippet: String }
 struct CLIUpdateStatus: Decodable {
+    let id: String?
+    let latest: String?
+    let available: Bool?
+    var key: String { id ?? "codex" }
+    var brand: String { key == "agy" ? "ANTIGRAVITY" : key.uppercased() }
+    var name: String { key == "agy" ? "Antigravity" : (key == "claude" ? "Claude Code" : "Codex CLI") }
     let version: String?
     let state: String?
     var pending: Bool { state == "waiting" || state == "updating" }
 }
 struct LibraryReply: Decodable {
     var codexCLI: CLIUpdateStatus?
+    var cliUpdates: [CLIUpdateStatus]?
+    var automaticCLI: Bool?
+    var clients: [CLIUpdateStatus] { cliUpdates ?? codexCLI.map { [$0] } ?? [] }
+    var pendingCLI: Bool { clients.contains { $0.pending } }
     var tools: [DevTool]?, worker: Bool?, brew: Bool?
     var hits: [SearchHit]?
     var trashStamp: String? = nil

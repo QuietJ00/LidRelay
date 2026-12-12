@@ -20,8 +20,14 @@ module Toolchain
   end
   def api(req)
     if req['update']
-      raise ArgumentError unless req == {'action'=>'toolchain','update'=>'codex','confirm'=>'codex'}
-      CodexUpdate.request
+      id=req['update']
+      raise ArgumentError unless CodexUpdate::IDS.include?(id) && req == {'action'=>'toolchain','update'=>id,'confirm'=>id}
+    elsif req['automatic']
+      value=req['automatic']
+      raise ArgumentError unless %w[true false].include?(value) && req == {'action'=>'toolchain','automatic'=>value,'confirm'=>value}
+      CodexUpdate.automatic(value=='true')
+    elsif req['check']
+      raise ArgumentError unless %w[periodic refresh].include?(req['check']) && req.keys.sort==%w[action check]
     end
     brew=%w[/opt/homebrew/bin/brew /usr/local/bin/brew].find{|path|File.executable?(path)}
     if req['install']
@@ -49,6 +55,9 @@ module Toolchain
     rows=TOOLS.map do |k,(name,exe,kinds)|
       {id:k,name:name,found:location(exe)==true,installable:!!brew && INSTALL.include?(k),relevant:!(kinds & targets).empty?}
     end
-    {tools:rows,codexCLI:CodexUpdate.status,worker:!!PlatformChecks.bridge,brew:!!brew}
+    updates=CodexUpdate::IDS.map do |key|
+      Thread.new { CodexUpdate.inspect_cli(key,req['check'],req['update']==key) }
+    end.map(&:value)
+    {tools:rows,cliUpdates:updates,automaticCLI:CodexUpdate.automatic,codexCLI:updates[1],worker:!!PlatformChecks.bridge,brew:!!brew}
   end
 end

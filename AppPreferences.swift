@@ -74,11 +74,16 @@ private struct EnvironmentEditor: View {
     @AppStorage("automaticUpdates") private var automatic = false
     @ObservedObject private var updater = AppUpdater.shared
 
-    private func refresh(_ key: String = "") async {
+    private func refresh(_ key: String = "", auto: Bool? = nil, force: Bool = false) async {
+        guard installing.isEmpty else { return }
         var request = ["action":"toolchain"]
         request["run"] = run
-        if key == "codex" {
-            request = ["action":"toolchain","update":"codex","confirm":"codex"]
+        if let auto {
+            request = ["action":"toolchain","automatic":String(auto),"confirm":String(auto)]
+        } else if force {
+            request = ["action":"toolchain","check":"refresh"]
+        } else if ["claude","codex","agy"].contains(key) {
+            request = ["action":"toolchain","update":key,"confirm":key]
         } else if !key.isEmpty {
             request["install"] = key
             request["confirm"] = key
@@ -102,30 +107,27 @@ private struct EnvironmentEditor: View {
         }.frame(height:25)
     }
     private func cliRow(_ cli: CLIUpdateStatus) -> some View {
-        HStack(spacing:9) {
-            BrandMark(key:"CODEX").frame(width:16)
-            Text("Codex CLI").fontWeight(.medium)
+        HStack(spacing:8) {
+            BrandMark(key:cli.brand).frame(width:16)
+            Text(verbatim:cli.name).fontWeight(.medium).frame(width:106,alignment:.leading)
             if let version = cli.version {
                 Text(verbatim:version).monospacedDigit().foregroundStyle(.secondary)
             }
-            Spacer()
-            switch cli.state {
-            case "waiting": Text("작업 종료 후 업데이트").foregroundStyle(.secondary)
-            case "updating": Text("업데이트 중…").foregroundStyle(.secondary)
-            case "failed": Text("업데이트 실패").foregroundStyle(.orange)
-            case "complete": Text("확인 완료").foregroundStyle(.secondary)
-            default: EmptyView()
-            }
-            if !cli.pending {
-                if cli.version != nil {
-                    Button("업데이트") {
-                        selected = DevTool(id:"codex",name:"Codex CLI",found:true,relevant:false,installable:false)
-                    }.controlSize(.small).disabled(!installing.isEmpty)
-                } else {
-                    Text("직접 설정").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }.frame(height:25)
+            Spacer(minLength:4)
+            if cli.pending {
+                Text(cli.state == "waiting" ? tr("작업 종료 후 업데이트") : tr("업데이트 중…"))
+            } else if cli.available == true, let latest = cli.latest {
+                if cli.state == "failed" { Image(systemName:"exclamationmark.triangle").foregroundStyle(.orange).help("업데이트 실패") }
+                Text(verbatim:"→ " + latest).monospacedDigit()
+                Button("업데이트") {
+                    selected = DevTool(id:cli.key,name:cli.name,found:true,relevant:false,installable:false)
+                }.controlSize(.small).disabled(!installing.isEmpty)
+            } else if cli.state == "unknown" { Text("확인 불가") }
+            else if cli.version == nil { Text("직접 설정") }
+            else if cli.latest == nil { Text("확인 불가") }
+            else if cli.latest == cli.version { Text("최신 버전") }
+            else { Text("설치 버전이 더 높음") }
+        }.foregroundStyle(.secondary).font(.callout).frame(height:25)
     }
 
     private var tools: some View {
@@ -134,12 +136,20 @@ private struct EnvironmentEditor: View {
                 Text(Endpoint.hostLabel).fontWeight(.medium)
                 Spacer()
                 if !installing.isEmpty { ProgressView().controlSize(.small) }
-                Button { Task { await refresh() } } label: { Image(systemName:"arrow.clockwise") }
+                if let enabled = data?.automaticCLI {
+                    Toggle("CLI 자동 업데이트", isOn: Binding(get:{ enabled }, set:{ value in
+                        Task { await refresh(auto:value) }
+                    })).toggleStyle(.switch).controlSize(.small).disabled(!installing.isEmpty)
+                      .help("실행 Mac에서 작업이 끝나면 새 CLI 버전을 설치합니다.")
+                }
+                Button { Task { await refresh(force:true) } } label: { Image(systemName:"arrow.clockwise") }
                     .buttonStyle(.plain).disabled(!installing.isEmpty).help("새로고침")
             }
             if let data {
-                if let cli = data.codexCLI {
-                    cliRow(cli)
+                if !data.clients.isEmpty {
+                    VStack(spacing:4) {
+                        ForEach(data.clients,id:\.key) { cli in cliRow(cli) }
+                    }
                     Divider()
                 }
                 let all = data.tools ?? []
@@ -274,11 +284,11 @@ private struct EnvironmentEditor: View {
                         .task {
                             if installing.isEmpty { await refresh() }
                         }
-                        .task(id:data?.codexCLI?.pending) {
-                            while !Task.isCancelled && data?.codexCLI?.pending == true {
+                        .task(id:data?.pendingCLI) {
+                            while !Task.isCancelled && data?.pendingCLI == true {
                                 try? await Task.sleep(for:.seconds(6))
                                 if Task.isCancelled { break }
-                                if data?.codexCLI?.pending == true && installing.isEmpty { await refresh() }
+                                if data?.pendingCLI == true && installing.isEmpty { await refresh() }
                             }
                         }
                 }
@@ -292,9 +302,9 @@ private struct EnvironmentEditor: View {
         .onAppear { if run != nil { tab = 3 } }
         .onChange(of:tab) { _, value in if value == 2 { openedModels = true } }
         .alert(item:$selected) { tool in
-            if tool.id == "codex" {
-                return Alert(title:Text("Codex CLI를 업데이트할까요?"),
-                      message:Text(verbatim:Endpoint.hostLabel + "\n" + tr("진행 중인 작업이 끝나면 실행 Mac에서 codex update를 실행합니다. 저장한 모델은 유지됩니다.")),
+            if ["claude","codex","agy"].contains(tool.id) {
+                return Alert(title:Text("CLI를 업데이트할까요?"),
+                      message:Text(verbatim:Endpoint.hostLabel + " · " + tool.name + "\n" + tr("진행 중인 작업이 끝나면 업데이트합니다. 저장한 모델은 유지됩니다.")),
                       primaryButton:.default(Text("업데이트")) { Task { await refresh(tool.id) } },
                       secondaryButton:.cancel())
             }

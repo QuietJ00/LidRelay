@@ -120,11 +120,11 @@ Requests and files may go to multiple providers, including fallbacks. Local stil
 
 Open the project menu → Instructions and shared files → Shared files. Turn off automatic attachment for new files, select the originals and save. Stored originals are excluded from future AI requests. Up to 512 visuals can be indexed. Beyond the first 48, Codex can summarize batches of up to 24 visuals. This uses additional calls and depends on availability and budget. Each project can store 128 files totaling 512 MiB. A request accepts 64 direct attachments totaling 512 MiB, with up to 512 analysis images or rendered pages within a shared 31 MiB encoded-image budget. When a document exceeds the visual budget, its text and a count of omitted visuals are still included.
 
-### Update the Codex CLI
+### CLI updates
 
-Choose the gear → Settings → Developer tools → **Codex CLI → Update**. This targets the execution Mac (the SSH host in Remote, this Mac in Local). Install the updated runner first. The button supports the standalone installation. For Homebrew and npm, use the original package manager.
+Open Settings → Developer tools to check Claude Code, Codex CLI and Antigravity. Update appears only for a newer confirmed release. The execution Mac checks release metadata on app launch and every six hours with a six-hour cache. Refresh bypasses the cache.
 
-After confirmation the execution Mac waits for active LidRelay runs, then runs `codex update` once. Closing Settings does not cancel it. Check again after a reboot. Reopen AI & Models to refresh the available models. This preserves saved choices and does not change account access.
+Auto-update CLIs defaults to off. Enabling it for the account on the execution Mac schedules updates during periodic checks and waits for active LidRelay jobs to finish. Only native standalone installations in supported locations qualify. Use the original package manager for Homebrew or npm. Opening AI & Models refreshes available models without changing saved choices.
 
 ### 6.0 candidate selection
 
