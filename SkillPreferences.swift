@@ -23,7 +23,7 @@ final class SkillPreferences {
 private struct SkillPolicy: Codable, Equatable {
     var enabled: [String] = []
     var automatic = true
-    var team = "auto"
+    var team = "manual"
     var browser = false
     var servers: [String] = []
 }
@@ -41,7 +41,6 @@ private struct CatalogReply: Decodable {
 
     func policy(_ scope: String) -> SkillPolicy {
         var value = policies[scope] ?? policies[""] ?? SkillPolicy()
-        if adaptiveTeams != true && policies[scope] == nil && policies[""] == nil { value.team = "manual" }
         let known = Set(skills.map(\.id)), connected = Set(servers.map(\.id))
         value.enabled.removeAll { !known.contains($0) }
         value.servers.removeAll { !connected.contains($0) }
@@ -435,6 +434,7 @@ private struct SkillEditor: View {
                     Text("직접 요청").tag("manual")
                     Text("끔").tag("off")
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 260, alignment: .trailing)
+                    .disabled(catalog?.adaptiveTeams != true)
             }
             if catalog?.adaptiveTeams != true {
                 Text("실행 Mac의 LidRelay 도구를 7.0으로 업데이트하면 AI 협업을 사용할 수 있습니다.")
@@ -453,7 +453,7 @@ private struct SkillEditor: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("작업 분배에 1회, 각 분석에 1회씩 사용합니다. Deep은 실패한 분석을 한 번 더 시도할 수 있습니다.")
-                        Text("분석은 읽기 전용이며 독립 검토와 별개입니다.")
+                        Text("요청과 자료 일부를 다른 AI에 보내 읽기 전용으로 분석합니다.")
                     }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

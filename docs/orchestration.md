@@ -3,7 +3,7 @@
 A short prompt can refer to a large deck. A long prompt can ask for one edit.
 The dispatch decision belongs to a model with access to the request and bounded evidence.
 
-1. Resolve the project policy and effective profile. Keep saved manual and off choices. New policies default to Auto. Eco and isolated mission budgets retain their own paths.
+1. Resolve the project policy and effective profile. Keep saved manual and off choices. Auto is opt-in. Unsaved policies require explicit /team. Eco and isolated mission budgets retain their own paths.
 2. At the first eligible planning or agent turn, snapshot executable providers, quota, recent quality and latency, available model IDs, reference metadata and verified excerpts. Skip dispatch if fewer than two providers qualify.
 3. Ask one planner for a lead and zero or more distinct, evidence-based questions. A simple task needs no specialists. An explicit /team requests collaboration. A provider pin takes precedence for the lead where possible. Only Codex receives direct image input.
 4. Validate against the local candidates. Run read-only analyses in parallel. Balance permits one specialist call and Deep permits two plus one recovery call. Bound both time and evidence. Never accept commands or modifications from specialists.

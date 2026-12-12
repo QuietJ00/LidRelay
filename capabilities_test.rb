@@ -63,6 +63,7 @@ class CapabilitiesTest < Minitest::Test
   end
 
   def team_state(task='검토해줘')
+    api('save','scope'=>'','policy'=>Capabilities.defaults.merge('team'=>'auto')) if Capabilities.read.empty?
     @state.merge('task'=>task,'profile'=>'deep','kind'=>'agent','next'=>1,'quota'=>{},
       'files'=>{},'model_policy'=>ModelSettings.defaults['deep'])
   end
@@ -99,6 +100,12 @@ class CapabilitiesTest < Minitest::Test
     restored['info']['run_id']='next'
     assert_empty Delegation.advice(restored)
     assert_equal 1,dispatch(restored,{'lead'=>'CODEX'}).last.size
+  end
+
+  def test_unsaved_settings_do_not_dispatch
+    s=@state.merge('task'=>'검토해줘','model_policy'=>ModelSettings.defaults['balanced'])
+    assert_equal 'manual',Capabilities.policy(s)['team']
+    assert_empty dispatch(s,{}).last
   end
 
   def test_policy_and_fallback

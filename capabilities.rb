@@ -88,7 +88,7 @@ module Capabilities
   end
 
   def defaults
-    {'enabled'=>[], 'automatic'=>true, 'team'=>'auto', 'browser'=>false, 'servers'=>[]}
+    {'enabled'=>[], 'automatic'=>true, 'team'=>'manual', 'browser'=>false, 'servers'=>[]}
   end
 
   def read

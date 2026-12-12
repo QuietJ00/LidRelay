@@ -128,9 +128,9 @@ def agent_next(s,job,work)
   if s['steps'].empty?
     order=Delegation.prepare(s,job,order,1,!paths.empty?)
   end
-  writer=s['primary_writer']
+  writer=s['primary_writer'] unless s['steps'].empty?
   order=[writer]+(order-[writer]) if writer && ModelSettings.preferred(s['model_policy'],1,nil).nil? && paths.empty? && order.include?(writer) && !s['repair']
-  if s['repair'] && s['collaboration'] && writer && !ModelSettings.preferred(s['model_policy'],1,nil) && order.include?(writer)
+  if s['repair'] && s.dig('collaboration','lead') && writer && !ModelSettings.preferred(s['model_policy'],1,nil) && order.include?(writer)
     order=(order-[writer])+[writer]
   end
   order=['CODEX']+(order-['CODEX']) if !paths.empty? && order.include?('CODEX')
