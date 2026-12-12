@@ -51,6 +51,7 @@ module Deliverables
         return "\n".join(parts)
     budget=36000//max(1,len(files))
     previews=0
+    excerpts={}
     visual_count=sum(Path(f).suffix.lower() in {".pdf",".png",".jpg",".jpeg",".webp",".gif"} for f in files)
     allocation=max(1,8//max(1,visual_count))
     seen=set()
@@ -112,6 +113,8 @@ module Deliverables
             focus=[i-1 for i in recheck.get(name,[]) if isinstance(i,int) and 1<=i<=n]
             selected=list(dict.fromkeys(focus+candidates))[:max(0,min(allocation,8-previews))]
             for index in selected:
+                if len(excerpts)<8:
+                    excerpts[f"{name}:{index+1}"]=sample(texts[index],900)
                 page=rendered[index]
                 w,h=page.get_size()
                 bitmap=page.render(scale=1360/max(w,h))
@@ -174,6 +177,8 @@ module Deliverables
         if missing:
             print(label,"누락",missing[:20])
             sys.exit(2)
+    if excerpts:
+        Path("focus.json").write_text(json.dumps(excerpts,ensure_ascii=False),encoding="utf-8")
     Path("review.txt").write_text(sample("\n".join(samples),40000),encoding="utf-8")
     print("Verified",len(files),"files")
   PYTHON

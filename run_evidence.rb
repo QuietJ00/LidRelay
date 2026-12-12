@@ -34,6 +34,31 @@ def result_snapshot(s)
   s.merge(last).merge('info'=>s['info'].merge(last['info']),'last_pass'=>nil)
 end
 
+# A completed CLI call and an accepted deliverable are separate facts.
+def review_explanation(s)
+  i=s.fetch('info')
+  rows=Array(i['stages']).select{|r|r['stage']=='독립 검토'}
+  last=rows.last
+  round=rows.map{|r|r['cycle']}.compact.uniq.size
+  where=last && last['cycle'] ? "#{round}차 독립 검토 · #{last['cycle']}단계" : '독립 검토'
+  count=Array(i['review_fixes']).size
+  stop=i['review_stop']
+  if !stop && count>0 && last && last['status']=='ok' && last['cycle']==i['cycle'] && Array(s['rejected_versions']).size>=2
+    stop='limit'
+  end
+  why={'limit'=>'자동 수정 2회 한도 도달','unchanged'=>'같은 결과가 다시 제출됨','budget'=>'실행 단계 한도 도달',
+       'unavailable'=>'독립 검토 가능한 담당자 없음','no_verdict'=>'유효한 검토 응답 없음'}[stop]
+  if !why && last && last['status']!='ok'
+    why=case last['error'].to_s
+        when /timeout|timed out/i then '응답 시간 초과'
+        when /quota|rate limit/i then '사용량 또는 요청 한도 도달'
+        else '검토 응답 확인 불가' end
+  end
+  why||='화면 표본 확인 불가' if i.dig('visual_review','state')=='unavailable'
+  why||='검토 결과 기록 없음' if count.zero?
+  [where,count>0 ? "수정 의견 #{count}건" : nil,why].compact.join(' · ')
+end
+
 def outcome_summary(s)
   return {} unless s['finished']
   i=s['info']
@@ -43,17 +68,16 @@ def outcome_summary(s)
        when 'failed' then '검증 실패'
        when 'blocked' then '검증 환경 확인 필요'
        else
-         return {} if s['kind']=='agent' && s['steps'].to_a.empty?
-         s['kind']=='agent' ? '도구 실행 기록만 확인 · 별도 테스트 미실행' : '자동 테스트 미실행'
+         '자동 테스트 미실행' unless s['kind']=='agent'
        end
   issue=if i['retained_cycle']
           "#{i['retained_cycle']}차 통과본을 보존했습니다. 해당 회차의 파일을 제공합니다."
         elsif i['stop_reason'] && i['stop_reason']!='최종 판단 통과'
           i['stop_reason']
-        elsif i['independent_review']==false
+        elsif i['independent_review']==false && s['kind']!='agent'
           '독립 검토 미완료'
         end
-  {check:clean_note(text,200),issue:issue}
+  {check:text && clean_note(text,200),issue:issue}.compact
 end
 
 # Only fixed unittest discovery in a disposable AgentShell workspace. No package installs.

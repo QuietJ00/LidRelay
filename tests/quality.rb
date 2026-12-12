@@ -126,8 +126,34 @@ class DeliveryTest < Minitest::Test
     state={'finished'=>true,'info'=>{'delivery'=>'answer','independent_review'=>false}}
     assert_equal '답변 완료',delivery_label(state,'review_incomplete')
     state['info']['review_fixes']=['missing section']
-    assert_equal '초안 제공',delivery_label(state,'review_incomplete')
+    assert_equal '답변 완료',delivery_label(state,'review_incomplete')
     assert unreviewed_summary(state,'answer text').start_with?('answer text')
     assert_equal '실행 승인 필요',delivery_label(state,'awaiting_action')
+  end
+end
+
+class DeliveryTraceTest < Minitest::Test
+  def test_single_trace_keeps_failed_step_and_explains_review
+    state={'kind'=>'agent','finished'=>true,'steps'=>[{'tool'=>'shell','summary'=>'check','command'=>'private'}],
+      'rejected_versions'=>%w[x y],'info'=>{'delivery'=>'files','verification'=>'실행 기록 1건 · 결과 파일 2개',
+      'independent_review'=>false,'status'=>'review_incomplete','review_fixes'=>['index'],'cycle'=>2,'stages'=>[
+        {'cycle'=>1,'stage'=>'명령 실행','status'=>'failed'},
+        {'cycle'=>2,'stage'=>'독립 검토','status'=>'ok'}]}}
+    rows=studio_events(state)
+    assert_equal ['명령 실행','독립 검토'],rows.map{|row|row[:title]}
+    assert_equal 'failed',rows.first[:state]
+    refute_includes rows.to_s,'private'
+    assert_includes rows.last[:detail],'2단계'
+    assert_includes rows.last[:detail],'자동 수정 2회'
+    assert_equal '파일 생성 완료',delivery_label(state,'review_incomplete')
+    assert_empty outcome_summary(state)
+    state['info']['delivery']='partial'
+    assert_equal '부분 답변',delivery_label(state,'review_incomplete')
+  end
+
+  def test_independent_and_visual_same_location
+    assessment={'remaining'=>['book.pdf 3쪽 · correct table','another'],'review_ok'=>false}
+    VisualReview.apply({'state'=>'revise','fixes'=>['book.pdf 3쪽 · fix diagram']},assessment)
+    assert_equal ['book.pdf 3쪽 · fix diagram / correct table','another'],assessment['remaining']
   end
 end

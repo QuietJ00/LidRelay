@@ -129,13 +129,17 @@ end
 
 def studio_events(s)
   i=s['info']
+  steps=Array(s['steps'])
   stages=Array(i['stages']).last(16).map do |r|
     stage={'claude-plan-code'=>'계획','codex-implement'=>'구현','antigravity-review-refine'=>'독립 검토','claude-final-signoff'=>'최종 판단','independent-recheck'=>'재검토'}[r['stage']] || r['stage']
-    {title:stage.to_s,detail:[r['provider_attempted'],r['model_requested'],r['routing'],r['reads'] && "조회 #{r['reads']}회",Array(r['retries']).any? ? "재시도 #{Array(r['retries']).length}회":nil].compact.join(' · '),state:r['status'].to_s,time:r['started_utc'].to_s}
+    step=steps[r['cycle']-1] if r['cycle'].is_a?(Integer) && r['cycle']>0 && stage=='명령 실행'
+    summary=clean_note(step['summary'],180) if step && step['tool']=='shell'
+    {title:stage.to_s,detail:[summary,r['provider_attempted'],r['model_requested'],r['routing'],r['reads'] && "조회 #{r['reads']}회",Array(r['retries']).any? ? "재시도 #{Array(r['retries']).length}회":nil].compact.join(' · '),state:r['status'].to_s,time:r['started_utc'].to_s}
   end
-  Array(s['steps']).last(12).each do |step|
+  steps.last(12).each do |step|
+    next unless %w[github web browser mcp].include?(step['tool'])
     code=step.dig('result','exit')
-    title={'shell'=>'격리 명령','github'=>'GitHub','web'=>'웹 조회'}[step['tool']] || '작업'
+    title={'github'=>'GitHub','web'=>'웹 조회'}[step['tool']] || '작업'
     hint=step['command'].to_s.lines.first.to_s.split.first.to_s
     hint='' unless hint.match?(/\A[a-zA-Z0-9_.-]{1,24}\z/)
     permission={'manual'=>'직접 허용','auto'=>'Auto · 자동 허용','turbo'=>'Turbo · 자동 허용'}[step['permission']]
@@ -154,8 +158,17 @@ def studio_events(s)
   if i['comparison']
     stages << {title:'결과 비교',detail:clean_note(i['comparison'],300),state:'info',time:''}
   end
+  if s['kind']=='agent' && i['status']=='review_incomplete' && s['finished']
+    audit=stages.reverse.find{|event|event[:title]=='독립 검토'}
+    if audit && audit[:state]=='ok'
+      audit[:detail]=[audit[:detail],review_explanation(s)].reject(&:empty?).join(' · ')
+      audit[:state]='info'
+    else
+      stages << {title:'검토 기록',detail:review_explanation(s),state:'info',time:''}
+    end
+  end
   v=i['verification'].to_s
-  stages << {title:'검증',detail:clean_note(v,360),state:v.split(':').first,time:''} unless v.empty? || v=='not run'
+  stages << {title:'검증',detail:clean_note(v,360),state:v.split(':').first,time:''} unless v.empty? || v=='not run' || (s['kind']=='agent' && v.start_with?('실행 기록 '))
   stages
 end
 
