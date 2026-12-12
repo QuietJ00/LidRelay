@@ -13,7 +13,10 @@ figures = [
     dict(kind='flow', title='처리 순서', labels=['입력', '검증', '완료']),
     dict(kind='bar', title='분기별 변화 (%)', labels=['1분기', '2분기', '3분기'], values=[-2, 5, 8]),
     dict(kind='line', title='측정 시간 (초)', labels=['A', 'B', 'C'], values=[30, 25, 12]),
-    dict(kind='image', id='V1')
+    dict(kind='image', id='V1'),
+    dict(kind='timing',title='사이클',labels=['lw','add'],rows=[['IF','ID','EX','MEM','WB','',''],['','IF','ID','ID','EX','MEM','WB']]),
+    dict(kind='paths',title='JAL',labels=['링크','목표'],rows=[['PC','PC + 4','x5'],['PC','PC + 8','PC']]),
+    dict(kind='fields',title='주소',labels=['Tag','Set','Byte'],widths=[22,6,4])
 ]
 doc = dict(title='검증 자료', sections=[], slides=[], sheets=[])
 for i,fig in enumerate(figures):
@@ -30,10 +33,13 @@ with tempfile.TemporaryDirectory() as tmp:
     result=run()
     assert result.returncode==0,result.stderr
     pdf=PdfReader(w/'document.pdf')
-    assert sum(len(page.images) for page in pdf.pages)>=4
+    assert sum(len(page.images) for page in pdf.pages)>=len(figures)
     for ext in ('docx','pptx','xlsx'):
         with ZipFile(w/('document.'+ext)) as z:
-            assert len([n for n in z.namelist() if '/media/' in n])>=4
+            assert len([n for n in z.namelist() if '/media/' in n])>=len(figures)
+    figures[4]['rows'][1].pop()
+    assert run().returncode!=0
+    figures[4]['rows'][1].append('WB')
     figures[1]['values']=[5]
     assert run().returncode!=0
     figures[1]['values']=[1,2,3]

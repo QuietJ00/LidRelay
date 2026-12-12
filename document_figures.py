@@ -30,8 +30,8 @@ def figure(spec, index):
             image.save(target)
         return target
     labels = spec["labels"]
-    if kind not in ("bar", "flow", "line") or not isinstance(labels, list) or not 2 <= len(labels) <= 7:
-        raise ValueError("Expected 2–7 labels for bar, line or flow")
+    if kind not in ("bar", "flow", "line", "timing", "paths", "fields") or not isinstance(labels, list) or not 2 <= len(labels) <= 7:
+        raise ValueError("Expected 2–7 labels for diagram")
     canvas = Image.new("RGB", (1440, 900), "#F1F6F7")
     draw = ImageDraw.Draw(canvas)
 
@@ -48,7 +48,54 @@ def figure(spec, index):
 
     label(64, 82, spec["title"], 1310, 50, bold=True)
     n = len(labels)
-    if kind == "flow":
+    if kind in ("timing", "paths"):
+        rows = spec.get("rows")
+        if not isinstance(rows, list) or len(rows) != n or not all(isinstance(row, list) for row in rows):
+            raise ValueError("One diagram row per label required")
+        if any(not isinstance(cell,str) for row in rows for cell in row):
+            raise ValueError("Diagram cells must be strings")
+        count = len(rows[0])
+        timing = kind == "timing"
+        if not 2 <= count <= (12 if timing else 4) or any(len(row) != count for row in rows):
+            raise ValueError("Inconsistent diagram columns")
+        dy = min(180, 640 / n)
+        dx = 1000 / count
+        start = 500 - dy * (n-1)/2
+        if timing:
+            for j in range(count):
+                label(360+dx*(j+.5), start-dy*.5-20, str(j+1), dx-8, 30, anchor="mm")
+        for i, row in enumerate(rows):
+            y = start+i*dy
+            label(56, y, labels[i], 280, 36, bold=True)
+            for j, value in enumerate(row):
+                if value == "" and timing:
+                    continue
+                x = 360+dx*j
+                w = dx-(8 if timing else 60)
+                h = min(106,dy-14)
+                bg = "#DCEAEF" if timing else "#D6ECE7"
+                if timing and value in ("EX","MEM"):
+                    bg = "#B7E3D7" if value=="EX" else "#BBD9FC"
+                draw.rectangle((x,y-h/2,x+w,y+h/2),fill=bg)
+                label(x+w/2,y,value,w-12,34,anchor="mm",bold=True)
+                if not timing and j+1<count:
+                    right=x+dx-6
+                    draw.line((x+w+4,y,right,y),fill=ACCENT,width=5)
+                    draw.polygon([(right,y),(right-15,y-10),(right-15,y+10)],fill=ACCENT)
+    elif kind == "fields":
+        widths = spec.get("widths")
+        if not isinstance(widths,list) or len(widths)!=n or not all(type(v) is int and 1<=v<=256 for v in widths):
+            raise ValueError("Positive integer field widths required")
+        x=62
+        bit=sum(widths)
+        for i,(name,bits) in enumerate(zip(labels,widths)):
+            w=1316*bits/sum(widths)
+            draw.rectangle((x,310,x+w-4,600),fill=("#DCEAEF","#B7E3D7","#BBD9FC")[i%3])
+            label(x+w/2,411,name,w-14,40,anchor="mm",bold=True)
+            label(x+w/2,514,f"{bit-1}:{bit-bits}",w-14,34,anchor="mm")
+            bit-=bits
+            x+=w
+    elif kind == "flow":
         step = 690 / n
         for i, text in enumerate(labels):
             y = 148 + (i + .5) * step

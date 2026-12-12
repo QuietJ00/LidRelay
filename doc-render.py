@@ -56,6 +56,8 @@ def textfile(path,md):
         if section.get("visual"):
             vis=section["visual"]
             parts.append(str(vis.get("title",vis.get("id","")))+" "+", ".join(str(x) for x in vis.get("labels",[])))
+            if vis.get("rows"): parts.extend(' | '.join(row) for row in vis['rows'])
+            if vis.get("widths"): parts.append(' / '.join(map(str,vis['widths'])))
             if vis.get("values"): parts.append(" / ".join(map(str,vis["values"])))
         if b: parts.append('\n'.join('- '+x for x in b))
         if t:
@@ -78,14 +80,14 @@ def pdf(path):
     doc=SimpleDocTemplate(str(path),pagesize=A4,leftMargin=49,rightMargin=49,topMargin=59,bottomMargin=56,title=title,author='lidrelay')
     def para(v,size=11,bold=False,color=navy,after=8,before=0,keep=False):
         style=ParagraphStyle('text',fontName='Bold' if bold else 'Regular',fontSize=size,leading=size*1.6,spaceAfter=after,spaceBefore=before,textColor=colors.HexColor('#'+color),wordWrap='CJK',keepWithNext=keep)
-        return Paragraph(escape(v).replace('\n','<br/>'),style)
+        return Paragraph(escape(v.replace('−','-')).replace('\n','<br/>'),style)
     def page(c,doc):
         c.setStrokeColor(colors.HexColor('#'+teal));c.setLineWidth(1.3);c.line(55,802,540,802)
         c.setFont('Regular',9);c.setFillColor(colors.HexColor('#'+teal));c.drawRightString(540,32,'%02d'%doc.page)
     items=[para(title,23,True)]
     if sub: items.append(para(sub,12,False,teal))
     for section,(h,p,b,t) in zip(d["sections"],sections()):
-        items.append(para(h,15,True,teal,6,10,True))
+        items.append(para(h,16,True,navy,8,15,True))
         items.extend(para(v) for v in p)
         items.extend(para('•  '+v,11,False,navy,4) for v in b)
         if t:

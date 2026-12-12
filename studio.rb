@@ -148,7 +148,9 @@ def studio_events(s)
   names=Array(s['history']).flat_map{|r|Array(r['changed_paths'])}.uniq
   stages << {title:"파일 변경 #{names.size}개",detail:clean_note(names.take(8).join(', '),360),state:'ok',time:''} unless names.empty?
   stages << {title:'격리 환경',detail:i['environment'],state:'info',time:''} if i['environment']
-  stages << {title:'화면 검사',detail:i['layout'],state:'info',time:''} if i['layout']
+  if i['layout'] && !(s['kind']=='agent' && i.dig('visual_review','state').to_s.match?(/\A(?:checked|revise)\z/))
+    stages << {title:'화면 검사',detail:i['layout'],state:'info',time:''}
+  end
   if i['comparison']
     stages << {title:'결과 비교',detail:clean_note(i['comparison'],300),state:'info',time:''}
   end

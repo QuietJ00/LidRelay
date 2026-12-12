@@ -131,3 +131,9 @@ After confirmation the execution Mac waits for active LidRelay runs, then runs `
 Send tasks normally. The activity list shows alternative generation, blind comparison and the reason for selection when used. Eco skips the extra comparison. Balance considers first-turn questions of at least 320 characters. Deep considers questions of at least 80 characters or analysis, comparison and evaluation requests. This path can add two model calls. It requires three available providers and available budget. Attachments, follow-ups, slash commands and external actions are excluded. Local calculations may supply evidence. A tie or failure keeps the first answer for review.
 
 For document and code revisions, the runner can retain a previously checked candidate based on platform checks, independent review and outstanding defects. Check the indicated revision and review status. Passing automated checks does not guarantee factual or visual accuracy.
+
+### 6.1 visual review
+
+The activity list shows how many rendered samples were inspected and how many corrections were requested. Autonomous jobs render every PDF page for blank detection and send up to eight PDF/image samples to Codex. Revised PDFs prioritize previously flagged page numbers, which may shift after reflow. Sampling cannot certify every page.
+
+The standard renderer uses first/middle/last PDF samples and supported Office first-screen previews. Web and app checks use available isolated screenshots. Autonomous Office checks cover structure and text, without certifying unseen layouts. Visual inspection uses an additional Codex call per round when available, including when Codex wrote the output. The visual observer cannot independently approve its own work. No new settings are required.
