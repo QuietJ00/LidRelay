@@ -8,6 +8,12 @@ class AttachmentReviewTest < Minitest::Test
       '검토하세요. slides/A.pptx와 B.pptx의 본문, A.md와 B.md를 읽고 세 PDF와 data를 대조하세요. 한국어로 작성하세요.',
       'CSV로 저장된 데이터와 결과.xlsx를 분석해서 표로 작성해',
       '이 문서 검토 후 PDF 파일로 만들지 마세요',
+      'Give feedback on the formulas in model.xlsx',
+      'Write up errors you find in report.pdf',
+      'Write notes comparing a.csv to b.csv',
+      'Write a comparison of a.pdf and b.pdf',
+      'Give me a summary of report.pdf',
+      'Check the errors in PDF and give feedback',
       'Compare draft.docx and notes.txt and give feedback',
       'Review the PDF, PPTX and Markdown files. Make a table in chat.',
       '이 이미지와 JSON을 검토하고 답변을 작성해'

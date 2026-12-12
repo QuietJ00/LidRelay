@@ -193,7 +193,9 @@ module Deliverables
       before=match.pre_match[-160..-1] || match.pre_match
       after=match.post_match
       next if after.match?(/\A\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|저장|작성|생성|제작|출력)지\s*마/)
-      if before.match?(/\b(?:save|write|export|convert|render|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|to|into|in|named|called)\s+(?:an?\s+)?["'`]*\z/i) ||
+      if before.match?(/\b(?:save|export|convert|render)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)\s+(?:an?\s+)?["'`]*\z/i) ||
+         before.match?(/\b(?:write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|named|called)\s+(?:an?\s+)?["'`]*\z/i) ||
+         before.match?(/\b(?:write|output)\s+(?:(?:the|my|your)\s+)?(?:results?|summary|conclusions?|findings?|data|report|answer|output|it)\s+(?:to|into)\s+["'`]*\z/i) ||
          before.match?(/\b(?:save|write|export|create|generate|produce|deliver|return|make|give)\s+(?:me\s+)?(?:an?\s+)?["'`]*\z/i) ||
          after.match?(/\A["'`]*\s*(?:파일|형식)?\s*(?:으로|로|에|을|를)?\s*(?:결과(?:물)?를?\s*)?(?:저장(?!된|되어)|내보내|변환해|만들어|생성해|작성해|출력해|제작해)/)
         formats<<ext.downcase

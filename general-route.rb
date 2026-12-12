@@ -117,7 +117,7 @@ module GeneralRoute
   # An analysis request can list dozens of source formats. Only bind formats
   # with positive output evidence, even if another sentence says "write".
   def self.analysis?(text)
-    text.match?(/검토|분석|대조|비교|확인|점검|요약|검증|읽어|읽고|피드백|평가|\b(?:review|inspect|read|check|compare|analyse|analyze|audit|summari[sz]e|evaluate)\b/i)
+    text.match?(/검토|분석|대조|비교|확인|점검|요약|검증|읽어|읽고|피드백|평가|\b(?:review|inspect|read|check|compare|comparing|comparison|feedback|errors?|issues?|findings?|analyse|analyze|analysis|audit|summari[sz]e|summary|evaluate)\b/i)
   end
 
   def self.named_formats(text)
@@ -128,7 +128,9 @@ module GeneralRoute
       next unless analysis
       before=text[0...mention.from]
       after=text[mention.to..-1]
-      if after.match?(/\A\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|생성|저장|작성|출력|제작)지\s*마/)
+      if before.match?(/\b(?:formulas?|errors?|issues?|data|find|found|changes?|values?|content|feedback|differences?)\s+(?:in|to)\s+(?:the\s+)?\z/)
+        mention.role=:input
+      elsif after.match?(/\A\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|생성|저장|작성|출력|제작)지\s*마/)
         mention.role=:input
       elsif after.match?(/\A\s*(?:이렇게\s*)?(?:두|한|세|\d+)\s*개로\s*(?:만들|제작|출력|저장|생성)/) ||
          before.match?(/(?:파일명|filename|결과물|output)\s*[:：]\s*[^\n,]*\z/) ||
