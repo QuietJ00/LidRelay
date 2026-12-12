@@ -77,7 +77,12 @@ private struct EnvironmentEditor: View {
     private func refresh(_ key: String = "") async {
         var request = ["action":"toolchain"]
         request["run"] = run
-        if !key.isEmpty { request["install"] = key; request["confirm"] = key }
+        if key == "codex" {
+            request = ["action":"toolchain","update":"codex","confirm":"codex"]
+        } else if !key.isEmpty {
+            request["install"] = key
+            request["confirm"] = key
+        }
         installing = key.isEmpty ? "scan" : key
         error = ""
         defer { installing = "" }
@@ -96,6 +101,33 @@ private struct EnvironmentEditor: View {
             } else { Text(tool.found ? tr("감지됨") : tr("직접 설정")).foregroundStyle(.secondary).font(.caption) }
         }.frame(height:25)
     }
+    private func cliRow(_ cli: CLIUpdateStatus) -> some View {
+        HStack(spacing:9) {
+            BrandMark(key:"CODEX").frame(width:16)
+            Text("Codex CLI").fontWeight(.medium)
+            if let version = cli.version {
+                Text(verbatim:version).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Spacer()
+            switch cli.state {
+            case "waiting": Text("작업 종료 후 업데이트").foregroundStyle(.secondary)
+            case "updating": Text("업데이트 중…").foregroundStyle(.secondary)
+            case "failed": Text("업데이트 실패").foregroundStyle(.orange)
+            case "complete": Text("확인 완료").foregroundStyle(.secondary)
+            default: EmptyView()
+            }
+            if !cli.pending {
+                if cli.version != nil {
+                    Button("업데이트") {
+                        selected = DevTool(id:"codex",name:"Codex CLI",found:true,relevant:false,installable:false)
+                    }.controlSize(.small).disabled(!installing.isEmpty)
+                } else {
+                    Text("직접 설정").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }.frame(height:25)
+    }
+
     private var tools: some View {
         VStack(alignment:.leading, spacing:10) {
             HStack {
@@ -106,6 +138,10 @@ private struct EnvironmentEditor: View {
                     .buttonStyle(.plain).disabled(!installing.isEmpty).help("새로고침")
             }
             if let data {
+                if let cli = data.codexCLI {
+                    cliRow(cli)
+                    Divider()
+                }
                 let all = data.tools ?? []
                 ScrollView {
                     VStack(alignment:.leading, spacing:4) {
@@ -235,11 +271,20 @@ private struct EnvironmentEditor: View {
                     display.frame(width:490).padding(.top,22)
                 } else if tab == 3 {
                     tools.frame(width:490,height:356).padding(.top,16)
-                        .task { if data == nil && installing.isEmpty { await refresh() } }
+                        .task {
+                            if installing.isEmpty { await refresh() }
+                        }
+                        .task(id:data?.codexCLI?.pending) {
+                            while !Task.isCancelled && data?.codexCLI?.pending == true {
+                                try? await Task.sleep(for:.seconds(6))
+                                if Task.isCancelled { break }
+                                if data?.codexCLI?.pending == true && installing.isEmpty { await refresh() }
+                            }
+                        }
                 }
                 // Retain edits when switching tabs without fetching models on window open.
                 if openedModels {
-                    ModelEditor().opacity(tab == 2 ? 1 : 0)
+                    ModelEditor(active:tab == 2).opacity(tab == 2 ? 1 : 0)
                         .disabled(tab != 2).allowsHitTesting(tab == 2).accessibilityHidden(tab != 2)
                 }
             }.frame(width:672,height:396,alignment:.top)
@@ -247,7 +292,13 @@ private struct EnvironmentEditor: View {
         .onAppear { if run != nil { tab = 3 } }
         .onChange(of:tab) { _, value in if value == 2 { openedModels = true } }
         .alert(item:$selected) { tool in
-            Alert(title:Text("실행 Mac에 설치할까요?"),
+            if tool.id == "codex" {
+                return Alert(title:Text("Codex CLI를 업데이트할까요?"),
+                      message:Text(verbatim:Endpoint.hostLabel + "\n" + tr("진행 중인 작업이 끝나면 실행 Mac에서 codex update를 실행합니다. 저장한 모델은 유지됩니다.")),
+                      primaryButton:.default(Text("업데이트")) { Task { await refresh(tool.id) } },
+                      secondaryButton:.cancel())
+            }
+            return Alert(title:Text("실행 Mac에 설치할까요?"),
                   message:Text(verbatim:"brew install --formula " + tool.id + "\n" + tr("공용 개발 도구와 의존성이 추가됩니다.")),
                   primaryButton:.default(Text("설치")) { Task { await refresh(tool.id) } },
                   secondaryButton:.cancel())

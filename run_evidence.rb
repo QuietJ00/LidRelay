@@ -15,12 +15,19 @@ def remember_check(s)
   i=s['info']
   state=ExecutionPolicy.verification_state(i['verification'])
   i['check_state']=state
+  return if s['best_checked'] && state!='passed'
   return unless state=='passed' && i['cycle'].to_i<i['max_cycles'].to_i
   s['last_pass']=JSON.parse(JSON.generate(s.slice('files','rendered','verification_log','platform_images','baseline_images','visual_samples','screen_hashes').merge(
     'info'=>i.slice('cycle','artifacts','verification','independent_review','review_digest','platform_checks','layout'))))
 end
 
 def result_snapshot(s)
+  if Outcome.prefer_prior?(s)
+    best=s['best_checked']
+    s['info']['retained_cycle']=best.dig('info','cycle')
+    s['info']['comparison']="#{best.dig('info','cycle')}차 검사본 제공 · 최신 수정본보다 검증 근거가 충분합니다."
+    return s.merge(best).merge('info'=>s['info'].merge(best['info']),'last_pass'=>nil)
+  end
   last=s['last_pass']
   return s unless last && s['finished'] && s.dig('info','check_state')!='passed'
   s['info']['retained_cycle']=last.dig('info','cycle')
@@ -40,7 +47,7 @@ def outcome_summary(s)
          s['kind']=='agent' ? '도구 실행 기록만 확인 · 별도 테스트 미실행' : '자동 테스트 미실행'
        end
   issue=if i['retained_cycle']
-          "#{i['retained_cycle']}차 통과본을 보존했습니다. 마지막 수정본은 검증을 통과하지 못했습니다."
+          "#{i['retained_cycle']}차 통과본을 보존했습니다. 해당 회차의 파일을 제공합니다."
         elsif i['stop_reason'] && i['stop_reason']!='최종 판단 통과'
           i['stop_reason']
         elsif i['independent_review']==false

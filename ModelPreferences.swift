@@ -56,6 +56,7 @@ private struct PipelinePopup: NSViewRepresentable {
 }
 
 struct ModelEditor: View {
+    let active: Bool
     private typealias Profiles = [String: PipelineProfile]
     private typealias Rows = WritableKeyPath<PipelineProfile, [[String]]>
     private struct Reply: Decodable {
@@ -268,6 +269,7 @@ struct ModelEditor: View {
             }
         }
         .padding(20).frame(width: 672).disabled(busy)
-        .task { if current == saved { await load() }; await readCatalog() }
+        .task { if current.isEmpty { await load() } }
+        .task(id:active) { if active { await readCatalog() } }
     }
 }

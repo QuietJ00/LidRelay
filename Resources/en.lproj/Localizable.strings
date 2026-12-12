@@ -592,3 +592,18 @@
 
 "설정…" = "Settings…";
 "시스템" = "System";
+"작업 종료 후 업데이트" = "Waiting for jobs";
+"업데이트 중…" = "Updating…";
+"업데이트 실패" = "Update failed";
+"확인 완료" = "Checked";
+"Codex CLI를 업데이트할까요?" = "Update Codex CLI?";
+"진행 중인 작업이 끝나면 실행 Mac에서 codex update를 실행합니다. 저장한 모델은 유지됩니다." = "The execution Mac will run codex update after active tasks finish. Your saved model choices will stay unchanged.";
+
+"대안 작성" = "Alternative answer";
+"답변 비교" = "Blind comparison";
+"결과 비교" = "Result selection";
+"답변 완료" = "Answer ready";
+"초안 제공" = "Draft ready";
+"파일 생성 완료" = "Files ready";
+"부분 답변" = "Partial answer";
+"실행 완료" = "Completed";

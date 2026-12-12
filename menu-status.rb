@@ -222,7 +222,7 @@ if mode=='detail'
   files=s['finished'] ? published_files(id).map{|item|item.reject{|key,_|key==:path}} : []
   reasons.unshift(i['agent_summary']) if i['agent_summary']
   approval=RunPermission.pending(s)
-  puts JSON.generate(id:id,mission:Mission.report(s),platformChecks:i['platform_checks'],baselines:Array(s['baseline_images']).map{|r|!r.nil?},screenNames:Array(s['platform_images']).map{|r|r[1]},approval:approval,agent:s['kind']=='agent',files:files,version:m['version'],finished:s['finished'],archived:m['archived'],approvedAt:m['approved_at'],parent:s['parent_run'],child:m['child'],originalLabel:LABELS.fetch(status,status),name:display_value(s['project']||s['kind'])[0,60],label:(m['approved_at'] ? '사용자 승인 완료' : LABELS.fetch(status,status)),phase:phase,cycle:i['cycle']||1,max:i['max_cycles']||1,
+  puts JSON.generate(id:id,mission:Mission.report(s),platformChecks:i['platform_checks'],baselines:Array(s['baseline_images']).map{|r|!r.nil?},screenNames:Array(s['platform_images']).map{|r|r[1]},approval:approval,agent:s['kind']=='agent',files:files,version:m['version'],finished:s['finished'],archived:m['archived'],approvedAt:m['approved_at'],parent:s['parent_run'],child:m['child'],originalLabel:LABELS.fetch(status,status),name:display_value(s['project']||s['kind'])[0,60],label:(m['approved_at'] ? '사용자 승인 완료' : delivery_label(s,status)),phase:phase,cycle:i['cycle']||1,max:i['max_cycles']||1,
     elapsed:elapsed(i['started_utc'],i['finished_utc']),started:Time.iso8601(i['started_utc']).localtime.strftime('%Y-%m-%d %H:%M'),
     reason:reasons.join("\n"),verification:v.start_with?('not run') ? '미실행' : display_value(v),
     review:{true=>'완료',false=>'미완료',nil=>'판정 전'}[i['independent_review']],stages:stages,result:File.directory?(path) ? path : nil,
@@ -245,7 +245,7 @@ if mode=='jobs'
             elsif s['audit_pending'] then '독립 재검토'
             else PHASE_NAMES[s['next']] || '결과 저장' end
       row=i['stages'].reverse.find {|r| r['status']=='running'} if state=='running'
-      {'id'=>id,'archived'=>m['archived'],'parent'=>s['parent_run'],'name'=>db.dig('threads',db['runs'][id],'title') || display_value(s['project']||s['kind'])[0,60],'status'=>state,'label'=>(m['approved_at'] ? '사용자 승인 완료' : LABELS.fetch(state,state)),
+      {'id'=>id,'archived'=>m['archived'],'parent'=>s['parent_run'],'name'=>db.dig('threads',db['runs'][id],'title') || display_value(s['project']||s['kind'])[0,60],'status'=>state,'label'=>(m['approved_at'] ? '사용자 승인 완료' : delivery_label(s,state)),
        'phase'=>stage,'cycle'=>i['cycle']||1,'max'=>i['max_cycles']||1,'wake'=>i['wake_at'],
        'provider'=>row && row['provider_attempted'],'start'=>Time.iso8601(i.fetch('started_utc')).to_i}
     rescue StandardError

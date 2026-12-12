@@ -16,6 +16,14 @@ def check(fmt):
         for i,slide in enumerate(doc.slides,1):
             if i>100: break
             for j,shape in enumerate(slide.shapes,1):
+                if shape.shape_type==13 and sys.argv[-1]=='new':
+                    if min(shape.left,shape.top)<0 or shape.left+shape.width>doc.slide_width+2 or shape.top+shape.height>doc.slide_height+2:
+                        errors.append(f'slide {i} image outside slide')
+                    for other in slide.shapes:
+                        if not other.has_text_frame or not other.text.strip(): continue
+                        if (max(shape.left,other.left)<min(shape.left+shape.width,other.left+other.width) and
+                            max(shape.top,other.top)<min(shape.top+shape.height,other.top+other.height)):
+                            errors.append(f'slide {i} image overlaps text')
                 if not shape.has_text_frame or not shape.text.strip() or shape.rotation: continue
                 if min(shape.left,shape.top)<-25400 or shape.left+shape.width>doc.slide_width+25400 or shape.top+shape.height>doc.slide_height+25400:
                     errors.append(f'slide {i} box {j} outside slide')

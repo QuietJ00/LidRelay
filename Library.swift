@@ -23,7 +23,13 @@ struct Turn: Decodable, Identifiable {
 }
 struct DeletedThread: Decodable, Identifiable { let id: String, title: String }
 struct SearchHit: Decodable, Identifiable { let id, kind, snippet: String }
+struct CLIUpdateStatus: Decodable {
+    let version: String?
+    let state: String?
+    var pending: Bool { state == "waiting" || state == "updating" }
+}
 struct LibraryReply: Decodable {
+    var codexCLI: CLIUpdateStatus?
     var tools: [DevTool]?, worker: Bool?, brew: Bool?
     var hits: [SearchHit]?
     var trashStamp: String? = nil

@@ -1,4 +1,5 @@
 # The menu is the only entry point. Never accept package names or commands from agents.
+require_relative "codex_update"
 module Toolchain
   module_function
   TOOLS={
@@ -18,6 +19,10 @@ module Toolchain
     DIRS.any?{|dir|File.executable?(File.join(dir,exe))}
   end
   def api(req)
+    if req['update']
+      raise ArgumentError unless req == {'action'=>'toolchain','update'=>'codex','confirm'=>'codex'}
+      CodexUpdate.request
+    end
     brew=%w[/opt/homebrew/bin/brew /usr/local/bin/brew].find{|path|File.executable?(path)}
     if req['install']
       key=req['install']
@@ -44,6 +49,6 @@ module Toolchain
     rows=TOOLS.map do |k,(name,exe,kinds)|
       {id:k,name:name,found:location(exe)==true,installable:!!brew && INSTALL.include?(k),relevant:!(kinds & targets).empty?}
     end
-    {tools:rows,worker:!!PlatformChecks.bridge,brew:!!brew}
+    {tools:rows,codexCLI:CodexUpdate.status,worker:!!PlatformChecks.bridge,brew:!!brew}
   end
 end
