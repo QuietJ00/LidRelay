@@ -22,6 +22,9 @@ def revision_checkpoint(s,parent,id,text)
   raise 'limit' if task.bytesize>30000
   n=s.select{|k,_| %w[version profile model_policy original files kind document_formats slide_source slide_runs tool_evidence automatic deck_digest deck_runs web_root scopes project source_index indexed_refs refs_digest auto_wait history].include?(k)}
   n['turn_text']=text
+  feedback=Array(s['feedback']).dup
+  feedback << clean_note(s['turn_text'],600) if s['turn_text'].to_s.match?(/앞으로|다음부터|항상|선호|always|prefer/i)
+  n['feedback']=feedback.uniq.last(5)
   n.merge!('parent_run'=>parent,'task'=>task,'next'=>0,'quota'=>{},'verified_once'=>false,'finished'=>false)
   n['info']=s['info'].select{|k,_| %w[mode document_formats model_profile base_commit references].include?(k)}.merge(
     'run_id'=>id,'started_utc'=>utc,'stages'=>[],'status'=>'queued','verification'=>'not run','parent_run'=>parent)

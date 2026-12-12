@@ -18,7 +18,7 @@ if CommandLine.arguments.last == "pdf" {
         emit("PDF 열기 실패", errors: ["PDF read failed"])
     }
     var errors = [String](), images = [String]()
-    let n = min(80, doc.pageCount)
+    let n = min(300, doc.pageCount)
     for i in 0..<n {
         autoreleasepool {
             guard let page = doc.page(at: i) else { errors.append("page \(i+1) missing"); return }
@@ -35,7 +35,7 @@ if CommandLine.arguments.last == "pdf" {
             }
             let bitmap = page.thumbnail(of: NSSize(width: 680, height: 920), for: .cropBox)
             if !bitmap.isValid { errors.append("page \(i+1) render failed") }
-            if (i == 0 || i == n-1), let path = save(bitmap, "page-\(i).png") { images.append(path) }
+            if (i == 0 || i == n/2 || i == n-1), let path = save(bitmap, "page-\(i).png") { images.append(path) }
         }
     }
     emit("PDF \(n)/\(doc.pageCount)쪽 렌더·텍스트 경계 검사", errors: errors, images: images)

@@ -12,6 +12,7 @@ PY
 /usr/bin/ruby test_model_settings.rb
 /usr/bin/ruby pipeline_test.rb
 /usr/bin/ruby tests/requested_outputs.rb
+/usr/bin/ruby tests/quality.rb
 /usr/bin/ruby tests/attachment_budget.rb
 /usr/bin/ruby capabilities_test.rb
 /usr/bin/ruby platform_test.rb
