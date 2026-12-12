@@ -91,8 +91,30 @@ class DeliveryTest < Minitest::Test
     refute Quality.goals_supported?(goals,review,quote)
     review['observations'][0]['exit']=0
     refute Quality.goals_supported?(goals,review,{'goalEvidence'=>['42']})
+    refute Quality.goals_supported?(goals,review,quote)
+    review['files']=[['result.txt',13,'product is 42']]
     assert Quality.goals_supported?(goals,review,quote)
     assert_equal 'product is 42',goals.first['evidence']
+  end
+
+  def test_external_goal_needs_recorded_operation
+    goals=[{'title'=>'Create PR on GitHub'}]
+    claim='Created PR #12'
+    step={'tool'=>'shell','result'=>{'exit'=>0,'output'=>claim}}
+    review={'files'=>[['claim.txt',14,claim]],'answer'=>claim,'evidence'=>claim}
+    supported=lambda do
+      review['observations']=Quality.observations({'steps'=>[step]})
+      Quality.goals_supported?(goals,review,{'goalEvidence'=>[claim]})
+    end
+    refute supported.call
+    step['tool']='github'
+    refute supported.call
+    step['request']={'tool'=>'github','method'=>'GET'}
+    refute supported.call
+    step['request']['method']='POST'
+    assert supported.call
+    step['result']['exit']=1
+    refute supported.call
   end
 
   def test_samples_preserve_conclusion
