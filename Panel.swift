@@ -114,12 +114,13 @@ struct Panel: View {
                 Spacer(minLength: 4)
                 if !s.busy.isEmpty { ProgressView().controlSize(.mini).accessibilityLabel(Text("갱신 중")) }
                 Button {
-                    s.all()
+                    s.refresh("usage")
                 } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 12)).frame(width: 22, height: 22)
                         .contentShape(Rectangle())
-                }.keyboardShortcut("r", modifiers: .command).disabled(s.busy.count == 2).help("모두 새로고침 (⌘R)")
-                    .accessibilityLabel(Text("모두 새로고침"))
+                }.keyboardShortcut("r", modifiers: .command)
+                    .disabled(s.busy.contains("usage") || s.enabled.isEmpty)
+                    .help("사용량 새로고침 (⌘R)").accessibilityLabel(Text("사용량 새로고침"))
                 Menu {
                     Button("설정…") {
                         (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
@@ -148,8 +149,13 @@ struct Panel: View {
                         Text(problem).font(.system(size: 12, weight: .medium)).lineLimit(1).help(problem)
                         Spacer(minLength: 4)
                         #if !LOCAL_ONLY
-                        Button("연결 설정") { DispatchQueue.main.async { Endpoint.configure() } }
-                            .buttonStyle(.bordered).controlSize(.small)
+                        if s.sshDisconnected {
+                            Button("다시 연결") { s.all() }
+                                .buttonStyle(.bordered).controlSize(.small).disabled(!s.busy.isEmpty)
+                        } else {
+                            Button("연결 설정") { DispatchQueue.main.async { Endpoint.configure() } }
+                                .buttonStyle(.bordered).controlSize(.small)
+                        }
                         #endif
                     }
                     Text(offlineNote).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)

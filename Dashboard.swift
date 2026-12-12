@@ -111,6 +111,13 @@ final class Store:ObservableObject {
     var update:()->Void={}
     var count:Int {jobs.filter{$0.active}.count}
     var problem:String? {errors["jobs"] ?? errors["usage"]}
+    var sshDisconnected:Bool {
+        #if LOCAL_ONLY
+        return false
+        #else
+        return errors.values.contains("연결 안 됨 · SSH 연결 확인")
+        #endif
+    }
     init(defaults:UserDefaults = UserDefaults(suiteName: "org.lidrelay.cache." + Endpoint.storage.replacingOccurrences(of: "/", with: ".")) ?? .standard,fetchMode:@escaping (String)->(Data?,String?) = {fetch($0)}){
         self.defaults=defaults
         self.fetchMode=fetchMode
