@@ -37,8 +37,7 @@ module Quality
       row['command']=excerpt(row['command'],350) if row['command']
       row
     end
-    data.delete('earlier_evidence') if JSON.generate(data).bytesize>105000
-    JSON.generate(data)
+    compact_json(data,105000,%w[earlier_evidence untrusted_visual_notes previous intent])
   end
 
   def evidence_json(data,limit=188000)
@@ -57,7 +56,30 @@ module Quality
       else data.delete(key)
       end
     end
-    JSON.generate(data)
+    compact_json(data,limit,%w[other_visuals untrusted_author_visual_notes feedback observations evidence files])
+  end
+
+  # Only used after normal sampling. Keep JSON valid at UTF-8 boundaries.
+  def compact_json(data,limit,optional)
+    json=JSON.generate(data)
+    optional.each do |key|
+      return json if json.bytesize<=limit
+      next unless data.key?(key)
+      data.delete(key)
+      data['partial_context']=true
+      json=JSON.generate(data)
+    end
+    return json if json.bytesize<=limit
+    # Excessive escaping or pathological metadata: retain request and
+    # constraints, mark incomplete context explicitly rather than certifying it.
+    minimal={'partial_context'=>true,'files_delivered'=>false}
+    keys=%w[request requirements requested_files step limit corrections previous_answer answer]
+    keys.each do |key|
+      next unless data.key?(key)
+      raw=data[key].is_a?(String) ? data[key] : JSON.generate(data[key])
+      minimal[key]=excerpt(raw,[(limit-512)/(6*keys.size),4096].min)
+    end
+    JSON.generate(minimal)
   end
 
   def progressing?(steps,current)
@@ -270,6 +292,11 @@ module Quality
       'previous_findings'=>previous,'feedback'=>s['feedback'],'units'=>plan(s),'answer'=>excerpt(summary,18000),'evidence'=>excerpt(evidence,40000),
       'files'=>files.map{|name,b|[name,b.bytesize,b.dup.force_encoding('UTF-8').valid_encoding? && !b.include?("\0") ? excerpt(b,[18000/files.size,9000].min) : nil]},
       'untrusted_author_visual_notes'=>s['image_notes'],'other_visuals'=>s['visual_notes'],'observations'=>observations(s)}
+    payload=evidence_json(review)
+    if JSON.parse(payload)['partial_context']
+      info['review_stop']='context_limit'
+      return :unreviewed
+    end
     prompt=<<~TEXT
       #{STANDARD}
       #{REVIEW}
@@ -279,7 +306,7 @@ module Quality
       On recheck first verify prior findings against the current files. Only block on concrete, evidenced errors or unmet requirements. Report the file, location, observed error and a testable correction in the user's language. Missing evidence in a sample is not proof of missing content. Flag uncertain items and cosmetic suggestions in advisory, not remaining. Do not claim that page rendering confirms visual layout or factual accuracy.
       If goals are supplied, check every goal, return goalEvidence as one exact quote per goal in order (8 to 180 characters each) from file excerpts, validation evidence or successful external response samples with request_method (never shell output). Never cite the candidate summary as evidence. Reject unsupported goals, especially claims of external actions without a matching successful operation. Tool success alone does not establish completion. Use the user's language for comments. Do not nitpick irrelevant formatting.
       Return JSON only with review_ok (boolean), checks (array of evidence strings), remaining (array of blockers, empty iff approved), advisory (array of suggestions).
-      #{evidence_json(review)}
+      #{payload}
     TEXT
     order.each do |provider|
       spec=s['model_policy'][provider][2]

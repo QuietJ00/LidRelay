@@ -78,6 +78,15 @@ class AttachmentReviewTest < Minitest::Test
     compact=Quality.evidence_json(review)
     assert_operator compact.bytesize,:<=,188000
     assert_equal answer,JSON.parse(compact)['answer']
+    escaped={'request'=>'한'*9000,'goals'=>['x'*220000]}
+    payload=Quality.evidence_json(escaped)
+    assert_operator payload.bytesize,:<=,188000
+    assert JSON.parse(payload)['partial_context']
+    %w[analysis finish].each do |kind|
+      state={'profile'=>'deep','info'=>{'cycle'=>26,'max_cycles'=>26}}
+      Quality.extend_budget(state,kind)
+      assert_equal 38,state['info']['max_cycles']
+    end
   end
 
   def test_preserve_attempt_without_publishing_missing_files

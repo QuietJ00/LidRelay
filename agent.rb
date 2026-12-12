@@ -675,6 +675,8 @@ def run_agent(s,job,override)
           write_checkpoint(job,s)
           before=Quality.outputs(work)
           step['result']=AgentShell.run(work,command)
+          s.delete('active_command')
+          step['result']['output']=clean_note(step['result']['output'],6000)
           after=Quality.outputs(work)
           if before && after
             authors=s['output_authors']||={}
@@ -696,8 +698,6 @@ def run_agent(s,job,override)
             Quality.extend_budget(s,'analysis')
             s['analysis_reserve']=true
           end
-          s.delete('active_command')
-          step['result']['output']=clean_note(step['result']['output'],6000)
           info['stages'].last['status']='failed' unless step['result']['exit']==0
         end
       when 'finish'
