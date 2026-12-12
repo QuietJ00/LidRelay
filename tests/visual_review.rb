@@ -60,3 +60,36 @@ class VisualEvidenceTest < Minitest::Test
     end
   end
 end
+
+class WorkspaceRecoveryTest < Minitest::Test
+  # Isolate the recovery path from the macOS renderer and actual publication.
+  def inspect_outputs(*)
+    yield 'opened',[]
+  end
+
+  def publish(*)
+    @published=true
+  end
+
+  def test_unreviewed_recovery_does_not_inherit_another_candidates_evidence
+    Dir.mktmpdir do |tmp|
+      job=File.realpath(tmp)
+      Dir.mkdir(File.join(job,'work'))
+      File.binwrite(File.join(job,'work','sample.pdf'),'new candidate')
+      info={'visual_review'=>{'state'=>'checked'},'layout'=>'8 pages checked',
+            'independent_review'=>true,'review_fixes'=>['stale issue'],'review_checks'=>['old']}
+      s={'steps'=>[{'tool'=>'shell','result'=>{'exit'=>0}}],'info'=>info,
+         'deliverables'=>{'names'=>['sample.pdf'],'formats'=>['pdf'],'count'=>1},
+         'answer_candidate'=>'stale summary'}
+      assert recover_draft(s,job)
+      assert @published
+      assert_equal 'review_incomplete',info['status']
+      refute info['independent_review']
+      assert_equal 'unavailable',info.dig('visual_review','state')
+      assert_equal '시각 검토 미완료',info['layout']
+      assert_empty info['review_fixes']
+      refute info.key?('review_checks')
+      refute_includes info['agent_summary'],'stale'
+    end
+  end
+end

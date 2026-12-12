@@ -110,7 +110,7 @@ module Deliverables
                 candidates.insert(3,n//2)
             candidates.extend([n//2,n-1,n//4,3*n//4,*range(n)])
             focus=[i-1 for i in recheck.get(name,[]) if isinstance(i,int) and 1<=i<=n]
-            selected=list(dict.fromkeys(focus+candidates))[:min(allocation,8-previews)]
+            selected=list(dict.fromkeys(focus+candidates))[:max(0,min(allocation,8-previews))]
             for index in selected:
                 page=rendered[index]
                 w,h=page.get_size()

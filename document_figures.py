@@ -52,6 +52,8 @@ def figure(spec, index):
         rows = spec.get("rows")
         if not isinstance(rows, list) or len(rows) != n or not all(isinstance(row, list) for row in rows):
             raise ValueError("One diagram row per label required")
+        if any(not isinstance(cell,str) for row in rows for cell in row):
+            raise ValueError("Diagram cells must be strings")
         count = len(rows[0])
         timing = kind == "timing"
         if not 2 <= count <= (12 if timing else 4) or any(len(row) != count for row in rows):
@@ -81,7 +83,7 @@ def figure(spec, index):
                     draw.line((x+w+4,y,right,y),fill=ACCENT,width=5)
                     draw.polygon([(right,y),(right-15,y-10),(right-15,y+10)],fill=ACCENT)
     elif kind == "fields":
-        widths = spec["widths"]
+        widths = spec.get("widths")
         if not isinstance(widths,list) or len(widths)!=n or not all(type(v) is int and 1<=v<=256 for v in widths):
             raise ValueError("Positive integer field widths required")
         x=62

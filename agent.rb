@@ -370,6 +370,16 @@ def recover_named(s,job)
   changes=read_outputs(s,File.join(job,'work'),names)
   return false if changes.values.any?(&:empty?)
   inspect_outputs(s,names,changes){|_,_|true}
+  # A workspace recovery has no audit bound to these bytes.
+  info=s.fetch('info')
+  %w[visual_review layout review_fixes review_checks review_advisory review_note comparison].each{|k|info.delete(k)}
+  info['independent_review']=false
+  s.delete('answer_candidate')
+  s.delete('review_media')
+  if names.any?{|name|name.match?(/\.(pdf|pptx|docx|xlsx|png|jpe?g|gif|webp)\z/i)}
+    info['visual_review']={'state'=>'unavailable','samples'=>[],'fixes'=>[]}
+    info['layout']=VisualReview.label(info['visual_review'])
+  end
   remember_draft(s,job,changes)
   true
 rescue ArgumentError,KeyError,RuntimeError,SystemCallError
