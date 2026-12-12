@@ -6,6 +6,7 @@ struct RunEvent: Decodable {
     private static let clock = ISO8601DateFormatter()
     var timestamp: Date? { Self.clock.date(from: time) }
     var symbol: String {
+        if title == "시각 검토" && state == "ok" { return "viewfinder" }
         if title == "결과 비교" { return "arrow.left.arrow.right" }
         switch state {
         case "running": return "circle.dotted"

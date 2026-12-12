@@ -28,7 +28,7 @@ module Outcome
   end
 
   def guidance(s)
-    "\nTask checks (apply only where relevant, do not print a checklist):\n"+requirements(s).join("\n")+"\n"
+    "\nTask checks (apply only where relevant, do not print a checklist):\n"+requirements(s).join("\n")+"\n"+VisualReview.guidance(s)+"\n"
   end
 
   def compare?(s)
@@ -123,6 +123,11 @@ module Outcome
   def draft_regressed?(s)
     old=Array(s.dig('checked_draft','fixes'))
     current=Array(s.dig('info','review_fixes'))
+    before=s.dig('checked_draft','visual_review')
+    after=s.dig('info','visual_review')
+    if before && after
+      return true if before['state']=='checked' && after['state']=='revise' && current.size>=old.size
+    end
     !old.empty? && (old-current).empty? && (current-old).any?
   end
 
@@ -130,6 +135,7 @@ module Outcome
     platform=Array(i['platform_checks'])
     [platform.count{|x|x['status']=='failed'}==0 ? 1 : 0,
      i['independent_review']==true ? 2 : (Array(i['review_fixes']).empty? ? 1 : 0),
+     {'checked'=>2,'revise'=>0}.fetch(i.dig('visual_review','state'),1),
      platform.count{|x|x['status']=='passed'},-Array(i['review_fixes']).size]
   end
 
@@ -141,7 +147,7 @@ module Outcome
       i['comparison']="#{old['info']['cycle']}차 검사본 보존 · 이번 수정본의 검토 근거가 부족합니다."
       return
     end
-    keys=%w[cycle artifacts verification independent_review review_digest platform_checks layout review_fixes final_answer]
+    keys=%w[cycle artifacts verification independent_review review_digest platform_checks layout visual_review review_fixes final_answer]
     snapshot=s.slice('files','rendered','verification_log','platform_images','baseline_images','visual_samples','screen_hashes')
     snapshot['info']=i.slice(*keys)
     s['best_checked']=JSON.parse(JSON.generate(snapshot))

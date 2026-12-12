@@ -18,7 +18,7 @@ def remember_check(s)
   return if s['best_checked'] && state!='passed'
   return unless state=='passed' && i['cycle'].to_i<i['max_cycles'].to_i
   s['last_pass']=JSON.parse(JSON.generate(s.slice('files','rendered','verification_log','platform_images','baseline_images','visual_samples','screen_hashes').merge(
-    'info'=>i.slice('cycle','artifacts','verification','independent_review','review_digest','platform_checks','layout'))))
+    'info'=>i.slice('cycle','artifacts','verification','independent_review','review_digest','platform_checks','layout','visual_review'))))
 end
 
 def result_snapshot(s)

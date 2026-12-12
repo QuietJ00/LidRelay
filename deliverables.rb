@@ -10,6 +10,7 @@ module Deliverables
     count=int(files.pop(0)) if files and files[0].isdigit() else 0
     import json, csv, warnings
     warnings.simplefilter("error", Image.DecompressionBombWarning)
+    recheck=json.loads(files.pop(0)) if files and files[0].startswith("{") else {}
     samples=[]
     def sample(text,limit):
         if len(text)<=limit: return text
@@ -50,6 +51,8 @@ module Deliverables
         return "\n".join(parts)
     budget=36000//max(1,len(files))
     previews=0
+    visual_count=sum(Path(f).suffix.lower() in {".pdf",".png",".jpg",".jpeg",".webp",".gif"} for f in files)
+    allocation=max(1,8//max(1,visual_count))
     seen=set()
     solutions=set()
     for name in files:
@@ -89,6 +92,34 @@ module Deliverables
                     blanks.append(number+1)
                 bitmap.close()
                 page.close()
+            # Choose samples across files and topics. Render larger copies only for review.
+            texts=[]
+            for p in pdf.pages:
+                texts.append(p.extract_text() or "")
+                if sum(map(len,texts))>8_000_000: raise ValueError("PDF text inspection budget exceeded")
+            n=len(texts)
+            # Cover late solutions and prefer pages with an explicit visual gap.
+            candidates=[0]
+            missing=next((i for i,t in enumerate(texts) if re.search(r"그림 미판독|회로도 누락|missing diagram",t,re.I)),None)
+            if missing is not None: candidates.append(missing)
+            if n>4: candidates.append(n-1)
+            for pattern in (r"회로|데이터패스|circuit|datapath",r"타이밍|포워딩|load.use|timing",r"캐시|cache"):
+                match=next((i for i,t in enumerate(texts) if i not in candidates and re.search(pattern,t,re.I)),None)
+                if match is not None: candidates.append(match)
+            if n>4:
+                candidates.insert(3,n//2)
+            candidates.extend([n//2,n-1,n//4,3*n//4,*range(n)])
+            focus=[i-1 for i in recheck.get(name,[]) if isinstance(i,int) and 1<=i<=n]
+            selected=list(dict.fromkeys(focus+candidates))[:min(allocation,8-previews)]
+            for index in selected:
+                page=rendered[index]
+                w,h=page.get_size()
+                bitmap=page.render(scale=1360/max(w,h))
+                bitmap.to_pil().convert("RGB").save(f"{name}.p{index+1}.preview.png")
+                bitmap.close()
+                page.close()
+                previews+=1
+            samples.append("Visual sample pages "+str([i+1 for i in selected]))
             rendered.close()
             if len(blanks)==len(pdf.pages):
                 raise ValueError("PDF has no visible content")
@@ -98,7 +129,7 @@ module Deliverables
             # Give every page a share of the audit budget, including late solutions.
             per_page=max(1,budget//len(pdf.pages))
             for index,page in enumerate(pdf.pages):
-                text=page.extract_text() or ""
+                text=texts[index]
                 if count:
                     for label, num in re.findall(r"(?m)^\s*(문제|해설)\s*([0-9]+)(?![0-9])",text):
                         (seen if label=="문제" else solutions).add(int(num))

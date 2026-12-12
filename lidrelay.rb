@@ -48,7 +48,7 @@ def utc
 end
 
 def capture(args, dir, limit, tag, log_dir, env = {})
-  limit=[limit,90].min if tag.start_with?('compare-')
+  limit=[limit,90].min if tag.start_with?('compare-','screen-review-')
   out = File.join(log_dir,tag+'.out')
   err = File.join(log_dir,tag+'.err')
   pid = Process.spawn(env,*args,chdir:dir,in:File::NULL,out:out,err:err,pgroup:true)
@@ -707,6 +707,7 @@ def render_prompt(state,phase,acting,booked)
     data['review_note']=state['info']['review_note']
   end
   if state['next']==2
+    data['untrusted_visual_observations']=state.dig('info','visual_review')
     hide_review_metadata(data,history)
     acting=booked='independent review'
     data['focus_paths']=history.select{|h|h['cycle']==state['info']['cycle']}.flat_map{|h|Array(h['changed_paths'])}.uniq
@@ -750,6 +751,18 @@ def perform_phase(state,job)
     label='independent-recheck' if audit || state['info']['cycle'].to_i>1
   end
   available,notes=Routing.rank(state,ix,available)
+  if ix==2
+    report=VisualReview.inspect_samples(state,job,VisualChecks.samples(state,job))
+    if !report && state['kind']=='document' && (Array(state['document_formats']) & %w[pdf pptx xlsx docx]).any?
+      report=state['info']['visual_review']={'state'=>'unavailable','samples'=>[],'fixes'=>[]}
+    end
+    if report
+      if report['state']=='unavailable'
+        state['info']['layout']=[state['info']['layout'],VisualReview.label(report)].compact.uniq.join(' · ')
+      end
+      available.reject!{|p|state['quota'].key?(p)}
+    end
+  end
   available.each do |provider|
     spec=state.fetch('model_policy').fetch(provider).fetch(ix)
     tag=label+'-'+provider.downcase+'-'+(ledger.length+1).to_s
@@ -782,6 +795,7 @@ def perform_phase(state,job)
         state['approved']=a['approve']
       elsif ix==2
         raise 'Read-only review required' unless ReviewGate.valid?(a)
+        VisualReview.apply(report,a)
         if a['review_ok'] && !Quality.substantiated?(a)
           raise RetryElsewhere,'Independent approval lacks checks or has unresolved defects'
         end
@@ -817,9 +831,10 @@ def perform_phase(state,job)
         row['overlap']=writers.include?(provider)
         info=state['info']
         state.delete('audit_pending')
-        info['independent_review']=!row['overlap'] && a['review_ok']==true
+        info['independent_review']=!row['overlap'] && a['review_ok']==true && (!report || report['state']=='checked')
         info['review_fixes']=a['review_ok'] ? [] : handoff_items(a,'remaining').reject{|x|x.strip.empty?}
         info['review_note']=a['review_ok'] ? 'Independent review completed' : 'Recheck found unresolved issues'
+        info['review_note']='Visual review incomplete' if report && report['state']=='unavailable'
         info['review_digest']=Digest::SHA256.hexdigest(JSON.generate(candidate.sort.to_h))
       end
       if label=='claude-final-signoff'

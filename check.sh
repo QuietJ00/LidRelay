@@ -14,6 +14,7 @@ PY
 /usr/bin/ruby tests/requested_outputs.rb
 /usr/bin/ruby tests/quality.rb
 /usr/bin/ruby tests/outcome.rb
+/usr/bin/ruby tests/visual_review.rb
 /usr/bin/ruby tests/codex_update.rb
 /usr/bin/ruby tests/attachment_budget.rb
 /usr/bin/ruby capabilities_test.rb
