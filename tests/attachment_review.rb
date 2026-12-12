@@ -17,6 +17,7 @@ class AttachmentReviewTest < Minitest::Test
   def test_explicit_contract_still_required
     {
       '첨부한 ZIP과 PPTX를 검토하고 PDF와 DOCX로 만들어줘'=>%w[pdf docx],
+      'Summarize and give me a PDF'=>['pdf'],
       'Review draft.docx and create a new XLSX'=>['xlsx'],
       'Compare table.xlsx and export to CSV'=>['csv'],
       'PDF 분석해서 report.docx 만들어줘'=>['docx'],

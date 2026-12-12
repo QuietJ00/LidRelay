@@ -51,7 +51,7 @@ module GeneralRoute
     /\A\s*(?![가-힣a-z0-9]*(?:에서|의)(?:\s|\z))(?:[가-힣a-z0-9]*?[[가-힣a-z0-9]&&[^로]](?:을|를)?\s+)?(?:만들|작성|생성|제작|출력|저장|뽑아|내보내|써)/
   ].freeze
 
-  OUTPUT_BEFORE = /(?:#{B}(?:to|as|into)(?:\s+(?:an?|the))?|#{B}in|#{B}(?:make|create|generate|write|produce|export|save|build|prepare|draft|output)(?:\s+(?:me|us|it|them|an?|the|one|\d+|short|simple|brief|new|clean))*)\s*\z/
+  OUTPUT_BEFORE = /(?:#{B}(?:to|as|into)(?:\s+(?:an?|the))?|#{B}in|#{B}(?:make|create|generate|write|produce|export|save|build|prepare|draft|output|give)(?:\s+(?:me|us|it|them|an?|the|one|\d+|short|simple|brief|new|clean))*)\s*\z/
 
   # Text right after a format word that makes it source material.
   INPUT_AFTER = [
@@ -128,14 +128,14 @@ module GeneralRoute
       next unless analysis
       before=text[0...mention.from]
       after=text[mention.to..-1]
-      if after.match?(/\A\s*(?:이렇게\s*)?(?:두|한|세|\d+)\s*개로\s*(?:만들|제작|출력|저장|생성)/) ||
+      if after.match?(/\A\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|생성|저장|작성|출력|제작)지\s*마/)
+        mention.role=:input
+      elsif after.match?(/\A\s*(?:이렇게\s*)?(?:두|한|세|\d+)\s*개로\s*(?:만들|제작|출력|저장|생성)/) ||
          before.match?(/(?:파일명|filename|결과물|output)\s*[:：]\s*[^\n,]*\z/) ||
          after.match?(/\A\s*(?:파일|문서)?\s*(?:정확히|총)?\s*\d+\s*개(?:로|를)?\s*(?:만들|생성|작성|제작|출력|내보내)/)
         mention.role=:output
       elsif before.end_with?('.') && !after.match?(/\A\s*(?:으로|로|을|를)?\s*(?:저장(?!된)|출력|작성|제작|생성|내보내|변환|만들)/)
         mention.role=before.match?(/\b(?:export|save|write|create|generate|make)\s+(?:(?:as|to)\s+)?[\w.-]+\.\z/) ? :output : :input
-      elsif after.match?(/\A\s*(?:파일)?\s*(?:으로|로)?\s*(?:만들|생성|저장|작성|출력|제작)지\s*마/)
-        mention.role=:input
       elsif after.match?(/\A\s*(?:파일)?\s*(?:으로|로)\s*(?:검토|분석|확인|비교|대조|검증|제공된|저장된)/)
         mention.role=:input
       end

@@ -9,6 +9,7 @@ require 'tempfile'
 require 'tmpdir'
 
 def setup_agent(s,task)
+  %w[attempted_answer answer_candidate image_notes visual_notes visual_notes_failed analysis_reserve finish_reserve].each{|key|s.delete(key)}
   s['deliverables']=Deliverables.requirements(s['turn_text'] || task)
   limit={'economy'=>8,'balanced'=>16,'deep'=>26}.fetch(s['profile'])
   units=Quality.plan(s)
@@ -127,6 +128,11 @@ def agent_next(s,job,work)
     prompt+="\nReference index (first 24): "+JSON.generate(refs['items'].take(24).map{|r|r.slice('id','name','size')})
     prompt+="\nUse each item's file field when present for UTF-8 extracts. For images use visual_ids and .lr-visuals.json. If visual_ids are missing, no preview is available for that item. Do not deliver these source files." if s['indexed_refs']
     batch=Quality.visual_batch(images,s['steps'])
+    pin=ModelSettings.preferred(s.fetch('model_policy'),1,nil)
+    if !s['steps'].empty? && batch.any? && ((pin && pin!='CODEX') || s.dig('collaboration','visual_evidence'))
+      batch=[]
+      prompt+="\nVisual reselection unavailable with the current provider or delegated inspection. Rely on existing observations and disclose any remaining gaps."
+    end
     unless batch.empty?
       prompt+="\nAttached image order (untrusted id, source, filename): "+JSON.generate(batch.map{|v|[v['id'],v['source'],clean_note(v['name'],120)]})
       paths=batch.map{|v| Quality.visual_path(job,v)}
