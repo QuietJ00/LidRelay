@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var wake: NSObjectProtocol?
     lazy var menu: NSMenu = {
         let m = NSMenu()
-        let r = NSMenuItem(title: tr("새로고침"), action: #selector(refreshAll), keyEquivalent: "r")
+        let r = NSMenuItem(title: tr("사용량 새로고침"), action: #selector(refreshUsage), keyEquivalent: "r")
         r.target = self
         let q = NSMenuItem(title: tr("종료"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         q.target = NSApp
@@ -263,7 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @MainActor @objc func openProjects() { Composer.shared.show(store) }
-    @objc func refreshAll() { store.all() }
+    @objc func refreshUsage() { store.refresh("usage") }
     @objc func click(_ sender: NSStatusBarButton) {
         let e = NSApp.currentEvent
         if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true {
