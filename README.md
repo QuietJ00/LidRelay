@@ -5,7 +5,7 @@
 
 ## English
 
-**7.4.2** · Settings → Development Environment discovers executable names on the execution Mac. Search includes system commands. Detection checks file permissions, not version, sign-in or sandbox access. Homebrew installation remains limited to supported tools with confirmation. Update the runner as described below.
+**7.5.0** · Settings → Development Environment lists installed Homebrew packages, versions and available upgrades. Other executables are detected by path without running them. Search includes system commands. Recommendations use the last five non-trashed project runs or the selected task. AI suggestions never initiate installs. Search Homebrew by name for formulae and casks. Verify the package and target Mac before confirming. Packages can run install scripts. Some casks require local interaction or administrator access. Installing on the host does not configure a sandbox or simulator. Update the runner as described below.
 
 **7.4.1** · Empty package markers and unreadable entries are listed in Task details → Attachment details. Usable files continue through intake. Protected paths, sensitive content and unsafe archives can still block submission.
 
@@ -39,7 +39,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**7.4.2** · 설정 → 개발 환경에서 실행 Mac의 경로를 탐색해 도구를 표시합니다. 검색에는 시스템 명령어도 포함됩니다. 감지는 실행 파일 유무만 확인하며 버전, 로그인, 격리 환경에서의 이용 가능 여부는 별도입니다. 설치는 지원하는 Homebrew 도구에 한해 확인 후 실행합니다. 아래 안내에 따라 실행기도 업데이트하세요.
+**7.5.0** · 설정 → 개발 환경에서 Homebrew 설치 버전과 업데이트를 확인하세요. 다른 명령은 실행하지 않고 경로에서 감지하며 시스템 명령은 검색할 때 표시합니다. 추천은 휴지통을 제외한 프로젝트 최근 작업 5개 또는 선택한 작업을 기준으로 합니다. AI 제안은 자동으로 설치되지 않습니다. Homebrew에서 Formula와 Cask를 이름으로 검색하고 설치 스크립트가 실행될 수 있으므로 패키지와 대상 Mac을 확인한 뒤 승인하세요. 일부 Cask는 현지 조작이나 관리자 권한이 필요합니다. 호스트 설치와 격리 환경·시뮬레이터 설정은 별개입니다. 아래 안내에 따라 실행기도 업데이트하세요.
 
 **7.4.1** · 빈 파일과 읽을 수 없는 항목은 작업 상세 → 첨부 처리 내역에서 확인할 수 있습니다. 읽을 수 있는 자료로 작업을 계속합니다. 민감정보와 보호된 경로, 위험한 압축 파일은 여전히 전송이 차단될 수 있습니다.
 

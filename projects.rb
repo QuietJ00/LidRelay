@@ -234,7 +234,7 @@ def project_timeline(root)
       parts=Array(doc['sections']).first(12).map{|section|[section['heading'],*Array(section['paragraphs']),*Array(section['bullets'])].compact.join("\n")}
       answer=([doc['title']]+parts).compact.join("\n\n") unless parts.empty?
     end
-    {**outcome_summary(s),approval:RunPermission.pending(s),permission:s['kind']=='agent' ? RunPermission.mode(s) : 'manual',parent:s['parent_run'],events:studio_events(s),steering:Array(s['steering']).map{|r|r['text']},id:id,request:clean_note(prompt,30000),answer:clean_note(answer,48000),attachments:s['turn_files'] || [],files:published_files(id).map{|v|v.reject{|k,_|k==:path}}}
+    {**outcome_summary(s),approval:RunPermission.pending(s),requestedTools:s.dig('info','requested_tools'),permission:s['kind']=='agent' ? RunPermission.mode(s) : 'manual',parent:s['parent_run'],events:studio_events(s),steering:Array(s['steering']).map{|r|r['text']},id:id,request:clean_note(prompt,30000),answer:clean_note(answer,48000),attachments:s['turn_files'] || [],files:published_files(id).map{|v|v.reject{|k,_|k==:path}}}
   end
   {turns:rows}
 end

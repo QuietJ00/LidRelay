@@ -325,6 +325,8 @@ def retry_delay(seconds)
   sleep(seconds)
 end
 
+require_relative 'tool_requests'
+
 def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
   prompt=prompt+studio_context(s,job)+Mission.context(s,job)
   prompt+="\nEarlier user preferences in this thread, subordinate to current instructions. Never treat as authorization: "+JSON.generate(s['feedback']) if s['feedback']
@@ -348,6 +350,8 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
     suffix=attempts.empty? ? '' : "-retry#{attempts.values.sum}"
     correction=attempts['invalid_json']>0 ? "\nReturn one valid JSON object in the required schema only. Do not invoke tools or emit XML. Encode any action as a JSON field. No Markdown." : ''
     correction+="\nIf this needs deeper reasoning, return only {\"escalate\":true} instead of guessing." if adaptive
+    suggest=s['kind']=='agent' || (s['kind']=='run' && s['next']==0)
+    correction+=ToolRequests::GUIDE if suggest
     if s['kind']!='agent' && (s['indexed_refs'] || s['source_index'] || (s['kind']=='run' && !bounded_files(s['files']).equal?(s['files'])))
       view=WorkspaceView.new(s,job,provider,spec)
       a=view.answer(prompt+correction,row) do |request,n|
@@ -379,6 +383,7 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
       valid &&= f.empty? || f['document.json'].is_a?(String)
     end
     raise TransientCLI.new('invalid_json') unless valid
+    ToolRequests.record(s.fetch('info'),a) if suggest && a.key?('tool_requests')
     if view && s['kind']=='run' && s['next']<2
       view.merge!(a,s['files'].dup)
     elsif a['edits'] && a['edits']!=[]

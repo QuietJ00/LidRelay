@@ -89,3 +89,75 @@ class MissionTest < Minitest::Test
     assert_raises(ArgumentError){Toolchain.api('install'=>'../unknown','confirm'=>'../unknown')}
   end
 end
+
+class ToolchainTest < Minitest::Test
+  def setup
+    FileUtils.mkdir_p(BASE)
+  end
+
+  def test_model_can_only_propose_tokens
+    info={}
+    response={'tool_requests'=>['openjdk@21','gradle','../foo',';sh','--help',{},'gradle']}
+    ToolRequests.record(info,response)
+    assert_equal %w[openjdk@21 gradle],info['requested_tools']
+    assert_empty response
+    assert_empty ToolRequests.clean('curl')
+    assert_equal 8,ToolRequests.clean(('a'..'z').to_a).length
+  end
+
+  def test_project_detection
+    files={'android/AndroidManifest.xml'=>'','build.gradle'=>'','package.json'=>'','pnpm-lock.yaml'=>''}
+    tools=Toolchain.recommendations('files'=>files)
+    %w[node pnpm openjdk gradle adb android-commandlinetools].each{|name|assert_includes tools,name}
+    refute_includes Toolchain.recommendations('files'=>files.merge('gradlew'=>'')),'gradle'
+    refute_includes tools,'maven'
+  end
+
+  def test_only_specific_confirmed_packages
+    req={'action'=>'toolchain','install'=>'formula:tree','operation'=>'install','confirm'=>'install:formula:tree'}
+    assert_raises(ArgumentError){PackageCatalog.apply('brew',req.merge('confirm'=>'tree'))}
+    assert_raises(ArgumentError){PackageCatalog.apply('brew',req.merge('other'=>'yes'))}
+    %w[../tap -h foo/bar x;sh].each do |name|
+      assert_raises(ArgumentError){PackageCatalog.apply('brew',req.merge('install'=>"formula:#{name}",'confirm'=>"install:formula:#{name}"))}
+    end
+    PackageCatalog.stub(:names,[]) do
+      assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
+    end
+  end
+
+  def test_reject_foreign_origin
+    PackageCatalog.stub(:command,'{"formulae":[{"tap":"third/party","full_name":"tree"}]}') do
+      assert_raises(RuntimeError){PackageCatalog.verify_origin('brew','formula','tree')}
+    end
+  end
+
+  def test_inventory_and_verified_upgrade
+    version='1.0'
+    mock=lambda do |brew,op,*args|
+      case op
+      when 'formulae' then "tree\n"
+      when 'casks' then "sample-app\n"
+      when 'info' then '{"formulae":[{"tap":"homebrew/core","full_name":"tree"}]}'
+      when 'list'
+        next "third/party/other\n" if args.first=='--full-name'
+        args.last=='--formula' ? "tree #{version}\n" : ''
+      when 'outdated' then '{"formulae":[{"name":"tree","current_version":"2.0"},{"name":"other","current_version":"1.0"}],"casks":[]}'
+      when 'upgrade'
+        assert_equal %w[--formula homebrew/core/tree],args
+        version='2.0'
+      else flunk op
+      end
+    end
+    PackageCatalog.stub(:command,mock) do
+      list=PackageCatalog.list('brew')
+      assert_equal '1.0',list[:versions]['formula:tree']
+      assert_equal '2.0',list[:upgrades]['formula:tree']
+      refute list[:upgrades].key?('formula:other')
+      assert_equal ['sample-app'],list[:casks]
+      req={'action'=>'toolchain','install'=>'formula:tree','operation'=>'upgrade','confirm'=>'upgrade:formula:tree'}
+      assert_equal({},PackageCatalog.apply('brew',req))
+      assert_equal '2.0',version
+      assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
+    end
+  end
+end

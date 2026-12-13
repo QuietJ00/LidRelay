@@ -52,6 +52,7 @@ struct Conversation: Codable, Identifiable {
     }
 }
 struct Turn: Decodable, Identifiable {
+    var requestedTools: [String]?
     var approval: PendingRequest? = nil, permission: String? = nil
     var parent: String? = nil
     var check: String? = nil, issue: String? = nil
@@ -75,6 +76,8 @@ struct LibraryReply: Decodable {
     var codexCLI: CLIUpdateStatus?
     var cliUpdates: [CLIUpdateStatus]?
     var automaticCLI: Bool?
+    var formulae: [String]?, casks: [String]?, versions: [String:String]?, upgrades: [String:String]?
+    var recommendations: [String]?, requestedTools: [String]?
     var systemCommands: [String]?
     var clients: [CLIUpdateStatus] { cliUpdates ?? codexCLI.map { [$0] } ?? [] }
     var pendingCLI: Bool { clients.contains { $0.pending } }
@@ -651,6 +654,7 @@ struct StudioView: View {
     }
     @ViewBuilder private func folderActions(_ f: ProjectFolder) -> some View {
         Button("새 작업") { model.fresh(f.id) }
+        Button("개발 환경 확인") { AppPreferences.shared.show(folder:f.id) }
         Button("지침 및 공용 자료…") { settings = f }
         Button("이름 변경") { nameDialog("renameFolder", "프로젝트 이름 변경", f.id, "", f.name) }
         if !model.jobs.contains(where: { $0.folder == f.id }) {
@@ -942,6 +946,12 @@ struct StudioView: View {
                     events: events,
                     current: c?.isActive == true
                         ? [c?.phase, c?.provider].compactMap { $0 }.joined(separator: " · ") : nil)
+            }
+            if let names = t.requestedTools, !names.isEmpty {
+                Button { AppPreferences.shared.show(run:t.id) } label: {
+                    Label(tr("AI 제안") + " · " + names.joined(separator:", "), systemImage:"shippingbox")
+                        .lineLimit(1).truncationMode(.tail)
+                }.buttonStyle(.plain).foregroundStyle(Color.accentColor).font(.callout)
             }
             if let parent = t.parent, let i = model.turns.firstIndex(where: { $0.id == parent }),
                 i + 1 < model.turns.count, model.turns[i + 1].id != t.id

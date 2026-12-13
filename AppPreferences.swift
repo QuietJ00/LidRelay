@@ -7,6 +7,13 @@ struct DevTool: Decodable, Identifiable {
     let found: Bool
     var relevant: Bool
     let installable: Bool
+    var version: String? = nil, latest: String? = nil
+    var operation: String { found ? "upgrade" : "install" }
+    var channel: String { id.hasPrefix("cask:") ? "Cask" : (id.hasPrefix("formula:") ? "Formula" : "") }
+    var packageName: String {
+        if id.hasPrefix("path:") { return name }
+        return ["adb":"android-platform-tools","dotnet":"dotnet-sdk","python":"python","simctl":"xcode","swift":"xcode"][id] ?? id
+    }
 }
 
 func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
@@ -25,16 +32,16 @@ enum AppAppearance {
 @MainActor final class AppPreferences {
     static let shared = AppPreferences()
     private var window: NSWindow?
-    func show(run: String? = nil) {
+    func show(run: String? = nil, folder: String? = nil) {
         guard let store = (NSApp.delegate as? AppDelegate)?.store else { return }
-        if let window, run == nil, window.isVisible {
+        if let window, run == nil, folder == nil, window.isVisible {
             NSApp.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             return
         }
         let w = window ?? NSWindow(contentRect:NSRect(x:0,y:0,width:672,height:454),
                                    styleMask:[.titled,.closable], backing:.buffered, defer:false)
-        let controller=NSHostingController(rootView:EnvironmentEditor(run:run, s:store))
+        let controller=NSHostingController(rootView:EnvironmentEditor(run:run, s:store, folder:folder))
         controller.sizingOptions = [.preferredContentSize]
         w.contentViewController = controller
         w.title = tr("설정")
@@ -49,6 +56,7 @@ enum AppAppearance {
 private struct EnvironmentEditor: View {
     let run: String?
     @ObservedObject var s: Store
+    var folder: String? = nil
     @PanelState private var openedModels = false
     @AppStorage("jobAlerts") private var alerts = false
     @AppStorage("showSharedPool") private var showSharedPool = true
@@ -86,9 +94,6 @@ private struct EnvironmentEditor: View {
             request = ["action":"toolchain","check":"refresh"]
         } else if ["claude","codex","agy"].contains(key) {
             request = ["action":"toolchain","update":key,"confirm":key]
-        } else if !key.isEmpty {
-            request["install"] = key
-            request["confirm"] = key
         }
         installing = key.isEmpty ? "scan" : key
         error = ""
@@ -108,28 +113,154 @@ private struct EnvironmentEditor: View {
         catch { self.error = error.localizedDescription }
     }
 
-    @PanelState private var showUnavailable = false
+    @PanelState private var section = 0
     @PanelState private var toolSearch = ""
+    @PanelState private var packages: LibraryReply?
+    @PanelState private var scope = ""
+    @PanelState private var suggestions: LibraryReply?
+    @PanelState private var loadingPackages = false
+    @PanelState private var scopedError = ""
 
-    private func row(_ tool: DevTool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: tool.found ? "checkmark.circle.fill" : "minus.circle")
-                .foregroundStyle(tool.found ? Color.green : Color.secondary)
-                .frame(width: 16)
-            Text(verbatim: tool.name).lineLimit(1).truncationMode(.middle).help(Text(verbatim: tool.name))
-            Spacer(minLength: 8)
-            if !tool.found && tool.installable {
-                Button("설치") { selected = tool }.controlSize(.small).disabled(!installing.isEmpty)
-            } else {
-                Text(tool.found ? tr("감지됨") : tr("미감지")).foregroundStyle(.secondary)
+    private func loadPackages() async {
+        guard data?.brew == true else { packages = nil; return }
+        guard !loadingPackages else { return }
+        loadingPackages = true
+        defer { loadingPackages = false }
+        do {
+            packages = nil
+            let catalog = try await libraryCall(["action":"toolchain","packages":"list"])
+            guard catalog.formulae != nil else {
+                error = tr("실행기의 개발 도구 기능을 업데이트하세요.")
+                return
             }
-        }.frame(minHeight: 24)
+            packages = catalog
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func apply(_ tool: DevTool) async {
+        guard installing.isEmpty else { return }
+        installing = tool.id
+        error = ""
+        do {
+            _ = try await libraryCall(["action":"toolchain","install":tool.id,
+                "operation":tool.operation,"confirm":tool.operation + ":" + tool.id])
+        } catch {
+            self.error = error.localizedDescription
+            installing = ""
+            return
+        }
+        installing = ""
+        await refresh()
+        await loadPackages()
+    }
+
+    private func package(_ key: String) -> DevTool {
+        let name = String(key.split(separator: ":").last ?? "")
+        let version = packages?.versions?[key]
+        let latest = packages?.upgrades?[key]
+        return DevTool(id:key, name:name, found:version != nil, relevant:false,
+                       installable:version == nil || latest != nil, version:version, latest:latest)
+    }
+
+    private func row(_ tool: DevTool, source: String = "") -> some View {
+        HStack(spacing:8) {
+            Image(systemName:tool.found ? "checkmark.circle.fill" : "shippingbox")
+                .foregroundStyle(tool.found ? Color.green : Color.secondary).frame(width:16)
+            Text(verbatim:tool.name).lineLimit(1).truncationMode(.middle)
+                .frame(width:208,alignment:.leading).help(Text(verbatim:tool.name))
+            Text(verbatim:tool.version ?? tool.channel).foregroundStyle(.secondary).monospacedDigit()
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength:4)
+            if !source.isEmpty { Text(source).font(.caption).foregroundStyle(.secondary) }
+            if let latest = tool.latest { Text(verbatim:"→ " + latest).lineLimit(1) }
+            if tool.installable && !tool.channel.isEmpty {
+                Button(tool.found ? tr("업데이트") : tr("설치")) { selected = tool }
+                    .controlSize(.small).disabled(!installing.isEmpty || loadingPackages)
+            } else {
+                Text(tr(tool.found ? (tool.channel.isEmpty ? "감지됨" : "설치됨") : "직접 설정")).foregroundStyle(.secondary)
+            }
+        }.frame(minHeight:24)
+    }
+
+    private func installed(_ data: LibraryReply, query: String) -> some View {
+        let managed = (packages?.versions ?? [:]).keys.sorted().map(package)
+        let names = Set(managed.map(\.name))
+        let commands = (data.tools ?? []).filter { $0.found && !names.contains($0.packageName) }
+        let system = query.isEmpty ? [] : (data.systemCommands ?? []).filter { $0.lowercased().contains(query) }
+        let results = (managed + commands).filter { query.isEmpty || $0.name.lowercased().contains(query) }
+        return LazyVStack(alignment:.leading,spacing:4) {
+            if packages != nil && packages?.upgrades == nil {
+                Text("업데이트 확인 불가").foregroundStyle(.secondary)
+            }
+            ForEach(results) { row($0) }
+            if !system.isEmpty {
+                Text("시스템 명령어").font(.caption).foregroundStyle(.secondary)
+                ForEach(system,id:\.self) { name in
+                    row(DevTool(id:"system:"+name,name:name,found:true,relevant:false,installable:false))
+                }
+            }
+            if results.isEmpty && system.isEmpty { Text("검색 결과 없음").foregroundStyle(.secondary) }
+        }
+    }
+
+    private func search(_ query: String) -> some View {
+        let matches = query.isEmpty ? [] : (packages?.formulae ?? []).filter { $0.contains(query) }.map { "formula:" + $0 }
+            + (packages?.casks ?? []).filter { $0.contains(query) }.map { "cask:" + $0 }
+        let exact = matches.filter { $0.hasSuffix(":" + query) }
+        return LazyVStack(alignment:.leading,spacing:4) {
+            if query.isEmpty {
+                Text("Homebrew 패키지 이름을 입력하세요.").foregroundStyle(.secondary)
+            } else if matches.isEmpty && !loadingPackages {
+                Text("검색 결과 없음").foregroundStyle(.secondary)
+            } else {
+                ForEach(exact + matches.filter { !exact.contains($0) },id:\.self) { row(package($0)) }
+            }
+        }
+    }
+
+    private func suggested(_ data: LibraryReply) -> some View {
+        let ai = suggestions?.requestedTools ?? []
+        let items = ai + (suggestions?.recommendations ?? []).filter { !ai.contains($0) }
+        return VStack(alignment:.leading,spacing:6) {
+            if !scopedError.isEmpty { Text(scopedError).foregroundStyle(.orange) }
+            else if suggestions == nil { ProgressView().controlSize(.small) }
+            else if items.isEmpty { Text("추천할 도구가 없습니다.").foregroundStyle(.secondary) }
+            ForEach(items,id:\.self) { name in
+                let tool = data.tools?.first { $0.id == name || $0.packageName == name }
+                let token = tool?.packageName ?? name
+                let source = ai.contains(name) ? tr("AI 제안") : tr("프로젝트")
+                if ["swift","simctl"].contains(name), let tool { row(tool,source:source) }
+                else if packages?.formulae?.contains(token) == true {
+                    row(recommended(tool, key:"formula:" + token),source:source)
+                } else if packages?.casks?.contains(token) == true {
+                    row(recommended(tool, key:"cask:" + token),source:source)
+                } else {
+                    row(tool ?? DevTool(id:"manual:"+name,name:name,found:false,relevant:true,installable:false),source:source)
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+        .task(id:scope) {
+            suggestions = nil
+            scopedError = ""
+            var request = ["action":"toolchain","packages":"suggest"]
+            if scope == "run" { request["run"] = run } else { request["folder"] = scope }
+            do {
+                let reply = try await libraryCall(request)
+                if !Task.isCancelled { suggestions = reply }
+            } catch { if !Task.isCancelled { scopedError = error.localizedDescription } }
+        }
+    }
+
+    private func recommended(_ tool: DevTool?, key: String) -> DevTool {
+        let managed = package(key)
+        if !managed.found, let tool, tool.found { return tool }
+        return managed
     }
 
     private func cliRow(_ cli: CLIUpdateStatus) -> some View {
         HStack(spacing:8) {
             BrandMark(key:cli.brand).frame(width:16)
-            Text(verbatim:cli.name).foregroundStyle(.primary).fontWeight(.medium).frame(width:106,alignment:.leading)
+            Text(verbatim:cli.name).foregroundStyle(.primary).fontWeight(.medium).frame(width:208,alignment:.leading)
             if let version = cli.version {
                 Text(verbatim:version).monospacedDigit().foregroundStyle(.secondary)
             }
@@ -150,55 +281,6 @@ private struct EnvironmentEditor: View {
         }.foregroundStyle(.secondary).frame(minHeight:24)
     }
 
-    private func developerTools(_ data: LibraryReply) -> some View {
-        let query = toolSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = (data.tools ?? []).filter {
-            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
-                (!$0.id.hasPrefix("path:") && $0.id.localizedCaseInsensitiveContains(query))
-        }
-        let system = query.isEmpty ? [] : (data.systemCommands ?? []).filter { $0.localizedCaseInsensitiveContains(query) }
-        let related = matches.filter(\.relevant)
-        let detected = matches.filter { !$0.relevant && $0.found }
-        let optional = matches.filter { !$0.relevant && !$0.found }
-        return LazyVStack(alignment: .leading, spacing: 4) {
-            if !related.isEmpty {
-                Text("프로젝트 관련 도구").font(.caption).foregroundStyle(.secondary)
-                ForEach(related) { row($0) }
-                Divider().padding(.vertical, 6)
-            }
-            if !optional.isEmpty {
-                if query.isEmpty {
-                    Button { showUnavailable.toggle() } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: showUnavailable ? "chevron.down" : "chevron.right")
-                                .font(.caption.weight(.medium)).frame(width: 16)
-                            Text("추가 개발 도구")
-                            Text(verbatim: String(optional.count)).monospacedDigit()
-                        }.foregroundStyle(.secondary).frame(minHeight: 24)
-                    }.buttonStyle(.plain)
-                }
-                if showUnavailable || !query.isEmpty {
-                    ForEach(optional) { row($0) }
-                }
-            }
-            if matches.contains(where: { !$0.found && !$0.installable && ($0.relevant || showUnavailable || !query.isEmpty) }) {
-                Text(data.brew == true ? tr("설치 버튼이 없는 도구는 실행 Mac에서 직접 설정하세요.") :
-                    tr("실행 Mac에서 Homebrew를 찾지 못했습니다. 일부 도구의 설치 버튼을 사용하려면 Homebrew가 필요합니다."))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(detected) { row($0) }
-            if !system.isEmpty {
-                Text("시스템 명령어").font(.caption).foregroundStyle(.secondary)
-                ForEach(system, id: \.self) { name in
-                    row(DevTool(id: "system:" + name, name: name, found: true, relevant: false, installable: false))
-                }
-            }
-            if matches.isEmpty && system.isEmpty {
-                Text("실행 경로에서 도구를 찾지 못했습니다.").foregroundStyle(.secondary)
-            }
-        }
-    }
-
     private var tools: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
@@ -211,30 +293,50 @@ private struct EnvironmentEditor: View {
                     })).toggleStyle(.switch).controlSize(.small).disabled(!installing.isEmpty)
                       .help("실행 Mac에서 작업이 끝나면 새 CLI 버전을 설치합니다.")
                 }
-                Button { Task { await refresh(force:true) } } label: {
+                Button { Task { await refresh(force:true); await loadPackages() } } label: {
                     Image(systemName:"arrow.clockwise").frame(width: 22, height: 22).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(!installing.isEmpty).help("새로고침").accessibilityLabel("새로고침")
             }.frame(minHeight: 24)
             if let data {
-                if !data.clients.isEmpty {
+                HStack(spacing:12) {
+                    Picker("개발 도구",selection:$section) {
+                        Text("설치됨").tag(0)
+                        Text("추천").tag(1)
+                        Text("Homebrew").tag(2)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width:300,alignment:.leading)
+                    Spacer()
+                    if loadingPackages { ProgressView().controlSize(.small) }
+                    if section == 1 {
+                        Picker("프로젝트",selection:$scope) {
+                            if run != nil { Text("현재 작업").tag("run") }
+                            Text("일반").tag("")
+                            ForEach(data.folders ?? []) { Text(verbatim:$0.name).tag($0.id) }
+                        }.controlSize(.small).frame(width:208,alignment:.trailing)
+                    } else {
+                        TextField(section == 0 ? tr("도구 및 시스템 명령어 검색") : tr("패키지 검색"),text:$toolSearch)
+                            .textFieldStyle(.roundedBorder).controlSize(.small).frame(width:208)
+                    }
+                }.frame(height:26).onChange(of:section) { _,_ in toolSearch = "" }
+                Divider()
+                if !data.clients.isEmpty && section == 0 && toolSearch.isEmpty {
                     VStack(spacing: 2) {
                         ForEach(data.clients, id: \.key) { cli in cliRow(cli) }
                     }
                     Divider()
                 }
-                HStack {
-                    Text("개발 도구").fontWeight(.semibold)
-                    Text(verbatim: String(data.tools?.filter(\.found).count ?? 0))
-                        .monospacedDigit().foregroundStyle(.secondary)
-                    Spacer()
-                    TextField("도구 및 시스템 명령어 검색", text: $toolSearch)
-                        .textFieldStyle(.roundedBorder).controlSize(.small).frame(width: 208)
-                }
+                let query = toolSearch.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
                 ScrollView {
-                    developerTools(data)
+                    VStack(alignment:.leading,spacing:6) {
+                        if data.brew != true {
+                            Text("실행 Mac에 Homebrew가 필요합니다.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        if section == 0 { installed(data,query:query) }
+                        else if section == 1 { suggested(data) }
+                        else if data.brew == true { search(query) }
+                    }.frame(maxWidth:.infinity,alignment:.leading)
                         .padding(.trailing, NSScroller.preferredScrollerStyle == .overlay ? 18 : 0)
                 }
-                .id(toolSearch)
+                .id(String(section) + toolSearch)
                 .scrollBounceBehavior(.basedOnSize)
                 .padding(.trailing, NSScroller.preferredScrollerStyle == .overlay ? -18 :
                     -NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
@@ -362,7 +464,7 @@ private struct EnvironmentEditor: View {
                 } else if tab == 3 {
                     tools.frame(width: 624, height: 364).padding(.top,16)
                         .task {
-                            if installing.isEmpty { await refresh() }
+                            if installing.isEmpty { await refresh(); await loadPackages() }
                         }
                         .task(id:data?.pendingCLI) {
                             while !Task.isCancelled && data?.pendingCLI == true {
@@ -379,7 +481,13 @@ private struct EnvironmentEditor: View {
                 }
             }.frame(width:672,height:396,alignment:.top)
         }.frame(width:672)
-        .onAppear { if run != nil { tab = 3 } }
+        .onAppear {
+            if run != nil || folder != nil {
+                scope = folder ?? "run"
+                section = 1
+                tab = 3
+            }
+        }
         .onChange(of:tab) { _, value in if value == 2 { openedModels = true } }
         .alert(item:$selected) { tool in
             if ["claude","codex","agy"].contains(tool.id) {
@@ -388,10 +496,11 @@ private struct EnvironmentEditor: View {
                       primaryButton:.default(Text("업데이트")) { Task { await refresh(tool.id) } },
                       secondaryButton:.cancel())
             }
-            return Alert(title:Text("실행 Mac에 설치할까요?"),
-                  message:Text(verbatim:"brew install --formula " + tool.id + "\n" + tr("공용 개발 도구와 의존성이 추가됩니다.")),
-                  primaryButton:.default(Text("설치")) { Task { await refresh(tool.id) } },
-                  secondaryButton:.cancel())
+            let action = tr(tool.found ? "업데이트" : "설치")
+            let target = tr(Endpoint.hostLabel) + " · " + tool.channel + " · " + tool.name
+            return Alert(title:Text(action + " · " + tool.name),
+                message:Text(target + "\n" + tr("패키지와 의존성이 변경됩니다. 설치 스크립트가 실행될 수 있습니다.")),
+                primaryButton:.default(Text(action)) { Task { await apply(tool) } },secondaryButton:.cancel())
         }
     }
 }
