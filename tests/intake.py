@@ -52,12 +52,30 @@ class Intake(unittest.TestCase):
             self.assertEqual([i["id"] for i in packet["items"]], ["R1", "R2"])
             self.assertEqual(len(packet["attachment_notes"]), 3)
 
+    def test_corruption(self):
+        png = io.BytesIO()
+        refs.Image.new("RGB", (256, 256), "blue").save(png, format="PNG")
+        packet = self.send({"a.png": png.getvalue()[:60], "b.pdf": b"%PDF-1.6",
+                            "c.ipynb": b'{"cells":[null]}', "d.zip": b"bad",
+                            "e.md": b"kept", "f.png": png.getvalue()})
+        self.assertEqual(packet["omitted"], 4)
+        self.assertEqual([i["id"] for i in packet["items"]], ["R1", "R2"])
+        self.assertEqual(packet["images"][0]["source"], "R2 image")
+
+    def test_finder_and_caches(self):
+        packet = self.send({"__MACOSX/._file": b"meta", "src/.DS_Store": b"meta",
+                            "src/__pycache__/module.pyc": b"cache", "build/x": b"x",
+                            "a\u202eb.py": b"", "lib.py": b"print(1)"}, True)
+        self.assertEqual(packet["omitted"], 5)
+        self.assertNotIn("\u202e", str(packet["attachment_notes"]))
+        self.assertEqual(len(packet["items"]), 1)
+
     def test_no_usable_content(self):
         with self.assertRaisesRegex(ValueError, "empty.txt"):
             self.send({"empty.txt": b""})
 
     def test_protected(self):
-        for name in (".env", "../outside", "id_rsa"):
+        for name in (".env", "../outside", "id_rsa", "build/.env", "__MACOSX/../bad"):
             with self.assertRaisesRegex(ValueError, "첨부 확인"):
                 self.send({name: b"", "ok.md": b"hello"}, True)
         with self.assertRaisesRegex(ValueError, "민감정보"):

@@ -26,7 +26,7 @@ jobs:
       - name: Test attachment intake
         run: |
           python3 -m venv "$RUNNER_TEMP/intake"
-          "$RUNNER_TEMP/intake/bin/python" -m pip install --only-binary=:all: defusedxml==0.7.1 pillow==13.0.0 pillow_heif==1.9.0
+          "$RUNNER_TEMP/intake/bin/python" -m pip install --only-binary=:all: defusedxml==0.7.1 pillow==13.0.0 pillow_heif==1.9.0 pypdfium2==5.15.2
           "$RUNNER_TEMP/intake/bin/python" -I -B tests/intake.py
       - name: Check tracked files for local data
         run: python3 -I .github/privacy.py
