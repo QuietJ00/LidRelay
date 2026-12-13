@@ -1,6 +1,9 @@
 """Private reference extraction on the 실행 Mac."""
 import tempfile, atexit, codecs, lzma, zlib
 import pypdfium2 as pdf
+import struct
+from xlrd.biffh import XLRDError
+from openpyxl.utils.exceptions import InvalidFileException
 import argparse, base64, hashlib, io, json, os, re, stat, subprocess, sys, tarfile, zipfile, gzip, warnings, unicodedata
 from pathlib import Path, PurePosixPath
 from defusedxml import ElementTree as ET
@@ -119,6 +122,10 @@ MAX_VISUALS = 512
 MAX_VISUAL_BYTES = 31 * Mi
 
 
+class MalformedDocument(Exception):
+    pass
+
+
 class Packet:
     def __init__(self):
         self.spool=tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent,prefix="extract-")
@@ -223,13 +230,17 @@ class Packet:
         item_start, skip_start = len(self.items), len(self.skip)
         try:
             self.extract(n, b, spec, depth, lines)
-        except (OSError, SyntaxError, json.JSONDecodeError, UnicodeDecodeError, KeyError,
+        except (MalformedDocument, XLRDError, InvalidFileException, struct.error,
+                subprocess.CalledProcessError, subprocess.TimeoutExpired,
+                OSError, SyntaxError, json.JSONDecodeError, UnicodeDecodeError, KeyError,
                 pdf.PdfiumError, zipfile.BadZipFile, tarfile.TarError, EOFError,
                 lzma.LZMAError, zlib.error) as exc:
             if isinstance(exc, OSError) and exc.errno is not None:
                 raise
             if lines or spec:
                 raise
+            # Protected paths and cumulative decompression costs are security
+            # checks, even when the enclosing archive is later found damaged.
             del self.items[item_start:]
             del self.skip[skip_start:]
             del self.images[start:]
@@ -302,7 +313,7 @@ class Packet:
                     w, h = page.get_size()
                     pic(lambda: page.render(scale=min(2.2, 1800 / max(w, h))).to_pil(), loc, optional=True)
                 elif not txt.strip():
-                    self.skip.append(display_name(n) + " " + loc + " 텍스트 없음")
+                    self.skip.append(display_name(n) + " " + loc + " · 텍스트 없음")
             doc.close()
         elif ext in (
             ".docx",
@@ -347,9 +358,15 @@ class Packet:
                 import openpyxl
 
                 mode = "cells+formulas"
-                book = openpyxl.load_workbook(
-                    stream, read_only=True, data_only=False, keep_links=False
-                )
+                try:
+                    book = openpyxl.load_workbook(
+                        stream, read_only=True, data_only=False, keep_links=False
+                    )
+                except (ValueError, IndexError, TypeError) as exc:
+                    from defusedxml.common import DefusedXmlException
+                    if isinstance(exc, DefusedXmlException):
+                        raise
+                    raise MalformedDocument() from exc
                 for sheet in book:
                     sheet.reset_dimensions()
                     for row in sheet.iter_rows():
@@ -519,7 +536,7 @@ class Packet:
             if not args.text_only:
                 im = Image.open(stream)
                 if getattr(im, "n_frames", 1) > 1:
-                    self.skip.append(display_name(n) + " 첫 프레임만 처리")
+                    self.skip.append(display_name(n) + " · 첫 프레임만 처리")
                 pic(lambda: im, "image")
         elif ext == ".ipynb":
             mode = "notebook-source"
@@ -553,12 +570,12 @@ class Packet:
             notice = f"시각 자료 {omitted_visuals}개는 전송 한도로 분석에서 제외되었습니다."
             if parts or len(self.images) > start:
                 put("첨부 처리 내역", notice)
-            self.skip.append(display_name(n) + " · " + notice)
+            self.skip.append(display_name(n) + f" ({omitted_visuals}) · 시각 자료 전송 한도")
         txt = "\n".join(("[" + k + "]\n" if k else "") + v for k, v in parts)
         if not txt and len(self.images) == start:
             if omitted_visuals:
                 return
-            self.skip.append(display_name(n) + " 읽을 내용 없음/미지원")
+            self.skip.append(display_name(n) + " · 읽을 내용 없음/미지원")
             return
         check(not secret.search(txt), f"{idx} 민감정보 의심. 전송 중단")
         self.items.append(dict(id=idx, name=n, mode=mode, sha256=sha(b), text=txt))
@@ -743,7 +760,7 @@ def main():
         images=pack.images,
         omitted=len(pack.skip),
         attachment_notes=[s[-180:] for s in pack.skip[:100]] + (
-            [f"그 외 {len(pack.skip)-100}개"] if len(pack.skip)>100 else []
+            [f"{len(pack.skip)-100} · 추가 항목"] if len(pack.skip)>100 else []
         ),
     )
     body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()

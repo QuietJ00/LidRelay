@@ -56,11 +56,27 @@ class Intake(unittest.TestCase):
         png = io.BytesIO()
         refs.Image.new("RGB", (256, 256), "blue").save(png, format="PNG")
         packet = self.send({"a.png": png.getvalue()[:60], "b.pdf": b"%PDF-1.6",
-                            "c.ipynb": b'{"cells":[null]}', "d.zip": b"bad",
+                            "c.ipynb": b'{"cells":[null]}', "d.zip": b"bad", "g.xls": b"broken", "h.ppt": b"invalid",
                             "e.md": b"kept", "f.png": png.getvalue()})
-        self.assertEqual(packet["omitted"], 4)
+        self.assertEqual(packet["omitted"], 6)
         self.assertEqual([i["id"] for i in packet["items"]], ["R1", "R2"])
         self.assertEqual(packet["images"][0]["source"], "R2 image")
+
+    def test_legacy_and_spreadsheet(self):
+        book = io.BytesIO()
+        with zipfile.ZipFile(book, "w") as z:
+            z.writestr("xl/workbook.xml", b"<broken>")
+        packet = refs.Packet()
+        try:
+            with patch.object(refs.subprocess, "run", side_effect=refs.subprocess.TimeoutExpired("textutil", 20)):
+                packet.add("broken.rtf", b"bad")
+                packet.add("broken.doc", b"bad")
+            packet.add("bad.xlsx", book.getvalue())
+            packet.add("good.txt", b"ok")
+            self.assertEqual(len(packet.skip), 3)
+            self.assertEqual(packet.items[0]["id"], "R1")
+        finally:
+            packet.spool.cleanup()
 
     def test_finder_and_caches(self):
         packet = self.send({"__MACOSX/._file": b"meta", "src/.DS_Store": b"meta",

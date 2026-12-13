@@ -3,6 +3,11 @@ import SwiftUI
 struct DetailBody: View {
     let d: RunDetail
 
+    private func attachmentLabel(_ note: String) -> String {
+        guard let separator = note.range(of: " · ", options: .backwards) else { return note }
+        return String(note[..<separator.upperBound]) + tr(String(note[separator.upperBound...]))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -16,7 +21,7 @@ struct DetailBody: View {
             }
             if let notes = d.attachmentNotes, !notes.isEmpty {
                 DisclosureGroup {
-                    Text(verbatim: notes.joined(separator: "\n"))
+                    Text(verbatim: notes.map(attachmentLabel).joined(separator: "\n"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
