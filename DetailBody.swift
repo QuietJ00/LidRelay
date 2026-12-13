@@ -14,6 +14,19 @@ struct DetailBody: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(tint(d.label))
             }
+            if let notes = d.attachmentNotes, !notes.isEmpty {
+                DisclosureGroup {
+                    Text(verbatim: notes.joined(separator: "\n"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    Label(tr("첨부 처리 내역"), systemImage: "paperclip")
+                        .font(.callout.weight(.medium))
+                }
+            }
             if let files = d.files, !files.isEmpty {
                 Divider()
                 ResultFiles(runID:d.id, files:files)

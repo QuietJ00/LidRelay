@@ -647,3 +647,5 @@
 "실행 Mac에서 작업이 끝나면 새 CLI 버전을 설치합니다." = "Install new CLI versions after active jobs finish on the execution Mac.";
 "CLI를 업데이트할까요?" = "Update CLI?";
 "진행 중인 작업이 끝나면 업데이트합니다. 저장한 모델은 유지됩니다." = "Updates after active jobs finish. Saved model choices are preserved.";
+
+"첨부 처리 내역" = "Attachment details";

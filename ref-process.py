@@ -37,6 +37,10 @@ def safe(n):
     )
 
 
+def display_name(name):
+    return "".join(c if c.isprintable() else "?" for c in name)[-100:]
+
+
 def sha(b):
     return hashlib.sha256(b).hexdigest()
 
@@ -120,6 +124,7 @@ class Packet:
         atexit.register(self.spool.cleanup)
         self.items = []
         self.skip = []
+        self.blocked = []
         self.images = []
         self.visual_bytes = 0
         self.total = 0
@@ -159,7 +164,7 @@ class Packet:
                 (".app", ".bundle", ".framework", ".photoslibrary")
             )
         ):
-            self.skip.append("숨김/민감 경로 또는 링크")
+            self.blocked.append(("보호된 경로" if secret.search(n) else display_name(n)) + " · 숨김/민감 경로 또는 링크")
             return
         if p.is_dir():
             for sub in sorted(p.iterdir()):
@@ -198,13 +203,28 @@ class Packet:
         self.add(n, b, spec, 0, lines)
 
     def add(self, n, b, spec=None, depth=0, lines=None):
+        # A malformed leaf must not leave orphan visuals or shift later R/V IDs.
+        start, size = len(self.images), self.visual_bytes
+        try:
+            self.extract(n, b, spec, depth, lines)
+        except (Image.UnidentifiedImageError, json.JSONDecodeError, ET.ParseError):
+            if lines or spec:
+                raise
+            del self.images[start:]
+            self.visual_bytes = size
+            self.skip.append(display_name(n) + " · 파일 형식 또는 내용 오류")
+
+    def extract(self, n, b, spec, depth, lines):
         self.count += 1
         check(self.count <= 3000, "최대 3000개 파일")
         if not safe(n) or "/.git/" in n:
-            self.skip.append("민감 또는 안전하지 않은 경로")
+            self.blocked.append(("보호된 경로" if secret.search(n) else display_name(n)) + " · 민감 또는 안전하지 않은 경로")
             return
         n = unicodedata.normalize("NFC", n)
         check(len(n.encode()) <= 500, "경로가 너무 깁니다")
+        if not b and not (spec or lines):
+            self.skip.append(n + " · 빈 파일")
+            return
         ext = Path(n).suffix.lower()
         stream = io.BytesIO(b)
         idx = "R%d" % (len(self.items) + 1)
@@ -333,7 +353,7 @@ class Packet:
                     if i.is_dir():
                         continue
                     if not safe(i.filename) or stat.S_ISLNK(i.external_attr >> 16):
-                        self.skip.append("ZIP 링크/제외 경로")
+                        self.blocked.append(("보호된 경로" if secret.search(i.filename) else display_name(i.filename)) + " · ZIP 링크/제외 경로")
                         continue
                     self.add(n + "/" + i.filename, z.read(i), None, 1)
                 return
@@ -370,7 +390,7 @@ class Packet:
                             continue
                         name = t.name.removeprefix("./")
                         if not t.isfile() or not safe(name):
-                            self.skip.append("TAR 링크/제외 경로")
+                            self.blocked.append(("보호된 경로" if secret.search(name) else display_name(name)) + " · TAR 링크/제외 경로")
                             continue
                         self.expanded += t.size
                         check(self.expanded <= 512 * Mi, "압축 해제 한도 초과")
@@ -501,10 +521,13 @@ class Packet:
                 put("", v)
         if omitted_visuals:
             notice = f"시각 자료 {omitted_visuals}개는 전송 한도로 분석에서 제외되었습니다."
-            put("첨부 처리 내역", notice)
-            print(n, notice)
+            if parts or len(self.images) > start:
+                put("첨부 처리 내역", notice)
+            self.skip.append(n + " · " + notice)
         txt = "\n".join(("[" + k + "]\n" if k else "") + v for k, v in parts)
         if not txt and len(self.images) == start:
+            if omitted_visuals:
+                return
             self.skip.append(n + " 읽을 내용 없음/미지원")
             return
         check(not secret.search(txt), f"{idx} 민감정보 의심. 전송 중단")
@@ -641,13 +664,16 @@ def main():
             print("세 서비스에는 슬라이드 본문 텍스트를 전달합니다. 원본은 작업 폴더에 보관합니다.")
         else:
             pack.file(v, v.name, spec, lines)
+    if pack.blocked and args.yes and not args.preview:
+        raise ValueError("첨부 확인 필요 · " + pack.blocked[0] + " 항목을 제거한 뒤 다시 보내세요.")
+    pack.skip = pack.blocked + pack.skip
     for s in pack.skip[:20]:
         print("제외:", s)
     if pack.skip:
         print("제외/부분 처리:", len(pack.skip))
     check(
         slide_packet or pack.items or not (args.ref or args.ref_pages or args.ref_lines),
-        "전달 가능한 자료가 없습니다",
+        "읽을 수 있는 첨부가 없습니다. " + (pack.skip[0] if pack.skip else "파일 내용을 확인하세요."),
     )
     for e in pack.items:
         print(
@@ -686,6 +712,9 @@ def main():
         items=pack.items,
         images=pack.images,
         omitted=len(pack.skip),
+        attachment_notes=[s[-180:] for s in pack.skip[:100]] + (
+            [f"그 외 {len(pack.skip)-100}개"] if len(pack.skip)>100 else []
+        ),
     )
     body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
     check(len(body)<=40*Mi,"이미지 및 메타데이터 전송량 초과")
@@ -701,8 +730,6 @@ def main():
         print("텍스트 전용: 모든 시각 정보 제외")
     if args.preview:
         return
-    if pack.skip and args.yes:
-        raise ValueError("제외 항목이 있어 무인 전송 중단. --yes 없이 확인하세요")
     if not args.yes and input(
         "세 서비스에 위 범위로 전송하시겠습니까? [y/N] "
     ).strip().lower() not in ("y", "yes"):

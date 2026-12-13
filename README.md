@@ -5,6 +5,8 @@
 
 ## English
 
+**7.4.1** · Empty package markers and unreadable entries are listed in Task details → Attachment details. Usable files continue through intake. Protected paths, sensitive content and unsafe archives can still block submission.
+
 **7.4** · Attachment reviews retain visual references and earlier analysis across steps. Linked PowerPoint speaker notes can be sent to the selected AI providers. Update the app and run `bash setup.sh local` on the Local Mac or `bash setup.sh remote` on the SSH host from the same source version. Choose **Settings → AI & Models → Task allocation** to control collaboration globally or by project.
 
 [Workspace guide · goals, debate, search, branching and updates](docs/workspace.md#english)
@@ -34,6 +36,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**7.4.1** · 빈 파일과 읽을 수 없는 항목은 작업 상세 → 첨부 처리 내역에서 확인할 수 있습니다. 읽을 수 있는 자료로 작업을 계속합니다. 민감정보와 보호된 경로, 위험한 압축 파일은 여전히 전송이 차단될 수 있습니다.
 
 **7.4** · 첨부 검토 중 앞서 확인한 이미지와 계산 근거를 다음 단계에서도 참조합니다. PowerPoint 발표자 노트도 선택한 AI 제공자에게 전달될 수 있습니다. 앱과 같은 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 SSH 호스트에서 `bash setup.sh remote`를 실행하세요. **설정 → AI 및 모델 → 작업 분배**에서 전체 또는 프로젝트별로 협업 방식을 선택할 수 있습니다.
 
