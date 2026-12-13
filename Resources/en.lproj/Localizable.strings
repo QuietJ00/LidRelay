@@ -309,7 +309,6 @@
 "어떤 작업을 맡길까요?" = "What task would you like to assign?";
 "어제 " = "Yesterday ";
 "언어" = "Language";
-"언어 변경은 앱을 다시 열면 적용됩니다." = "Restart to apply the language change.";
 "업데이트 확인" = "Check for updates";
 "업데이트 확인 중" = "Checking for updates";
 "없음" = "None";
@@ -533,7 +532,6 @@
 "표시할 스킬이 없습니다" = "No skills to show";
 "표시할 한도 없음" = "No limits to show";
 "프로젝트" = "Project";
-"프로젝트 관련 도구" = "Related tools";
 "프로젝트 만들기" = "Create project";
 "프로젝트 선택" = "Choose project";
 "프로젝트 설정" = "Project settings";
@@ -617,7 +615,6 @@
 "기본 경로" = "Standard routing";
 "일부 분석 완료" = "Partial analysis";
 "AI가 요청과 첨부 자료를 보고 단독 처리할지, 다른 AI와 나눌지 결정합니다." = "AI uses the request and attachments to decide whether to work alone or split the analysis.";
-"추가 분석 없이 기존 실행과 검토 단계를 사용합니다." = "Uses the existing execution and review stages without additional analysis.";
 "기본 실행" = "Standard workflow";
 "분석 1개까지" = "Up to 1 analysis";
 "분석 2개까지" = "Up to 2 analyses";
@@ -628,8 +625,6 @@
 "실행기의 협업 설정을 확인하세요." = "Check the runner’s collaboration settings.";
 "작업 분배만 저장되었습니다. 모델 설정을 다시 확인하세요." = "Only task allocation was saved. Check model settings.";
 "작업 분배를 사용하려면 실행기를 7.1 이상으로 업데이트하세요." = "Update the runner to 7.1 or later for task allocation.";
-"AI가 분배합니다. 요청과 자료 일부를 다른 AI에 보내며 사용량이 늘 수 있습니다." = "AI may share your request and excerpts with other providers. This can increase usage.";
-"요청에 /team을 넣으면 다른 AI에도 자료 일부를 보내 분석합니다." = "Include /team to share excerpts with other providers for analysis.";
 "단계" = "Stage";
 "기본 모델" = "Base model";
 "기본 추론 강도" = "Base effort";
@@ -659,12 +654,10 @@
 "추가 항목" = "Additional entries";
 "미감지" = "Not detected";
 "개발 도구" = "Developer tools";
-"설치 버튼이 없는 도구는 실행 Mac에서 직접 설정하세요." = "Set up tools without an Install button on the execution Mac.";
 "실행 Mac에서 Homebrew를 찾지 못했습니다. 일부 도구의 설치 버튼을 사용하려면 Homebrew가 필요합니다." = "Homebrew was not found on the execution Mac. Install Homebrew there to enable supported tool installs.";
 "기기 검사 실행기" = "Device test runner";
 "연결 설정됨" = "Configured";
 "미설정" = "Not configured";
-"추가 개발 도구" = "Additional tools";
 "시스템 명령어" = "System commands";
 "실행 경로에서 도구를 찾지 못했습니다." = "No matching tools in the search paths.";
 "도구 및 시스템 명령어 검색" = "Search tools and commands";
@@ -675,9 +668,14 @@
 "추천할 도구가 없습니다." = "No tools suggested.";
 "현재 작업" = "Current task";
 "업데이트 확인 불가" = "Updates unavailable";
-"Homebrew 패키지 이름을 입력하세요." = "Enter a Homebrew package name.";
 "실행 Mac에 Homebrew가 필요합니다." = "Homebrew is required on the execution Mac.";
 "실행기의 개발 도구 기능을 업데이트하세요." = "Update the runner to manage packages.";
 "패키지와 의존성이 변경됩니다. 설치 스크립트가 실행될 수 있습니다." = "This changes packages and dependencies. Installation scripts may run.";
 "설치 후 계속" = "Install and Continue";
 "개발 도구를 설치하고 계속할까요?" = "Install development tools and continue?";
+"개발 환경 응답 형식을 확인할 수 없습니다." = "Unrecognized development environment response.";
+"다시 열면 적용됩니다." = "Reopen the app to apply.";
+"다른 AI와 자료 일부 공유 · 추가 사용량 발생 가능" = "Shares some data with other AI providers. May increase usage.";
+"/team 요청 시 다른 AI와 자료 일부 공유" = "Shares some data with other AI providers on /team requests.";
+"기억 후보" = "Suggested memories";
+"작업 분배 설정을 불러오지 못했습니다." = "Could not load task distribution settings.";

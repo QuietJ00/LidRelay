@@ -83,12 +83,12 @@ struct UpdateRecord: Codable {
         guard !busy, staged == nil, let id=Bundle.main.bundleIdentifier,
               let build=Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") else { return }
         busy = true
-        status = tr("업데이트 확인 중")
+        status = ""
         Task {
             defer { busy = false }
             do {
                 guard let (candidate, digest) = try await Self.prepare(id,Bundle.main.bundleURL,build) else {
-                    status = tr("최신 버전입니다.")
+                    status = manual ? tr("최신 버전입니다.") : ""
                     return
                 }
                 if manual {
