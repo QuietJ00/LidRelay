@@ -87,7 +87,7 @@ module Toolchain
     db=catalog
     ids=db['runs'].keys.select do |id|
       thread=db['threads'][db['runs'][id]]
-      thread && !thread['trashed_at'] && (req['run'] ? id==req['run'] : thread['folder']==req.fetch('folder'))
+      thread && !thread['trashed_at'] && (req['run'] ? id==req['run'] : thread['folder'].to_s==req.fetch('folder'))
     end
     related=[]
     requested=[]
@@ -96,6 +96,9 @@ module Toolchain
       related |= recommendations(state) if state['kind']=='run'
       requested |= ToolRequests.clean(state.dig('info','requested_tools'))
     end
+    aliases={'adb'=>'android-platform-tools','dotnet'=>'dotnet-sdk'}
+    preferred=requested.map{|name|name.split('@',2).first}
+    related.reject!{|name|preferred.include?(aliases.fetch(name,name))}
     {recommendations:related,requestedTools:requested}
   end
 

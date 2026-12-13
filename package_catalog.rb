@@ -27,15 +27,34 @@ module PackageCatalog
     command(brew,type=='formula' ? 'formulae' : 'casks').split.select{|n|NAME.match?(n)}.uniq
   end
 
+  # A short name may refer to a third-party tap. Keep those rows read-only.
+  def external(brew,type)
+    command(brew,'list','--full-name',"--#{type}").split.map do |entry|
+      next unless entry.include?('/') && !entry.start_with?("homebrew/#{TYPES.fetch(type)}/")
+      "#{type}:#{entry.split('/').last}"
+    end.compact
+  end
+
+  def verify_origin(brew,type,name)
+    info=JSON.parse(command(brew,'info','--json=v2',"--#{type}",name))
+    rows=info.fetch(type=='formula' ? 'formulae' : 'casks')
+    key=type=='formula' ? 'full_name' : 'token'
+    unless rows.size==1 && rows.first['tap']=="homebrew/#{TYPES.fetch(type)}" && rows.first[key]==name
+      raise 'Homebrew 공식 패키지의 출처를 확인할 수 없습니다.'
+    end
+  end
+
   def list(brew)
     reads=[['formula','names'],['cask','names'],['formula','installed'],['cask','installed']].map do |type,method|
       Thread.new { method=='names' ? names(brew,type) : installed(brew,type) }
     end
     updates=Thread.new do
+      excluded=TYPES.keys.flat_map{|type|external(brew,type)}
       data=JSON.parse(command(brew,'outdated','--json=v2'))
       (%w[formulae casks]).each_with_object({}) do |key,result|
         data.fetch(key).each do |row|
-          result["#{key=='formulae' ? 'formula' : 'cask'}:#{row['name']}"]=row['current_version'].to_s
+          id="#{key=='formulae' ? 'formula' : 'cask'}:#{row['name']}"
+          result[id]=row['current_version'].to_s unless excluded.include?(id)
         end
       end
     rescue RuntimeError,JSON::ParserError,KeyError
@@ -55,6 +74,8 @@ module PackageCatalog
     File.open(File.join(BASE,'toolchain.lock'),File::RDWR|File::CREAT,0600) do |lock|
       raise '다른 설치가 진행 중입니다.' unless lock.flock(File::LOCK_EX|File::LOCK_NB)
       raise 'Homebrew 목록을 다시 확인하세요.' unless names(brew,type).include?(name)
+      raise '외부 저장소 패키지는 직접 관리하세요.' if external(brew,type).include?(key)
+      verify_origin(brew,type,name)
       before=installed(brew,type)[key]
       return {} if operation=='install' && before
       raise '설치 버전을 확인하세요.' if operation=='upgrade' && !before
