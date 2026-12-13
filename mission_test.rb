@@ -39,6 +39,25 @@ class MissionTest < Minitest::Test
     assert_nil Mission.report(@state)['items'][0]['evidence']
     assert_raises(ArgumentError){Mission.configure(@state,{'goals'=>['']})}
   end
+  def test_command_discovery_never_executes_or_installs_discovered_names
+    Dir.mktmpdir do |dir|
+      marker=File.join(dir,'ran')
+      %w[fresh-command node claude .hidden].each do |name|
+        path=File.join(dir,name)
+        File.write(path,"#!/bin/sh\ntouch '#{marker}'\n")
+        File.chmod(0700,path)
+      end
+      File.write(File.join(dir,'plain'),'text')
+      Dir.mkdir(File.join(dir,'folder'))
+      File.symlink('missing',File.join(dir,'broken'))
+      assert_equal [['fresh-command'],[]],Toolchain.discover([dir,dir])
+      refute File.exist?(marker)
+      assert_raises(ArgumentError){ Toolchain.api('install'=>'fresh-command','confirm'=>'fresh-command') }
+      File.unlink(File.join(dir,'fresh-command'))
+      assert_equal [[],[]],Toolchain.discover([dir])
+    end
+  end
+
   def test_unverified_tool_output
     @state['kind']='agent'
     @state['steps']=[{'result'=>{'exit'=>0,'output'=>'func count()'}}]

@@ -13,11 +13,45 @@ module Toolchain
     'simctl'=>['Xcode · Simulator','simctl',%w[ios macos]],'docker'=>['Docker CLI','docker',[]]
   }.freeze
   INSTALL=%w[node pnpm uv go rust cmake gradle maven].freeze
-  DIRS=[File.join(Dir.home,'.local/bin'),'/opt/homebrew/bin','/usr/local/bin','/usr/bin'].freeze
+  SYSTEM_DIRS=%w[/usr/bin /bin /usr/sbin /sbin].freeze
+  USER_DIRS=%w[.local/bin .cargo/bin .bun/bin go/bin .dotnet/tools .npm-global/bin .volta/bin .pyenv/shims .asdf/shims .local/share/mise/shims Library/pnpm].freeze
+
+  def paths
+    (USER_DIRS.map{|dir|File.join(Dir.home,dir)} + %w[/opt/homebrew/bin /usr/local/bin] +
+      ENV.fetch('PATH','').split(':').select{|path| path.start_with?('/') && path!='/' } +
+      SYSTEM_DIRS).map{|dir| File.expand_path(dir)}.uniq
+  end
+
+  def runnable?(path)
+    File.file?(path) && File.executable?(path)
+  end
+
   def location(exe)
     return system('/usr/bin/xcrun','--find',exe,out:File::NULL,err:File::NULL) if %w[swift simctl].include?(exe)
-    DIRS.any?{|dir|File.executable?(File.join(dir,exe))}
+    paths.any?{|dir|runnable?(File.join(dir,exe))}
   end
+
+  # Discovery is read-only. Never execute a discovered binary or use its name as a formula.
+  def discover(dirs=paths)
+    known = TOOLS.values.map{|_,exe,_| exe} + %w[claude codex agy lidrelay lidrelay-local codex-code-mode-host]
+    commands = {}
+    dirs.each do |dir|
+      next unless File.directory?(dir)
+      system_dir = SYSTEM_DIRS.include?(File.realpath(dir))
+      Dir.each_child(dir) do |name|
+        next unless name.valid_encoding? && name.match?(/\A[[:alnum:]_][[:alnum:]_.+@-]{0,95}\z/)
+        next if commands.key?(name) || known.include?(name)
+        next unless runnable?(File.join(dir,name))
+        commands[name] = system_dir
+        break if commands.size >= 8192
+      end
+      break if commands.size >= 8192
+    rescue SystemCallError
+      next
+    end
+    commands.keys.sort_by(&:downcase).partition{|key| !commands[key]}
+  end
+
   def api(req)
     if req['update']
       id=req['update']
@@ -55,9 +89,13 @@ module Toolchain
     rows=TOOLS.map do |k,(name,exe,kinds)|
       {id:k,name:name,found:location(exe)==true,installable:!!brew && INSTALL.include?(k),relevant:!(kinds & targets).empty?}
     end
+    extra,system_commands = req['check']=='periodic' ? [[],[]] : discover
+    extra.each do |exe|
+      rows << {id:"path:#{exe}",name:exe,found:true,installable:false,relevant:false}
+    end
     updates=CodexUpdate::IDS.map do |key|
       Thread.new { CodexUpdate.inspect_cli(key,req['check'],req['update']==key) }
     end.map(&:value)
-    {tools:rows,cliUpdates:updates,automaticCLI:CodexUpdate.automatic,codexCLI:updates[1],worker:!!PlatformChecks.bridge,brew:!!brew}
+    {tools:rows,systemCommands:system_commands,cliUpdates:updates,automaticCLI:CodexUpdate.automatic,codexCLI:updates[1],worker:!!PlatformChecks.bridge,brew:!!brew}
   end
 end
