@@ -73,9 +73,13 @@ def capture(args, dir, limit, tag, log_dir, env = {}, budget = nil)
       Process.kill('KILL',-pid)
     rescue Errno::ESRCH
       # The group is already gone.
-    ensure
-      Process.wait(pid) rescue nil
+    rescue Errno::EPERM
+      # Darwin can report EPERM if only a zombie leader remains.
+      # A live child that cannot be signalled is a real permission failure.
+      raise unless Process.waitpid(pid,Process::WNOHANG)
+      pid=nil
     end
+    Process.wait(pid) if pid
     raise "#{tag}: timed out"
   end
   [st.exitstatus,File.binread(out,700_000).to_s,File.binread(err,30_000).to_s]
