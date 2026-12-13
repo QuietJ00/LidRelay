@@ -75,6 +75,7 @@ struct LibraryReply: Decodable {
     var codexCLI: CLIUpdateStatus?
     var cliUpdates: [CLIUpdateStatus]?
     var automaticCLI: Bool?
+    var systemCommands: [String]?
     var clients: [CLIUpdateStatus] { cliUpdates ?? codexCLI.map { [$0] } ?? [] }
     var pendingCLI: Bool { clients.contains { $0.pending } }
     var tools: [DevTool]?, worker: Bool?, brew: Bool?

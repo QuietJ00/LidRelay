@@ -657,3 +657,14 @@
 "첫 프레임만 처리" = "First frame only";
 "시각 자료 전송 한도" = "Visual upload limit";
 "추가 항목" = "Additional entries";
+"미감지" = "Not detected";
+"개발 도구" = "Developer tools";
+"설치 버튼이 없는 도구는 실행 Mac에서 직접 설정하세요." = "Set up tools without an Install button on the execution Mac.";
+"실행 Mac에서 Homebrew를 찾지 못했습니다. 일부 도구의 설치 버튼을 사용하려면 Homebrew가 필요합니다." = "Homebrew was not found on the execution Mac. Install Homebrew there to enable supported tool installs.";
+"기기 검사 실행기" = "Device test runner";
+"연결 설정됨" = "Configured";
+"미설정" = "Not configured";
+"추가 개발 도구" = "Additional tools";
+"시스템 명령어" = "System commands";
+"실행 경로에서 도구를 찾지 못했습니다." = "No matching tools in the search paths.";
+"도구 및 시스템 명령어 검색" = "Search tools and commands";
