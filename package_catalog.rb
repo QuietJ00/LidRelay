@@ -78,12 +78,22 @@ module PackageCatalog
       raise 'Homebrew 목록을 다시 확인하세요.' unless names(brew,type).include?(name)
       raise '외부 저장소 패키지는 직접 관리하세요.' if external(brew,type).include?(key)
       verify_origin(brew,type,name)
-      before=installed(brew,type)[key]
+      inventory=installed(brew,type)
+      before=inventory[key]
       checked=BottleTrust.check!(brew,name)
+      checked.each do |token,expected|
+        next if operation=='upgrade' && token==name
+        current=inventory["formula:#{token}"]
+        raise "검증한 버전과 다릅니다 · #{token} #{expected} 필요" if current && !current.split(', ').include?(expected)
+      end
       return {verified:checked} if operation=='install' && before
       raise '설치 버전을 확인하세요.' if operation=='upgrade' && !before
       command(brew,operation,'--force-bottle',"--#{type}","homebrew/#{TYPES.fetch(type)}/#{name}")
-      after=installed(brew,type)[key]
+      inventory=installed(brew,type)
+      checked.each do |token,expected|
+        raise "설치 버전 확인 실패 · #{token}" unless inventory.fetch("formula:#{token}",'').split(', ').include?(expected)
+      end
+      after=inventory[key]
       raise '설치 버전을 확인하세요.' unless after && after!=before
       {verified:checked}
     end

@@ -38,6 +38,7 @@ module ToolInstall
     cellar=File.join(File.dirname(File.dirname(brew)),'Cellar')
     prefix=File.realpath(File.join(File.dirname(cellar),'opt',name))
     raise '설치 경로를 확인하세요.' unless File.dirname(prefix)==File.join(cellar,name)
+    raise '설치된 버전이 검증한 패키지와 다릅니다.' unless File.basename(prefix)==verified.fetch(name)
     receipt=JSON.parse(File.read(File.join(prefix,'INSTALL_RECEIPT.json')))
     raise '공식 바이너리 설치 기록이 필요합니다.' unless receipt['poured_from_bottle'] && receipt.dig('source','tap')=='homebrew/core'
     seen[name]=prefix
@@ -59,12 +60,23 @@ module ToolInstall
   end
 
   def resume(s,job)
+    if s.fetch('tool_roots',{}).values.any?{|path|!File.directory?(path)}
+      s.delete('tool_roots')
+      s.delete('tool_versions')
+    end
     action=s['authorized']
     return true unless action && action['tool']=='homebrew'
     info=s.fetch('info')
-    items=action.fetch('packages')
-    raise '잘못된 설치 승인입니다.' unless action['run']==info['run_id'] &&
-      s['authorized_digest']==action_fingerprint(action) && items.size.between?(1,8)
+    items=action['packages']
+    unless action['run']==info['run_id'] && s['authorized_digest']==action_fingerprint(action) &&
+           items.is_a?(Array) && items.size.between?(1,8)
+      s.delete('authorized')
+      s.delete('authorized_digest')
+      s['finished']=true
+      info.merge!('status'=>'needs_user','finished_utc'=>utc,'agent_summary'=>'설치 승인 정보가 변경되어 중단했습니다.')
+      write_checkpoint(job,s)
+      return false
+    end
     info.merge!('status'=>'running','phase'=>'개발 도구 설치','agent_summary'=>'승인한 개발 도구를 설치하고 있습니다.')
     s['worker_pid']=Process.pid
     write_checkpoint(job,s)

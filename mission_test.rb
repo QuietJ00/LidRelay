@@ -148,7 +148,7 @@ class ToolchainTest < Minitest::Test
       else flunk op
       end
     end
-    BottleTrust.stub(:check!,['tree']) do
+    BottleTrust.stub(:check!,{'tree'=>'2.0'}) do
       PackageCatalog.stub(:command,mock) do
         list=PackageCatalog.list('brew')
         assert_equal '1.0',list[:versions]['formula:tree']
@@ -156,7 +156,7 @@ class ToolchainTest < Minitest::Test
         refute list[:upgrades].key?('formula:other')
         assert_equal ['sample-app'],list[:casks]
         req={'action'=>'toolchain','install'=>'formula:tree','operation'=>'upgrade','confirm'=>'upgrade:formula:tree'}
-        assert_equal({verified:['tree']},PackageCatalog.apply('brew',req))
+        assert_equal({verified:{'tree'=>'2.0'}},PackageCatalog.apply('brew',req))
         assert_equal '2.0',version
         assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
       end
@@ -187,7 +187,9 @@ class InstallResumeTest < Minitest::Test
     state=approve
     assert_raises(RuntimeError){approve}
     state['authorized']['packages']=['formula:other']
-    assert_raises(RuntimeError){ToolInstall.resume(state,@job)}
+    refute ToolInstall.resume(state,@job)
+    assert_equal 'needs_user',snapshot(@id)['info']['status']
+    assert_nil snapshot(@id)['authorized']
   end
 
   def test_untrusted_download_does_not_install
@@ -222,7 +224,7 @@ class InstallResumeTest < Minitest::Test
     @s.merge!('kind'=>'run','next'=>1)
     write_checkpoint(@job,@s)
     state=approve
-    PackageCatalog.stub(:apply,{verified:['hello']}) do
+    PackageCatalog.stub(:apply,{verified:{'hello'=>'1.0'}}) do
       PackageCatalog.stub(:installed,{'formula:hello'=>'1.0'}) do
         ToolInstall.stub(:roots,{'hello'=>'/opt/homebrew/Cellar/hello/1.0'}){assert ToolInstall.resume(state,@job)}
       end

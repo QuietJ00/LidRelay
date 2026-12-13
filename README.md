@@ -5,7 +5,7 @@
 
 ## English
 
-**7.6.0** · If a missing development tool blocks an agent or a coding stage, the model can request installation. Confirm the exact packages on the execution Mac in the conversation. Even Turbo requires confirmation. The runner checks official Homebrew core bottles, SHA-256 and GitHub build provenance for packages and dependencies before installation. It resumes the same checkpoint after success. Verification failure requires another decision. Install and sign in to GitHub CLI on the execution Mac. External taps, source builds and casks are excluded. A host install does not guarantee SDK, simulator or sandbox compatibility. Update the runner too.
+**7.6.0** · If a missing development tool blocks an agent or a coding stage, the model can request installation. Confirm the exact packages on the execution Mac in the conversation. Even Turbo requires confirmation. The runner checks official Homebrew core bottles, SHA-256 and GitHub build provenance for packages and dependencies before installation. It resumes the same checkpoint after success. Verification failure requires another decision. Before first use, install [GitHub CLI](https://cli.github.com/) separately on the execution Mac and run `gh auth login` and `gh auth status`. External taps, source builds and casks are excluded. A host install does not guarantee SDK, simulator or sandbox compatibility. Update the runner too.
 
 **7.4.1** · Empty package markers and unreadable entries are listed in Task details → Attachment details. Usable files continue through intake. Protected paths, sensitive content and unsafe archives can still block submission.
 
@@ -39,7 +39,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**7.6.0** · 자율 실행이나 개발 작업에 필수 도구가 없으면 AI가 설치 승인을 요청할 수 있습니다. 대화에서 대상 Mac과 패키지를 확인하고 ‘설치 후 계속’을 누르세요. Turbo에서도 승인이 필요합니다. 공식 Homebrew 바이너리와 의존성의 SHA-256 및 GitHub 빌드 증명을 확인한 뒤 설치합니다. 성공하면 같은 작업을 이어갑니다. 검증 실패 시 다시 승인을 받습니다. 실행 Mac에 GitHub CLI 설치와 로그인이 필요합니다. 외부 저장소, 소스 빌드, Cask는 제외됩니다. SDK와 시뮬레이터 설정이나 격리 환경 호환성은 별도입니다. 실행기도 업데이트하세요.
+**7.6.0** · 자율 실행이나 개발 작업에 필수 도구가 없으면 AI가 설치 승인을 요청할 수 있습니다. 대화에서 대상 Mac과 패키지를 확인하고 ‘설치 후 계속’을 누르세요. Turbo에서도 승인이 필요합니다. 공식 Homebrew 바이너리와 의존성의 SHA-256 및 GitHub 빌드 증명을 확인한 뒤 설치합니다. 성공하면 같은 작업을 이어갑니다. 검증 실패 시 다시 승인을 받습니다. 실행 Mac에서 [GitHub CLI](https://cli.github.com/)를 별도로 설치한 뒤 `gh auth login`과 `gh auth status`로 로그인을 확인하세요. 외부 저장소, 소스 빌드, Cask는 제외됩니다. SDK와 시뮬레이터 설정이나 격리 환경 호환성은 별도입니다. 실행기도 업데이트하세요.
 
 **7.4.1** · 빈 파일과 읽을 수 없는 항목은 작업 상세 → 첨부 처리 내역에서 확인할 수 있습니다. 읽을 수 있는 자료로 작업을 계속합니다. 민감정보와 보호된 경로, 위험한 압축 파일은 여전히 전송이 차단될 수 있습니다.
 

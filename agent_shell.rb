@@ -79,6 +79,7 @@ module AgentShell
       params=[]
       bins=[]
       tools.uniq.each_with_index do |root,i|
+        next unless File.directory?(root)
         unless root.match?(%r{\A(?:/opt/homebrew|/usr/local)/Cellar/[a-z0-9+_.@-]+/[^/:]+\z}) && File.realpath(root)==root
           raise ArgumentError,'Invalid package path'
         end

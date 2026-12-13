@@ -12,7 +12,7 @@ module BottleTrust
     paths.each do |path,sha|
       raise '설치 파일이 변경되었습니다.' unless File.file?(path) && !File.symlink?(path) && Digest::SHA256.file(path).hexdigest==sha
     end
-    tokens
+    tokens.zip(paths.map(&:last)).to_h
   end
 
   def verify!(brew,name)
@@ -28,7 +28,10 @@ module BottleTrust
     bottles=info.dig('bottle','stable','files') || {}
     raise '공식 파일과 체크섬이 다릅니다.' unless bottles.values.any?{|b| b['sha256']==sha && b['url'].to_s.start_with?('https://ghcr.io/v2/homebrew/core/')}
     attest!(path,file,sha)
-    [path,sha]
+    version=info.fetch('versions').fetch('stable')
+    version+="_#{info['revision']}" if info['revision'].to_i>0
+    raise '공식 바이너리 버전이 다릅니다.' unless file.start_with?("#{name}--#{version}.")
+    [path,sha,version]
   end
 
   def attest!(path,file,sha)
