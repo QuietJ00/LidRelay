@@ -326,6 +326,7 @@ def retry_delay(seconds)
 end
 
 require_relative 'tool_requests'
+require_relative 'tool_install'
 
 def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
   prompt=prompt+studio_context(s,job)+Mission.context(s,job)
@@ -350,7 +351,10 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
     suffix=attempts.empty? ? '' : "-retry#{attempts.values.sum}"
     correction=attempts['invalid_json']>0 ? "\nReturn one valid JSON object in the required schema only. Do not invoke tools or emit XML. Encode any action as a JSON field. No Markdown." : ''
     correction+="\nIf this needs deeper reasoning, return only {\"escalate\":true} instead of guessing." if adaptive
-    suggest=s['kind']=='agent' || (s['kind']=='run' && s['next']==0)
+    suggest=s['kind']=='agent' || (s['kind']=='run' && s['next']<2)
+    if s['tool_versions']
+      correction+="\nInstalled on this host for this task: #{JSON.generate(s['tool_versions'])}. Formula bin paths are available to agent shell commands. Verify actual use. Do not request these again. Continue from saved work."
+    end
     correction+=ToolRequests::GUIDE if suggest
     if s['kind']!='agent' && (s['indexed_refs'] || s['source_index'] || (s['kind']=='run' && !bounded_files(s['files']).equal?(s['files'])))
       view=WorkspaceView.new(s,job,provider,spec)
@@ -383,7 +387,13 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
       valid &&= f.empty? || f['document.json'].is_a?(String)
     end
     raise TransientCLI.new('invalid_json') unless valid
-    ToolRequests.record(s.fetch('info'),a) if suggest && a.key?('tool_requests')
+    if suggest && a.key?('tool_requests')
+      required=a.delete('requires_install')==true
+      if (s['kind']=='agent' && a['tool']=='blocked') || (s['kind']=='run' && required)
+        s['required_packages']=ToolRequests.clean(a['tool_requests'])
+      end
+      ToolRequests.record(s.fetch('info'),a)
+    end
     if view && s['kind']=='run' && s['next']<2
       view.merge!(a,s['files'].dup)
     elsif a['edits'] && a['edits']!=[]
@@ -1682,6 +1692,8 @@ def execute
     if resume
       state=JSON.parse(File.read(File.join(job,'checkpoint.json')))
       raise 'Unknown checkpoint format or run ID' unless state['version']==1 && state.dig('info','run_id')==run_id
+      return 0 if state['pending']
+      return 0 unless ToolInstall.resume(state,job)
       if state['kind']=='agent'
         outcome=run_agent(state,job,wait_override)
         return outcome unless outcome==:handoff
@@ -1736,6 +1748,7 @@ def execute
         puts "#{info['run_id']} [#{info['cycle']}/#{info['max_cycles']}]: #{state['audit_pending'] ? 'independent-recheck' : PHASES[state['next']][0]}"
         $stdout.flush
         perform_with_wait(state,job)
+        return 0 if state['kind']=='run' && ToolInstall.prepare(state)
       end
       state['finished']=true
       result_snapshot(state)
@@ -1770,9 +1783,9 @@ def execute
       info.delete('wake_at')
       state.delete('worker_pid')
       state.delete('checking')
-      info['finished_utc']=utc
+      info['finished_utc']=utc unless state['pending']
       write_checkpoint(job,state)
-      puts "Result: #{publish_checkpoint(state)}"
+      puts "Result: #{publish_checkpoint(state)}" unless state['pending']
       puts "Resume: #{INSTANCE} resume #{info['run_id']}" unless state['finished']
     end
     %w[verified review_required].include?(info['status']) ? 0 : 1

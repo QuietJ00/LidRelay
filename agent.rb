@@ -21,6 +21,7 @@ end
 
 def agent_phase(s)
   return '종료' if s['finished']
+  return '설치 승인 대기' if s.dig('pending','action','tool')=='homebrew'
   return '외부 요청 확인' if s['pending']
   s.dig('info','phase') || '작업 준비'
 end
@@ -199,14 +200,17 @@ end
 def agent_decision(id,nonce,action,mode=nil)
   raise '작업 ID 오류' unless id.is_a?(String) && RUN_PATTERN.match?(id)
   job=File.join(BASE,'runs',id)
+  install=false
   File.open(File.join(job,'run.lock'),File::RDWR|File::CREAT,0600) do |lock|
     raise '실행 중인 작업입니다.' unless lock.flock(File::LOCK_EX|File::LOCK_NB)
     s=snapshot(id)
     pending=s['pending']
-    raise '만료된 승인 요청입니다.' unless s['kind']=='agent' && pending && pending['nonce']==nonce && %w[allow deny].include?(action)
+    install=pending && pending.dig('action','tool')=='homebrew'
+    raise '만료된 승인 요청입니다.' unless !s['finished'] && (s['kind']=='agent' || install) && pending && pending['nonce']==nonce && %w[allow deny].include?(action)
     digest=action_fingerprint(pending['action'])
     if action=='allow'
       raise '변경된 요청입니다.' unless pending.fetch('digest',digest)==digest && pending['description']==JSON.pretty_generate(pending['action'])
+      raise '설치는 매번 승인이 필요합니다.' if install && mode
       RunPermission.set(s,mode,pending['action']) if mode
       s['authorized_digest']=digest
     end
@@ -214,7 +218,7 @@ def agent_decision(id,nonce,action,mode=nil)
     s.delete('pending')
     if action=='deny'
       s['finished']=true
-      s['info'].merge!('status'=>'agent_denied','finished_utc'=>utc,'agent_summary'=>'사용자가 외부 요청을 거절했습니다.')
+      s['info'].merge!('status'=>'agent_denied','finished_utc'=>utc,'agent_summary'=>(install ? '개발 도구 설치를 거절했습니다.' : '사용자가 외부 요청을 거절했습니다.'))
     else
       s['authorized']=pending['action']
       s['info']['status']='queued'
@@ -223,6 +227,7 @@ def agent_decision(id,nonce,action,mode=nil)
   end
   if action=='allow'
     ok=Host.launch('lidrelay.rb','resume',id)
+    ToolInstall.restore(job,id) if !ok && install
     raise "#{INSTANCE} resume #{id}" unless ok
   end
   0
@@ -675,7 +680,7 @@ def run_agent(s,job,override)
           s['active_command']=Digest::SHA256.hexdigest(command)
           write_checkpoint(job,s)
           before=Quality.outputs(work)
-          step['result']=AgentShell.run(work,command)
+          step['result']=AgentShell.run(work,command,tools:s.fetch('tool_roots',{}).values)
           s.delete('active_command')
           step['result']['output']=clean_note(step['result']['output'],6000)
           after=Quality.outputs(work)
@@ -717,6 +722,7 @@ def run_agent(s,job,override)
           end
         end
       when 'blocked'
+        break if ToolInstall.prepare(s)
         # Keep the blocker visible. Never synthesize success or publish workspace files here.
         info['independent_review']=false
         info['status']='needs_user'

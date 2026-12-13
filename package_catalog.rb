@@ -1,4 +1,4 @@
-# Only the settings panel can request a mutation. Never evaluate model output.
+require_relative 'bottle_trust'
 module PackageCatalog
   module_function
   TYPES={'formula'=>'core','cask'=>'cask'}.freeze
@@ -7,9 +7,9 @@ module PackageCatalog
     Dir.mktmpdir('brew-',BASE) do |tmp|
       env=ENV.keys.reject{|k|%w[HOME USER LOGNAME LANG TMPDIR LC_ALL].include?(k)}.to_h{|k|[k,nil]}
       env.merge!('PATH'=>'/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-        'HOMEBREW_NO_AUTO_UPDATE'=>'1','HOMEBREW_NO_INSTALL_CLEANUP'=>'1','HOMEBREW_NO_INSTALL_UPGRADE'=>'1')
+        'HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK'=>'1','HOMEBREW_NO_AUTO_UPDATE'=>'1','HOMEBREW_NO_INSTALL_CLEANUP'=>'1','HOMEBREW_NO_INSTALL_UPGRADE'=>'1')
       write=%w[install upgrade].include?(args.first)
-      rc,out,_=capture([brew,*args],tmp,write ? 840 : 15,'brew',tmp,env)
+      rc,out,_=capture([brew,*args],tmp,write ? 840 : (args.first=='fetch' ? 300 : 15),'brew',tmp,env)
       raise 'Homebrew 요청 실패 · 실행 Mac의 권한과 네트워크를 확인하세요.' unless rc==0
       raise 'Homebrew 목록이 너무 큽니다.' if !write && out.bytesize>=700_000
       out.force_encoding('UTF-8').scrub
@@ -42,6 +42,7 @@ module PackageCatalog
     unless rows.size==1 && rows.first['tap']=="homebrew/#{TYPES.fetch(type)}" && rows.first[key]==name
       raise 'Homebrew 공식 패키지의 출처를 확인할 수 없습니다.'
     end
+    rows.first
   end
 
   def list(brew)
@@ -71,6 +72,7 @@ module PackageCatalog
       req=={'action'=>'toolchain','install'=>key,'operation'=>operation,'confirm'=>"#{operation}:#{key}"}
     type,name=key.split(':',2)
     raise ArgumentError unless TYPES.key?(type) && NAME.match?(name)
+    raise 'Cask는 자동 설치할 수 없습니다.' unless type=='formula'
     File.open(File.join(BASE,'toolchain.lock'),File::RDWR|File::CREAT,0600) do |lock|
       raise '다른 설치가 진행 중입니다.' unless lock.flock(File::LOCK_EX|File::LOCK_NB)
       raise 'Homebrew 목록을 다시 확인하세요.' unless names(brew,type).include?(name)
@@ -79,7 +81,8 @@ module PackageCatalog
       before=installed(brew,type)[key]
       return {} if operation=='install' && before
       raise '설치 버전을 확인하세요.' if operation=='upgrade' && !before
-      command(brew,operation,"--#{type}","homebrew/#{TYPES.fetch(type)}/#{name}")
+      BottleTrust.check!(brew,name)
+      command(brew,operation,'--force-bottle',"--#{type}","homebrew/#{TYPES.fetch(type)}/#{name}")
       after=installed(brew,type)[key]
       raise '설치 버전을 확인하세요.' unless after && after!=before
       {}

@@ -947,7 +947,7 @@ struct StudioView: View {
                     current: c?.isActive == true
                         ? [c?.phase, c?.provider].compactMap { $0 }.joined(separator: " · ") : nil)
             }
-            if let names = t.requestedTools, !names.isEmpty {
+            if t.approval == nil, let names = t.requestedTools, !names.isEmpty {
                 Button { AppPreferences.shared.show(run:t.id) } label: {
                     Label(tr("AI 제안") + " · " + names.joined(separator:", "), systemImage:"shippingbox")
                         .lineLimit(1).truncationMode(.tail)

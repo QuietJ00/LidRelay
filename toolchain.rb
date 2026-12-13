@@ -126,16 +126,7 @@ module Toolchain
     if req['install']
       key=req['install']
       raise ArgumentError unless brew && INSTALL.include?(key) && req['confirm']==key
-      File.open(File.join(BASE,'toolchain.lock'),File::RDWR|File::CREAT,0600) do |lock|
-        raise '다른 설치가 진행 중입니다.' unless lock.flock(File::LOCK_EX|File::LOCK_NB)
-        unless location(TOOLS.fetch(key)[1])
-          Dir.mktmpdir('tools-',BASE) do |tmp|
-            env=ENV.keys.reject{|k| %w[HOME USER LOGNAME PATH LANG TMPDIR LC_ALL].include?(k)}.to_h{|k|[k,nil]}.merge('HOMEBREW_NO_AUTO_UPDATE'=>'1','HOMEBREW_NO_INSTALL_CLEANUP'=>'1','HOMEBREW_NO_INSTALL_UPGRADE'=>'1')
-            rc,_,_=capture([brew,'install','--formula',key],tmp,900,'install',tmp,env)
-            raise 'Homebrew 설치 실패 · 실행 Mac의 권한과 네트워크를 확인하세요.' unless rc==0
-          end
-        end
-      end
+      PackageCatalog.apply(brew,{'action'=>'toolchain','operation'=>'install','install'=>"formula:#{key}",'confirm'=>"install:formula:#{key}"}) unless location(TOOLS.fetch(key)[1])
     end
     related=[]
     requested=[]

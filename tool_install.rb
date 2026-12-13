@@ -1,0 +1,82 @@
+require_relative 'toolchain'
+
+# A package grant belongs to a single checkpoint. Never honor Auto/Turbo here.
+module ToolInstall
+  module_function
+  def request(s,items,problem=nil)
+    action={'tool'=>'homebrew','packages'=>items,'run'=>s['info'].fetch('run_id')}
+    s['pending']={'action'=>action,'digest'=>action_fingerprint(action),'nonce'=>SecureRandom.hex(16),
+      'description'=>JSON.pretty_generate(action),'impact'=>problem || '설치 후 같은 작업을 계속합니다.'}
+    s['info'].merge!('status'=>'awaiting_action','phase'=>'설치 승인 대기','agent_summary'=>s['pending']['impact'])
+  end
+
+  def prepare(s)
+    names=ToolRequests.clean(s.delete('required_packages'))-s.fetch('tool_versions',{}).keys
+    return false if names.empty?
+    brew=Toolchain.brew_path
+    raise '실행 Mac에서 Homebrew를 찾지 못했습니다.' unless brew
+    formulas=PackageCatalog.names(brew,'formula')
+    items=names.map do |name|
+      if formulas.include?(name)
+        "formula:#{name}"
+      else
+        raise "공식 Formula만 설치할 수 있습니다 · #{name}"
+      end
+    end
+    request(s,items)
+    true
+  end
+
+  def roots(brew,name)
+    cellar=File.join(File.dirname(File.dirname(brew)),'Cellar')
+    prefix=File.realpath(File.join(File.dirname(cellar),'opt',name))
+    raise '설치 경로를 확인하세요.' unless File.dirname(prefix)==File.join(cellar,name)
+    prefix
+  end
+
+  def restore(job,id)
+    File.open(File.join(job,'run.lock'),File::RDWR) do |lock|
+      return unless lock.flock(File::LOCK_EX|File::LOCK_NB)
+      s=snapshot(id)
+      return unless s.dig('authorized','tool')=='homebrew' && s.dig('info','status')=='queued'
+      s.delete('authorized_digest')
+      request(s,s.delete('authorized').fetch('packages'),'설치 확인 실패 · 실행기를 시작할 수 없습니다.')
+      write_checkpoint(job,s)
+    end
+  end
+
+  def resume(s,job)
+    action=s['authorized']
+    return true unless action && action['tool']=='homebrew'
+    info=s.fetch('info')
+    items=action.fetch('packages')
+    raise '잘못된 설치 승인입니다.' unless action['run']==info['run_id'] &&
+      s['authorized_digest']==action_fingerprint(action) && items.size.between?(1,8)
+    info.merge!('status'=>'running','phase'=>'개발 도구 설치','agent_summary'=>'승인한 개발 도구를 설치하고 있습니다.')
+    s['worker_pid']=Process.pid
+    write_checkpoint(job,s)
+    begin
+      brew=Toolchain.brew_path
+      items.each do |key|
+        type,name=key.split(':',2)
+        PackageCatalog.apply(brew,{'action'=>'toolchain','operation'=>'install','install'=>key,'confirm'=>"install:#{key}"})
+        version=PackageCatalog.installed(brew,type).fetch(key)
+        (s['tool_roots']||={})[name]=roots(brew,name) if type=='formula'
+        (s['tool_versions']||={})[name]=version
+      end
+      info['requested_tools']=Array(info['requested_tools'])-s['tool_versions'].keys
+      info.merge!('status'=>'queued','phase'=>'작업 재개','agent_summary'=>'개발 도구 설치 확인 완료 · 작업을 계속합니다.')
+      s['repair']=['Use the installed tools to continue the interrupted task.'] if s['kind']=='agent'
+      true
+    rescue StandardError=>e
+      reason=e.is_a?(RuntimeError) ? clean_note(e.message,180) : '실행 Mac의 설치 상태를 확인하세요.'
+      request(s,items,"설치 확인 실패 · #{reason}")
+      false
+    ensure
+      s.delete('worker_pid')
+      s.delete('authorized')
+      s.delete('authorized_digest')
+      write_checkpoint(job,s)
+    end
+  end
+end

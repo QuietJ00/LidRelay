@@ -159,7 +159,7 @@ private struct EnvironmentEditor: View {
         let version = packages?.versions?[key]
         let latest = packages?.upgrades?[key]
         return DevTool(id:key, name:name, found:version != nil, relevant:false,
-                       installable:version == nil || latest != nil, version:version, latest:latest)
+                       installable:key.hasPrefix("formula:") && (version == nil || latest != nil), version:version, latest:latest)
     }
 
     private func row(_ tool: DevTool, source: String = "") -> some View {

@@ -62,12 +62,22 @@ struct RequestSummary {
     let title: String, target: String, context: String, isRead: Bool, canAuto: Bool
     var fields: [String] = []
     var onceOnly = false
+    var isInstall = false
     init(_ raw: String) {
         let data = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] ?? [:]
         let method = data["method"] as? String ?? ""
         let path = data["path"] as? String ?? ""
         let parts = path.split(separator: "/").map(String.init)
-        if data["tool"] as? String == "mcp" {
+        if data["tool"] as? String == "homebrew" {
+            isInstall = true
+            title = tr("개발 도구를 설치하고 계속할까요?")
+            target = tr(Endpoint.hostLabel) + " · Homebrew"
+            context = tr("패키지와 의존성이 변경됩니다. 설치 스크립트가 실행될 수 있습니다.")
+            fields = (data["packages"] as? [String] ?? []).map { $0.replacingOccurrences(of:":",with:" · ") }
+            isRead = false
+            onceOnly = true
+            canAuto = false
+        } else if data["tool"] as? String == "mcp" {
             title = "외부 도구를 실행할까요?"
             target = [data["server"], data["name"]].compactMap { $0 as? String }.joined(separator: " · ")
             context = "MCP · 계정 데이터가 변경될 수 있습니다. 매번 승인합니다."
@@ -164,6 +174,7 @@ struct PermissionCard: View {
     }
     var body: some View {
         let summary = RequestSummary(request.description)
+        let install = summary.isInstall
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 9) {
                 Image(systemName: summary.isRead ? "doc.text.magnifyingglass" : "arrow.up.right.square")
@@ -194,6 +205,9 @@ struct PermissionCard: View {
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(
                     .top, 5)
             }.font(.caption).foregroundStyle(.secondary)
+            if install, let reason = request.impact, reason.hasPrefix("설치 확인 실패") {
+                Text(reason).font(.caption).foregroundStyle(.orange)
+            }
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
             Divider()
             HStack(spacing: 10) {
@@ -215,7 +229,7 @@ struct PermissionCard: View {
                     }
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 }
-                Button("한 번 허용") { decide(true) }.buttonStyle(.borderedProminent)
+                Button(install ? tr("설치 후 계속") : tr("한 번 허용")) { decide(true) }.buttonStyle(.borderedProminent)
             }.font(.system(size: 12, weight: .medium)).controlSize(.regular).disabled(sending)
         }.padding(15).frame(maxWidth: 530, alignment: .leading)
             .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
