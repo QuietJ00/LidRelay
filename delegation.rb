@@ -114,6 +114,30 @@ module Delegation
       new([base,cap-60].min,cap)
     end
 
+    def stop(pid)
+      # Keep the leader unreaped during grace so its group id cannot be reused.
+      # A helper can ignore TERM even after the CLI itself has exited.
+      begin
+        Process.kill('TERM',-pid)
+        sleep 2
+        Process.kill('KILL',-pid)
+      rescue Errno::ESRCH
+        # The group is already gone.
+      rescue Errno::EPERM
+        # Darwin can report EPERM if only a zombie leader remains.
+        # A live child that cannot be signalled is a real permission failure.
+        raise unless Process.waitpid(pid,Process::WNOHANG)
+        # Only probe after reaping. Never signal a possibly reused group id.
+        begin
+          Process.kill(0,-pid)
+        rescue Errno::ESRCH
+          return
+        end
+        raise
+      end
+      Process.wait(pid) if pid
+    end
+
     def wait(pid,path,limit)
       start=Process.clock_gettime(Process::CLOCK_MONOTONIC)
       hard=start+[maximum,limit].min

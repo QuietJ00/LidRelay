@@ -65,21 +65,17 @@ def capture(args, dir, limit, tag, log_dir, env = {}, budget = nil)
       end
     end
   rescue Timeout::Error
-    # Keep the leader unreaped during grace so its group id cannot be reused.
-    # A helper can ignore TERM even after the CLI itself has exited.
-    begin
-      Process.kill('TERM',-pid)
-      sleep 2
-      Process.kill('KILL',-pid)
-    rescue Errno::ESRCH
-      # The group is already gone.
-    rescue Errno::EPERM
-      # Darwin can report EPERM if only a zombie leader remains.
-      # A live child that cannot be signalled is a real permission failure.
-      raise unless Process.waitpid(pid,Process::WNOHANG)
-      pid=nil
+    if budget
+      budget.stop(pid)
+    else
+      Process.kill('TERM',-pid) rescue nil
+      begin
+        Timeout.timeout(2) { Process.wait(pid) }
+      rescue Timeout::Error
+        Process.kill('KILL',-pid) rescue nil
+        Process.wait(pid) rescue nil
+      end
     end
-    Process.wait(pid) if pid
     raise "#{tag}: timed out"
   end
   [st.exitstatus,File.binread(out,700_000).to_s,File.binread(err,30_000).to_s]
