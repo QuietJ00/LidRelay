@@ -109,7 +109,13 @@ module Toolchain
   def api(req)
     return suggest(req) if req['packages']=='suggest' && (req.keys-%w[action packages folder run]).empty?
     if req.key?('operation')
-      return PackageCatalog.apply(brew_path,req)
+      approved=JSON.parse(req.fetch('upgrades','{}'))
+      raise ArgumentError unless approved.is_a?(Hash)
+      begin
+        return PackageCatalog.apply(brew_path,req.reject{|k,_|k=='upgrades'},approved)
+      rescue PackageCatalog::UpgradeNeeded=>e
+        return {upgradeNeeded:e.versions}
+      end
     end
     if req['update']
       id=req['update']

@@ -76,6 +76,7 @@ struct LibraryReply: Decodable {
     var codexCLI: CLIUpdateStatus?
     var cliUpdates: [CLIUpdateStatus]?
     var automaticCLI: Bool?
+    var upgradeNeeded: [String:String]?
     var formulae: [String]?, casks: [String]?, versions: [String:String]?, upgrades: [String:String]?
     var recommendations: [String]?, requestedTools: [String]?
     var systemCommands: [String]?

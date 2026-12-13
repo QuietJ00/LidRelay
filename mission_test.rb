@@ -281,3 +281,29 @@ class InstallResumeTest
     assert_nil @s['pending']
   end
 end
+
+class InstallResumeTest
+  def test_interrupted_install_consumes_grant_before_side_effects
+    state=approve
+    saved=nil
+    PackageCatalog.stub(:apply,lambda{|*|saved=snapshot(@id);raise 'interrupted'}) do
+      refute ToolInstall.resume(state,@job)
+    end
+    assert_nil saved['authorized']
+    assert_nil saved['install_grant']
+    assert_equal ['formula:hello'],saved['installing_items']
+    refute ToolInstall.resume(saved,@job)
+    assert_equal 'awaiting_action',saved['info']['status']
+    refute_equal @nonce,saved['pending']['nonce']
+  end
+
+  def test_unknown_suggestion_does_not_end_coding_run
+    state={'kind'=>'run','info'=>{},'required_packages'=>['unknown-tool']}
+    Toolchain.stub(:brew_path,'brew') do
+      PackageCatalog.stub(:names,[]) do
+        PackageCatalog.stub(:command,'{"formulae":[]}'){refute ToolInstall.prepare(state)}
+      end
+    end
+    refute state['finished']
+  end
+end

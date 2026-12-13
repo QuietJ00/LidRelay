@@ -18,15 +18,22 @@ module ToolInstall
     raise '실행 Mac에서 Homebrew를 찾지 못했습니다.' unless brew
     formulas=PackageCatalog.names(brew,'formula')
     items=names.map do |name|
-      if formulas.include?(name)
-        "formula:#{name}"
-      else
-        raise "공식 Formula만 설치할 수 있습니다 · #{name}"
+      next "formula:#{name}" if formulas.include?(name)
+      # Only resolve aliases against the official namespace. Unknown names remain suggestions.
+      begin
+        data=JSON.parse(PackageCatalog.command(brew,'info','--json=v2','--formula',"homebrew/core/#{name}"))
+        row=Array(data['formulae']).first
+        canonical=row && row['full_name']
+        "formula:#{canonical}" if row && row['tap']=='homebrew/core' && formulas.include?(canonical)
+      rescue RuntimeError,JSON::ParserError
+        nil
       end
-    end
+    end.compact.uniq
+    return false if items.empty?
     request(s,items)
     true
   rescue StandardError=>e
+    return false if s['kind']=='run'
     s['finished']=true
     reason=e.is_a?(RuntimeError) ? clean_note(e.message,180) : '설치 가능한 개발 도구를 확인하세요.'
     s['info'].merge!('status'=>'needs_user','finished_utc'=>utc,'agent_summary'=>reason)
@@ -66,6 +73,12 @@ module ToolInstall
       s.delete('tool_roots')
       s.delete('tool_versions')
     end
+    if (interrupted=s.delete('installing_items'))
+      s.delete('worker_pid')
+      request(s,interrupted,'설치 확인 실패 · 이전 설치가 중단되었습니다. 다시 확인하세요.')
+      write_checkpoint(job,s)
+      return false
+    end
     action=s['authorized']
     return true unless action && action['tool']=='homebrew'
     info=s.fetch('info')
@@ -83,6 +96,10 @@ module ToolInstall
       return false
     end
     info.merge!('status'=>'running','phase'=>'개발 도구 설치','agent_summary'=>'승인한 개발 도구를 설치하고 있습니다.')
+    s.delete('authorized')
+    s.delete('authorized_digest')
+    s.delete('install_grant')
+    s['installing_items']=items
     s['worker_pid']=Process.pid
     write_checkpoint(job,s)
     begin
@@ -107,9 +124,7 @@ module ToolInstall
       false
     ensure
       s.delete('worker_pid')
-      s.delete('authorized')
-      s.delete('authorized_digest')
-      s.delete('install_grant')
+      s.delete('installing_items')
       write_checkpoint(job,s)
     end
   end
