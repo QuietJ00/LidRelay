@@ -74,6 +74,9 @@ struct RequestSummary {
             target = tr(Endpoint.hostLabel) + " · Homebrew"
             context = tr("패키지와 의존성이 변경됩니다. 설치 스크립트가 실행될 수 있습니다.")
             fields = (data["packages"] as? [String] ?? []).map { $0.replacingOccurrences(of:":",with:" · ") }
+            if let upgrades = data["upgrades"] as? [String:String] {
+                fields += upgrades.keys.sorted().map { tr("업데이트") + " · " + $0 + " → " + (upgrades[$0] ?? "") }
+            }
             isRead = false
             onceOnly = true
             canAuto = false

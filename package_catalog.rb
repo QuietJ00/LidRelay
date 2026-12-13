@@ -65,7 +65,15 @@ module PackageCatalog
     {formulae:formulae,casks:casks,versions:versions.merge(apps),upgrades:updates.value}
   end
 
-  def apply(brew,req)
+  class UpgradeNeeded < RuntimeError
+    attr_reader :versions
+    def initialize(versions)
+      @versions=versions
+      super("먼저 업데이트하세요 · "+versions.map{|k,v|"#{k} #{v}"}.join(', '))
+    end
+  end
+
+  def apply(brew,req,approved={})
     key=req.fetch('install')
     operation=req['operation']
     raise ArgumentError unless brew && key.is_a?(String) && %w[install upgrade].include?(operation) &&
@@ -81,18 +89,24 @@ module PackageCatalog
       inventory=installed(brew,type)
       before=inventory[key]
       checked=BottleTrust.check!(brew,name)
-      checked.each do |token,expected|
-        next if operation=='upgrade' && token==name
+      changes=checked.select do |token,expected|
         current=inventory["formula:#{token}"]
-        raise "검증한 버전과 다릅니다 · #{token} #{expected} 필요" if current && !current.split(', ').include?(expected)
+        current && !current.split(', ').include?(expected)
       end
-      return {verified:checked} if operation=='install' && before
-      raise '설치 버전을 확인하세요.' if operation=='upgrade' && !before
-      command(brew,operation,'--force-bottle',"--#{type}","homebrew/#{TYPES.fetch(type)}/#{name}")
+      changes.delete(name) if operation=='upgrade'
+      unless changes.empty?
+        raise UpgradeNeeded.new(changes) unless changes.all?{|token,v|approved[token]==v}
+        command(brew,'upgrade','--force-bottle','--formula',*changes.keys.map{|token|"homebrew/core/#{token}"})
+      end
+      unless operation=='install' && before
+        raise '설치 버전을 확인하세요.' if operation=='upgrade' && !before
+        command(brew,operation,'--force-bottle',"--#{type}","homebrew/#{TYPES.fetch(type)}/#{name}")
+      end
       inventory=installed(brew,type)
       checked.each do |token,expected|
         raise "설치 버전 확인 실패 · #{token}" unless inventory.fetch("formula:#{token}",'').split(', ').include?(expected)
       end
+      return {verified:checked} if operation=='install' && before
       after=inventory[key]
       raise '설치 버전을 확인하세요.' unless after && after!=before
       {verified:checked}

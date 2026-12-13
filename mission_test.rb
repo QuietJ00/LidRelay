@@ -156,7 +156,11 @@ class ToolchainTest < Minitest::Test
         refute list[:upgrades].key?('formula:other')
         assert_equal ['sample-app'],list[:casks]
         req={'action'=>'toolchain','install'=>'formula:tree','operation'=>'upgrade','confirm'=>'upgrade:formula:tree'}
-        assert_equal({verified:{'tree'=>'2.0'}},PackageCatalog.apply('brew',req))
+        install=req.merge('operation'=>'install','confirm'=>'install:formula:tree')
+        needed=assert_raises(PackageCatalog::UpgradeNeeded){PackageCatalog.apply('brew',install)}
+        assert_equal '1.0',version
+        assert_equal({'tree'=>'2.0'},needed.versions)
+        assert_equal({verified:{'tree'=>'2.0'}},PackageCatalog.apply('brew',install,needed.versions))
         assert_equal '2.0',version
         assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
       end
@@ -179,6 +183,14 @@ class InstallResumeTest < Minitest::Test
   def approve
     Host.stub(:launch,true){agent_decision(@id,@nonce,'allow')}
     snapshot(@id)
+  end
+
+  def test_forged_turbo_grant_cannot_install
+    pending=@s.delete('pending')
+    @s['authorized']=pending['action']
+    @s['authorized_digest']=pending['digest']
+    refute ToolInstall.resume(@s,@job)
+    assert_equal 'needs_user',snapshot(@id)['info']['status']
   end
 
   def test_approval_is_once_and_scoped

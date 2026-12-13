@@ -212,6 +212,7 @@ def agent_decision(id,nonce,action,mode=nil)
       raise '변경된 요청입니다.' unless pending.fetch('digest',digest)==digest && pending['description']==JSON.pretty_generate(pending['action'])
       raise '설치는 매번 승인이 필요합니다.' if install && mode
       RunPermission.set(s,mode,pending['action']) if mode
+      s['install_grant']={'nonce'=>nonce,'digest'=>digest} if install
       s['authorized_digest']=digest
     end
     (s['decisions']||=[]) << {'digest'=>digest,'decision'=>action,'mode'=>RunPermission.mode(s),'at'=>utc}

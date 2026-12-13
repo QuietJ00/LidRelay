@@ -3,8 +3,9 @@ require_relative 'toolchain'
 # A package grant belongs to a single checkpoint. Never honor Auto/Turbo here.
 module ToolInstall
   module_function
-  def request(s,items,problem=nil)
+  def request(s,items,problem=nil,updates={})
     action={'tool'=>'homebrew','packages'=>items,'run'=>s['info'].fetch('run_id')}
+    action['upgrades']=updates unless updates.empty?
     s['pending']={'action'=>action,'digest'=>action_fingerprint(action),'nonce'=>SecureRandom.hex(16),
       'description'=>JSON.pretty_generate(action),'impact'=>problem || '설치 후 같은 작업을 계속합니다.'}
     s['info'].merge!('status'=>'awaiting_action','phase'=>'설치 승인 대기','agent_summary'=>s['pending']['impact'])
@@ -54,6 +55,7 @@ module ToolInstall
       s=snapshot(id)
       return unless s.dig('authorized','tool')=='homebrew' && s.dig('info','status')=='queued'
       s.delete('authorized_digest')
+      s.delete('install_grant')
       request(s,s.delete('authorized').fetch('packages'),'설치 확인 실패 · 실행기를 시작할 수 없습니다.')
       write_checkpoint(job,s)
     end
@@ -68,10 +70,13 @@ module ToolInstall
     return true unless action && action['tool']=='homebrew'
     info=s.fetch('info')
     items=action['packages']
-    unless action['run']==info['run_id'] && s['authorized_digest']==action_fingerprint(action) &&
+    grant=s['install_grant']
+    unless grant && grant['nonce'].to_s.match?(/\A[0-9a-f]{32}\z/) && grant['digest']==s['authorized_digest'] &&
+           action['run']==info['run_id'] && s['authorized_digest']==action_fingerprint(action) &&
            items.is_a?(Array) && items.size.between?(1,8)
       s.delete('authorized')
       s.delete('authorized_digest')
+      s.delete('install_grant')
       s['finished']=true
       info.merge!('status'=>'needs_user','finished_utc'=>utc,'agent_summary'=>'설치 승인 정보가 변경되어 중단했습니다.')
       write_checkpoint(job,s)
@@ -84,7 +89,7 @@ module ToolInstall
       brew=Toolchain.brew_path
       items.each do |key|
         type,name=key.split(':',2)
-        verified=PackageCatalog.apply(brew,{'action'=>'toolchain','operation'=>'install','install'=>key,'confirm'=>"install:#{key}"})
+        verified=PackageCatalog.apply(brew,{'action'=>'toolchain','operation'=>'install','install'=>key,'confirm'=>"install:#{key}"},action.fetch('upgrades',{}))
         version=PackageCatalog.installed(brew,type).fetch(key)
         (s['tool_roots']||={}).merge!(roots(brew,name,verified.fetch(:verified)))
         (s['tool_versions']||={})[name]=version
@@ -93,6 +98,9 @@ module ToolInstall
       info.merge!('status'=>'queued','phase'=>'작업 재개','agent_summary'=>'개발 도구 설치 확인 완료 · 작업을 계속합니다.')
       s['repair']=['Use the installed tools to continue the interrupted task.'] if s['kind']=='agent'
       true
+    rescue PackageCatalog::UpgradeNeeded=>e
+      request(s,items,'설치 확인 실패 · 기존 패키지 업데이트 승인이 필요합니다.',action.fetch('upgrades',{}).merge(e.versions))
+      false
     rescue StandardError=>e
       reason=e.is_a?(RuntimeError) ? clean_note(e.message,180) : '실행 Mac의 설치 상태를 확인하세요.'
       request(s,items,"설치 확인 실패 · #{reason}")
@@ -101,6 +109,7 @@ module ToolInstall
       s.delete('worker_pid')
       s.delete('authorized')
       s.delete('authorized_digest')
+      s.delete('install_grant')
       write_checkpoint(job,s)
     end
   end
