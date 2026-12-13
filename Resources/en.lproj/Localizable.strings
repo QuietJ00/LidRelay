@@ -668,3 +668,14 @@
 "시스템 명령어" = "System commands";
 "실행 경로에서 도구를 찾지 못했습니다." = "No matching tools in the search paths.";
 "도구 및 시스템 명령어 검색" = "Search tools and commands";
+"추천" = "Suggested";
+"설치됨" = "Installed";
+"패키지 검색" = "Search packages";
+"AI 제안" = "AI suggestion";
+"추천할 도구가 없습니다." = "No tools suggested.";
+"현재 작업" = "Current task";
+"업데이트 확인 불가" = "Updates unavailable";
+"Homebrew 패키지 이름을 입력하세요." = "Enter a Homebrew package name.";
+"실행 Mac에 Homebrew가 필요합니다." = "Homebrew is required on the execution Mac.";
+"실행기의 개발 도구 기능을 업데이트하세요." = "Update the runner to manage packages.";
+"패키지와 의존성이 변경됩니다. 설치 스크립트가 실행될 수 있습니다." = "This changes packages and dependencies. Installation scripts may run.";
