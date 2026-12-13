@@ -155,3 +155,18 @@ class ClaudeUsageWindowTest < Minitest::Test
     assert_nil claude_windows("Current session\n6% used\nResets unknown · 45m of 5h").first['reset']
   end
 end
+
+class PipelineTest
+  def test_paused_phase_is_not_committed
+    @state['info']['run_id']='dev-20260101-000000-123456'
+    @state['required_packages']=['hello']
+    Toolchain.stub(:brew_path,'brew') do
+      PackageCatalog.stub(:names,['hello']){perform_phase(@state,BASE)}
+    end
+    assert_equal 0,@state['next']
+    assert_empty @state['files']
+    assert_equal 'awaiting_action',@state['info']['status']
+    assert_nil @state['info']['finished_utc']
+    assert_equal ['formula:hello'],@state.dig('pending','action','packages')
+  end
+end

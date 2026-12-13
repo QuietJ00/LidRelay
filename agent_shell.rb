@@ -66,7 +66,7 @@ module AgentShell
   SBPL
 
   class << self
-    def run(workspace, command, parser: false)
+    def run(workspace, command, parser: false, tools: [])
       output = Capture.new
       timed_out = false
       work = File.realpath(workspace)
@@ -75,16 +75,29 @@ module AgentShell
         raise ArgumentError, "expected a lidrelay run workspace"
       end
 
+      profile=(parser ? PARSER_PROFILE : PROFILE).dup
+      params=[]
+      bins=[]
+      tools.uniq.each_with_index do |root,i|
+        next unless File.directory?(root)
+        unless root.match?(%r{\A(?:/opt/homebrew|/usr/local)/Cellar/[a-z0-9+_.@-]+/[^/:]+\z}) && File.realpath(root)==root
+          raise ArgumentError,'Invalid package path'
+        end
+        params.concat(['-D',"PKG#{i}=#{root}"])
+        profile+="\n(allow file-read* file-map-executable process-exec (subpath (param \"PKG#{i}\")))"
+        bins<<File.join(root,'bin')
+      end
       reader, writer = IO.pipe
       venv = File.join(BASE,'doc-runtime')
       python = File.dirname(File.dirname(File.realpath(File.join(venv,'bin/python'))))
       env = { "HOME" => work, "TMPDIR" => work, "PATH" => "#{venv}/bin:/usr/bin:/bin", "LC_ALL"=>"en_US.UTF-8", "PYTHONDONTWRITEBYTECODE"=>"1","PYEXE"=>"#{venv}/bin/python","RUBYOPT"=>"--disable-gems" }
+      env['PATH']=(bins+[env['PATH']]).join(':')
       deadline = monotonic + RUN_LIMIT
       pid = Process.spawn(
         env, "/usr/bin/sandbox-exec", "-D", "RUNS=#{runs}", "-D", "NODE=#{File.join(BASE,WEB_NODE)}", "-D", "NODEBIN=#{File.join(BASE,WEB_NODE,'bin/node')}", "-D", "WORK=#{work}", "-D", "PARENT=#{File.dirname(work)}",
         "-D", "USERHOME=#{Dir.home}", "-D", "LOCAL=#{Dir.home}/.local",
         "-D", "SHARE=#{Dir.home}/.local/share", "-D", "BASE=#{File.dirname(venv)}",
-        "-D", "UV=#{File.dirname(File.dirname(python))}", "-D", "UVPY=#{File.dirname(python)}", "-D", "PYROOT=#{python}", "-D", "VENV=#{venv}", "-p", (parser ? PARSER_PROFILE : PROFILE),
+        "-D", "UV=#{File.dirname(File.dirname(python))}", "-D", "UVPY=#{File.dirname(python)}", "-D", "PYROOT=#{python}", "-D", "VENV=#{venv}", *params, "-p", profile,
         "/bin/sh", "-c", command,
         chdir: work, unsetenv_others: true, close_others: true, pgroup: true, rlimit_fsize: 32*1024*1024, rlimit_cpu: 40,
         in: File::NULL, out: writer, err: writer

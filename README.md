@@ -5,7 +5,7 @@
 
 ## English
 
-**7.5.0** · Settings → Development Environment lists installed Homebrew packages, versions and available upgrades. Other executables are detected by path without running them. Search includes system commands. Recommendations use the last five non-trashed project runs or the selected task. AI suggestions never initiate installs. Search Homebrew by name for formulae and casks. Verify the package and target Mac before confirming. Packages can run install scripts. Some casks require local interaction or administrator access. Installing on the host does not configure a sandbox or simulator. Update the runner as described below.
+**7.6.0** · If a missing development tool blocks an agent or a coding stage, the model can request installation. Confirm the exact packages on the execution Mac in the conversation. Even Turbo requires confirmation. The runner checks official Homebrew core bottles, SHA-256 and GitHub build provenance for packages and dependencies before installation. It resumes the same checkpoint after success. Verification failure requires another decision. These restrictions also apply to Settings. Upgrades with installed dependents are blocked. Before first use, install [GitHub CLI](https://cli.github.com/) separately on the execution Mac and run `gh auth login` and `gh auth status`. External taps, source builds and casks are excluded. A host install does not guarantee SDK, simulator or sandbox compatibility. Update the runner too.
 
 **7.4.1** · Empty package markers and unreadable entries are listed in Task details → Attachment details. Usable files continue through intake. Protected paths, sensitive content and unsafe archives can still block submission.
 
@@ -39,7 +39,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**7.5.0** · 설정 → 개발 환경에서 Homebrew 설치 버전과 업데이트를 확인하세요. 다른 명령은 실행하지 않고 경로에서 감지하며 시스템 명령은 검색할 때 표시합니다. 추천은 휴지통을 제외한 프로젝트 최근 작업 5개 또는 선택한 작업을 기준으로 합니다. AI 제안은 자동으로 설치되지 않습니다. Homebrew에서 Formula와 Cask를 이름으로 검색하고 설치 스크립트가 실행될 수 있으므로 패키지와 대상 Mac을 확인한 뒤 승인하세요. 일부 Cask는 현지 조작이나 관리자 권한이 필요합니다. 호스트 설치와 격리 환경·시뮬레이터 설정은 별개입니다. 아래 안내에 따라 실행기도 업데이트하세요.
+**7.6.0** · 자율 실행이나 개발 작업에 필수 도구가 없으면 AI가 설치 승인을 요청할 수 있습니다. 대화에서 대상 Mac과 패키지를 확인하고 ‘설치 후 계속’을 누르세요. Turbo에서도 승인이 필요합니다. 공식 Homebrew 바이너리와 의존성의 SHA-256 및 GitHub 빌드 증명을 확인한 뒤 설치합니다. 성공하면 같은 작업을 이어갑니다. 검증 실패 시 다시 승인을 받습니다. 설정에서도 동일하게 검증하며 다른 설치 패키지가 의존하는 도구의 업데이트는 차단합니다. 실행 Mac에서 [GitHub CLI](https://cli.github.com/)를 별도로 설치한 뒤 `gh auth login`과 `gh auth status`로 로그인을 확인하세요. 외부 저장소, 소스 빌드, Cask는 제외됩니다. SDK와 시뮬레이터 설정이나 격리 환경 호환성은 별도입니다. 실행기도 업데이트하세요.
 
 **7.4.1** · 빈 파일과 읽을 수 없는 항목은 작업 상세 → 첨부 처리 내역에서 확인할 수 있습니다. 읽을 수 있는 자료로 작업을 계속합니다. 민감정보와 보호된 경로, 위험한 압축 파일은 여전히 전송이 차단될 수 있습니다.
 

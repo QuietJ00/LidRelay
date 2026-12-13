@@ -8,6 +8,7 @@ struct DevTool: Decodable, Identifiable {
     var relevant: Bool
     let installable: Bool
     var version: String? = nil, latest: String? = nil
+    var upgrades: [String:String] = [:]
     var operation: String { found ? "upgrade" : "install" }
     var channel: String { id.hasPrefix("cask:") ? "Cask" : (id.hasPrefix("formula:") ? "Formula" : "") }
     var packageName: String {
@@ -142,8 +143,19 @@ private struct EnvironmentEditor: View {
         installing = tool.id
         error = ""
         do {
-            _ = try await libraryCall(["action":"toolchain","install":tool.id,
-                "operation":tool.operation,"confirm":tool.operation + ":" + tool.id])
+            var request = ["action":"toolchain","install":tool.id,
+                           "operation":tool.operation,"confirm":tool.operation + ":" + tool.id]
+            if !tool.upgrades.isEmpty {
+                request["upgrades"] = String(decoding:try JSONEncoder().encode(tool.upgrades),as:UTF8.self)
+            }
+            let reply = try await libraryCall(request)
+            if let needed = reply.upgradeNeeded, !needed.isEmpty {
+                var revised = tool
+                revised.upgrades = needed
+                installing = ""
+                selected = revised
+                return
+            }
         } catch {
             self.error = error.localizedDescription
             installing = ""
@@ -159,7 +171,7 @@ private struct EnvironmentEditor: View {
         let version = packages?.versions?[key]
         let latest = packages?.upgrades?[key]
         return DevTool(id:key, name:name, found:version != nil, relevant:false,
-                       installable:version == nil || latest != nil, version:version, latest:latest)
+                       installable:key.hasPrefix("formula:") && (version == nil || latest != nil), version:version, latest:latest)
     }
 
     private func row(_ tool: DevTool, source: String = "") -> some View {
@@ -497,7 +509,10 @@ private struct EnvironmentEditor: View {
                       secondaryButton:.cancel())
             }
             let action = tr(tool.found ? "업데이트" : "설치")
-            let target = tr(Endpoint.hostLabel) + " · " + tool.channel + " · " + tool.name
+            var target = tr(Endpoint.hostLabel) + " · " + tool.channel + " · " + tool.name
+            for key in tool.upgrades.keys.sorted() {
+                target += "\n" + tr("업데이트") + " · " + key + " → " + (tool.upgrades[key] ?? "")
+            }
             return Alert(title:Text(action + " · " + tool.name),
                 message:Text(target + "\n" + tr("패키지와 의존성이 변경됩니다. 설치 스크립트가 실행될 수 있습니다.")),
                 primaryButton:.default(Text(action)) { Task { await apply(tool) } },secondaryButton:.cancel())

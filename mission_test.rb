@@ -133,8 +133,10 @@ class ToolchainTest < Minitest::Test
 
   def test_inventory_and_verified_upgrade
     version='1.0'
+    dependents='consumer'
     mock=lambda do |brew,op,*args|
       case op
+      when 'uses' then dependents
       when 'formulae' then "tree\n"
       when 'casks' then "sample-app\n"
       when 'info' then '{"formulae":[{"tap":"homebrew/core","full_name":"tree"}]}'
@@ -143,21 +145,165 @@ class ToolchainTest < Minitest::Test
         args.last=='--formula' ? "tree #{version}\n" : ''
       when 'outdated' then '{"formulae":[{"name":"tree","current_version":"2.0"},{"name":"other","current_version":"1.0"}],"casks":[]}'
       when 'upgrade'
-        assert_equal %w[--formula homebrew/core/tree],args
+        assert_equal %w[--force-bottle --formula homebrew/core/tree],args
         version='2.0'
       else flunk op
       end
     end
-    PackageCatalog.stub(:command,mock) do
-      list=PackageCatalog.list('brew')
-      assert_equal '1.0',list[:versions]['formula:tree']
-      assert_equal '2.0',list[:upgrades]['formula:tree']
-      refute list[:upgrades].key?('formula:other')
-      assert_equal ['sample-app'],list[:casks]
-      req={'action'=>'toolchain','install'=>'formula:tree','operation'=>'upgrade','confirm'=>'upgrade:formula:tree'}
-      assert_equal({},PackageCatalog.apply('brew',req))
-      assert_equal '2.0',version
-      assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
+    BottleTrust.stub(:check!,{'tree'=>'2.0'}) do
+      PackageCatalog.stub(:command,mock) do
+        list=PackageCatalog.list('brew')
+        assert_equal '1.0',list[:versions]['formula:tree']
+        assert_equal '2.0',list[:upgrades]['formula:tree']
+        refute list[:upgrades].key?('formula:other')
+        assert_equal ['sample-app'],list[:casks]
+        req={'action'=>'toolchain','install'=>'formula:tree','operation'=>'upgrade','confirm'=>'upgrade:formula:tree'}
+        install=req.merge('operation'=>'install','confirm'=>'install:formula:tree')
+        assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
+        assert_equal '1.0',version
+        assert_raises(RuntimeError){PackageCatalog.apply('brew',install,{'tree'=>'2.0'})}
+        assert_equal '1.0',version
+        dependents=''
+        needed=assert_raises(PackageCatalog::UpgradeNeeded){PackageCatalog.apply('brew',install)}
+        assert_equal '1.0',version
+        assert_equal({'tree'=>'2.0'},needed.versions)
+        assert_equal({verified:{'tree'=>'2.0'}},PackageCatalog.apply('brew',install,needed.versions))
+        assert_equal '2.0',version
+        assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
+      end
     end
+  end
+end
+
+class InstallResumeTest < Minitest::Test
+  def setup
+    @id='dev-20260101-000000-123456'
+    @job=File.join(BASE,'runs',@id)
+    FileUtils.mkdir_p(@job)
+    @s={'version'=>1,'kind'=>'agent','steps'=>[{'command'=>'saved'}],'info'=>{'run_id'=>@id}}
+    RunPermission.set(@s,'turbo')
+    ToolInstall.request(@s,['formula:hello'])
+    @nonce=@s['pending']['nonce']
+    write_checkpoint(@job,@s)
+  end
+
+  def approve
+    Host.stub(:launch,true){agent_decision(@id,@nonce,'allow')}
+    snapshot(@id)
+  end
+
+  def test_forged_turbo_grant_cannot_install
+    pending=@s.delete('pending')
+    @s['authorized']=pending['action']
+    @s['authorized_digest']=pending['digest']
+    refute ToolInstall.resume(@s,@job)
+    assert_equal 'needs_user',snapshot(@id)['info']['status']
+  end
+
+  def test_approval_is_once_and_scoped
+    assert_raises(RuntimeError){agent_decision(@id,@nonce,'allow','turbo')}
+    assert_raises(RuntimeError){agent_decision(@id,'invalid','allow')}
+    state=approve
+    assert_raises(RuntimeError){approve}
+    state['authorized']['packages']=['formula:other']
+    refute ToolInstall.resume(state,@job)
+    assert_equal 'needs_user',snapshot(@id)['info']['status']
+    assert_nil snapshot(@id)['authorized']
+  end
+
+  def test_untrusted_download_does_not_install
+    PackageCatalog.stub(:names,['hello']) do
+      PackageCatalog.stub(:external,[]) do
+        PackageCatalog.stub(:verify_origin,true) do
+          PackageCatalog.stub(:installed,{}) do
+            BottleTrust.stub(:check!,lambda{|*|raise 'verification failed'}) do
+              PackageCatalog.stub(:command,lambda{|*|flunk 'install called'}) do
+                state=approve
+                Toolchain.stub(:brew_path,'brew'){refute ToolInstall.resume(state,@job)}
+                assert_equal 'awaiting_action',state['info']['status']
+                refute_equal @nonce,state['pending']['nonce']
+                assert_nil state['authorized']
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def test_reject_and_launch_failure
+    Host.stub(:launch,false){assert_raises(RuntimeError){agent_decision(@id,@nonce,'allow')}}
+    pending=snapshot(@id)['pending']
+    refute_equal @nonce,pending['nonce']
+    agent_decision(@id,pending['nonce'],'deny')
+    assert_equal 'agent_denied',snapshot(@id)['info']['status']
+  end
+
+  def test_development_checkpoint
+    @s.merge!('kind'=>'run','next'=>1)
+    write_checkpoint(@job,@s)
+    state=approve
+    PackageCatalog.stub(:apply,{verified:{'hello'=>'1.0'}}) do
+      PackageCatalog.stub(:installed,{'formula:hello'=>'1.0'}) do
+        ToolInstall.stub(:roots,{'hello'=>'/opt/homebrew/Cellar/hello/1.0'}){assert ToolInstall.resume(state,@job)}
+      end
+    end
+    assert_equal 1,snapshot(@id)['next']
+    assert_equal @s['steps'],snapshot(@id)['steps']
+    assert_nil state['authorized']
+  end
+end
+
+class InstallResumeTest
+  def agent_next(s,*)
+    s['required_packages']=['hello']
+    {'tool'=>'blocked','summary'=>'Need hello'}
+  end
+
+  def test_pause_does_not_finish
+    @s.delete('pending')
+    @s['info'].merge!('stages'=>[],'max_cycles'=>8)
+    Toolchain.stub(:brew_path,'brew') do
+      PackageCatalog.stub(:names,['hello']){run_agent(@s,@job,nil)}
+    end
+    state=snapshot(@id)
+    assert_equal 'awaiting_action',state['info']['status']
+    refute state['finished']
+    assert_nil state['info']['finished_utc']
+    assert_equal 1,state['steps'].size
+  end
+
+  def test_missing_brew
+    @s.delete('pending')
+    @s['required_packages']=['hello']
+    Toolchain.stub(:brew_path,nil){assert ToolInstall.prepare(@s)}
+    assert_equal 'needs_user',@s['info']['status']
+    assert_nil @s['pending']
+  end
+end
+
+class InstallResumeTest
+  def test_interrupted_install_consumes_grant_before_side_effects
+    state=approve
+    saved=nil
+    PackageCatalog.stub(:apply,lambda{|*|saved=snapshot(@id);raise 'interrupted'}) do
+      refute ToolInstall.resume(state,@job)
+    end
+    assert_nil saved['authorized']
+    assert_nil saved['install_grant']
+    assert_equal ['formula:hello'],saved['installing_items']
+    refute ToolInstall.resume(saved,@job)
+    assert_equal 'awaiting_action',saved['info']['status']
+    refute_equal @nonce,saved['pending']['nonce']
+  end
+
+  def test_unknown_suggestion_does_not_end_coding_run
+    state={'kind'=>'run','info'=>{},'required_packages'=>['unknown-tool']}
+    Toolchain.stub(:brew_path,'brew') do
+      PackageCatalog.stub(:names,[]) do
+        PackageCatalog.stub(:command,'{"formulae":[]}'){refute ToolInstall.prepare(state)}
+      end
+    end
+    refute state['finished']
   end
 end
