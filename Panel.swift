@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 private struct JobLine: View {
-    let job: Job, open: () -> Void
+    let job: Job, connected: Bool, open: () -> Void
     private var delivered: Bool {
         job.status == "review_incomplete" && ["파일 생성 완료", "답변 완료"].contains(job.label)
     }
@@ -10,8 +10,7 @@ private struct JobLine: View {
         if delivered { return job.label == "파일 생성 완료" ? "doc" : "text.alignleft" }
         if job.label == "사용자 승인 완료" { return "checkmark" }
         switch job.status {
-        case "running": return "circle.fill"
-        case "queued": return "circle.dashed"
+        case "running", "queued": return "clock"
         case "waiting_reset": return "clock"
         case "verified", "agent_done": return "checkmark"
         case "awaiting_action": return "hand.raised"
@@ -33,17 +32,24 @@ private struct JobLine: View {
         }
     }
     var stage: String {
-        [job.phase, "\(job.cycle)/\(job.max)차", job.provider ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        if job.status == "queued" { return job.phase }
+        return [job.phase, "\(job.cycle)/\(job.max)차", job.provider ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     var times: String {
-        "시작 " + dayStamp(job.start) + (job.wake.map { " · 재개 " + dayStamp($0) } ?? "")
+        (job.status == "queued" ? tr("접수 ") : tr("시작 ")) + dayStamp(job.start) + (job.wake.map { tr(" · 재개 ") + dayStamp($0) } ?? "")
     }
     var body: some View {
         HStack(alignment: .top, spacing: Col.gap) {
             Button(action: open) {
                 HStack(alignment: .top, spacing: Col.gap) {
-                    Image(systemName: symbol).font(.system(size: job.status == "running" ? 7 : 10, weight: .semibold))
-                        .foregroundStyle(tone).frame(width: Col.mark, height: 16).accessibilityHidden(true)
+                    SwiftUI.Group {
+                        if connected && ConversationState.active(job.status, finished: false) {
+                            JobActivityRing(queued: job.status == "queued").id(job.status)
+                        } else {
+                            Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(tone)
+                        }
+                    }.frame(width: Col.mark, height: 16).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(job.name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(
@@ -54,7 +60,7 @@ private struct JobLine: View {
                             Text(job.label).font(.system(size: 11)).foregroundStyle(tone).lineLimit(1)
                                 .frame(maxWidth: 110, alignment: .trailing).layoutPriority(1).help(job.label)
                         }.frame(height: 16)
-                        if job.active {
+                        if job.active && !stage.isEmpty {
                             Text(stage).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                                 .truncationMode(.tail).help(stage)
                         }
@@ -224,7 +230,7 @@ struct Panel: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(ordered) { j in
-                            JobLine(job: j, open: { launch(j.id) }).frame(height: j.active ? 50 : 34, alignment: .top)
+                            JobLine(job: j, connected: s.errors["jobs"] == nil, open: { launch(j.id) }).frame(height: j.active ? 50 : 34, alignment: .top)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2).padding(
                         .trailing, Col.inset)

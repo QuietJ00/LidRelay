@@ -55,3 +55,27 @@ struct RelayGlyph:NSViewRepresentable {
     func updateNSView(_ v:RelayMarkView,context:Context){v.working=working}
     static func dismantleNSView(_ v:RelayMarkView,coordinator:()){v.working=false}
 }
+
+// Replaces the status icon in place. Only the arc rotates, never the row or its text.
+struct JobActivityRing: View {
+    let queued: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @PanelState private var rotating = false
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.secondary.opacity(0.24), lineWidth: 1.5)
+            Circle().trim(from: 0, to: queued ? 0.29 : 0.62)
+                .stroke(queued ? Color.secondary : Color.accentColor,
+                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .rotationEffect(.degrees(rotating ? 270 : -90))
+                .animation(rotating ? .linear(duration: 1.65)
+                    .repeatForever(autoreverses: false) : nil, value: rotating)
+        }
+        .frame(width: 10, height: 10)
+        .accessibilityHidden(true)
+        .onAppear { rotating = !reduceMotion }
+        .onChange(of: reduceMotion) { _, reduced in rotating = !reduced }
+        .onDisappear { rotating = false }
+    }
+}
