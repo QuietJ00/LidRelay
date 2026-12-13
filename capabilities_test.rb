@@ -343,7 +343,7 @@ class CapabilitiesTest
 
   def test_stalled_process_is_reaped
     budget=Delegation::Budget.new(0.2,1)
-    script='echo $$ > parent; sleep 10 & echo $! > child; wait'
+    script=%q{echo $$ > parent; (trap '' TERM; exec sleep 30) & echo $! > child; wait}
     e=assert_raises(RuntimeError){capture(['/bin/sh','-c',script],BASE,10,'team-test',BASE,{},budget)}
     assert_match(/timed out/,e.message)
     parent=Integer(File.read(File.join(BASE,'parent')))

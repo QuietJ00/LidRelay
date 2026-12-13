@@ -65,11 +65,15 @@ def capture(args, dir, limit, tag, log_dir, env = {}, budget = nil)
       end
     end
   rescue Timeout::Error
-    Process.kill('TERM',-pid) rescue nil
+    # Keep the leader unreaped during grace so its group id cannot be reused.
+    # A helper can ignore TERM even after the CLI itself has exited.
     begin
-      Timeout.timeout(2) { Process.wait(pid) }
-    rescue Timeout::Error
-      Process.kill('KILL',-pid) rescue nil
+      Process.kill('TERM',-pid)
+      sleep 2
+      Process.kill('KILL',-pid)
+    rescue Errno::ESRCH
+      # The group is already gone.
+    ensure
       Process.wait(pid) rescue nil
     end
     raise "#{tag}: timed out"
