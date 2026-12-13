@@ -118,7 +118,7 @@ struct ProjectSpace: View {
                 } else {
                     editor("다음 요청에서 참고할 확정 사항", $profile.memory)
                     if !suggestions.isEmpty {
-                        Text("기억 후보 · 검토하고 추가한 항목만 저장됩니다").font(.caption).foregroundStyle(.secondary)
+                        Text("기억 후보").help("기억 후보 · 검토하고 추가한 항목만 저장됩니다").font(.caption).foregroundStyle(.secondary)
                         ScrollView {
                             VStack(alignment:.leading, spacing:8) {
                                 ForEach(suggestions) { item in

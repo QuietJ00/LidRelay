@@ -437,9 +437,7 @@ private struct SkillEditor: View {
                     if catalog?.browserReady != true { Text("실행기에 설치 필요").font(.caption).foregroundStyle(.secondary) }
                     Toggle("격리 브라우저", isOn: $value.browser).labelsHidden().toggleStyle(.switch)
                         .controlSize(.small).disabled(catalog?.browserReady != true)
-                }
-                Text("HTML 또는 공개 웹페이지의 클릭, 입력, 화면 캡처를 확인합니다. 추가 네트워크 요청은 차단합니다.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.help("HTML 또는 공개 웹페이지의 클릭, 입력, 화면 캡처를 확인합니다. 추가 네트워크 요청은 차단합니다.")
                 Divider()
                 Text("MCP 연결").fontWeight(.medium)
                 if catalog?.servers.isEmpty != false {
@@ -456,7 +454,9 @@ private struct SkillEditor: View {
                         toggle(\.servers, server.id).accessibilityLabel(server.name)
                     }
                 }
-                Text("외부 도구는 호출할 때마다 승인을 요청합니다.").font(.caption).foregroundStyle(.secondary)
+                if catalog?.servers.isEmpty == false {
+                    Text("외부 도구는 호출할 때마다 승인을 요청합니다.").font(.caption).foregroundStyle(.secondary)
+                }
             }.padding(.trailing, 16)
         }
     }

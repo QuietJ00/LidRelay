@@ -33,3 +33,13 @@ Use `state=failure` when blockers remain. Only merge the reviewed head after all
 최신 main에서 브랜치를 만들고 위 명령으로 로컬 검사를 진행한 뒤 PR을 엽니다. GitHub Actions에서 개인정보·비밀정보 검사와 macOS 회귀 테스트, 로컬판과 원격판의 빌드 및 서명 검증을 실행합니다.
 
 관리자는 작성자와 다른 검토자 또는 별도 AI에 현재 변경분의 검토를 요청합니다. 검토한 커밋과 결과를 PR에 남기고 해당 커밋에만 독립 검토 상태를 기록합니다. 코드가 바뀌면 다시 검토합니다. 필수 검사가 모두 통과하고 논의가 해결된 뒤 병합합니다.
+
+## UI review before release
+
+Review the entire affected workflow on the final diff, including screens whose code did not change. Record the following in the PR.
+
+- Trace the previous and current entry points through the menu bar, settings, workspace and dialogs. Remove obsolete controls, duplicate actions, stale state, shortcuts and translations. Document intentional alternatives.
+- Read each screen without its explanatory copy. Keep visible text that changes a decision, explains a failure or identifies a consequence such as sharing data, permission scope or irreversible changes. Move optional detail into accessible help. Show restart and success messages only when relevant.
+- Check spacing, alignment, clipping, scrollbars, keyboard focus and accessibility labels in Korean and English, light and dark, at the narrowest supported width.
+- Exercise loading, success, empty, offline, retry and upgrade from the previous release. Verify both clients decode runner responses, including missing optional fields and separate approval data. Test the actual UI with representative runner data.
+- Attach sanitized evidence and identify anything untested. Resolve regressions and repeat affected checks after the last fix before release.

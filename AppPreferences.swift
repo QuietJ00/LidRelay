@@ -5,10 +5,11 @@ import AppKit
 struct DevTool: Decodable, Identifiable {
     let id, name: String
     let found: Bool
-    var relevant: Bool
-    let installable: Bool
+    private enum CodingKeys: String, CodingKey { case id, name, found, version, latest }
     var version: String? = nil, latest: String? = nil
-    var upgrades: [String:String] = [:]
+    // Local confirmation state must never be populated by a tool scan.
+    var pendingUpgrades: [String:String] = [:]
+    var installable: Bool { id.hasPrefix("formula:") && (!found || latest != nil) }
     var operation: String { found ? "upgrade" : "install" }
     var channel: String { id.hasPrefix("cask:") ? "Cask" : (id.hasPrefix("formula:") ? "Formula" : "") }
     var packageName: String {
@@ -80,15 +81,20 @@ private struct EnvironmentEditor: View {
     @PanelState private var installing = ""
     @PanelState private var selected: DevTool?
     @PanelState private var tab = 0
+    static let initialLanguage = UserDefaults.standard.string(forKey:"interfaceLanguage") ?? "system"
     @AppStorage("interfaceLanguage") private var language = "system"
     @AppStorage(AppAppearance.key) private var appearance = "system"
     @AppStorage("automaticUpdates") private var automatic = false
     @ObservedObject private var updater = AppUpdater.shared
 
+    private func environmentError(_ error: Error) -> String {
+        if error is DecodingError { return tr("개발 환경 응답 형식을 확인할 수 없습니다.") }
+        return error.localizedDescription
+    }
+
     private func refresh(_ key: String = "", auto: Bool? = nil, force: Bool = false) async {
         guard installing.isEmpty else { return }
         var request = ["action":"toolchain"]
-        request["run"] = run
         if let auto {
             request = ["action":"toolchain","automatic":String(auto),"confirm":String(auto)]
         } else if force {
@@ -100,18 +106,9 @@ private struct EnvironmentEditor: View {
         error = ""
         defer { installing = "" }
         do {
-            var reply = try await libraryCall(request)
-            if run != nil, request["run"] == nil {
-                let related = Set(data?.tools?.filter(\.relevant).map(\.id) ?? [])
-                reply.tools = reply.tools?.map { tool in
-                    var updated = tool
-                    updated.relevant = related.contains(tool.id)
-                    return updated
-                }
-            }
-            data = reply
+            data = try await libraryCall(request)
         }
-        catch { self.error = error.localizedDescription }
+        catch { self.error = environmentError(error) }
     }
 
     @PanelState private var section = 0
@@ -135,7 +132,7 @@ private struct EnvironmentEditor: View {
                 return
             }
             packages = catalog
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = environmentError(error) }
     }
 
     private func apply(_ tool: DevTool) async {
@@ -145,19 +142,19 @@ private struct EnvironmentEditor: View {
         do {
             var request = ["action":"toolchain","install":tool.id,
                            "operation":tool.operation,"confirm":tool.operation + ":" + tool.id]
-            if !tool.upgrades.isEmpty {
-                request["upgrades"] = String(decoding:try JSONEncoder().encode(tool.upgrades),as:UTF8.self)
+            if !tool.pendingUpgrades.isEmpty {
+                request["upgrades"] = String(decoding:try JSONEncoder().encode(tool.pendingUpgrades),as:UTF8.self)
             }
             let reply = try await libraryCall(request)
             if let needed = reply.upgradeNeeded, !needed.isEmpty {
                 var revised = tool
-                revised.upgrades = needed
+                revised.pendingUpgrades = needed
                 installing = ""
                 selected = revised
                 return
             }
         } catch {
-            self.error = error.localizedDescription
+            self.error = environmentError(error)
             installing = ""
             return
         }
@@ -170,8 +167,7 @@ private struct EnvironmentEditor: View {
         let name = String(key.split(separator: ":").last ?? "")
         let version = packages?.versions?[key]
         let latest = packages?.upgrades?[key]
-        return DevTool(id:key, name:name, found:version != nil, relevant:false,
-                       installable:key.hasPrefix("formula:") && (version == nil || latest != nil), version:version, latest:latest)
+        return DevTool(id:key, name:name, found:version != nil, version:version, latest:latest)
     }
 
     private func row(_ tool: DevTool, source: String = "") -> some View {
@@ -184,8 +180,8 @@ private struct EnvironmentEditor: View {
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength:4)
             if !source.isEmpty { Text(source).font(.caption).foregroundStyle(.secondary) }
-            if let latest = tool.latest { Text(verbatim:"→ " + latest).lineLimit(1) }
-            if tool.installable && !tool.channel.isEmpty {
+            if tool.installable, let latest = tool.latest { Text(verbatim:"→ " + latest).lineLimit(1) }
+            if tool.installable {
                 Button(tool.found ? tr("업데이트") : tr("설치")) { selected = tool }
                     .controlSize(.small).disabled(!installing.isEmpty || loadingPackages)
             } else {
@@ -208,10 +204,10 @@ private struct EnvironmentEditor: View {
             if !system.isEmpty {
                 Text("시스템 명령어").font(.caption).foregroundStyle(.secondary)
                 ForEach(system,id:\.self) { name in
-                    row(DevTool(id:"system:"+name,name:name,found:true,relevant:false,installable:false))
+                    row(DevTool(id:"system:"+name,name:name,found:true))
                 }
             }
-            if results.isEmpty && system.isEmpty { Text("검색 결과 없음").foregroundStyle(.secondary) }
+            if !loadingPackages && results.isEmpty && system.isEmpty && !query.isEmpty { Text("검색 결과 없음").foregroundStyle(.secondary) }
         }
     }
 
@@ -220,9 +216,7 @@ private struct EnvironmentEditor: View {
             + (packages?.casks ?? []).filter { $0.contains(query) }.map { "cask:" + $0 }
         let exact = matches.filter { $0.hasSuffix(":" + query) }
         return LazyVStack(alignment:.leading,spacing:4) {
-            if query.isEmpty {
-                Text("Homebrew 패키지 이름을 입력하세요.").foregroundStyle(.secondary)
-            } else if matches.isEmpty && !loadingPackages {
+            if !query.isEmpty && matches.isEmpty && !loadingPackages && packages != nil {
                 Text("검색 결과 없음").foregroundStyle(.secondary)
             } else {
                 ForEach(exact + matches.filter { !exact.contains($0) },id:\.self) { row(package($0)) }
@@ -247,7 +241,7 @@ private struct EnvironmentEditor: View {
                 } else if packages?.casks?.contains(token) == true {
                     row(recommended(tool, key:"cask:" + token),source:source)
                 } else {
-                    row(tool ?? DevTool(id:"manual:"+name,name:name,found:false,relevant:true,installable:false),source:source)
+                    row(tool ?? DevTool(id:"manual:"+name,name:name,found:false),source:source)
                 }
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
@@ -259,7 +253,7 @@ private struct EnvironmentEditor: View {
             do {
                 let reply = try await libraryCall(request)
                 if !Task.isCancelled { suggestions = reply }
-            } catch { if !Task.isCancelled { scopedError = error.localizedDescription } }
+            } catch { if !Task.isCancelled { scopedError = environmentError(error) } }
         }
     }
 
@@ -283,7 +277,7 @@ private struct EnvironmentEditor: View {
                 if cli.state == "failed" { Image(systemName:"exclamationmark.triangle").foregroundStyle(.orange).help("업데이트 실패") }
                 Text(verbatim:"→ " + latest).monospacedDigit()
                 Button("업데이트") {
-                    selected = DevTool(id:cli.key,name:cli.name,found:true,relevant:false,installable:false)
+                    selected = DevTool(id:cli.key,name:cli.name,found:true)
                 }.controlSize(.small).disabled(!installing.isEmpty)
             } else if cli.state == "unknown" { Text("확인 불가") }
             else if cli.version == nil { Text("미감지") }
@@ -299,7 +293,7 @@ private struct EnvironmentEditor: View {
                 Text(tr(Endpoint.hostLabel)).fontWeight(.semibold)
                 Spacer()
                 if !installing.isEmpty { ProgressView().controlSize(.small) }
-                if let enabled = data?.automaticCLI {
+                if section == 0, let enabled = data?.automaticCLI {
                     Toggle("CLI 자동 업데이트", isOn: Binding(get:{ enabled }, set:{ value in
                         Task { await refresh(auto:value) }
                     })).toggleStyle(.switch).controlSize(.small).disabled(!installing.isEmpty)
@@ -352,7 +346,7 @@ private struct EnvironmentEditor: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .padding(.trailing, NSScroller.preferredScrollerStyle == .overlay ? -18 :
                     -NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
-                if let worker = data.worker {
+                if section == 0, let worker = data.worker {
                     Divider()
                     HStack {
                         Text("기기 검사 실행기")
@@ -413,8 +407,9 @@ private struct EnvironmentEditor: View {
                         if code == "system" { UserDefaults.standard.removeObject(forKey:"AppleLanguages") }
                         else { UserDefaults.standard.set([code], forKey:"AppleLanguages") }
                     }
-                    Text("언어 변경은 앱을 다시 열면 적용됩니다.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if language != Self.initialLanguage {
+                        Text("다시 열면 적용됩니다.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             Divider().gridCellColumns(2)
@@ -431,14 +426,11 @@ private struct EnvironmentEditor: View {
             Divider().gridCellColumns(2)
             GridRow(alignment: .firstTextBaseline) {
                 Text("업데이트")
-                VStack(alignment:.leading,spacing:6) {
-                    Toggle("자동 업데이트",isOn:$automatic).toggleStyle(.checkbox)
-                        .onChange(of:automatic) { _,value in
-                            if value { updater.check() } else { updater.cancelAutomatic() }
-                        }
-                    Text("시작할 때 새 버전을 확인하고 서명 검증 후 종료할 때 설치합니다.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                }
+                Toggle("자동 업데이트",isOn:$automatic).toggleStyle(.checkbox)
+                    .help("시작할 때 새 버전을 확인하고 서명 검증 후 종료할 때 설치합니다.")
+                    .onChange(of:automatic) { _,value in
+                        if value { updater.check() } else { updater.cancelAutomatic() }
+                    }
             }
             GridRow(alignment: .firstTextBaseline) {
                 Text("버전")
@@ -510,8 +502,8 @@ private struct EnvironmentEditor: View {
             }
             let action = tr(tool.found ? "업데이트" : "설치")
             var target = tr(Endpoint.hostLabel) + " · " + tool.channel + " · " + tool.name
-            for key in tool.upgrades.keys.sorted() {
-                target += "\n" + tr("업데이트") + " · " + key + " → " + (tool.upgrades[key] ?? "")
+            for key in tool.pendingUpgrades.keys.sorted() {
+                target += "\n" + tr("업데이트") + " · " + key + " → " + (tool.pendingUpgrades[key] ?? "")
             }
             return Alert(title:Text(action + " · " + tool.name),
                 message:Text(target + "\n" + tr("패키지와 의존성이 변경됩니다. 설치 스크립트가 실행될 수 있습니다.")),

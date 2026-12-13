@@ -290,6 +290,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+#if ENVIRONMENT_CONTRACT
+if CommandLine.arguments.dropFirst().first == "--check-environment" {
+    try checkEnvironmentContract()
+    exit(0)
+}
+#endif
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 #if !LOCAL_ONLY

@@ -191,7 +191,7 @@ struct ModelEditor: View {
             }
             partial = false
             message = save ? "새 작업부터 적용됩니다." : ""
-        } catch { message = "실행 Mac의 실행기를 업데이트하고 다시 불러오세요." }
+        } catch { message = "모델 설정 형식을 확인하세요." }
     }
 
     private func modelFields(_ key: String, _ label: String, _ path: Rows) -> some View {
@@ -225,7 +225,6 @@ struct ModelEditor: View {
         let scopes = [("", tr("전체 프로젝트"))] + (teams?.folders.map { ($0.id, $0.name) } ?? [])
         let options = (scope.isEmpty ? [] : [("inherit", tr("전체 설정 사용"))])
             + [("auto", tr("자동")), ("manual", tr("직접 요청")), ("off", tr("끔"))]
-        let effective = effectiveMode
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 Text("작업 분배").fontWeight(.medium)
@@ -233,11 +232,15 @@ struct ModelEditor: View {
                 PipelinePopup(tr("적용 범위"), $scope, scopes).frame(width: 204)
                 PipelinePopup(tr("작업 분배"), teamChoice, options).frame(width: 152)
             }.disabled(teams?.teamModes == nil)
-            Text(teams?.teamModes == nil ? "작업 분배를 사용하려면 실행기를 7.1 이상으로 업데이트하세요." :
-                effective == "auto" ? "AI가 분배합니다. 요청과 자료 일부를 다른 AI에 보내며 사용량이 늘 수 있습니다." :
-                effective == "off" ? "추가 분석 없이 기존 실행과 검토 단계를 사용합니다." :
-                "요청에 /team을 넣으면 다른 AI에도 자료 일부를 보내 분석합니다.")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            if teams == nil {
+                if !current.isEmpty && !busy { Text("작업 분배 설정을 불러오지 못했습니다.").font(.caption).foregroundStyle(.secondary) }
+            } else if teams?.teamModes == nil {
+                Text("작업 분배를 사용하려면 실행기를 7.1 이상으로 업데이트하세요.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if effectiveMode != "off" {
+                Text(effectiveMode == "auto" ? "다른 AI와 자료 일부 공유 · 추가 사용량 발생 가능" : "/team 요청 시 다른 AI와 자료 일부 공유")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -276,6 +279,11 @@ struct ModelEditor: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 Text("모델 구성").font(.headline)
+                if compatible && !legacyDetails.isEmpty {
+                    let note = tr("이전 검토 설정을 유지합니다. 해당 AI의 기본값을 바꾸면 검토에도 적용됩니다.") + "\n" + legacyDetails
+                    Image(systemName:"info.circle").foregroundStyle(.secondary)
+                        .help(note).accessibilityLabel(note)
+                }
                 Spacer()
                 Picker("프로필", selection: $profile) {
                     Text("Eco").tag("economy")
@@ -283,24 +291,15 @@ struct ModelEditor: View {
                     Text("Deep").tag("deep")
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            Text(profile == "economy" ? "추가 분석 없이 진행합니다." :
-                 effectiveMode == "off" ? "현재 범위에서는 추가 분석을 사용하지 않습니다." :
-                 profile == "deep" ? "필요하면 다른 AI 최대 2개가 분석을 돕습니다." :
-                 "필요하면 다른 AI 1개가 분석을 돕습니다.")
-                .font(.caption).foregroundStyle(.secondary)
+            .help(profile == "economy" ? tr("추가 분석 없이 진행합니다.") :
+                  effectiveMode == "off" ? tr("현재 범위에서는 추가 분석을 사용하지 않습니다.") :
+                  profile == "deep" ? tr("필요하면 다른 AI 최대 2개가 분석을 돕습니다.") :
+                  tr("필요하면 다른 AI 1개가 분석을 돕습니다."))
             matrix.disabled(!compatible)
-            Text(compatible ? "간단한 작업은 더 가벼운 모델이나 낮은 추론 강도로 처리합니다." :
-                "모델 자동 조절을 사용하려면 실행기를 7.2 이상으로 업데이트하세요.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if compatible && !legacyDetails.isEmpty {
-                HStack {
-                    Text("이전 검토 설정을 유지합니다. 해당 AI의 기본값을 바꾸면 검토에도 적용됩니다.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Image(systemName: "info.circle").foregroundStyle(.secondary)
-                        .accessibilityLabel(legacyDetails)
-                }.help(legacyDetails)
+                .help("간단한 작업은 더 가벼운 모델이나 낮은 추론 강도로 처리합니다.")
+            if !current.isEmpty && !compatible {
+                Text("모델 자동 조절을 사용하려면 실행기를 7.2 이상으로 업데이트하세요.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }.disabled(current.isEmpty)
     }
@@ -314,7 +313,7 @@ struct ModelEditor: View {
             Divider()
             HStack {
                 if busy || reading { ProgressView().controlSize(.small) }
-                Text(!message.isEmpty ? tr(message) : reading ? tr("모델 목록 조회 중…") :
+                Text(!message.isEmpty ? tr(message) : (reading || busy || current.isEmpty) ? "" :
                      (catalog["CODEX"] == nil || catalog["ANTIGRAVITY"] == nil ? tr("일부 목록을 불러오지 못해 기본값과 저장된 모델을 표시합니다.") : ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer()
