@@ -341,6 +341,21 @@ class CapabilitiesTest
     end
   end
 
+  def test_expired_deadline_precedes_late_process_exit
+    budget=Delegation::Budget.new(1,1)
+    now=0
+    polls=0
+    # The leader exits between deadline and next scheduled poll.
+    budget.stub(:sleep,lambda{|_| now=1.1}) do
+      Process.stub(:clock_gettime,lambda{|_| now}) do
+        Process.stub(:wait2,lambda{|*_| polls+=1; now>1 ? [123,:late] : nil}) do
+          assert_raises(Timeout::Error){budget.wait(123,File.join(BASE,'late'),1)}
+        end
+      end
+    end
+    assert_equal 1,polls
+  end
+
   def test_stalled_process_is_reaped
     budget=Delegation::Budget.new(0.2,1)
     script=%q{echo $$ > parent; (trap '' TERM; exec sleep 30) & echo $! > child; wait}

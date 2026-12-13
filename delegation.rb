@@ -144,10 +144,10 @@ module Delegation
       deadline=[start+initial,hard].min
       previous=0
       loop do
-        result=Process.wait2(pid,Process::WNOHANG)
-        return result.last if result
         now=Process.clock_gettime(Process::CLOCK_MONOTONIC)
         raise Timeout::Error if now>=deadline
+        result=Process.wait2(pid,Process::WNOHANG)
+        return result.last if result
         size=File.size?(path) || 0
         # Ignore startup messages and stderr, which can contain repeated warnings.
         if size>previous && now-start>=5
