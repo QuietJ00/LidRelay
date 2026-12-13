@@ -36,7 +36,7 @@ private struct JobLine: View {
         return [job.phase, "\(job.cycle)/\(job.max)차", job.provider ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     var times: String {
-        (job.status == "queued" ? tr("접수 ") : tr("시작 ")) + dayStamp(job.start) + (job.wake.map { " · 재개 " + dayStamp($0) } ?? "")
+        (job.status == "queued" ? tr("접수 ") : tr("시작 ")) + dayStamp(job.start) + (job.wake.map { tr(" · 재개 ") + dayStamp($0) } ?? "")
     }
     var body: some View {
         HStack(alignment: .top, spacing: Col.gap) {
@@ -60,7 +60,7 @@ private struct JobLine: View {
                             Text(job.label).font(.system(size: 11)).foregroundStyle(tone).lineLimit(1)
                                 .frame(maxWidth: 110, alignment: .trailing).layoutPriority(1).help(job.label)
                         }.frame(height: 16)
-                        if job.active {
+                        if job.active && !stage.isEmpty {
                             Text(stage).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                                 .truncationMode(.tail).help(stage)
                         }

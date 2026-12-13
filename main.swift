@@ -196,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let b = item?.button else { return }
         let count = store.count
-        let running=count>0 && store.errors["jobs"] == nil && store.jobs.contains{ConversationState.active($0.status, finished:false)}
+        let running=count>0 && store.problem == nil && store.jobs.contains{ConversationState.active($0.status, finished:false)}
         let simple=store.compact || store.groups.isEmpty
         var parts: [Part] = []
         var tip: String
