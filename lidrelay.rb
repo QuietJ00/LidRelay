@@ -47,18 +47,21 @@ def utc
   Time.now.utc.iso8601
 end
 
-def capture(args, dir, limit, tag, log_dir, env = {})
-  limit=[limit,60].min if tag.start_with?('team-')
+def capture(args, dir, limit, tag, log_dir, env = {}, budget = nil)
   limit=[limit,90].min if tag.start_with?('compare-','screen-review-')
   out = File.join(log_dir,tag+'.out')
   err = File.join(log_dir,tag+'.err')
   pid = Process.spawn(env,*args,chdir:dir,in:File::NULL,out:out,err:err,pgroup:true)
   begin
-    st = Timeout.timeout(limit) do
-      if tag.start_with?('preview-') && Thread.current[:preview_pipe]
-        PlanPreview.wait_for_reply(pid,Thread.current[:preview_pipe])
-      else
-        Process.wait2(pid)[1]
+    st = if budget
+      budget.wait(pid,out,limit)
+    else
+      Timeout.timeout(limit) do
+        if tag.start_with?('preview-') && Thread.current[:preview_pipe]
+          PlanPreview.wait_for_reply(pid,Thread.current[:preview_pipe])
+        else
+          Process.wait2(pid)[1]
+        end
       end
     end
   rescue Timeout::Error
@@ -226,7 +229,7 @@ def reference_context(state, job, provider, row)
   [extra,visuals ? paths : []]
 end
 
-def cli_exchange(provider,policy_prompt,job,tag,spec,visuals=[])
+def cli_exchange(provider,policy_prompt,job,tag,spec,visuals=[],budget=nil)
   model,effort=spec
   model_args = model == 'default' ? [] : ['--model', model]
   exec_dir=File.join(job,'empty',tag)
@@ -234,13 +237,13 @@ def cli_exchange(provider,policy_prompt,job,tag,spec,visuals=[])
   x=TOOLS.fetch(provider)
   case provider
   when 'CLAUDE'
-    capture([x,'-p',*model_args,'--effort',effort,'--tools','','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence','--output-format','text',policy_prompt],exec_dir,600,tag,job)
+    capture([x,'-p',*model_args,'--effort',effort,'--tools','','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence','--output-format','text',policy_prompt],exec_dir,600,tag,job,{},budget)
   when 'CODEX'
     dest=File.join(job,tag+'.final')
-    c,o,e=capture([x,'-a','never','-c',%Q{model_reasoning_effort="#{effort}"},'exec',*model_args,'--sandbox','read-only','--ephemeral','--skip-git-repo-check','-o',dest,*visuals.flat_map {|p| ['--image',p]},*(visuals.empty? ? [] : ['--']),policy_prompt],exec_dir,600,tag,job)
+    c,o,e=capture([x,'-a','never','-c',%Q{model_reasoning_effort="#{effort}"},'exec',*model_args,'--sandbox','read-only','--ephemeral','--skip-git-repo-check','-o',dest,*visuals.flat_map {|p| ['--image',p]},*(visuals.empty? ? [] : ['--']),policy_prompt],exec_dir,600,tag,job,{},budget)
     [c,File.file?(dest) ? File.binread(dest,700_000) : o,e]
   when 'ANTIGRAVITY'
-    code,_,err=capture([x,'--sandbox','--settings',JSON.generate({'toolPermission'=>'strict','allowNonWorkspaceAccess'=>false,'agentMode'=>''}),'--disable-slash-commands',*model_args,'--effort',effort,'--print-timeout','585s','--output-format','stream-json','-p',policy_prompt],exec_dir,600,tag,job)
+    code,_,err=capture([x,'--sandbox','--settings',JSON.generate({'toolPermission'=>'strict','allowNonWorkspaceAccess'=>false,'agentMode'=>''}),'--disable-slash-commands',*model_args,'--effort',effort,'--print-timeout','585s','--output-format','stream-json','-p',policy_prompt],exec_dir,600,tag,job,{},budget)
     agy_final(File.join(job,tag+'.out'),code,err)
   end
 end
@@ -298,9 +301,9 @@ def diagnose_cli(text,code)
   raise "CLI returned an error (exit #{code || 'terminated'}); details in the private log"
 end
 
-def provider_answer(provider,prompt,job,tag,spec=MODEL_PROFILES.fetch('balanced').fetch(provider).first,visuals=[])
+def provider_answer(provider,prompt,job,tag,spec=MODEL_PROFILES.fetch('balanced').fetch(provider).first,visuals=[],budget=nil)
   begin
-    code,out,err=cli_exchange(provider,prompt,job,tag,spec,visuals)
+    code,out,err=cli_exchange(provider,prompt,job,tag,spec,visuals,budget)
   rescue RuntimeError=>e
     raise TransientCLI.new('timeout') if e.message.end_with?(': timed out')
     raise TransientCLI.new('invalid_json') if e.message.match?(/Malformed Antigravity|Empty Antigravity|without a final result/)

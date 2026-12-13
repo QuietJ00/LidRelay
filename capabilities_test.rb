@@ -308,4 +308,75 @@ class CapabilitiesTest
       assert_equal 'full',Delegation.workload(s,1)
     end
   end
+
+  def test_adaptive_specialist_windows
+    slow=Delegation::Budget.for('deep',1,'full',%w[gemini-4-carbon-medium medium],35000,0)
+    quick=Delegation::Budget.for('balanced',1,'light',%w[haiku low],100,0)
+    assert_equal 330,slow.initial
+    assert_equal 480,slow.maximum
+    assert_operator quick.initial,:<,slow.initial
+    assert_operator Delegation::Budget.for('balanced',1,'light',%w[haiku low],100,5).initial,:>,quick.initial
+    assert_operator Delegation::Budget.for('deep',0,'full',%w[opus high],35000,0).maximum,:<,slow.maximum
+  end
+
+  def test_only_fresh_output_extends_deadline_and_never_past_cap
+    path=File.join(BASE,'progress')
+    budget=Delegation::Budget.new(10,30)
+    [false,true].each do |progress|
+      File.write(path,'init')
+      now=0
+      budget.stub(:sleep,lambda{|_| now+=1; File.open(path,'a'){|f|f.write('x')} if progress}) do
+        Process.stub(:clock_gettime,lambda{|_| now}) do
+          Process.stub(:wait2,nil) do
+            begin
+              budget.wait(0,path,600)
+              flunk 'deadline was not enforced'
+            rescue Timeout::Error
+              # Assert after restoring the monotonic clock.
+            end
+          end
+        end
+      end
+      assert_equal(progress ? 30 : 10,now)
+    end
+  end
+
+  def test_stalled_process_is_reaped
+    budget=Delegation::Budget.new(0.2,1)
+    e=assert_raises(RuntimeError){capture(['/bin/sleep','10'],BASE,10,'team-test',BASE,{},budget)}
+    assert_match(/timed out/,e.message)
+  end
+
+  def test_two_failed_specialists_retry_configured_tier_only_once
+    s=team_state.merge('model_policy'=>adaptive_policy('deep'))
+    plan={'lead'=>'CLAUDE','assignments'=>[{'provider'=>'ANTIGRAVITY','question'=>'compare'}]}
+    _,calls=dispatch(s,plan,['slide.jpg']){:timeout}
+    attempts=s.dig('collaboration','attempts')
+    assert_equal 4,calls.size
+    assert_equal 1,calls.count{|c|c.last.any?}
+    refute s.dig('collaboration','visual_evidence')
+    assert_equal %w[timeout timeout timeout],attempts.map{|a|a['status']}
+    assert_equal 'gemini-4-neon-medium',attempts.last['model']
+    events=studio_events(s)
+    assert_equal 3,events.count{|e|e[:detail].include?('시간 초과')}
+    assert events.any?{|e|e[:detail].include?('모델 변경')}
+    assert_equal 'partial',s.dig('collaboration','status')
+    assert_empty dispatch(s,plan).last
+  end
+
+  def test_timeout_reassigned_to_successful_peer
+    s=team_state
+    plan={'lead'=>'CLAUDE','assignments'=>[{'provider'=>'ANTIGRAVITY','question'=>'compare'}]}
+    _,calls=dispatch(s,plan,['slide.jpg']){|key| key=='CODEX' ? {'summary'=>'ok'} : :timeout}
+    assert_equal 4,calls.size
+    assert_equal 'CODEX',calls.last.first
+    assert_empty calls.last.last
+    assert_includes calls.last[2],'compare'
+    assert_equal 'ANTIGRAVITY',s.dig('collaboration','attempts').last['retry_for']
+    events=studio_events(s)
+    assert events.any?{|e|e[:detail].include?('Antigravity → Codex') && e[:state]=='ok'}
+    assert events.any?{|e|e[:title]=='Antigravity' && e[:detail].include?('시간 초과')}
+    assert_equal 'done',s.dig('collaboration','status')
+    assert s.dig('collaboration','visual_evidence')
+  end
 end

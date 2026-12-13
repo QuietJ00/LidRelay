@@ -5,6 +5,8 @@
 
 ## English
 
+**7.6.3** · Specialist time limits now account for workload, model and input size. Recent output can extend a call up to a hard limit. Eligible analyses can be reassigned once. Update the runner from this version with `bash setup.sh local` on the local Mac or `bash setup.sh remote` on the remote Mac.
+
 **7.6.2** · Queued and running jobs now use the same gentle rotation speed in the menu panel. The conversation header also shows when a job is queued.
 
 **7.6.1** · Restores the developer tools list and simplifies settings in both editions.
@@ -42,6 +44,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**7.6.3** · 보조 AI의 작업량, 모델, 입력 크기에 따라 제한 시간을 조절하고 새 출력이 있으면 상한 내에서 연장합니다. 대체 가능한 분석은 한 번 재배정합니다. 이 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 원격 Mac에서 `bash setup.sh remote`를 실행해 실행기도 업데이트하세요.
 
 **7.6.2** · 메뉴 막대 목록에서 대기와 실행 상태를 같은 속도로 회전하는 링으로 구분합니다. 대화창에서도 대기 상태를 확인할 수 있습니다.
 
