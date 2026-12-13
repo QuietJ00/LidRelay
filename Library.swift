@@ -888,7 +888,8 @@ struct StudioView: View {
     }
     private func message(_ t: Turn, deferWebView: Bool) -> some View {
         let c = model.byID[t.id]
-        let running = c?.status == "running" && c?.finished == false && t.approval == nil
+        let active = c?.isActive == true && t.approval == nil
+        let running = active && c?.status == "running"
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Spacer(minLength: 44)
@@ -925,8 +926,10 @@ struct StudioView: View {
                         inspecting = c.job
                     } label: {
                         HStack(spacing: 5) {
-                            if c.isActive && t.approval == nil {
-                                Image(systemName: "clock")
+                            if active && c.status == "queued" && store.errors["jobs"] == nil {
+                                JobActivityRing(queued: true).frame(width: 14, height: 14)
+                            } else if active {
+                                Image(systemName: "clock").frame(width: 14, height: 14)
                             }
                             Text(tr(t.approval == nil ? c.label : "작업 상세")).lineLimit(1)
                             Image(systemName: "chevron.right").font(.system(size: 10))
@@ -973,7 +976,7 @@ struct StudioView: View {
                 if t.approval == nil {
                     CopyResponse(text: t.answer)
                 }
-            } else if let c, c.isActive, t.events?.isEmpty != false {
+            } else if let c, active, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             }
             if let request = t.approval {

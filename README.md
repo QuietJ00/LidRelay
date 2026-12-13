@@ -5,6 +5,8 @@
 
 ## English
 
+**7.6.2** · Queued and running jobs now use the same gentle rotation speed in the menu panel. The conversation header also shows when a job is queued.
+
 **7.6.1** · Restores the developer tools list and simplifies settings in both editions.
 
 **7.6.0** · If a missing development tool blocks an agent or a coding stage, the model can request installation. Confirm the exact packages on the execution Mac in the conversation. Even Turbo requires confirmation. The runner checks official Homebrew core bottles, SHA-256 and GitHub build provenance for packages and dependencies before installation. It resumes the same checkpoint after success. Verification failure requires another decision. These restrictions also apply to Settings. Upgrades with installed dependents are blocked. Before first use, install [GitHub CLI](https://cli.github.com/) separately on the execution Mac and run `gh auth login` and `gh auth status`. External taps, source builds and casks are excluded. A host install does not guarantee SDK, simulator or sandbox compatibility. Update the runner too.
@@ -40,6 +42,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**7.6.2** · 메뉴 막대 목록에서 대기와 실행 상태를 같은 속도로 회전하는 링으로 구분합니다. 대화창에서도 대기 상태를 확인할 수 있습니다.
 
 **7.6.1** · 로컬판과 원격판의 개발 도구 목록 표시 오류를 수정하고 설정 화면을 정리했습니다.
 
