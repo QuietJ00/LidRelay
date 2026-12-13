@@ -148,7 +148,7 @@ class ToolchainTest < Minitest::Test
       else flunk op
       end
     end
-    BottleTrust.stub(:check!,true) do
+    BottleTrust.stub(:check!,['tree']) do
       PackageCatalog.stub(:command,mock) do
         list=PackageCatalog.list('brew')
         assert_equal '1.0',list[:versions]['formula:tree']
@@ -156,7 +156,7 @@ class ToolchainTest < Minitest::Test
         refute list[:upgrades].key?('formula:other')
         assert_equal ['sample-app'],list[:casks]
         req={'action'=>'toolchain','install'=>'formula:tree','operation'=>'upgrade','confirm'=>'upgrade:formula:tree'}
-        assert_equal({},PackageCatalog.apply('brew',req))
+        assert_equal({verified:['tree']},PackageCatalog.apply('brew',req))
         assert_equal '2.0',version
         assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
       end
@@ -222,13 +222,41 @@ class InstallResumeTest < Minitest::Test
     @s.merge!('kind'=>'run','next'=>1)
     write_checkpoint(@job,@s)
     state=approve
-    PackageCatalog.stub(:apply,{}) do
+    PackageCatalog.stub(:apply,{verified:['hello']}) do
       PackageCatalog.stub(:installed,{'formula:hello'=>'1.0'}) do
-        ToolInstall.stub(:roots,'/opt/homebrew/Cellar/hello/1.0'){assert ToolInstall.resume(state,@job)}
+        ToolInstall.stub(:roots,{'hello'=>'/opt/homebrew/Cellar/hello/1.0'}){assert ToolInstall.resume(state,@job)}
       end
     end
     assert_equal 1,snapshot(@id)['next']
     assert_equal @s['steps'],snapshot(@id)['steps']
     assert_nil state['authorized']
+  end
+end
+
+class InstallResumeTest
+  def agent_next(s,*)
+    s['required_packages']=['hello']
+    {'tool'=>'blocked','summary'=>'Need hello'}
+  end
+
+  def test_pause_does_not_finish
+    @s.delete('pending')
+    @s['info'].merge!('stages'=>[],'max_cycles'=>8)
+    Toolchain.stub(:brew_path,'brew') do
+      PackageCatalog.stub(:names,['hello']){run_agent(@s,@job,nil)}
+    end
+    state=snapshot(@id)
+    assert_equal 'awaiting_action',state['info']['status']
+    refute state['finished']
+    assert_nil state['info']['finished_utc']
+    assert_equal 1,state['steps'].size
+  end
+
+  def test_missing_brew
+    @s.delete('pending')
+    @s['required_packages']=['hello']
+    Toolchain.stub(:brew_path,nil){assert ToolInstall.prepare(@s)}
+    assert_equal 'needs_user',@s['info']['status']
+    assert_nil @s['pending']
   end
 end

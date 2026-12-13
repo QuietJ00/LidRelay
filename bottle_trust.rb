@@ -4,13 +4,15 @@ module BottleTrust
   def check!(brew,name)
     target="homebrew/core/#{name}"
     deps=PackageCatalog.command(brew,'deps','--full-name','--formula',target).split
-    paths=([name]+deps.map{|dep|dep.sub(%r{\Ahomebrew/core/},'')}).uniq.map do |token|
+    tokens=([name]+deps.map{|dep|dep.sub(%r{\Ahomebrew/core/},'')}).uniq
+    paths=tokens.map do |token|
       raise '외부 의존성은 설치할 수 없습니다.' unless PackageCatalog::NAME.match?(token)
       verify!(brew,token)
     end
     paths.each do |path,sha|
       raise '설치 파일이 변경되었습니다.' unless File.file?(path) && !File.symlink?(path) && Digest::SHA256.file(path).hexdigest==sha
     end
+    tokens
   end
 
   def verify!(brew,name)

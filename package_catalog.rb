@@ -79,13 +79,13 @@ module PackageCatalog
       raise '외부 저장소 패키지는 직접 관리하세요.' if external(brew,type).include?(key)
       verify_origin(brew,type,name)
       before=installed(brew,type)[key]
-      return {} if operation=='install' && before
+      checked=BottleTrust.check!(brew,name)
+      return {verified:checked} if operation=='install' && before
       raise '설치 버전을 확인하세요.' if operation=='upgrade' && !before
-      BottleTrust.check!(brew,name)
       command(brew,operation,'--force-bottle',"--#{type}","homebrew/#{TYPES.fetch(type)}/#{name}")
       after=installed(brew,type)[key]
       raise '설치 버전을 확인하세요.' unless after && after!=before
-      {}
+      {verified:checked}
     end
   end
 end

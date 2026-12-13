@@ -90,7 +90,7 @@ module AgentShell
       venv = File.join(BASE,'doc-runtime')
       python = File.dirname(File.dirname(File.realpath(File.join(venv,'bin/python'))))
       env = { "HOME" => work, "TMPDIR" => work, "PATH" => "#{venv}/bin:/usr/bin:/bin", "LC_ALL"=>"en_US.UTF-8", "PYTHONDONTWRITEBYTECODE"=>"1","PYEXE"=>"#{venv}/bin/python","RUBYOPT"=>"--disable-gems" }
-      env['PATH']=([env['PATH']]+bins).join(':')
+      env['PATH']=(bins+[env['PATH']]).join(':')
       deadline = monotonic + RUN_LIMIT
       pid = Process.spawn(
         env, "/usr/bin/sandbox-exec", "-D", "RUNS=#{runs}", "-D", "NODE=#{File.join(BASE,WEB_NODE)}", "-D", "NODEBIN=#{File.join(BASE,WEB_NODE,'bin/node')}", "-D", "WORK=#{work}", "-D", "PARENT=#{File.dirname(work)}",

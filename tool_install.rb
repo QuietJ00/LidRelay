@@ -25,13 +25,26 @@ module ToolInstall
     end
     request(s,items)
     true
+  rescue StandardError=>e
+    s['finished']=true
+    reason=e.is_a?(RuntimeError) ? clean_note(e.message,180) : '설치 가능한 개발 도구를 확인하세요.'
+    s['info'].merge!('status'=>'needs_user','finished_utc'=>utc,'agent_summary'=>reason)
+    true
   end
 
-  def roots(brew,name)
+  def roots(brew,name,verified,seen={})
+    return seen if seen.key?(name)
+    raise '검증되지 않은 의존성입니다.' unless verified.include?(name) && PackageCatalog::NAME.match?(name)
     cellar=File.join(File.dirname(File.dirname(brew)),'Cellar')
     prefix=File.realpath(File.join(File.dirname(cellar),'opt',name))
     raise '설치 경로를 확인하세요.' unless File.dirname(prefix)==File.join(cellar,name)
-    prefix
+    receipt=JSON.parse(File.read(File.join(prefix,'INSTALL_RECEIPT.json')))
+    raise '공식 바이너리 설치 기록이 필요합니다.' unless receipt['poured_from_bottle'] && receipt.dig('source','tap')=='homebrew/core'
+    seen[name]=prefix
+    Array(receipt['runtime_dependencies']).each do |dep|
+      roots(brew,dep.fetch('full_name'),verified,seen)
+    end
+    seen
   end
 
   def restore(job,id)
@@ -59,9 +72,9 @@ module ToolInstall
       brew=Toolchain.brew_path
       items.each do |key|
         type,name=key.split(':',2)
-        PackageCatalog.apply(brew,{'action'=>'toolchain','operation'=>'install','install'=>key,'confirm'=>"install:#{key}"})
+        verified=PackageCatalog.apply(brew,{'action'=>'toolchain','operation'=>'install','install'=>key,'confirm'=>"install:#{key}"})
         version=PackageCatalog.installed(brew,type).fetch(key)
-        (s['tool_roots']||={})[name]=roots(brew,name) if type=='formula'
+        (s['tool_roots']||={}).merge!(roots(brew,name,verified.fetch(:verified)))
         (s['tool_versions']||={})[name]=version
       end
       info['requested_tools']=Array(info['requested_tools'])-s['tool_versions'].keys

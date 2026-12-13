@@ -835,6 +835,10 @@ def perform_phase(state,job)
         row['model_requested'],row['effort']=spec
       end
       a=guarded_answer(state,row,provider,prompt,job,tag,spec,visuals)
+      if state['kind']=='run' && ToolInstall.prepare(state)
+        row.merge!('status'=>'interrupted','finished_utc'=>utc,'summary'=>state['info']['agent_summary'])
+        return
+      end
       spec=[row['model_requested'],row['effort']]
       candidate=state['files'].dup
       if label=='claude-final-signoff'
@@ -1748,7 +1752,7 @@ def execute
         puts "#{info['run_id']} [#{info['cycle']}/#{info['max_cycles']}]: #{state['audit_pending'] ? 'independent-recheck' : PHASES[state['next']][0]}"
         $stdout.flush
         perform_with_wait(state,job)
-        return 0 if state['kind']=='run' && ToolInstall.prepare(state)
+        return 0 if state['pending'] || state.dig('info','status')=='needs_user' && state['finished']
       end
       state['finished']=true
       result_snapshot(state)
