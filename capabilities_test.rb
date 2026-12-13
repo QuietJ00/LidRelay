@@ -73,7 +73,7 @@ class CapabilitiesTest < Minitest::Test
     mock=lambda do |_,_,provider,phase,prompt,paths=[]|
       calls << [provider,phase,prompt,paths]
       next plan if phase==0
-      block_given? ? yield(provider) : {'summary'=>"checked #{provider}"}
+      block_given? ? yield(provider) : {'summary'=>"checked #{provider}",'inspected_images'=>paths.size}
     end
     order=Delegation.stub(:ask,mock){Delegation.prepare(s,BASE,%w[CODEX CLAUDE ANTIGRAVITY],1,images)}
     [order,Array.new(calls.size){calls.pop}]
@@ -343,8 +343,44 @@ class CapabilitiesTest
 
   def test_stalled_process_is_reaped
     budget=Delegation::Budget.new(0.2,1)
-    e=assert_raises(RuntimeError){capture(['/bin/sleep','10'],BASE,10,'team-test',BASE,{},budget)}
+    script='echo $$ > parent; sleep 10 & echo $! > child; wait'
+    e=assert_raises(RuntimeError){capture(['/bin/sh','-c',script],BASE,10,'team-test',BASE,{},budget)}
     assert_match(/timed out/,e.message)
+    parent=Integer(File.read(File.join(BASE,'parent')))
+    child=Integer(File.read(File.join(BASE,'child')))
+    assert_raises(Errno::ECHILD){Process.waitpid(parent,Process::WNOHANG)}
+    Timeout.timeout(3) do
+      loop do
+        Process.kill(0,child)
+        sleep 0.05
+      rescue Errno::ESRCH
+        break
+      end
+    end
+  end
+
+  def test_resume_excludes_exhausted_lead
+    s=team_state
+    dispatch(s,{'lead'=>'CLAUDE'})
+    s['quota']['CLAUDE']='limit'
+    order,calls=dispatch(s,{})
+    refute_includes order,'CLAUDE'
+    assert_empty calls
+  end
+
+  def test_summary_cannot_substitute_for_unseen_images
+    s=team_state
+    dispatch(s,{'lead'=>'CLAUDE'},['a.jpg','b.jpg']){|_|{'summary'=>'unavailable','inspected_images'=>0}}
+    refute s.dig('collaboration','visual_evidence')
+    assert_empty Delegation.advice(s)
+  end
+
+  def test_no_escalation_of_light_timeout
+    s=team_state.merge('model_policy'=>adaptive_policy('deep'))
+    plan={'lead'=>'CLAUDE','assignments'=>[{'provider'=>'ANTIGRAVITY','question'=>'compare','load'=>'light'}]}
+    _,calls=dispatch(s,plan,['slide.jpg']){:timeout}
+    assert_equal 3,calls.size
+    assert_equal 'partial',s.dig('collaboration','status')
   end
 
   def test_two_failed_specialists_retry_configured_tier_only_once
@@ -367,7 +403,7 @@ class CapabilitiesTest
   def test_timeout_reassigned_to_successful_peer
     s=team_state
     plan={'lead'=>'CLAUDE','assignments'=>[{'provider'=>'ANTIGRAVITY','question'=>'compare'}]}
-    _,calls=dispatch(s,plan,['slide.jpg']){|key| key=='CODEX' ? {'summary'=>'ok'} : :timeout}
+    _,calls=dispatch(s,plan,['slide.jpg']){|key| key=='CODEX' ? {'summary'=>'ok','inspected_images'=>1} : :timeout}
     assert_equal 4,calls.size
     assert_equal 'CODEX',calls.last.first
     assert_empty calls.last.last
