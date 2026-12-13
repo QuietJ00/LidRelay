@@ -143,12 +143,29 @@ def studio_events(s)
     names={'CLAUDE'=>'Claude','CODEX'=>'Codex','ANTIGRAVITY'=>'Antigravity'}
     state=team['status']
     labels={'planning'=>'분배 중','analyzing'=>'분석 중','fallback'=>'기본 경로','partial'=>'일부 분석 완료','done'=>'완료'}
+    labels['fallback']='시간 초과 · 기본 경로' if team['planner_timeout']
+    labels['partial']='기본 경로' if Array(team['notes']).empty?
     running=%w[planning analyzing].include?(state) && !s['finished']
     route=[team['planner'],team['lead']].compact.uniq.map{|k|names[k]}.join(' → ')
     stages.unshift({title:'작업 분배',detail:[route,labels[state]].compact.join(' · '),
                     state:running ? 'running' : 'info',time:''})
-    Array(team['notes']).reverse_each do |provider,question,_|
-      stages.insert(1,{title:names.fetch(provider,provider),detail:(Array(team.dig('specs',provider))+[clean_note(question,180)]).join(' · '),state:'ok',time:''})
+    attempts=team['attempts']
+    if attempts
+      reasons={'timeout'=>'시간 초과','quota'=>'한도 도달','invalid'=>'응답 형식 오류','failed'=>'호출 실패'}
+      notes=Array(team['notes']).dup
+      attempts.each_with_index do |attempt,index|
+        key=attempt['provider']
+        status=attempt['status']
+        retry_for=attempt['retry_for']
+        retry_label=retry_for==key ? '모델 변경' : names[retry_for]+' → '+names[key] if retry_for
+        summary=status=='ok' ? clean_note(Array(notes.shift)[1],180) : reasons[status]
+        detail=[attempt['model'],retry_label,summary].compact.join(' · ')
+        stages.insert(index+1,{title:names.fetch(key,key),detail:detail,state:status=='ok' ? 'ok' : 'info',time:''})
+      end
+    else
+      Array(team['notes']).reverse_each do |provider,question,_|
+        stages.insert(1,{title:names.fetch(provider,provider),detail:(Array(team.dig('specs',provider))+[clean_note(question,180)]).join(' · '),state:'ok',time:''})
+      end
     end
   end
   steps.last(12).each do |step|
