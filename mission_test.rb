@@ -133,8 +133,10 @@ class ToolchainTest < Minitest::Test
 
   def test_inventory_and_verified_upgrade
     version='1.0'
+    dependents='consumer'
     mock=lambda do |brew,op,*args|
       case op
+      when 'uses' then dependents
       when 'formulae' then "tree\n"
       when 'casks' then "sample-app\n"
       when 'info' then '{"formulae":[{"tap":"homebrew/core","full_name":"tree"}]}'
@@ -157,6 +159,11 @@ class ToolchainTest < Minitest::Test
         assert_equal ['sample-app'],list[:casks]
         req={'action'=>'toolchain','install'=>'formula:tree','operation'=>'upgrade','confirm'=>'upgrade:formula:tree'}
         install=req.merge('operation'=>'install','confirm'=>'install:formula:tree')
+        assert_raises(RuntimeError){PackageCatalog.apply('brew',req)}
+        assert_equal '1.0',version
+        assert_raises(RuntimeError){PackageCatalog.apply('brew',install,{'tree'=>'2.0'})}
+        assert_equal '1.0',version
+        dependents=''
         needed=assert_raises(PackageCatalog::UpgradeNeeded){PackageCatalog.apply('brew',install)}
         assert_equal '1.0',version
         assert_equal({'tree'=>'2.0'},needed.versions)

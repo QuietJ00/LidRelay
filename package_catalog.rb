@@ -93,6 +93,13 @@ module PackageCatalog
         current=inventory["formula:#{token}"]
         current && !current.split(', ').include?(expected)
       end
+      upgrades=changes.keys
+      upgrades |= [name] if operation=='upgrade'
+      # Refuse shared upgrades instead of letting brew mutate unrelated dependents.
+      upgrades.each do |token|
+        users=command(brew,'uses','--installed','--recursive','--formula',"homebrew/core/#{token}")
+        raise "다른 설치 패키지가 사용 중입니다 · #{token}" unless users.strip.empty?
+      end
       changes.delete(name) if operation=='upgrade'
       unless changes.empty?
         raise UpgradeNeeded.new(changes) unless changes.all?{|token,v|approved[token]==v}
