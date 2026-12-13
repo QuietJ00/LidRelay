@@ -139,6 +139,8 @@ def receive_reference_job
   state['info']['references']={'ids'=>items.map {|e| e['id']},'visuals'=>images.map {|e| [e['id'],e['source']]},'omitted'=>packet['omitted']}
   begin
     state=continue_project(state,job,parent,packet['request'],reference) unless parent.empty?
+    notes = Array(packet['attachment_notes'])
+    state['info']['attachment_notes'] = notes unless notes.empty?
     Mission.configure(state,options)
     PlatformChecks.inherit_images(state,job,parent) unless parent.empty?
     if fork

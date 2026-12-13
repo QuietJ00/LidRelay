@@ -3,6 +3,11 @@ import SwiftUI
 struct DetailBody: View {
     let d: RunDetail
 
+    private func attachmentLabel(_ note: String) -> String {
+        guard let separator = note.range(of: " · ", options: .backwards) else { return note }
+        return String(note[..<separator.upperBound]) + tr(String(note[separator.upperBound...]))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -13,6 +18,19 @@ struct DetailBody: View {
                 Text(d.label).fixedSize()
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(tint(d.label))
+            }
+            if let notes = d.attachmentNotes, !notes.isEmpty {
+                DisclosureGroup {
+                    Text(verbatim: notes.map(attachmentLabel).joined(separator: "\n"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    Label(tr("첨부 처리 내역"), systemImage: "paperclip")
+                        .font(.callout.weight(.medium))
+                }
             }
             if let files = d.files, !files.isEmpty {
                 Divider()

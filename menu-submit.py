@@ -128,7 +128,11 @@ def submit(data, stream=None):
             if not result.returncode and data.get('preview'):
                 return {'message':result.stdout[:500]}
             detail=(result.stderr or result.stdout).strip().splitlines()
-            raise ValueError(detail[-1][:180] if detail else '작업을 등록할 수 없습니다.')
+            message = detail[-1] if detail else '작업을 등록할 수 없습니다.'
+            message = re.sub(r'^중단: \w+ ', '', message)
+            if re.search(r'(?<!\S)--[a-z]', message):
+                message = '첨부 파일 형식과 크기를 확인하고 필요한 부분만 선택해 다시 보내세요.'
+            raise ValueError(message[:180])
         if key and not data.get("preview"):
             return receipts.once(key,digest.hexdigest(),launch)
         return launch(None)

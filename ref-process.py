@@ -1,5 +1,9 @@
 """Private reference extraction on the 실행 Mac."""
-import tempfile, atexit, codecs
+import tempfile, atexit, codecs, lzma, zlib
+import pypdfium2 as pdf
+import struct
+from xlrd.biffh import XLRDError
+from openpyxl.utils.exceptions import InvalidFileException
 import argparse, base64, hashlib, io, json, os, re, stat, subprocess, sys, tarfile, zipfile, gzip, warnings, unicodedata
 from pathlib import Path, PurePosixPath
 from defusedxml import ElementTree as ET
@@ -35,6 +39,10 @@ def safe(n):
         and ".." not in PurePosixPath(n).parts
         and not secret.search(n)
     )
+
+
+def display_name(name):
+    return "".join(c if c.isprintable() else "?" for c in name)[-100:]
 
 
 def sha(b):
@@ -114,12 +122,17 @@ MAX_VISUALS = 512
 MAX_VISUAL_BYTES = 31 * Mi
 
 
+class MalformedDocument(Exception):
+    pass
+
+
 class Packet:
     def __init__(self):
         self.spool=tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent,prefix="extract-")
         atexit.register(self.spool.cleanup)
         self.items = []
         self.skip = []
+        self.blocked = []
         self.images = []
         self.visual_bytes = 0
         self.total = 0
@@ -151,6 +164,20 @@ class Packet:
 
         return True
 
+    def exclude_path(self, name, link=False):
+        if secret.search(name):
+            self.blocked.append("보호된 경로 · 민감정보 의심")
+            return
+        label = display_name(name)
+        parts = PurePosixPath(name).parts
+        clutter = {"__MACOSX", ".DS_Store", "__pycache__", "node_modules",
+                   "vendor", "dist", "build", "target", "coverage"}
+        cleaned = "/".join("metadata" if p in clutter or p.startswith("._") else p for p in parts)
+        if not link and not name.startswith("/") and cleaned != name and safe(cleaned):
+            self.skip.append(label + " · 시스템 또는 빌드 파일")
+        else:
+            self.blocked.append(label + " · 보호된 경로 또는 링크")
+
     def file(self, p, n, spec=None, lines=None):
         if (
             not safe(n)
@@ -159,7 +186,7 @@ class Packet:
                 (".app", ".bundle", ".framework", ".photoslibrary")
             )
         ):
-            self.skip.append("숨김/민감 경로 또는 링크")
+            self.exclude_path(n, p.is_symlink())
             return
         if p.is_dir():
             for sub in sorted(p.iterdir()):
@@ -198,13 +225,39 @@ class Packet:
         self.add(n, b, spec, 0, lines)
 
     def add(self, n, b, spec=None, depth=0, lines=None):
+        # A malformed leaf must not leave orphan visuals or shift later R/V IDs.
+        start, size = len(self.images), self.visual_bytes
+        item_start, skip_start = len(self.items), len(self.skip)
+        try:
+            self.extract(n, b, spec, depth, lines)
+        except (MalformedDocument, XLRDError, InvalidFileException, struct.error,
+                subprocess.CalledProcessError, subprocess.TimeoutExpired,
+                OSError, SyntaxError, json.JSONDecodeError, UnicodeDecodeError, KeyError,
+                pdf.PdfiumError, zipfile.BadZipFile, tarfile.TarError, EOFError,
+                lzma.LZMAError, zlib.error) as exc:
+            if isinstance(exc, OSError) and exc.errno is not None:
+                raise
+            if lines or spec:
+                raise
+            # Protected paths and cumulative decompression costs are security
+            # checks, even when the enclosing archive is later found damaged.
+            del self.items[item_start:]
+            del self.skip[skip_start:]
+            del self.images[start:]
+            self.visual_bytes = size
+            self.skip.append(display_name(n) + " · 파일 형식 또는 내용 오류")
+
+    def extract(self, n, b, spec, depth, lines):
         self.count += 1
         check(self.count <= 3000, "최대 3000개 파일")
         if not safe(n) or "/.git/" in n:
-            self.skip.append("민감 또는 안전하지 않은 경로")
+            self.exclude_path(n)
             return
         n = unicodedata.normalize("NFC", n)
         check(len(n.encode()) <= 500, "경로가 너무 깁니다")
+        if not b and not (spec or lines):
+            self.skip.append(display_name(n) + " · 빈 파일")
+            return
         ext = Path(n).suffix.lower()
         stream = io.BytesIO(b)
         idx = "R%d" % (len(self.items) + 1)
@@ -244,7 +297,6 @@ class Packet:
             for k in selected:
                 put("L" + str(k), v[k - 1])
         elif b[:5] == b"%PDF-" or ext == ".pdf":
-            import pypdfium2 as pdf
 
             doc = pdf.PdfDocument(b)
             mode = "PDF"
@@ -261,7 +313,7 @@ class Packet:
                     w, h = page.get_size()
                     pic(lambda: page.render(scale=min(2.2, 1800 / max(w, h))).to_pil(), loc, optional=True)
                 elif not txt.strip():
-                    self.skip.append(n + " " + loc + " 텍스트 없음")
+                    self.skip.append(display_name(n) + " " + loc + " · 텍스트 없음")
             doc.close()
         elif ext in (
             ".docx",
@@ -306,9 +358,15 @@ class Packet:
                 import openpyxl
 
                 mode = "cells+formulas"
-                book = openpyxl.load_workbook(
-                    stream, read_only=True, data_only=False, keep_links=False
-                )
+                try:
+                    book = openpyxl.load_workbook(
+                        stream, read_only=True, data_only=False, keep_links=False
+                    )
+                except (ValueError, IndexError, TypeError) as exc:
+                    from defusedxml.common import DefusedXmlException
+                    if isinstance(exc, DefusedXmlException):
+                        raise
+                    raise MalformedDocument() from exc
                 for sheet in book:
                     sheet.reset_dimensions()
                     for row in sheet.iter_rows():
@@ -332,8 +390,8 @@ class Packet:
                 for i in entries:
                     if i.is_dir():
                         continue
-                    if not safe(i.filename) or stat.S_ISLNK(i.external_attr >> 16):
-                        self.skip.append("ZIP 링크/제외 경로")
+                    if i.filename.startswith("__MACOSX/") or not safe(i.filename) or stat.S_ISLNK(i.external_attr >> 16):
+                        self.exclude_path(i.filename, stat.S_ISLNK(i.external_attr >> 16))
                         continue
                     self.add(n + "/" + i.filename, z.read(i), None, 1)
                 return
@@ -370,7 +428,7 @@ class Packet:
                             continue
                         name = t.name.removeprefix("./")
                         if not t.isfile() or not safe(name):
-                            self.skip.append("TAR 링크/제외 경로")
+                            self.exclude_path(name, not t.isfile())
                             continue
                         self.expanded += t.size
                         check(self.expanded <= 512 * Mi, "압축 해제 한도 초과")
@@ -478,12 +536,21 @@ class Packet:
             if not args.text_only:
                 im = Image.open(stream)
                 if getattr(im, "n_frames", 1) > 1:
-                    self.skip.append(n + " 첫 프레임만 처리")
+                    self.skip.append(display_name(n) + " · 첫 프레임만 처리")
                 pic(lambda: im, "image")
         elif ext == ".ipynb":
             mode = "notebook-source"
-            for i, c in enumerate(json.loads(b)["cells"]):
-                put("cell " + str(i + 1), "".join(c["source"]))
+            notebook = json.loads(b)
+            cells = notebook.get("cells") if isinstance(notebook, dict) else None
+            if not isinstance(cells, list):
+                raise KeyError("cells")
+            for i, c in enumerate(cells):
+                source = c.get("source") if isinstance(c, dict) else None
+                if isinstance(source, list) and all(isinstance(x, str) for x in source):
+                    source = "".join(source)
+                if not isinstance(source, str):
+                    raise KeyError("source")
+                put("cell " + str(i + 1), source)
         else:
             enc = "utf-16" if b.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
             try:
@@ -501,11 +568,14 @@ class Packet:
                 put("", v)
         if omitted_visuals:
             notice = f"시각 자료 {omitted_visuals}개는 전송 한도로 분석에서 제외되었습니다."
-            put("첨부 처리 내역", notice)
-            print(n, notice)
+            if parts or len(self.images) > start:
+                put("첨부 처리 내역", notice)
+            self.skip.append(display_name(n) + f" ({omitted_visuals}) · 시각 자료 전송 한도")
         txt = "\n".join(("[" + k + "]\n" if k else "") + v for k, v in parts)
         if not txt and len(self.images) == start:
-            self.skip.append(n + " 읽을 내용 없음/미지원")
+            if omitted_visuals:
+                return
+            self.skip.append(display_name(n) + " · 읽을 내용 없음/미지원")
             return
         check(not secret.search(txt), f"{idx} 민감정보 의심. 전송 중단")
         self.items.append(dict(id=idx, name=n, mode=mode, sha256=sha(b), text=txt))
@@ -641,13 +711,16 @@ def main():
             print("세 서비스에는 슬라이드 본문 텍스트를 전달합니다. 원본은 작업 폴더에 보관합니다.")
         else:
             pack.file(v, v.name, spec, lines)
+    if pack.blocked and args.yes and not args.preview:
+        raise ValueError("첨부 확인 필요 · " + pack.blocked[0] + " 항목을 제거한 뒤 다시 보내세요.")
+    pack.skip = pack.blocked + pack.skip
     for s in pack.skip[:20]:
         print("제외:", s)
     if pack.skip:
         print("제외/부분 처리:", len(pack.skip))
     check(
         slide_packet or pack.items or not (args.ref or args.ref_pages or args.ref_lines),
-        "전달 가능한 자료가 없습니다",
+        "읽을 수 있는 첨부가 없습니다. " + (pack.skip[0] if pack.skip else "파일 내용을 확인하세요."),
     )
     for e in pack.items:
         print(
@@ -686,6 +759,9 @@ def main():
         items=pack.items,
         images=pack.images,
         omitted=len(pack.skip),
+        attachment_notes=[s[-180:] for s in pack.skip[:100]] + (
+            [f"{len(pack.skip)-100} · 추가 항목"] if len(pack.skip)>100 else []
+        ),
     )
     body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
     check(len(body)<=40*Mi,"이미지 및 메타데이터 전송량 초과")
@@ -701,8 +777,6 @@ def main():
         print("텍스트 전용: 모든 시각 정보 제외")
     if args.preview:
         return
-    if pack.skip and args.yes:
-        raise ValueError("제외 항목이 있어 무인 전송 중단. --yes 없이 확인하세요")
     if not args.yes and input(
         "세 서비스에 위 범위로 전송하시겠습니까? [y/N] "
     ).strip().lower() not in ("y", "yes"):

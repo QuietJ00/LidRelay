@@ -647,3 +647,13 @@
 "실행 Mac에서 작업이 끝나면 새 CLI 버전을 설치합니다." = "Install new CLI versions after active jobs finish on the execution Mac.";
 "CLI를 업데이트할까요?" = "Update CLI?";
 "진행 중인 작업이 끝나면 업데이트합니다. 저장한 모델은 유지됩니다." = "Updates after active jobs finish. Saved model choices are preserved.";
+
+"첨부 처리 내역" = "Attachment details";
+"빈 파일" = "Empty file";
+"파일 형식 또는 내용 오류" = "Damaged or invalid file";
+"읽을 내용 없음/미지원" = "No readable content or unsupported type";
+"시스템 또는 빌드 파일" = "System or build file";
+"텍스트 없음" = "No text";
+"첫 프레임만 처리" = "First frame only";
+"시각 자료 전송 한도" = "Visual upload limit";
+"추가 항목" = "Additional entries";
