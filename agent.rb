@@ -279,7 +279,7 @@ end
 
 def inspect_outputs(s,names,changes)
   sources=changes.select{|name,_|name.match?(/\.(?:py|rb|swift|js|mjs|cjs)\z/)}
-  diagnostics=''
+  diagnostics=s.dig('deliverables','interactive') ? Deliverables.inspect_interactive!(changes) : ''
   unless sources.empty?
     # Syntax only. Do not discover tests or run arbitrary project scripts.
     renamed={}

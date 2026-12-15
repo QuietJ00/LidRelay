@@ -40,3 +40,50 @@ func checkEnvironmentContract() throws {
     }
     print("Environment response checks passed")
 }
+
+import AppKit
+import WebKit
+
+@MainActor func checkOfflineArtifact() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".html")
+    let html = """
+    <button onclick="this.textContent='done'">Start</button>
+    <script>
+    addEventListener('message', async () => {
+      document.querySelector('button').click();
+      let blocked = false;
+      try { await fetch('data:text/plain,blocked'); } catch { blocked = true; }
+      parent.postMessage(document.querySelector('button').textContent + ':' + blocked, '*')
+    })
+    </script>
+    """
+    try Data(html.utf8).write(to: url)
+    let tab = PreviewTab()
+    defer { tab.dispose(); try? FileManager.default.removeItem(at: url) }
+    tab.read(url)
+    for _ in 0..<150 {
+        if tab.browser != nil && !tab.loading { break }
+        try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    guard let web = tab.browser else { throw CocoaError(.fileReadUnknown) }
+    for mode in [false, true, false] {
+        tab.displayHTML(interactive: mode)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let value: String = try await withCheckedThrowingContinuation { continuation in
+        web.callAsyncJavaScript("""
+        return await new Promise(resolve => {
+            addEventListener("message", e=>resolve(e.data), {once:true});
+            document.querySelector("iframe").contentWindow.postMessage("test","*");
+            setTimeout(()=>resolve("stopped"), 900)
+        })
+        """, arguments: [:], in: nil, in: .page) { result in
+            continuation.resume(with: result.map { $0 as? String ?? "" })
+        }
+        }
+        guard value == (mode ? "done:true" : "stopped") else {
+            print("Unexpected artifact state", mode, String(describing: value))
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+    print("PASS offline artifact start, button, connection policy, stop")
+}

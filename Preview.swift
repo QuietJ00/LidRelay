@@ -452,6 +452,11 @@ private struct PreviewContent: View {
                         Label("로컬 HTML", systemImage: "lock").foregroundStyle(.secondary)
                         Spacer()
                         if !tab.showCode {
+                            if tab.interactiveHTML {
+                                Button { tab.displayHTML(interactive: true) } label: {
+                                    Image(systemName: "arrow.counterclockwise").frame(width: 24, height: 26)
+                                }.help("처음부터 실행").accessibilityLabel("처음부터 실행")
+                            }
                             Button {
                                 tab.displayHTML(interactive: !tab.interactiveHTML)
                             } label: {

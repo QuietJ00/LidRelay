@@ -204,6 +204,22 @@ module Deliverables
     formats.uniq
   end
 
+  def interactive?(text)
+    return false if text.match?(/만들지|제작하지|생성하지|do not (?:create|make)|without (?:an? )?interactive/i)
+    text.match?(/(?:인터랙티브|상호작용|조작할 수 있|조절할 수 있|대화형|interactive).{0,42}(?:대시보드|그래프|차트|시뮬레|퀴즈|계산기|모형|프로토타입|dashboard|chart|graph|simulation|quiz|calculator|prototype)/i)
+  end
+
+  def inspect_interactive!(files)
+    files.select{|k,_|k.downcase.end_with?('.html')}.map do |_,data|
+      raise ArgumentError,'Keep each HTML file within 2 MiB.' if data.bytesize>2097152
+      python=File.join(BASE,'doc-runtime','bin','python')
+      python=Host.tool('python3') unless File.executable?(python)
+      out,err,status=Open3.capture3(python,'-I','-B',File.join(__dir__,'artifact_check.py'),stdin_data:data)
+      raise ArgumentError,clean_note(err,400) unless status.success?
+      "Offline controls (static inspection): "+out
+    end.join("\n")
+  end
+
   def requirements(text)
     text=text.to_s.gsub(%r{/(?:codex|claude|antigravity):[\w-]+}i,'').strip
     return {} unless text.match?(/만들|뽑|생성|작성|저장(?!된|되어)|출력|변환|내보내|그려|제작|바꿔|합쳐|\b(?:generate|create|make|export|convert|save|draw|produce|give|write|render|output|deliver|return)\b/i)
@@ -215,6 +231,8 @@ module Deliverables
     if formats.empty? && text.match?(/(?:사진|이미지|그림)(?:을|를)?\s*(?:한\s*장\s*)?(?:만들|생성|뽑|그려)|(?:generate|create|draw)\s+(?:an?\s+)?(?:photo|image|picture)\b/i)
       formats=['image']
     end
+    interactive=interactive?(text) && (formats.empty? || formats.include?('html'))
+    formats << 'html' if interactive && formats.empty?
     return {} if formats.empty?
     # Accept an explicit output declaration or a complete imperative, never a noun prefix.
     count=text[/(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*정확히\s*(\d+)\s*개(?:야|입니다)?(?=[.!\n]|$)/i,1]
@@ -225,6 +243,7 @@ module Deliverables
     raise ArgumentError,'한 요청에 결과 파일은 최대 20개입니다.' if count.to_i>20
     result={'formats'=>formats.uniq,'count'=>[count.to_i,formats.uniq.size].max}
     questions=text[/(?:신규|예상|새로운|새)\s*(?:연습)?문제\s*(?:정확히|총)?\s*(\d+)\s*(?:문제|개|문항)/,1].to_i
+    result['interactive']=true if interactive
     result['questions']=questions if questions.between?(1,500) && formats.include?('pdf')
     result['solutions']=true if result['questions'] && text.match?(/해설|풀이/) && !text.match?(/(?:해설|풀이)\s*(?:없이|제외|생략)/)
     result['exact']=true if count && text.match?(/정확히|exactly/i)

@@ -695,3 +695,4 @@
 "버리기" = "Discard";
 "동작 녹화" = "Replay";
 "녹화를 열 수 없습니다." = "Unable to load recording.";
+"처음부터 실행" = "Restart";

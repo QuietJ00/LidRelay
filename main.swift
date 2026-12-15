@@ -291,6 +291,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 #if ENVIRONMENT_CONTRACT
+if CommandLine.arguments.dropFirst().first == "--check-artifact" {
+    let testApp = NSApplication.shared
+    testApp.setActivationPolicy(.accessory)
+    Task { @MainActor in
+        do { try await checkOfflineArtifact(); exit(0) }
+        catch { print(error); exit(1) }
+    }
+    testApp.run()
+}
 if CommandLine.arguments.dropFirst().first == "--check-environment" {
     try checkEnvironmentContract()
     exit(0)
