@@ -3,6 +3,7 @@ mod host;
 mod meter;
 mod provider;
 mod stream;
+mod vision;
 use regex::Regex;
 use serde_json::Value;
 use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path, sync::LazyLock};

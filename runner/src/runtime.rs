@@ -227,15 +227,6 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{prompt}\n{instructions}\n{skills}");
-            let images = if (phase == 2 || !s["model_policy"]["solo"].is_null())
-                && key != "CODEX"
-                && !images.is_empty()
-            {
-                request.push_str("\nNo images are attached to this call. Ignore attached_now. Check the submitted text, source changes and test evidence only. Do not claim a visual inspection.");
-                &[][..]
-            } else {
-                images
-            };
             if stream && stage == "도구 선택" {
                 request.push_str("\nFor answer or finish write tool first, then summary, then remaining fields. No wrapper, JSON only.")
             }

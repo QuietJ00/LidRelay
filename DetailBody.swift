@@ -32,6 +32,7 @@ struct DetailBody: View {
                         .font(.callout.weight(.medium))
                 }
             }
+            if let pages = d.visualCoverage, !pages.isEmpty { VisualCoverage(pages: pages) }
             if let files = d.files, !files.isEmpty {
                 Divider()
                 ResultFiles(runID:d.id, files:files)
@@ -193,6 +194,34 @@ struct StageUsage: View {
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+struct VisualCoverage: View {
+    let pages: [VisualPage]
+    @PanelState var expanded = false
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 7) {
+                    ForEach(pages, id: \.id) { page in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(verbatim: page.id).monospacedDigit().frame(width: 44, alignment: .leading)
+                            Text(verbatim: page.source).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Text(page.noted ? "기록 있음" : "기록 없음")
+                                .fixedSize().foregroundStyle(page.noted ? Color.primary : .secondary)
+                        }
+                    }
+                }.font(.caption).padding(.trailing, 14)
+            }.frame(height: min(160, CGFloat(pages.count) * 28))
+        } label: {
+            HStack {
+                Text("이미지 관찰 기록")
+                Spacer()
+                Text(verbatim: "\(pages.filter(\.noted).count) / \(pages.count)").monospacedDigit().foregroundStyle(.secondary)
+            }.font(.callout.weight(.medium))
         }
     }
 }

@@ -23,7 +23,12 @@ struct PendingRequest: Equatable, Decodable {
     let description: String
     let nonce: String
 }
+struct VisualPage: Decodable {
+    let id, source: String
+    let noted: Bool
+}
 struct RunDetail: Decodable {
+    let visualCoverage: [VisualPage]?
     let attachmentNotes: [String]?
     var hasRecording: Bool? = nil
     let baselines: [Bool]?

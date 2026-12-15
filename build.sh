@@ -35,7 +35,7 @@ if [[ $variant == local ]]; then
 fi
 plutil -lint "$dest/Info.plist"
 sources=(SlashToken.swift ConversationState.swift Endpoint.swift RelaySession.swift Solo.swift ModelPreferences.swift SkillPreferences.swift PlanPreview.swift Mission.swift AppPreferences.swift RelayGlyph.swift TranscriptScroll.swift AppUpdater.swift PlatformReport.swift Dashboard.swift SourcePages.swift LiveAnswer.swift Feedback.swift Activity.swift ProjectSpace.swift Usage.swift RichAnswer.swift Permissions.swift Changes.swift Revisions.swift ArtifactHistory.swift Preview.swift Library.swift Drafts.swift Paste.swift GitHubRepo.swift Compose.swift Downloads.swift Panel.swift Models.swift Detail.swift DetailBody.swift ReviewActions.swift main.swift)
-swiftc -D "$flag" -swift-version 5 -target arm64-apple-macos14.0 -O "${sources[@]}" -o "$dest/MacOS/LidRelay"
+swiftc -D "$flag" -whole-module-optimization -swift-version 5 -target arm64-apple-macos14.0 -O "${sources[@]}" -o "$dest/MacOS/LidRelay"
 swiftc -target arm64-apple-macos14.0 -O Update.swift -o "$dest/MacOS/InstallUpdate"
 codesign --force --sign - "$dest/MacOS/InstallUpdate"
 codesign --force --sign - "$app"
@@ -48,7 +48,7 @@ elif [[ "$action" == --package ]]; then
   ditto -c -k --keepParent "$app" ".build/$name.zip"
 else
   # CI cross-compiles the release binary on Intel. Run the test on the host.
-  swiftc -D "$flag" -D ENVIRONMENT_CONTRACT -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
+  swiftc -D "$flag" -D ENVIRONMENT_CONTRACT -whole-module-optimization -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
     "${sources[@]}" tests/environment-contract.swift -o "$stage/check-environment"
   "$stage/check-environment" --check-environment
   echo "빌드 및 서명 검증 완료 · 설치본 변경 없음"

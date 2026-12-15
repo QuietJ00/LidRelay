@@ -530,6 +530,10 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
         .map(|t| t.with_timezone(&Local).format("%m/%d %H:%M").to_string());
     Ok(
         json!({"id":id,"requestedTools":i["requested_tools"],"attachmentNotes":i["attachment_notes"],
+        "visualCoverage": array(&i["references"]["visuals"]).iter().take(512).filter_map(|v| {
+            let id=v[0].as_str()?;
+            Some(json!({"id":id,"source":clean(&v[1],100),"noted":array(&s["observed_visuals"]).contains(&v[0])}))
+        }).collect::<Vec<_>>(),
         "mission":mission(&s),"hasRecording":truth(&s["walkthrough"]),"platformChecks":i["platform_checks"],
         "baselines":baselines,"screenNames":screen_names,"approval":approval(base,&s),"agent":s["kind"]=="agent",
         "files":files,"version":m["version"],"finished":s["finished"],"archived":m["archived"],
