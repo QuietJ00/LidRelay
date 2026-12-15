@@ -40,6 +40,14 @@ for dir in "$base/runs" "$base/inbox" "$base/doc-fonts" "$HOME/$prefix-Results" 
 done
 # Use the resolved executable so the sandbox only needs access to one Python tree.
 python=$("$python" -c 'import os,sys; print(os.path.realpath(sys.executable))')
+"$python" -I - "$base" <<'PYTHON'
+from pathlib import Path
+import sys
+base = Path(sys.argv[1]).resolve()
+root = Path(sys.executable).resolve().parent.parent
+if root in base.parents or base == root or base in root.parents or len(root.parents) < 2:
+    sys.exit("Choose a dedicated Python installation outside the worker storage.")
+PYTHON
 "$python" -m venv "$base/doc-runtime"
 "$python" - "$base/doc-runtime/bin" <<'PYTHON'
 from pathlib import Path

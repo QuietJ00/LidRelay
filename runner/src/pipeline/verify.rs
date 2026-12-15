@@ -214,12 +214,7 @@ fn checked_sources(
 fn python_roots(base: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
     let venv = base.join("doc-runtime");
     let exe = venv.join("bin/python");
-    let real = fs::canonicalize(&exe).map_err(io)?;
-    let root = real
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("Invalid Python runtime")?
-        .to_owned();
+    let root = crate::host::python_root(base)?;
     Ok((exe, vec![root, venv]))
 }
 fn unit_tests(

@@ -441,6 +441,7 @@ fn cache(s: &Settings, groups: &[Value], requested: &[&str], now: i64) -> Result
         }
         let mut minimum: Option<f64> = None;
         let mut expiry = now + 600;
+        let mut exhausted_until = Some(0);
         for r in group["rows"].as_array().into_iter().flatten() {
             let reset = r["reset"].as_i64();
             if let Some(p) = r["remaining"]
@@ -449,10 +450,24 @@ fn cache(s: &Settings, groups: &[Value], requested: &[&str], now: i64) -> Result
             {
                 minimum = Some(minimum.map_or(p, |v| v.min(p)));
                 expiry = expiry.min(reset.unwrap_or(expiry));
+                if p == 0. {
+                    exhausted_until = exhausted_until.zip(reset).map(|(latest, reset)| {
+                        latest.max(if r["text"].is_string() {
+                            reset + 60
+                        } else {
+                            reset
+                        })
+                    });
+                }
             }
         }
         if let (Some(p), Some(key)) = (minimum, group["key"].as_str()) {
-            q.insert(key.into(), json!([p, expiry]));
+            let entry = if p == 0. {
+                json!([p, expiry, exhausted_until])
+            } else {
+                json!([p, expiry])
+            };
+            q.insert(key.into(), entry);
         }
     }
     storage::write(
@@ -621,7 +636,11 @@ pub(super) fn after_quota(
     let mut scheduled = Vec::new();
     for &provider in eligible {
         let prior = state["resets"][provider].as_i64();
-        if let Some(reset) = prior.into_iter().chain(exhausted(provider)).max() {
+        let reset = prior
+            .filter(|&reset| reset > now)
+            .or_else(|| exhausted(provider))
+            .or(prior);
+        if let Some(reset) = reset {
             state["resets"][provider] = json!(reset);
             if reset > 0 {
                 scheduled.push((provider, reset));
@@ -729,6 +748,25 @@ mod tests {
             .unwrap()
             .unwrap()["quota"]["CODEX"]
             .is_null());
+    }
+
+    #[test]
+    fn cached_reset_covers_all_exhausted_windows_beyond_cache_expiry() {
+        let (_root, s) = super::super::tests::fixture();
+        let now = 1_800_000_000;
+        let windows = codex_windows(
+            &json!({"rateLimits": {
+                "primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":now+900},
+                "secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":now+3600}
+            }}),
+            now,
+        );
+        let groups = menu_groups(&[("CODEX", windows)]);
+        cache(&s, &groups, &["CODEX"], now).unwrap();
+        let saved = storage::json(&s.base.join("routing.json"), 65536)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved["quota"]["CODEX"], json!([0., now + 600, now + 3600]));
     }
 
     #[test]

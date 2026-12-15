@@ -550,13 +550,13 @@ fn pdf(_bytes: &[u8], _focus: &[usize], _allocation: usize) -> Result<Pdf> {
     Err("PDF decoder unavailable on this host".into())
 }
 
-pub(super) fn validate_artifact(name: &str, bytes: &[u8]) -> Result<()> {
+pub(super) fn validate_artifact(name: &str, bytes: &[u8], allow_image_bleed: bool) -> Result<()> {
     match ext(name).as_str() {
         "pdf" => {
             pdf(bytes, &[], 0)?;
         }
         format @ ("docx" | "pptx" | "xlsx") => {
-            archive::validate(bytes, format)?;
+            archive::validate(bytes, format, allow_image_bleed)?;
         }
         "md" | "txt" => {
             if text(bytes)?.trim().is_empty() {
@@ -670,7 +670,7 @@ pub(super) fn outputs(
                 "wav" => wav(bytes).ok_or("Invalid or empty WAV".into()),
                 "mp3" => mp3(bytes).ok_or("Invalid or unsupported MP3 stream".into()),
                 "mp4" => mp4(bytes).ok_or("Invalid or unsupported MP4 container".into()),
-                "zip" | "pptx" | "docx" | "xlsx" => archive::validate(bytes, &format),
+                "zip" | "pptx" | "docx" | "xlsx" => archive::validate(bytes, &format, false),
                 "pdf" => {
                     let allocation = allocation.min(MAX_SAMPLES - inspected.samples.len());
                     let data = pdf(

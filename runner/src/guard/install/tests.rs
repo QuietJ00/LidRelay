@@ -57,13 +57,14 @@ impl Catalog for FakeBrew {
                 }}}
             }]}).to_string(),
             ["info", "--json=v2", "--formula", "homebrew/core/unknown"] => json!({"formulae":[]}).to_string(),
-            ["deps", "--full-name", "--formula", "homebrew/core/tree"] => "".into(),
+            ["deps", "--topological", "--full-name", "--formula", "homebrew/core/tree"] => "".into(),
             ["--cache", "--force-bottle", "homebrew/core/tree"] => self.path.display().to_string(),
             ["fetch", "--force-bottle", "--formula", "homebrew/core/tree"] => "".into(),
             ["uses", "--installed", "--recursive", "--formula", "homebrew/core/tree"] => {
                 if self.dependents { "consumer\n".into() } else { "".into() }
             }
-            ["install" | "upgrade", "--force-bottle", "--formula", "homebrew/core/tree"] => {
+            ["install", "--ignore-dependencies", "--formula", path] => {
+assert_eq!(fs::read(path).unwrap(),b"fixture bottle");
                 self.installed.set(true);
                 "".into()
             }

@@ -4,7 +4,7 @@ use crate::{
 };
 use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Value};
-use std::{path::Path, thread, time::Duration};
+use std::{io, path::Path, thread, time::Duration};
 
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -56,6 +56,7 @@ fn failure(s: &mut Value, msg: &str) {
     let authorized = !s["authorized"].is_null();
     let stopped = msg == "작업 중지";
     let i = &mut s["info"];
+    i.as_object_mut().unwrap().remove("wake_at");
     if let Some(rows) = i["stages"].as_array_mut() {
         for r in rows.iter_mut().filter(|v| v["status"] == "running") {
             r["status"] = "interrupted".into();
@@ -94,16 +95,12 @@ fn failure(s: &mut Value, msg: &str) {
         i["error"] = msg.chars().take(600).collect::<String>().into();
     }
 }
-fn auto_wait(base: &Path, s: &mut Value) -> Result<(), String> {
-    let eligible = s["quota"]
-        .as_object()
-        .map(|o| o.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
+fn auto_wait(base: &Path, s: &mut Value, exhausted: &[&str]) -> Result<(), String> {
     let control = json!({"info":{"run_id":s["info"]["run_id"]},"attempt_id":s["attempt_id"]});
     settings::after_quota(
         base,
         s,
-        &eligible.iter().map(String::as_str).collect::<Vec<_>>(),
+        exhausted,
         |state| save(base, state),
         |seconds| {
             let start = std::time::Instant::now();
@@ -118,6 +115,7 @@ fn auto_wait(base: &Path, s: &mut Value) -> Result<(), String> {
         if check(base, s).is_err() {
             e
         } else {
+            s["info"]["status"] = "paused_quota".into();
             "사용량 한도".to_string()
         }
     })?;
@@ -156,16 +154,32 @@ pub fn ask(
     };
     let mut last = "사용 가능한 모델을 찾지 못했습니다.".to_owned();
     loop {
-        let notes = routing::routing_notes(base, s, phase, images, exclude);
-        let candidates = routing::candidates(base, s, phase, images, exclude);
-        for (key, model, effort) in candidates {
-            if exclude.contains(&key)
-                || provider::tool(&key).is_none()
-                || !s["quota"][&key].is_null()
-            {
+        let routes = routing::routes(base, s, phase, images, exclude);
+        let mut exhausted = Vec::new();
+        for (key, reset) in routes.exhausted {
+            if provider::tool(key).is_none() {
                 continue;
             }
-            let skills = settings::capabilities(base, &key, s["task"].as_str().unwrap_or_default());
+            exhausted.push(key);
+            if s["quota"][key].is_null() {
+                s["quota"][key] = "사용량 한도".into();
+            }
+            if let Some(reset) = reset {
+                let prior = s["resets"][key].as_i64().unwrap_or(0);
+                s["resets"][key] = reset.max(prior).into();
+            }
+        }
+        for routing::Route {
+            key,
+            model,
+            effort,
+            note,
+        } in routes.ready
+        {
+            if provider::tool(key).is_none() {
+                continue;
+            }
+            let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{prompt}\n{instructions}\n{skills}");
             if stream && stage == "도구 선택" {
                 request.push_str("\nFor answer or finish write tool first, then summary, then remaining fields. No wrapper, JSON only.")
@@ -189,7 +203,7 @@ pub fn ask(
             };
             let tag = format!("{prefix}-{n}");
             let mut row = json!({"provider_attempted":key,"stage":stage,"cycle":s["info"]["cycle"],"status":"running","started_utc":now(),"model_requested":model,"effort":effort});
-            row["routing"] = notes[&key].clone();
+            row["routing"] = note.into();
             if stream {
                 row["stream_tag"] = tag.clone().into()
             }
@@ -223,7 +237,7 @@ pub fn ask(
                 }
             };
             let result = routing::invoke_adaptive(
-                base, s, &mut row, phase, &key, &request, images, &tag, 600, valid,
+                base, s, &mut row, phase, key, &request, images, &tag, 600, valid,
             );
             if let Ok(v) = &result {
                 if phase == 2 {
@@ -235,7 +249,7 @@ pub fn ask(
             match &result {
                 Ok(v) => {
                     row["status"] = "ok".into();
-                    row["actual"] = key.clone().into();
+                    row["actual"] = key.into();
                     if stream {
                         if let Some(tool) = v["tool"].as_str() {
                             row["stage"] = match tool {
@@ -253,21 +267,18 @@ pub fn ask(
                             .into()
                         }
                     }
-                    s["answer_provider"] = key.clone().into();
+                    s["answer_provider"] = key.into();
                 }
                 Err(err) => {
                     last = err.clone();
                     row["status"] = "failed".into();
                     row["error"] = err.clone().into();
                     if err == "사용량 한도" || err == "quota" {
-                        last = "사용량 한도".into();
                         row["status"] = "quota".into();
-                        s["quota"][&key] = err.clone().into();
-                        if let Ok(cache) = read_json(&base.join("routing.json")) {
-                            let q = &cache["quota"][&key];
-                            if q[0].as_f64() == Some(0.) && q[1].is_i64() {
-                                s["resets"][&key] = q[1].clone()
-                            }
+                        exhausted.push(key);
+                        s["quota"][key] = err.clone().into();
+                        if let Some(reset) = routing::cached_reset(base, key) {
+                            s["resets"][key] = reset.into();
                         }
                     }
                 }
@@ -279,18 +290,20 @@ pub fn ask(
                 return result;
             }
         }
-        if last != "사용량 한도" && s["quota"].as_object().is_none_or(|o| o.is_empty()) {
+        if exhausted.is_empty() {
             return Err(last);
         }
-        auto_wait(base, s)?;
+        auto_wait(base, s, &exhausted)?;
     }
 }
 
-fn start_state(s: &mut Value) -> Result<(), String> {
+fn start_state(s: &mut Value, keep_quota: bool) -> Result<(), String> {
     s["attempt_id"] = nonce()?.into();
     s["worker_pid"] = std::process::id().into();
-    s["quota"] = json!({});
-    s["resets"] = json!({});
+    if !keep_quota {
+        s["quota"] = json!({});
+        s["resets"] = json!({});
+    }
     let i = &mut s["info"];
     i["status"] = "running".into();
     let obj = i.as_object_mut().ok_or("상태 정보 오류")?;
@@ -303,6 +316,18 @@ fn start_state(s: &mut Value) -> Result<(), String> {
     }
     Ok(())
 }
+
+fn worker_exited(s: &Value) -> bool {
+    s["worker_pid"]
+        .as_i64()
+        .and_then(|pid| libc::pid_t::try_from(pid).ok())
+        .filter(|&pid| pid > 0)
+        .is_some_and(|pid| {
+            let result = unsafe { libc::kill(pid, 0) };
+            result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        })
+}
+
 pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
     let id = args
         .first()
@@ -317,6 +342,7 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
     if s["version"] != 1 || s["info"]["run_id"] != *id {
         return Err("실행 기록 불일치".into());
     }
+    pipeline::prepare_retry(&mut s);
     if !s["pending"].is_null() || s["finished"] == true {
         return Ok(());
     }
@@ -329,16 +355,16 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
             }
         }
     }
+    let status = s["info"]["status"].as_str();
+    let stale = matches!(status, Some("running" | "waiting_reset")) && worker_exited(&s);
+    let mut keep_quota = stale && status == Some("waiting_reset");
     if args.get(1).map(String::as_str) == Some("--attempt") {
         let token = args.get(2).ok_or("실행 ID 오류")?;
         if s["attempt_id"] != *token
             || !s["authorized"].is_null()
             || !s["inflight"].is_null()
             || !s["active_command"].is_null()
-            || !matches!(
-                s["info"]["status"].as_str(),
-                Some("interrupted" | "failed" | "paused_quota")
-            )
+            || !(stale || matches!(status, Some("interrupted" | "failed" | "paused_quota")))
         {
             return Ok(());
         }
@@ -361,17 +387,27 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
                 .filter(|v| (1..=604800).contains(v))
                 .ok_or("시간 오류")?;
         }
+        keep_quota |= status == Some("paused_quota");
         s["auto_wait"] = max.into();
+        let info = s["info"].as_object_mut().ok_or("상태 정보 오류")?;
+        info.remove("wait_deadline");
+        info.remove("auto_wakes");
     }
-    if !s["model_policy"].is_object() {
+    let publishing = pipeline::publication_pending(&s);
+    if !publishing && !s["model_policy"].is_object() {
         s["model_policy"] = settings::profile(base, s["profile"].as_str().unwrap_or("balanced"))?
     }
-    let _cli = settings::guard_cli_updates(base)?;
-    start_state(&mut s)?;
+    let _cli = (!publishing)
+        .then(|| settings::guard_cli_updates(base))
+        .transpose()?;
+    start_state(&mut s, keep_quota)?;
     save(base, &s)?;
     let result: Result<(), String> = (|| {
         if !s["inflight"].is_null() || !s["active_command"].is_null() {
             return Err("이전 요청의 처리 결과를 확인하세요.".to_string());
+        }
+        if publishing {
+            return pipeline::resume(base, &mut s);
         }
         if s["kind"] == "run"
             && (s["authorized"]["tool"] == "homebrew" || !s["installing_items"].is_null())

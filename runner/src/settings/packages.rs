@@ -54,7 +54,6 @@ impl<'a> Brew<'a> {
             .env("HOMEBREW_API_AUTO_UPDATE_SECS", "86400")
             .env("HOMEBREW_NO_BOTTLE_SOURCE_FALLBACK", "1")
             .env("HOMEBREW_NO_INSTALL_CLEANUP", "1")
-            .env("HOMEBREW_NO_INSTALL_UPGRADE", "1")
             .env("HOMEBREW_NO_ANALYTICS", "1")
             .env("HOMEBREW_NO_ENV_HINTS", "1");
         if self.install {
@@ -366,10 +365,8 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
     if op.verb == "upgrade" && before.is_none() {
         return Err("설치 버전을 확인하세요.".into());
     }
-    let tokens = dependencies(
-        &brew.call(&["deps", "--full-name", "--formula", &target])?,
-        op.token,
-    )?;
+    let raw = brew.call(&["deps", "--topological", "--full-name", "--formula", &target])?;
+    let tokens = dependencies(&raw, op.token)?;
     if tokens.len() > 128
         || tokens
             .iter()
@@ -415,17 +412,14 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
             return Err("설치 파일이 변경되었습니다.".into());
         }
     }
-    if !changes.is_empty() {
-        let qualified: Vec<_> = changes
-            .keys()
-            .map(|token| format!("homebrew/core/{token}"))
-            .collect();
-        let mut args = vec!["upgrade", "--force-bottle", "--formula"];
-        args.extend(qualified.iter().map(String::as_str));
-        brew.call(&args)?;
-    }
-    if op.verb == "upgrade" || before.is_none() {
-        brew.call(&[op.verb, "--force-bottle", "--formula", &target])?;
+    for token in crate::host::order(&raw, op.token) {
+        if (op.verb == "upgrade" && token == op.token)
+            || changes.contains_key(token)
+            || !initial.contains_key(&format!("formula:{token}"))
+        {
+            let b = &bottles[token];
+            crate::host::pour(&b.path, &b.sha, |args| brew.call(args))?;
+        }
     }
     let after = brew.installed("formula")?;
     let mut checked = BTreeMap::new();

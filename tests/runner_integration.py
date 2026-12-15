@@ -1,4 +1,5 @@
 """No user credentials or network. Drive both installed layouts as a client would."""
+import hashlib
 import json
 import os
 import shutil
@@ -17,16 +18,24 @@ key={'agy':'ANTIGRAVITY','codex':'CODEX','claude':'CLAUDE'}[Path(sys.argv[0]).na
 if 'app-server' not in sys.argv and '-p' not in sys.argv: sys.exit(1)
 root=Path.home()
 if key!=(root/'provider').read_text(): sys.exit(1)
-with open(root/'calls','a') as out:print(key,file=out)
 if key=='CODEX':
     assert read()['method']=='initialize'
     emit({'id':1,'result':{}})
     assert read()['method']=='initialized'
-    start=read()['params']
+    request=read()
+    if request['method']=='account/rateLimits/read':
+        reset=int((root/'quota-reset').read_text())
+        emit({'id':2,'result':{'rateLimits':{'primary':{
+            'usedPercent':100 if time.time()<reset else 0,
+            'windowDurationMins':300,'resetsAt':max(reset,int(time.time())+1)
+        }}}})
+        sys.exit(0)
+    start=request['params']
     assert start['ephemeral'] and start['approvalPolicy']=='never' and start['sandbox']=='read-only'
     emit({'id':2,'result':{'thread':{'id':'t'},'approvalPolicy':'never','sandbox':{'type':'readOnly','networkAccess':False}}})
     assert read()['method']=='turn/start'
     emit({'id':3,'result':{'turn':{'id':'u'}}})
+with open(root/'calls','a') as out:print(key,file=out)
 events=json.loads((root/'streams.json').read_text())
 for event in next(case['events'] for case in events if case['provider']==key):
     emit(event)
@@ -37,15 +46,207 @@ for event in next(case['events'] for case in events if case['provider']==key):
         else:sys.exit(3)
 '''
 
-def wait(predicate, process, timeout=12):
+def wait(predicate, process=None, timeout=12):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return
-        if process.poll() is not None:
+        if process is not None and process.poll() is not None:
             raise AssertionError((process.returncode,process.stderr.read()[:400]))
         time.sleep(.04)
     raise AssertionError('Timeout')
+
+
+class RegressionRun:
+    def __init__(self, binary, home):
+        self.home = home
+        self.base = home / '.local/share/lidrelay-local'
+        self.results = home / 'LidRelay-Local-Results'
+        self.ident = 'dev-20000101-000000-abcdef'
+        self.job = self.base / 'runs' / self.ident
+        self.job.mkdir(parents=True)
+        self.cp = self.job / 'checkpoint.json'
+        self.exe = self.base / 'lidrelay-runner'
+        shutil.copy2(binary, self.exe)
+        tools = home / '.local/bin'
+        tools.mkdir(parents=True)
+        codex = tools / 'codex'
+        codex.write_text('#!' + sys.executable + '\n' + FIXTURE)
+        codex.chmod(0o700)
+        (home / 'provider').write_text('CODEX')
+        (home / 'release').touch()
+        shutil.copyfile('runner/tests/streams.json', home / 'streams.json')
+        self.env = {'HOME': str(home), 'LANG': 'en_US.UTF-8'}
+
+    def seed(self, **extra):
+        state = {
+            'version': 1, 'kind': 'agent', 'automatic': True, 'profile': 'economy',
+            'task': 'Say hello', 'available_providers': ['CODEX'], 'next': 1,
+            'model_policy': {'CODEX': [['default', 'low']] * 4, 'providers': ['CODEX'] * 4},
+            'steps': [], 'history': [], 'quota': {}, 'files': {}, 'original': {},
+            'finished': False, 'info': {
+                'run_id': self.ident, 'status': 'queued', 'stages': [], 'cycle': 1,
+                'max_cycles': 8, 'mode': 'agent', 'verification': 'not run',
+            },
+        }
+        state.update(extra)
+        self.write(state)
+        return state
+
+    def snapshot(self):
+        return json.loads(self.cp.read_text())
+
+    def write(self, state):
+        self.cp.write_text(json.dumps(state))
+
+    def spawn(self, *args):
+        return subprocess.Popen(
+            [self.exe, *args], env=self.env, cwd=self.base, text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+
+    def command(self, *args, data=None, expected=0):
+        with self.spawn(*args) as proc:
+            out, err = proc.communicate(data, timeout=12)
+            assert proc.returncode == expected, (out, err, self.snapshot()['info'])
+            return out
+
+    def ui_resume(self, attempt):
+        out = self.command('menu', 'projects', data=json.dumps({
+            'action': 'resumeRun', 'thread': self.ident, 'name': attempt,
+        }))
+        assert json.loads(out) == {}, out
+
+    def calls(self):
+        calls = self.home / 'calls'
+        return calls.read_text().splitlines() if calls.exists() else []
+
+
+def test_stale_install(binary, home):
+    run = RegressionRun(binary, home)
+    token = 'a' * 32
+    state = run.seed(
+        kind='run', worker_pid=os.getpid(), attempt_id=token,
+        installing_items=['formula:fixture'], installing_upgrades={'fixture': '2.0'},
+    )
+    state['info']['status'] = 'running'
+    run.write(state)
+    run.command('resume', run.ident, '--attempt', token)
+    assert run.snapshot() == state
+    with subprocess.Popen([sys.executable, '-c', 'pass'], cwd=home, env=run.env) as dead:
+        assert dead.wait(timeout=5) == 0
+    state['worker_pid'] = dead.pid
+    run.write(state)
+    run.command('resume', run.ident, '--attempt', 'b' * 32)
+    assert run.snapshot() == state
+    run.ui_resume(token)
+    wait(lambda: run.snapshot().get('pending') and 'worker_pid' not in run.snapshot())
+    recovered = run.snapshot()
+    assert recovered['attempt_id'] != token
+    assert recovered['info']['status'] == 'awaiting_action'
+    assert recovered['pending']['action']['packages'] == ['formula:fixture']
+    assert recovered['pending']['action']['upgrades'] == {'fixture': '2.0'}
+    assert 'installing_items' not in recovered and not run.calls()
+    run.command('resume', run.ident, '--attempt', token)
+    assert run.snapshot() == recovered
+
+    # A crash after dispatch leaves an uncertain side effect. Resume checks the
+    # journal before opening a provider session or executing the command.
+    state = run.seed(worker_pid=dead.pid, attempt_id=token, agent_dispatch={'tool': 'shell'})
+    state['info']['status'] = 'running'
+    run.write(state)
+    run.ui_resume(token)
+    wait(lambda: run.snapshot()['finished'] and 'worker_pid' not in run.snapshot())
+    assert run.snapshot()['info']['status'] == 'needs_user' and not run.calls()
+    print('PASS stale worker, install reapproval, dispatch replay fence')
+
+
+def test_cached_quota(binary, home):
+    run = RegressionRun(binary, home)
+    run.seed(auto_wait=1)
+    reset = int(time.time()) + 6
+    (home / 'quota-reset').write_text(str(reset))
+    run.command('menu', 'usage', 'CODEX')
+    cached = json.loads((run.base / 'routing.json').read_text())['quota']['CODEX']
+    assert cached == [0, reset, reset], cached
+    run.command('resume', run.ident, expected=2)
+    paused = run.snapshot()
+    assert paused['info']['status'] == 'paused_quota' and not run.calls()
+    assert paused['info']['wait_deadline'] < reset + 2
+    paused['info']['auto_wakes'] = 6
+    run.write(paused)
+    with run.spawn('resume', run.ident, '--auto-resume', '--max-wait', '30s') as worker:
+        try:
+            wait(lambda: run.snapshot()['info']['status'] == 'waiting_reset', worker)
+            sleeping = run.snapshot()
+            assert sleeping['info']['wait_deadline'] >= reset + 2
+            assert sleeping['info']['wake_at'] == reset + 2
+            assert 'auto_wakes' not in sleeping['info'] and not run.calls()
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+            worker.communicate(timeout=5)
+    assert run.snapshot()['info']['status'] == 'waiting_reset'
+    run.ui_resume(sleeping['attempt_id'])
+    wait(lambda: run.snapshot()['attempt_id'] != sleeping['attempt_id'])
+    wait(lambda: run.snapshot()['finished'] and 'worker_pid' not in run.snapshot())
+    done = run.snapshot()
+    assert done['info']['wait_deadline'] == sleeping['info']['wait_deadline']
+    assert done['info']['auto_wakes'] == 1 and 'wake_at' not in done['info']
+    assert run.calls() == ['CODEX']
+    print('PASS cached quota, extended wait, crash during reset wait')
+
+
+def test_publication(binary, home, legacy):
+    run = RegressionRun(binary, home)
+    draft = '{"title":"Fixture","sections":[]}'
+    artifact = b'Fixture document\n'
+    render = 'render-' + '1' * 16
+    (run.job / render).mkdir()
+    (run.job / render / 'document.txt').write_bytes(artifact)
+    state = run.seed(
+        kind='document', next=4, document_formats=['txt'],
+        files={'document.json': draft},
+        rendered={'dir': render, 'digest': hashlib.sha256(draft.encode()).hexdigest()},
+    )
+    state['info'].update(
+        mode='document', verification='passed: fixture',
+        artifacts={'document.txt': hashlib.sha256(artifact).hexdigest()},
+    )
+    run.results.write_text('temporarily unavailable')
+    if legacy:
+        state['finished'] = True
+        state['info'].update(status='failed', error='previous publication failed')
+        run.write(state)
+    else:
+        run.write(state)
+        run.command('resume', run.ident, expected=2)
+        state = run.snapshot()
+        assert state['info']['status'] == 'failed' and not state['finished']
+        assert 'pipeline_publication' in state
+        run.command('resume', run.ident, expected=2)
+    run.results.unlink()
+    run.results.mkdir()
+    run.command('resume', run.ident)
+    done = run.snapshot()
+    result = run.results / run.ident
+    assert done['finished'] and done['info']['status'] == 'review_required'
+    assert 'pipeline_publication' not in done and 'error' not in done['info']
+    assert (result / 'document.txt').read_bytes() == artifact
+    assert (result / 'changes/document.json').read_text() == draft
+    manifest = result / 'run.json'
+    committed = (manifest.stat().st_ino, manifest.read_bytes())
+    # Restore the pre-commit checkpoint to model a crash after the atomic rename.
+    run.write(state)
+    run.command('resume', run.ident)
+    assert run.snapshot()['finished'] and not run.calls()
+    assert (manifest.stat().st_ino, manifest.read_bytes()) == committed
+    assert list(run.results.iterdir()) == [result]
+    done = run.snapshot()
+    run.command('resume', run.ident)
+    assert run.snapshot() == done
+    print('PASS', 'legacy' if legacy else 'new', 'pipeline publication recovery')
+
 
 def test(binary, home, edition, key, index):
     base = home/'.local/share'/edition
@@ -103,27 +304,44 @@ def test(binary, home, edition, key, index):
                 wire.terminate()
         assert menu('projects',dict(action='timeline',thread=ident))['turns'][-1]['streamText']=='완'
         assert 'error' in stop('0'*32)
-        assert stop(attempt)=={}
-        proc.wait(timeout=8)
-        assert snapshot()['info']['status']=='interrupted',snapshot()['info']
-        (home/'release').touch()
-        with spawn('resume',ident,'--attempt',attempt) as resumed:
-            out,err=resumed.communicate(timeout=12)
-            assert resumed.returncode==0,(err,snapshot()['info'])
+        crashed = edition == 'lidrelay-local' and key == 'CODEX'
+        if crashed:
+            proc.kill()
+            proc.wait(timeout=8)
+            assert snapshot()['info']['status'] == 'running'
+            (home/'release').touch()
+            assert menu('projects', dict(action='resumeRun', thread=ident, name=attempt)) == {}
+            wait(lambda: snapshot()['finished'] and 'worker_pid' not in snapshot())
+            assert snapshot()['info']['stages'][0]['status'] == 'interrupted'
+        else:
+            assert stop(attempt)=={}
+            proc.wait(timeout=8)
+            assert snapshot()['info']['status']=='interrupted',snapshot()['info']
+            (home/'release').touch()
+            with spawn('resume',ident,'--attempt',attempt) as resumed:
+                out,err=resumed.communicate(timeout=12)
+                assert resumed.returncode==0,(err,snapshot()['info'])
         final=snapshot()
         assert final['finished'] and final['attempt_id']!=attempt,final['info']
         assert '완료' in menu('projects',dict(action='timeline',thread=ident))['turns'][-1]['answer'],final['info']
         with spawn('resume',ident,'--attempt',attempt) as stale:
             stale.communicate(timeout=5)
         assert (home/'calls').read_text().splitlines()==[key,key]
-        print('PASS',edition,key,'stream, stop, resume, final answer, stale request')
+        print('PASS',edition,key,'stream, crash' if crashed else 'stream, stop',
+              'resume, final answer, stale request')
     finally:
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=5)
 
 if __name__=='__main__':
-    with tempfile.TemporaryDirectory() as td:
+    binary = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as td:
+        root = Path(td).resolve()
         for variant in ['lidrelay','lidrelay-local']:
             for i,name in enumerate(['CLAUDE','CODEX','ANTIGRAVITY']):
-                test(Path(sys.argv[1]).resolve(),Path(td).resolve()/variant/name,variant,name,i)
+                test(binary,root/variant/name,variant,name,i)
+        test_stale_install(binary, root / 'stale-install')
+        test_cached_quota(binary, root / 'cached-quota')
+        test_publication(binary, root / 'publication', legacy=False)
+        test_publication(binary, root / 'publication-legacy', legacy=True)

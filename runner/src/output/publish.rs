@@ -61,11 +61,13 @@ pub(super) fn commit(
             return Err(format!("{key}: UTF-8 텍스트 파일이 필요합니다."));
         }
     }
+    let allow_image_bleed = s["kind"] == "document" && !s["slide_source"].is_null();
     for (key, bytes) in artifacts {
         if !artifact_path(key) {
             return Err(format!("잘못된 문서 결과 경로: {}", clean(key, 180)));
         }
-        inspect::validate_artifact(key, bytes).map_err(|err| format!("{key}: {err}"))?;
+        inspect::validate_artifact(key, bytes, allow_image_bleed)
+            .map_err(|err| format!("{key}: {err}"))?;
     }
 
     s["info"]["changes"] = json!(hashes(changes));

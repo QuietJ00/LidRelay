@@ -18,22 +18,81 @@ pub use team::{advice, prepare};
 const PROVIDERS: [&str; 3] = ["CLAUDE", "CODEX", "ANTIGRAVITY"];
 const WEEK: i64 = 7 * 24 * 60 * 60;
 
-pub fn candidates(
+pub struct Route {
+    pub key: &'static str,
+    pub model: String,
+    pub effort: String,
+    pub note: String,
+}
+
+pub struct Routes {
+    pub ready: Vec<Route>,
+    pub exhausted: Vec<(&'static str, Option<i64>)>,
+}
+
+pub fn routes(
     base: &Path,
     s: &Value,
     phase: usize,
     images: &[String],
     exclude: &[String],
-) -> Vec<(String, String, String)> {
+) -> Routes {
     let data = cache::read(base);
+    let now = chrono::Utc::now().timestamp();
     let load = models::workload(s, phase, !images.is_empty());
-    ranked(s, phase, images, exclude, &data)
+    let ready = ranked_at(s, phase, images, exclude, &data, now)
         .into_iter()
-        .filter_map(|(key, _)| {
+        .filter_map(|(key, note)| {
             let (model, effort) = models::spec(s, key, phase, load)?;
-            Some((key.into(), model.into(), effort.into()))
+            Some(Route {
+                key,
+                model: model.into(),
+                effort: effort.into(),
+                note,
+            })
         })
-        .collect()
+        .collect();
+    let exhausted = PROVIDERS
+        .into_iter()
+        .filter(|key| eligible(s, phase, exclude, key))
+        .filter(|key| models::spec(s, key, phase, load).is_some())
+        .filter_map(|key| {
+            let cached = cache::quota(&data, key, now) == Some(0.);
+            (cached || !s["quota"][key].is_null()).then(|| {
+                (
+                    key,
+                    cached.then(|| reset_from_cache(&data, key, now)).flatten(),
+                )
+            })
+        })
+        .collect();
+    Routes { ready, exhausted }
+}
+
+fn reset_from_cache(data: &Value, key: &str, now: i64) -> Option<i64> {
+    let row = &data["quota"][key];
+    // Older entries used the cache expiry as the next time to check.
+    row.get(2)
+        .unwrap_or(&row[1])
+        .as_i64()
+        .filter(|&reset| reset > now)
+}
+
+pub fn cached_reset(base: &Path, key: &str) -> Option<i64> {
+    let data = cache::read(base);
+    let now = chrono::Utc::now().timestamp();
+    (cache::quota(&data, key, now) == Some(0.))
+        .then(|| reset_from_cache(&data, key, now))
+        .flatten()
+}
+
+fn eligible(s: &Value, phase: usize, exclude: &[String], key: &str) -> bool {
+    !exclude.iter().any(|p| p == key)
+        && s["available_providers"]
+            .as_array()
+            .is_none_or(|a| a.iter().any(|p| p == key))
+        && models::spec(s, key, phase, "full").is_some()
+        && (model_phase(phase) != 2 || independent(s, key))
 }
 
 fn ranked(
@@ -42,6 +101,24 @@ fn ranked(
     images: &[String],
     exclude: &[String],
     data: &Value,
+) -> Vec<(&'static str, String)> {
+    ranked_at(
+        s,
+        phase,
+        images,
+        exclude,
+        data,
+        chrono::Utc::now().timestamp(),
+    )
+}
+
+fn ranked_at(
+    s: &Value,
+    phase: usize,
+    images: &[String],
+    exclude: &[String],
+    data: &Value,
+    now: i64,
 ) -> Vec<(&'static str, String)> {
     let phase_index = model_phase(phase);
     let agent_turn = agent_turn(s, phase);
@@ -53,19 +130,13 @@ fn ranked(
     });
     let mut ordered = PROVIDERS;
     ordered.sort_by_key(|key| *key != preferred);
-    let now = chrono::Utc::now().timestamp();
     let stage = if agent_turn { 4 } else { phase };
     let allowed: Vec<_> = ordered
         .into_iter()
         .filter(|key| {
-            !exclude.iter().any(|p| p == key)
-                && s["quota"].get(key).is_none()
+            eligible(s, phase, exclude, key)
+                && s["quota"][key].is_null()
                 && cache::quota(data, key, now) != Some(0.0)
-                && s["available_providers"]
-                    .as_array()
-                    .is_none_or(|a| a.iter().any(|p| p == key))
-                && models::spec(s, key, phase, "full").is_some()
-                && (phase_index != 2 || independent(s, key))
         })
         .collect();
     let Some(&first) = allowed.first() else {
@@ -186,7 +257,23 @@ fn ranked(
         .collect()
 }
 
-/// The UI can use these labels when recording which provider was attempted.
+// Keep the routing test projections over the same plan the worker uses.
+#[cfg(test)]
+fn candidates(
+    base: &Path,
+    s: &Value,
+    phase: usize,
+    images: &[String],
+    exclude: &[String],
+) -> Vec<(String, String, String)> {
+    routes(base, s, phase, images, exclude)
+        .ready
+        .into_iter()
+        .map(|route| (route.key.into(), route.model, route.effort))
+        .collect()
+}
+
+#[cfg(test)]
 pub fn routing_notes(
     base: &Path,
     s: &Value,
@@ -195,9 +282,10 @@ pub fn routing_notes(
     exclude: &[String],
 ) -> Value {
     Value::Object(
-        ranked(s, phase, images, exclude, &cache::read(base))
+        routes(base, s, phase, images, exclude)
+            .ready
             .into_iter()
-            .map(|(provider, label)| (provider.to_owned(), Value::String(label)))
+            .map(|route| (route.key.to_owned(), Value::String(route.note)))
             .collect(),
     )
 }

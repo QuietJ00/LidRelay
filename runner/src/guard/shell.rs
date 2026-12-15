@@ -77,12 +77,7 @@ fn command(
         return Err("sandbox-exec not found".into());
     }
     let venv = base.join("doc-runtime");
-    let python = fs::canonicalize(venv.join("bin/python")).map_err(error)?;
-    let python_root = python
-        .parent()
-        .and_then(Path::parent)
-        .filter(|root| root.parent().is_some() && !root.starts_with(base.join("runs")))
-        .ok_or("Invalid Python runtime path")?;
+    let python_root = crate::host::python_root(base)?;
     let uv_python = python_root.parent().ok_or("Invalid Python runtime path")?;
     let uv = uv_python.parent().ok_or("Invalid Python runtime path")?;
     let user_home = home()?;

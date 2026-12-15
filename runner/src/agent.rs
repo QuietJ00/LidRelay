@@ -486,7 +486,11 @@ fn delivery_error(
     error: String,
 ) -> Result<(), String> {
     crate::check(base, s)?;
-    if paused(s) || enabled(&s["finished"]) || !quality::safe_to_close(s) {
+    if paused(s)
+        || enabled(&s["finished"])
+        || s["output_commit"].is_object()
+        || !quality::safe_to_close(s)
+    {
         return Err(error);
     }
     step["error"] = json!(clean(&error, 1800));
@@ -815,7 +819,11 @@ fn recover(
             Ok(()) => return Ok(true),
             Err(error) => {
                 crate::check(base, s)?;
-                if paused(s) || !quality::safe_to_close(s) || enabled(&s["finished"]) {
+                if paused(s)
+                    || !quality::safe_to_close(s)
+                    || enabled(&s["finished"])
+                    || s["output_commit"].is_object()
+                {
                     return Err(error);
                 }
             }

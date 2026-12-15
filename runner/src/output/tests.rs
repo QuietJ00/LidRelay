@@ -251,58 +251,144 @@ fn interactive_output_checks_inert_markup() {
     }
 }
 
-#[test]
-fn archive_checks_integrity_and_rejects_traversal() {
-    fn archive(name: &str) -> Vec<u8> {
-        fn n16(out: &mut Vec<u8>, n: u16) {
-            out.extend_from_slice(&n.to_le_bytes());
-        }
-        fn n32(out: &mut Vec<u8>, n: u32) {
-            out.extend_from_slice(&n.to_le_bytes());
-        }
-        let payload = b"\x01\x05\x00\xfa\xffhello";
-        let crc = archive::crc(b"hello");
-        let mut out = b"PK\x03\x04".to_vec();
+fn zip_fixture(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    fn n16(out: &mut Vec<u8>, n: u16) {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+    fn n32(out: &mut Vec<u8>, n: u32) {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for &(name, data) in entries {
+        let length = u16::try_from(data.len()).unwrap();
+        let packed = u32::from(length) + 5;
+        let crc = archive::crc(data);
+        let offset = out.len() as u32;
+        out.extend_from_slice(b"PK\x03\x04");
         for n in [20, 0, 8, 0, 0] {
             n16(&mut out, n);
         }
-        for n in [crc, payload.len() as u32, 5] {
+        for n in [crc, packed, u32::from(length)] {
             n32(&mut out, n);
         }
         n16(&mut out, name.len() as u16);
         n16(&mut out, 0);
         out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(payload);
-        let central = out.len() as u32;
-        out.extend_from_slice(b"PK\x01\x02");
+        // One final DEFLATE block with no compression.
+        out.push(1);
+        n16(&mut out, length);
+        n16(&mut out, !length);
+        out.extend_from_slice(data);
+        central.extend_from_slice(b"PK\x01\x02");
         for n in [20, 20, 0, 8, 0, 0] {
-            n16(&mut out, n);
+            n16(&mut central, n);
         }
-        for n in [crc, payload.len() as u32, 5] {
-            n32(&mut out, n);
+        for n in [crc, packed, u32::from(length)] {
+            n32(&mut central, n);
         }
         for n in [name.len() as u16, 0, 0, 0, 0] {
-            n16(&mut out, n);
+            n16(&mut central, n);
         }
-        n32(&mut out, 0);
-        n32(&mut out, 0);
-        out.extend_from_slice(name.as_bytes());
-        let end = out.len() as u32;
-        out.extend_from_slice(b"PK\x05\x06");
-        for n in [0, 0, 1, 1] {
-            n16(&mut out, n);
-        }
-        n32(&mut out, end - central);
-        n32(&mut out, central);
-        n16(&mut out, 0);
-        out
+        n32(&mut central, 0);
+        n32(&mut central, offset);
+        central.extend_from_slice(name.as_bytes());
     }
-    let mut bytes = archive("a.txt");
-    assert!(archive::validate(&bytes, "zip").unwrap().contains("a.txt"));
+    let start = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06");
+    let count = entries.len() as u16;
+    for n in [0, 0, count, count] {
+        n16(&mut out, n);
+    }
+    n32(&mut out, central.len() as u32);
+    n32(&mut out, start);
+    n16(&mut out, 0);
+    out
+}
+
+#[test]
+fn archive_checks_integrity_and_rejects_traversal() {
+    let mut bytes = zip_fixture(&[("a.txt", b"hello")]);
+    assert!(archive::validate(&bytes, "zip", false)
+        .unwrap()
+        .contains("a.txt"));
+    assert!(archive::validate(&bytes, "docx", false).is_err());
     bytes[40] ^= 1;
-    assert!(archive::validate(&bytes, "zip").is_err());
-    assert!(archive::validate(&archive("../a.txt"), "zip").is_err());
-    assert!(archive::validate(&archive("a.txt"), "docx").is_err());
+    assert!(archive::validate(&bytes, "zip", false).is_err());
+    assert!(archive::validate(&zip_fixture(&[("../a.txt", b"hello")]), "zip", false).is_err());
+}
+
+fn pptx_fixture(title_x: i64) -> Files {
+    let slide = format!(
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree>
+              <p:pic><p:spPr><a:xfrm>
+                <a:off x="-50000" y="0"/><a:ext cx="1000000" cy="500000"/>
+              </a:xfrm></p:spPr></p:pic>
+              <p:sp><p:spPr><a:xfrm>
+                <a:off x="{title_x}" y="0"/><a:ext cx="500000" cy="200000"/>
+              </a:xfrm></p:spPr>
+              <p:txBody><a:p><a:r><a:t>Corrected title</a:t></a:r></a:p></p:txBody></p:sp>
+            </p:spTree></p:cSld>
+          </p:sld>"#
+    );
+    let bytes = zip_fixture(&[
+        ("[Content_Types].xml", b"<Types/>"),
+        ("_rels/.rels", b"<Relationships/>"),
+        (
+            "ppt/presentation.xml",
+            br#"<presentation xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <sldIdLst><sldId r:id="rId1"/></sldIdLst><sldSz cx="1000000" cy="1000000"/>
+            </presentation>"#,
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#,
+        ),
+        ("ppt/slides/slide1.xml", slide.as_bytes()),
+    ]);
+    Files::from([("document.pptx".into(), bytes)])
+}
+
+fn pptx_state() -> Value {
+    let mut s = state();
+    s["kind"] = json!("document");
+    s["info"]["mode"] = json!("document");
+    s["info"]["status"] = json!("verified");
+    s["finished"] = json!(true);
+    s["document_formats"] = json!(["pptx"]);
+    s
+}
+
+#[test]
+fn publish_allows_picture_bleed_only_in_preserved_layouts() {
+    let f = Fixture::new();
+    let mut s = pptx_state();
+    let docs = pptx_fixture(0);
+    let changes = Files::new();
+    let error = publish(&f.0, &mut s, "Summary", &changes, &docs).unwrap_err();
+    assert!(error.contains("shape 1 is outside the slide"), "{error}");
+    assert!(!f.results("document.pptx").exists());
+
+    s["slide_source"] = json!(sha(b"original deck"));
+    publish(&f.0, &mut s, "Summary", &changes, &docs).unwrap();
+    assert_eq!(
+        std::fs::read(f.results("document.pptx")).unwrap(),
+        docs["document.pptx"]
+    );
+}
+
+#[test]
+fn publish_still_checks_text_bounds_in_preserved_layouts() {
+    let f = Fixture::new();
+    let mut s = pptx_state();
+    s["slide_source"] = json!(sha(b"original deck"));
+    let docs = pptx_fixture(-50_000);
+    let error = publish(&f.0, &mut s, "Summary", &Files::new(), &docs).unwrap_err();
+    assert!(error.contains("shape 2 is outside the slide"), "{error}");
+    assert!(!f.results("document.pptx").exists());
 }
 
 #[cfg(target_os = "macos")]

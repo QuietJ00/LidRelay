@@ -88,7 +88,7 @@ impl Catalog for Brew<'_> {
             .env("HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK", "1")
             .env("HOMEBREW_NO_AUTO_UPDATE", "1")
             .env("HOMEBREW_NO_INSTALL_CLEANUP", "1")
-            .env("HOMEBREW_NO_INSTALL_UPGRADE", "1");
+            .env("HOMEBREW_NO_BOTTLE_SOURCE_FALLBACK", "1");
         let write = matches!(args.first(), Some(&"install" | &"upgrade"));
         let limit = if write {
             840
@@ -385,7 +385,13 @@ fn apply(
         .filter_map(|entry| entry.rsplit('/').next())
         .collect();
     let inventory = installed(brew)?;
-    let deps = brew.command(&["deps", "--full-name", "--formula", &qualified])?;
+    let deps = brew.command(&[
+        "deps",
+        "--topological",
+        "--full-name",
+        "--formula",
+        &qualified,
+    ])?;
     let mut bottles = BTreeMap::new();
     for token in std::iter::once(name).chain(
         deps.split_whitespace()
@@ -420,19 +426,14 @@ fn apply(
     {
         return Err(InstallError::Upgrade(changes));
     }
-    if !changes.is_empty() {
-        recheck(&bottles)?;
-        let targets: Vec<_> = changes
-            .keys()
-            .map(|token| format!("homebrew/core/{token}"))
-            .collect();
-        let mut args = vec!["upgrade", "--force-bottle", "--formula"];
-        args.extend(targets.iter().map(String::as_str));
-        brew.command(&args)?;
+    if installed(brew)? != inventory {
+        return Err("설치 버전을 확인하세요.".to_owned().into());
     }
-    if !inventory.contains_key(name) {
-        recheck(&bottles)?;
-        brew.command(&["install", "--force-bottle", "--formula", &qualified])?;
+    for token in crate::host::order(&deps, name) {
+        if changes.contains_key(token) || !inventory.contains_key(token) {
+            let b = &bottles[token];
+            crate::host::pour(&b.path, &b.sha, |args| brew.command(args))?;
+        }
     }
     let inventory = installed(brew)?;
     for (token, bottle) in &bottles {

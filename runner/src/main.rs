@@ -1,3 +1,4 @@
+mod host;
 mod provider;
 mod stream;
 use regex::Regex;

@@ -392,7 +392,7 @@ impl SlideShape {
         }
     }
 
-    fn outside(&self, width: i64, height: i64) -> bool {
+    fn outside(&self, width: i64, height: i64, allow_image_bleed: bool) -> bool {
         if self.rotated || (self.kind != "pic" && !self.has_text) {
             return false;
         }
@@ -402,10 +402,11 @@ impl SlideShape {
         let slack = 25_400; // 2 pt, matching the tolerance of the original text-box check.
         w < 0
             || h < 0
-            || x < -slack
-            || y < -slack
-            || x.saturating_add(w) > width.saturating_add(slack)
-            || y.saturating_add(h) > height.saturating_add(slack)
+            || ((!allow_image_bleed || self.kind != "pic")
+                && (x < -slack
+                    || y < -slack
+                    || x.saturating_add(w) > width.saturating_add(slack)
+                    || y.saturating_add(h) > height.saturating_add(slack)))
     }
 }
 
@@ -413,7 +414,7 @@ fn coordinates(attrs: &str, x: &str, y: &str) -> Option<(i64, i64)> {
     Some((attr(attrs, x)?.parse().ok()?, attr(attrs, y)?.parse().ok()?))
 }
 
-pub(super) fn validate(bytes: &[u8], format: &str) -> Result<String> {
+pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> Result<String> {
     let entries = directory(bytes).ok_or("손상되었거나 지원하지 않는 ZIP 구조입니다.")?;
     let (main, root) = match format {
         "pptx" => ("ppt/presentation.xml", "presentation"),
@@ -602,7 +603,10 @@ pub(super) fn validate(bytes: &[u8], format: &str) -> Result<String> {
             return Err("Invalid PowerPoint slide dimensions".into());
         }
         for (name, shapes) in slide_shapes {
-            if let Some(index) = shapes.iter().position(|shape| shape.outside(width, height)) {
+            if let Some(index) = shapes
+                .iter()
+                .position(|shape| shape.outside(width, height, allow_image_bleed))
+            {
                 return Err(format!("{name}: shape {} is outside the slide", index + 1));
             }
         }

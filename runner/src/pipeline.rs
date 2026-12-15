@@ -30,6 +30,21 @@ pub fn run(base: &Path, args: &[String]) -> Result<()> {
     web::only(base, &args[1..])
 }
 
+pub fn publication_pending(s: &Value) -> bool {
+    s["pipeline_publication"].is_object()
+}
+
+pub fn prepare_retry(s: &mut Value) {
+    // Older workers recorded completion before attempting to publish.
+    if matches!(str_at(&s["kind"]), "run" | "document" | "pilot")
+        && yes(&s["finished"])
+        && s["info"]["status"] == "failed"
+    {
+        s["finished"] = json!(false);
+        s["pipeline_publication"] = json!({});
+    }
+}
+
 /// Continue a checkpoint whose lock and run lifecycle are managed by the caller.
 pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
     let job = job_path(base, s)?;
@@ -37,14 +52,14 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
         return Err("Invalid checkpoint directory".into());
     }
     initialize(s)?;
+    if publication_pending(s) {
+        return finish_publication(base, &job, s);
+    }
     if s["model_policy"].is_null() {
         s["model_policy"] = crate::settings::profile(base, str_at(&s["profile"]))?;
     }
     if s["info"]["model_profile"].is_null() {
         s["info"]["model_profile"] = s["profile"].clone();
-    }
-    if yes(&s["finished"]) {
-        return publish(base, &job, s);
     }
     if !s["pending"].is_null() {
         return Ok(());
@@ -122,30 +137,49 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
         }
     }
     crate::check(base, s)?;
-    let verification = str_at(&s["info"]["verification"]);
-    let visual_delivered = list(&s["info"]["references"]["visuals"]).is_empty()
-        || list(&s["info"]["stages"])
+    // Persist the completed candidate before the result folder can be changed.
+    s["pipeline_publication"] = json!({"error": s["info"]["error"]});
+    crate::save(base, s)?;
+    finish_publication(base, &job, s)
+}
+
+fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
+    crate::check(base, s)?;
+    let mut next = s.clone();
+    let verification = str_at(&next["info"]["verification"]);
+    let visual_delivered = list(&next["info"]["references"]["visuals"]).is_empty()
+        || list(&next["info"]["stages"])
             .iter()
             .any(|row| row["status"] == "ok" && !list(&row["visual_input"]).is_empty());
     let passed = verification.starts_with("passed:");
-    let status = if verification.starts_with("failed:") || (s["kind"] == "pilot" && !passed) {
+    let status = if verification.starts_with("failed:") || (next["kind"] == "pilot" && !passed) {
         "tests_failed"
     } else if passed
-        && (s["kind"] != "run" || !s["web_root"].is_null())
-        && yes(&s["approved"])
-        && yes(&s["info"]["independent_review"])
+        && (next["kind"] != "run" || !next["web_root"].is_null())
+        && yes(&next["approved"])
+        && yes(&next["info"]["independent_review"])
         && visual_delivered
     {
         "verified"
     } else {
         "review_required"
     };
-    s["finished"] = json!(true);
-    s["info"]["status"] = json!(status);
-    if !visual_delivered {
-        s["info"]["visual_warning"] = json!("no successful visual input");
+    next["finished"] = json!(true);
+    next["info"]["status"] = json!(status);
+    if let Some(error) = next["pipeline_publication"]["error"].as_str() {
+        next["info"]["error"] = json!(error);
+    } else {
+        remove(&mut next["info"], "error");
     }
-    publish(base, &job, s)
+    remove(&mut next, "pipeline_publication");
+    if !visual_delivered {
+        next["info"]["visual_warning"] = json!("no successful visual input");
+    }
+    // The publisher accepts a matching existing result after a crash between
+    // its atomic rename and the final checkpoint write.
+    publish(base, job, &mut next)?;
+    *s = next;
+    Ok(())
 }
 
 fn initialize(s: &mut Value) -> Result<()> {
