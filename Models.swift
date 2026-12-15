@@ -4,14 +4,14 @@ struct RunStage: Decodable {
     let skills: [String]?, helpers: [String: Int]?, capabilityWarning: String?
     let name: String, cycle: Int, provider: String, model: String, status: String, duration: String, retries: Int
 }
-struct PublishedFile: Decodable {
+struct PublishedFile: Equatable, Decodable {
     var baseSHA: String? = nil
     var key: String? = nil
     let name: String
     let bytes: Int
     let sha: String
 }
-struct PendingRequest: Decodable {
+struct PendingRequest: Equatable, Decodable {
     var mode: String? = nil
     var impact: String? = nil
     let description: String

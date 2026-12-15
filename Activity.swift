@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-struct RunEvent: Decodable {
+struct RunEvent: Equatable, Decodable {
     let title: String, detail: String, state: String, time: String
     private static let clock = ISO8601DateFormatter()
     var timestamp: Date? { Self.clock.date(from: time) }

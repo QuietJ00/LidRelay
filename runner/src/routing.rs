@@ -86,7 +86,8 @@ pub fn cached_reset(base: &Path, key: &str) -> Option<i64> {
 }
 
 fn eligible(s: &Value, phase: usize, exclude: &[String], key: &str) -> bool {
-    !exclude.iter().any(|p| p == key)
+    (s["model_policy"]["solo"].is_null() || s["model_policy"]["solo"]["provider"] == key)
+        && !exclude.iter().any(|p| p == key)
         && s["available_providers"]
             .as_array()
             .is_none_or(|a| a.iter().any(|p| p == key))

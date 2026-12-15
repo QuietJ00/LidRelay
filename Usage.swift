@@ -6,8 +6,8 @@ enum Col {
     static let inset:CGFloat=18, heading:CGFloat=32
 }
 enum ProviderMark {
-    private static let names = ["CLAUDE": "claude", "CODEX": "chatgpt", "ANTIGRAVITY": "antigravity"]
-    private static let symbols = ["CLAUDE": "text.alignleft", "CODEX": "chevron.left.forwardslash.chevron.right", "ANTIGRAVITY": "sparkles"]
+    private static let names = ["GEMINI": "gemini", "CLAUDE": "claude", "CODEX": "chatgpt", "ANTIGRAVITY": "antigravity"]
+    private static let symbols = ["GEMINI": "sparkle", "CLAUDE": "text.alignleft", "CODEX": "chevron.left.forwardslash.chevron.right", "ANTIGRAVITY": "sparkles"]
     private static let icons: [String: NSImage] = names.compactMapValues { name in
         let root = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/LidRelay/ProviderMarks")

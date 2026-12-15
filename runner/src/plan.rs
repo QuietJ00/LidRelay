@@ -40,14 +40,18 @@ pub fn run(base: &Path) -> Result<(), String> {
         lines(&req["files"], 100)?
     };
     let prompt=format!("Plan only. No tools, actions or commands. You have not read any files. Reply in the user's language. Return only JSON {{\"steps\":[\"step\"],\"questions\":[]}} with 2 to 8 short actionable steps including verification and up to 3 blocking questions.\n{}",json!({"request":text,"filenames":files}));
-    let policy = settings::profile(
-        base,
-        match req["profile"].as_str() {
-            Some("smart") => "deep",
-            Some(v) => v,
-            None => "balanced",
-        },
-    )?;
+    let policy = if req["solo"].is_null() {
+        settings::profile(
+            base,
+            match req["profile"].as_str() {
+                Some("smart") => "deep",
+                Some(v) => v,
+                None => "balanced",
+            },
+        )?
+    } else {
+        settings::models::solo_policy(&req["solo"])?
+    };
     let first = policy["providers"][0].as_str().unwrap_or("AUTO");
     let mut providers = ["CLAUDE", "CODEX", "ANTIGRAVITY"];
     providers.sort_by_key(|k| *k != first);
@@ -56,6 +60,9 @@ pub fn run(base: &Path) -> Result<(), String> {
     fs::create_dir(&dir).map_err(|e| e.to_string())?;
     let result = (|| {
         for key in providers {
+            if !req["solo"].is_null() && key != first {
+                continue;
+            }
             let Some(exe) = provider::tool(key) else {
                 continue;
             };

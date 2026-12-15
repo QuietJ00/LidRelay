@@ -11,6 +11,15 @@ func checkEnvironmentContract() throws {
         {"id":"test","request":"Hello","answer":"","files":[],"attachments":[],"streamText":"한글 😄"}
         """.utf8))
     precondition(frame.streamText == "한글 😄")
+    let update = RowPatch(base:"v1",order:["test"],changed:[frame])
+    precondition(update.applying(to:[],token:"old") == nil)
+    precondition(update.applying(to:[],token:"v1") == [frame])
+    precondition(RowPatch<Turn>(base:"a",order:["unknown"],changed:[]).applying(to:[frame],token:"a") == nil)
+    let models = SoloChoice.choices("ANTIGRAVITY", rows:["gemini-sample-high":["high"],"gemini-sample-low":["low"]])
+    precondition(Set(models.map(\.family)) == ["gemini-sample"])
+    precondition(Set(models.map(\.effort)) == ["low","high"])
+    precondition(SoloChoice.choices("CODEX",rows:[:]).isEmpty)
+    precondition(SoloChoice.choices("CLAUDE",rows:["haiku":[]]).first?.effort == "default")
     func decode(_ json: String) throws -> LibraryReply {
         try JSONDecoder().decode(LibraryReply.self, from: Data(json.utf8))
     }

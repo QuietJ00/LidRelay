@@ -7,7 +7,7 @@ private struct PipelineProfile: Codable, Equatable {
 }
 
 // Keep every popup flush with its column even when selected titles have different lengths.
-private struct PipelinePopup: NSViewRepresentable {
+struct PipelinePopup: NSViewRepresentable {
     let title: String
     @Binding var choice: String
     let items: [(String, String)]
@@ -64,6 +64,7 @@ struct ModelEditor: View {
         let profiles: Profiles?
         let error: String?
         let adaptiveModels: Bool?
+        let installed: [String]?
     }
     @PanelState private var current: Profiles = [:]
     @PanelState private var saved: Profiles = [:]
@@ -77,6 +78,11 @@ struct ModelEditor: View {
     @PanelState private var teams: CatalogReply?
     @PanelState private var changes: [String: String] = [:]
     @PanelState private var scope = ""
+    @PanelState private var installed: [String]?
+    @ObservedObject private var solo = SoloCatalog.shared
+    private var visibleProviders: [(String,String,Rows)] {
+        providers.filter { (solo.known ? solo.providers : installed)?.contains($0.0) ?? true }
+    }
     private let providers: [(String, String, Rows)] = [
         ("CLAUDE", "Claude Code", \.CLAUDE), ("CODEX", "Codex", \.CODEX),
         ("ANTIGRAVITY", "Antigravity", \.ANTIGRAVITY)
@@ -115,6 +121,13 @@ struct ModelEditor: View {
             current[selected] = data
             message = ""
         })
+    }
+
+    private func reload(force: Bool) async {
+        await load()
+        guard installed != nil else { await readCatalog(); return }
+        await solo.load(force:force)
+        catalog = solo.models
     }
 
     private func readCatalog() async {
@@ -185,6 +198,7 @@ struct ModelEditor: View {
                 let reply = try JSONDecoder().decode(Reply.self, from: result)
                 if let error = reply.error { message = error; return }
                 guard let profiles = reply.profiles, valid(profiles) else { message = "모델 설정 형식을 확인하세요."; return }
+                installed = reply.installed
                 compatible = reply.adaptiveModels == true
                 current = profiles
                 saved = profiles
@@ -251,7 +265,7 @@ struct ModelEditor: View {
                 Text("기본 모델").frame(maxWidth: .infinity, alignment: .leading)
                 Text("기본 추론 강도").frame(width: 152, alignment: .leading)
             }.font(.caption).foregroundStyle(.secondary)
-            ForEach(providers, id: \.0) { key, label, path in
+            ForEach(visibleProviders, id: \.0) { key, label, path in
                 HStack(spacing: 12) {
                     HStack(spacing: 7) {
                         BrandMark(key: key).frame(width: 16)
@@ -266,7 +280,7 @@ struct ModelEditor: View {
     private var legacyDetails: String {
         guard let data = current[profile] else { return "" }
         var lines: [String] = []
-        for (_, name, path) in providers {
+        for (_, name, path) in visibleProviders {
             let pairs = data[keyPath: path]
             for i in [2, 3] where pairs[i] != pairs[1] {
                 lines.append([name, tr(i == 2 ? "독립 검토" : "최종 판단"), pairs[i].joined(separator: " ")].joined(separator: " · "))
@@ -305,29 +319,42 @@ struct ModelEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            distribution
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("새 작업 기본값").font(.headline)
+                Spacer()
+                ModeSelector(catalog:solo, choice:$solo.preferred).frame(width: 280,alignment:.trailing)
+                    .disabled(current != saved || !changes.isEmpty)
+            }
             Divider()
-            editor
+            if solo.preferred != nil {
+                SoloFields(catalog:solo,choice:$solo.preferred)
+            } else if visibleProviders.isEmpty {
+                Text("실행 Mac의 CLI 설치와 로그인을 확인하세요.").foregroundStyle(.secondary)
+            } else {
+                if visibleProviders.count > 1 { distribution; Divider() }
+                editor
+            }
             Spacer(minLength: 0)
             Divider()
             HStack {
-                if busy || reading { ProgressView().controlSize(.small) }
-                Text(!message.isEmpty ? tr(message) : (reading || busy || current.isEmpty) ? "" :
-                     (catalog["CODEX"] == nil || catalog["ANTIGRAVITY"] == nil ? tr("일부 목록을 불러오지 못해 기본값과 저장된 모델을 표시합니다.") : ""))
+                if busy || reading || solo.reading { ProgressView().controlSize(.small) }
+                Text(solo.failed ? tr("실행기의 모델 목록을 확인할 수 없습니다.") : solo.preferred != nil ? "" : !message.isEmpty ? tr(message) : (reading || busy || current.isEmpty) ? "" :
+                     ((installed ?? ["CODEX","ANTIGRAVITY"]).contains { $0 != "CLAUDE" && catalog[$0] == nil } ? tr("일부 목록을 불러오지 못해 기본값과 저장된 모델을 표시합니다.") : ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer()
-                Button("다시 불러오기") { Task { await load(); await readCatalog() } }
-                Button("저장") { Task { await load(save: true) } }
+                Button("다시 불러오기") { Task { await reload(force:true) } }
+                if solo.preferred == nil {
+                    Button("저장") { Task { await load(save: true) } }
                     .keyboardShortcut(.defaultAction)
                     .disabled((current == saved && changes.isEmpty) || (current != saved && !valid(current)))
+                }
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 16).frame(width: 672, height: 396).disabled(busy)
         .task(id: active) {
             guard active else { return }
-            if current == saved && changes.isEmpty { await load() }
-            await readCatalog()
+            if current == saved && changes.isEmpty { await reload(force:false) }
         }
     }
 }

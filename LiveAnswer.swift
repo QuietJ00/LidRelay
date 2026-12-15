@@ -27,7 +27,6 @@ struct LiveAnswer: View {
             while !Task.isCancelled {
                 await follow()
                 if Task.isCancelled { return }
-                text = nil
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }

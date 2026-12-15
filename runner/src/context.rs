@@ -20,7 +20,10 @@ pub fn charge(base: &Path, s: &mut Value) -> Result<(), String> {
 }
 
 fn debate(base: &Path, s: &mut Value) -> Result<(), String> {
-    if s["mission"]["debate"] != true || s["mission"]["debated"] == true {
+    if !s["model_policy"]["solo"].is_null()
+        || s["mission"]["debate"] != true
+        || s["mission"]["debated"] == true
+    {
         return Ok(());
     }
     let keys = ["CLAUDE", "CODEX", "ANTIGRAVITY"]

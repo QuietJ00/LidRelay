@@ -281,7 +281,7 @@ fn project_list(base: &Path, db: &Value, ids: &[String]) -> Value {
             };
             Some(
                 json!({"outputs":outputs,"id":id,"thread":root,"folder":t["folder"],"title":t["title"],
-                "pinned":t["pinned"],"archived":m["archived"]==true,"finished":finished,"attemptID":s["attempt_id"],
+                "solo":s["model_policy"]["solo"],"pinned":t["pinned"],"archived":m["archived"]==true,"finished":finished,"attemptID":s["attempt_id"],
                 "resumable":state::resumable(&s),"phase":state::phase(&s,true),"provider":state::live_row(i)["provider_attempted"],
                 "status":st,"label":if truth(&m["approved_at"]) {"승인 완료"} else {&label},
                 "profile":either(&s["profile"],&json!("balanced")),"time":state::run_time(&i["started_utc"]).ok()?.timestamp()}),
@@ -295,7 +295,7 @@ fn project_list(base: &Path, db: &Value, ids: &[String]) -> Value {
     json!({"trashStamp":trash_stamp(db),"trash":trash,"folders":folders,"jobs":jobs,"skipped":skipped})
 }
 
-fn sync(base: &Path, req: &Value) -> Reply<Value> {
+pub(super) fn sync(base: &Path, req: &Value) -> Reply<Value> {
     let ids = state::run_ids(base).map_err(|_| PROJECT_ERROR)?;
     let db = discover(base, &ids)?;
     let mut stamps = Object::new();
@@ -787,7 +787,7 @@ fn revoke(base: &Path, req: &Value) -> Reply<Value> {
 
 pub(super) fn dispatch(base: &Path, req: &Value) -> Reply<Value> {
     match string(&req["action"]) {
-        "enqueue" | "cancel" => studio::manage_queue(base, req),
+        "enqueue" | "enqueueSolo" | "cancel" => studio::manage_queue(base, req),
         "extract" => evidence::api(base, req),
         "search" => Ok(json!({"hits":evidence::search(base,&catalog(base)?,&req["query"])})),
         "suggest" => Ok(

@@ -141,13 +141,22 @@ impl Drop for Session {
 }
 
 pub(super) fn capture(cmd: Command, seconds: u64, max: usize) -> Result<Vec<u8>> {
+    capture_status(cmd, seconds, max, false)
+}
+
+// Some CLI versions exit 1 and still print a structured logged-out response.
+pub(super) fn claude_auth(cmd: Command) -> Result<Vec<u8>> {
+    capture_status(cmd, 5, 16384, true)
+}
+
+fn capture_status(cmd: Command, seconds: u64, max: usize, auth: bool) -> Result<Vec<u8>> {
     let mut session = Session::new(cmd, seconds, max, false)?;
     while session.read_more()? {}
     while Instant::now() < session.deadline {
         match session.child.try_wait().map_err(|_| FAILED)? {
             Some(status) => {
                 session.reaped = true;
-                return if status.success() {
+                return if status.success() || (auth && status.code() == Some(1)) {
                     Ok(std::mem::take(&mut session.pending))
                 } else {
                     Err(FAILED.into())

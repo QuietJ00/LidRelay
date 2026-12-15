@@ -390,7 +390,7 @@ fn finalize(
     direct: bool,
 ) -> Result<()> {
     match verdict {
-        review::Verdict::Approved => (),
+        review::Verdict::Approved | review::Verdict::Solo => (),
         review::Verdict::Unavailable => {
             if review::previously_rejected(s, &summary, files) {
                 return Err(format!(
@@ -452,7 +452,8 @@ fn store(
     } else {
         "files"
     });
-    info["status"] = json!(if info["independent_review"] == true {
+    let solo = !partial && info["review_mode"] == "solo" && info["independent_review"].is_null();
+    info["status"] = json!(if info["independent_review"] == true || solo {
         "agent_done"
     } else {
         "review_incomplete"

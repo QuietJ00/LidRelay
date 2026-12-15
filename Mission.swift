@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkOptions: Codable {
+    var solo: SoloChoice?
     var goals: [String] = []
     var minutes = 60, calls = 20
     var debate = false, fork = false

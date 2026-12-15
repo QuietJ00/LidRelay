@@ -98,6 +98,9 @@ struct DetailScreen:View {
             }.font(.caption)
         }.padding(.horizontal,18).padding(.vertical,14).buttonStyle(.plain)
         .onAppear {if detail==nil {reload()}}
+        .onReceive(NotificationCenter.default.publisher(for: RelaySession.changed)) { _ in
+            if active != .inactive && detail?.finished == false { reload() }
+        }
         .task {
             while !Task.isCancelled {
                 do {try await Task.sleep(nanoseconds:30_000_000_000)} catch {return}

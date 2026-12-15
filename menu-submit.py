@@ -37,6 +37,10 @@ def submit(data, stream=None):
         else:
             profile,options['reason']='balanced','normal'
     kind = data['format']
+    if kind == 'solo':
+        if not isinstance(options.get('solo'), dict):
+            raise ValueError('단독 모드에서 사용할 AI를 선택하세요.')
+        kind = 'auto'
     files = data['files']
     if not request or len(request.encode()) > 30000 or request.startswith('-'):
         raise ValueError('요청 첫 글자와 길이를 확인하세요. 최대 30KB입니다.')

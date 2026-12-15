@@ -154,6 +154,7 @@ struct RequestEditor: NSViewRepresentable {
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? RequestTextView else { return }
+        view.commands.solo = draft.solo?.provider
         view.commands.scope = scope
         view.isEditable = context.environment.isEnabled
         if !view.isEditable {view.commands.reset()}

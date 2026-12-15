@@ -6,6 +6,7 @@ mod evidence;
 mod files;
 mod projects;
 mod review;
+mod session;
 mod state;
 mod studio;
 mod timeline;
@@ -21,6 +22,9 @@ pub fn result_path(base: &Path, id: &str) -> Reply<PathBuf> {
 }
 
 pub fn run(base: &Path, args: &[String]) -> Reply<()> {
+    if args.first().is_some_and(|s| s == "session") {
+        return session::run(base);
+    }
     dispatch(
         base,
         args,

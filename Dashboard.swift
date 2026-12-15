@@ -9,7 +9,7 @@ struct Group: Codable {
     let key:String, title:String, rows:[WindowRow]
     func row(_ w:String)->WindowRow? { rows.first{$0.window==w} }
 }
-struct Job: Codable, Identifiable {
+struct Job: Equatable, Codable, Identifiable {
     let id:String, name:String, status:String, label:String, phase:String, cycle:Int, max:Int, wake:Double?, provider:String?, start:Double
     let archived:Bool?, parent:String?
     var active:Bool { ["running","waiting_reset","queued"].contains(status) }
@@ -32,6 +32,7 @@ private final class ProcessStreams {
 }
 
 func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
+    if let data = RelaySession.shared.read(mode, body: body) { return (data,nil) }
     let p=Process(),out=Pipe(),err=Pipe()
     if let error = Endpoint.prepare(p, mode: mode) { return (nil, error) }
     let input=Pipe()
@@ -144,7 +145,10 @@ final class Store:ObservableObject {
     }
     func accept(_ m:String,_ d:Data,_ t:Date,_ asked:Set<String>?=nil)->Bool {
         guard let packet=try? JSONDecoder().decode(Packet.self,from:d) else {return false}
-        if m=="jobs",let j=packet.jobs {jobs=j;skipped=packet.skipped ?? 0}
+        if m=="jobs",let j=packet.jobs {
+            if jobs != j { jobs = j }
+            if skipped != (packet.skipped ?? 0) { skipped = packet.skipped ?? 0 }
+        }
         else if m=="usage",let g=packet.groups {
             let asked=asked ?? Set(Store.providerKeys),old=groups
             groups=Store.providerKeys.filter{enabled.contains($0)}.flatMap { k in (asked.contains(k) ? g:old).filter{$0.key==k} }
@@ -180,13 +184,18 @@ final class Store:ObservableObject {
                     self.defaults.set(now,forKey:m+"Time")
                 } else {self.errors[m]=e ?? "응답 형식 확인 필요"}
                 self.update()
+                if m == "jobs", self.jobsPending {
+                    self.jobsPending = false
+                    self.refresh("jobs")
+                }
                 if asked != nil && !self.pendingUsage.isEmpty {self.refresh(m)}
             }
         }
     }
+    private var jobsPending = false
     func refreshAfterChange(){
-        if busy.contains("jobs"){ DispatchQueue.main.asyncAfter(deadline:.now()+0.4){self.refreshAfterChange()} }
-        else {refresh("jobs")}
+        if busy.contains("jobs") { jobsPending = true }
+        else { refresh("jobs") }
     }
     func all(){refresh("jobs");refresh("usage")}
     var bar:String {

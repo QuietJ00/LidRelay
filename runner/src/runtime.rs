@@ -21,6 +21,12 @@ pub fn invoke(
     tag: &str,
     timeout: impl Into<routing::Budget>,
 ) -> Result<Value, String> {
+    let solo = &s["model_policy"]["solo"];
+    if !solo.is_null()
+        && (solo["provider"] != provider || solo["model"] != model || solo["effort"] != effort)
+    {
+        return Err("단독 모드의 모델 설정과 일치하지 않습니다.".into());
+    }
     let exe = provider::tool(provider).ok_or("CLI 설치가 필요합니다.")?;
     let job = job_path(base, s)?;
     let budget = timeout.into();
@@ -139,6 +145,7 @@ pub fn ask(
     }
     let stream = attached(s, phase, stage);
     if phase <= 1
+        && s["model_policy"]["solo"].is_null()
         && s["mission"].is_null()
         && s["collaboration"].is_null()
         && !s["dispatch_started"].as_bool().unwrap_or(false)
@@ -154,7 +161,12 @@ pub fn ask(
     } else {
         context::instructions(base, s)?
     };
-    let mut last = "사용 가능한 모델을 찾지 못했습니다.".to_owned();
+    let mut last = if s["model_policy"]["solo"].is_null() {
+        "사용 가능한 모델을 찾지 못했습니다."
+    } else {
+        "선택한 AI를 사용할 수 없습니다. 실행 Mac의 로그인과 한도를 확인하세요."
+    }
+    .to_owned();
     loop {
         let routes = routing::routes(base, s, phase, images, exclude);
         let mut exhausted = Vec::new();
@@ -183,8 +195,11 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{prompt}\n{instructions}\n{skills}");
-            let images = if phase == 2 && key != "CODEX" && !images.is_empty() {
-                request.push_str("\nNo images are attached to this independent review. Ignore attached_now. Check the submitted text, source changes and test evidence only. Do not claim a visual inspection.");
+            let images = if (phase == 2 || !s["model_policy"]["solo"].is_null())
+                && key != "CODEX"
+                && !images.is_empty()
+            {
+                request.push_str("\nNo images are attached to this call. Ignore attached_now. Check the submitted text, source changes and test evidence only. Do not claim a visual inspection.");
                 &[][..]
             } else {
                 images

@@ -91,7 +91,92 @@ fn save(path: &Path, data: &Value) -> Result<()> {
     storage::write(path, &bytes).map_err(|_| ERROR.into())
 }
 
+fn installed() -> Vec<&'static str> {
+    PROVIDERS
+        .into_iter()
+        .filter(|p| crate::provider::tool(p).is_some())
+        .collect()
+}
+
+// Freeze a single model for this request, including follow-up tool calls.
+// No catalog lookup, adaptive tiers, policy edits or other CLI invocations.
+pub(crate) fn solo_policy(solo: &Value) -> Result<Value> {
+    let key = solo["provider"]
+        .as_str()
+        .filter(|v| PROVIDERS.contains(v))
+        .ok_or(ERROR)?;
+    let id = solo["model"]
+        .as_str()
+        .filter(|v| ID.is_match(v))
+        .ok_or(ERROR)?;
+    if solo["effort"] != "default" {
+        effort(&solo["effort"]).ok_or(ERROR)?;
+    }
+    if key == "CLAUDE" && !matches!(id, "sonnet" | "opus" | "haiku") {
+        return Err(ERROR.into());
+    }
+    if key == "ANTIGRAVITY"
+        && (!id.starts_with("gemini-")
+            || id
+                .rsplit('-')
+                .next()
+                .filter(|v| EFFORTS.contains(v))
+                .unwrap_or("default")
+                != solo["effort"])
+    {
+        return Err(ERROR.into());
+    }
+    if crate::provider::tool(key).is_none() {
+        return Err("선택한 AI의 CLI를 실행 Mac에서 찾을 수 없습니다.".into());
+    }
+    Ok(json!({"solo":solo,"providers":vec![key;4],(key):vec![json!([id,solo["effort"]]);4]}))
+}
+
 pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
+    if request == json!({"solo":true}) {
+        let keys = installed();
+        let mut rows = std::thread::scope(|scope| {
+            let models =
+                scope.spawn(|| catalog(s, keys.contains(&"CODEX"), keys.contains(&"ANTIGRAVITY")));
+            let codex = keys.contains(&"CODEX").then(|| {
+                scope.spawn(|| {
+                    process::codex(s, "account/read", json!({"refreshToken":false}))
+                        .ok()
+                        .is_some_and(|v| {
+                            v.get("account") == Some(&Value::Null)
+                                && v["requiresOpenaiAuth"] == true
+                        })
+                })
+            });
+            // Only use a definite signed-out result. Older versions may
+            // not implement this command. Never return account data.
+            let claude_off = keys.contains(&"CLAUDE")
+                && process::host(s, "claude")
+                    .and_then(|exe| {
+                        let mut cmd = process::command(s, &exe, Path::new("/"));
+                        cmd.args(["auth", "status", "--json"]);
+                        let data = process::claude_auth(cmd).ok()?;
+                        serde_json::from_slice::<Value>(&data).ok()
+                    })
+                    .is_some_and(|v| v["loggedIn"] == false);
+            let mut rows = models.join().unwrap_or_else(|_| json!({}));
+            if keys.contains(&"CLAUDE") && !claude_off {
+                rows["CLAUDE"] = json!({"opus":["low","medium","high","max"],"sonnet":["low","medium","high"],"haiku":[]});
+            }
+            if codex.is_some_and(|check| check.join().unwrap_or(false)) {
+                rows["CODEX"] = json!({});
+            }
+            rows
+        });
+        if let Some(models) = rows["ANTIGRAVITY"].as_object_mut() {
+            models.retain(|name, _| name.starts_with("gemini-"));
+        }
+        let usable: Vec<_> = keys
+            .into_iter()
+            .filter(|k| rows[k].as_object().is_some_and(|m| !m.is_empty()))
+            .collect();
+        return Ok(json!({"installed":usable,"catalog":rows}));
+    }
     if request == json!({"catalog":true}) {
         return Ok(json!({"catalog":catalog(s, true, true)}));
     }
@@ -106,7 +191,7 @@ pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
         save(&path, &request["after"])?;
         policy = request["after"].clone();
     }
-    Ok(json!({"profiles":policy,"adaptiveModels":true}))
+    Ok(json!({"profiles":policy,"adaptiveModels":true,"installed":installed()}))
 }
 
 fn codex_catalog(value: &Value) -> Map<String, Value> {

@@ -299,7 +299,7 @@ fn pilot_checkpoint_and_wait_validation() {
         "pilot",
     )
     .unwrap();
-    let initial = state::initial(&fixture.0, None, None, flags).unwrap();
+    let initial = state::initial(&fixture.0, None, None, flags, &serde_json::Value::Null).unwrap();
     assert_eq!(initial["info"]["max_cycles"], 2);
     assert_eq!(initial["auto_wait"], 43200);
     assert_eq!(
@@ -312,7 +312,7 @@ fn pilot_checkpoint_and_wait_validation() {
     let id = packet::finish(&fixture.0, job, initial, &ctx, &task, vec![], &Value::Null).unwrap();
     assert_eq!(fixture.checkpoint(&id).1["intent"]["mode"], "pilot");
     let flags = Flags::parse(&["--max-wait".into(), "2s".into()], "pilot").unwrap();
-    assert!(state::initial(&fixture.0, None, None, flags).is_err());
+    assert!(state::initial(&fixture.0, None, None, flags, &serde_json::Value::Null).is_err());
     assert!(Flags::parse(&["--verify-web".into()], "pilot").is_err());
     assert!(Flags::parse(&["--scope".into(), "../../test".into()], "run").is_err());
 }

@@ -126,7 +126,9 @@ pub(super) fn atomic(path: &Path, prefix: &str, bytes: &[u8]) -> Result<(), Stri
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result.map_err(io_error)
+    result.map_err(io_error)?;
+    crate::events::changed(path);
+    Ok(())
 }
 
 pub(super) fn lock(path: &Path, busy: Option<&str>) -> Result<File, String> {

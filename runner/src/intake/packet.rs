@@ -255,6 +255,7 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
         (mode == "run").then_some(repo.as_path()),
         Some(request),
         flags,
+        &context.options["solo"],
     )?;
     if mode == "agent" {
         state::agent(&mut state, request)?;
