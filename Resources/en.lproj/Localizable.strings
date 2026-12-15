@@ -693,3 +693,5 @@
 "변경 내용을 버릴까요?" = "Discard changes?";
 "편집으로 돌아가기" = "Back to Editor";
 "버리기" = "Discard";
+"동작 녹화" = "Replay";
+"녹화를 열 수 없습니다." = "Unable to load recording.";

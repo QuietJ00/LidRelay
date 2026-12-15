@@ -80,6 +80,7 @@ module PlatformChecks
     i.delete('platform_checks')
     previous_images=Array(s.delete('platform_images'))
     s.delete('baseline_images')
+    s['walkthrough']=nil
     return unless s['kind']=='run'
     files=project_files(s)
     unless files
@@ -104,6 +105,12 @@ module PlatformChecks
     targets.each do |platform|
       dir=Dir.mktmpdir('layout-',job)
       data=execute(s,dir,files,platform,html,worker)
+      if platform=='web' && data['recorded']==true
+        clip=File.join(dir,'walkthrough.webm')
+        if File.file?(clip) && File.realpath(clip)==clip && File.stat(clip).nlink==1 && File.size(clip).between?(5,4000000)
+          s['walkthrough']=[File.basename(dir),Digest::SHA256.file(clip).hexdigest]
+        end
+      end
       details=[data['note'],*Array(data['errors']).take(2),*Array(data['warnings']).take(2)]
       compared=changed=0
       Array(data['images']).take(6).each do |name|
@@ -160,6 +167,16 @@ module PlatformChecks
       end
     end
     state['platform_images']=paths unless paths.empty?
+  end
+
+  def recording(s,job)
+    dir,digest=s.fetch('walkthrough')
+    raise ArgumentError unless dir && dir.match?(/\Alayout-[\w-]+\z/)
+    path=File.join(job,dir,'walkthrough.webm')
+    raise ArgumentError unless File.realpath(path)==path && File.file?(path) && File.size(path)<=4000000
+    data=File.binread(path)
+    raise ArgumentError unless data.start_with?("\x1a\x45\xdf\xa3".b) && Digest::SHA256.hexdigest(data)==digest
+    data
   end
 
   def image(s,job,index,baseline=false)

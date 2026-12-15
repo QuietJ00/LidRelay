@@ -21,6 +21,19 @@ class PlatformTest < Minitest::Test
     FileUtils.mkdir_p(BASE)
   end
 
+  def test_recording_scope
+    dir=Dir.mktmpdir('layout-',BASE)
+    path=File.join(dir,'walkthrough.webm')
+    bytes="\x1a\x45\xdf\xa3sample".b
+    File.binwrite(path,bytes)
+    state={'walkthrough'=>[File.basename(dir),Digest::SHA256.hexdigest(bytes)]}
+    assert_equal bytes,PlatformChecks.recording(state,BASE)
+    File.binwrite(path,bytes+'other')
+    assert_raises(ArgumentError){PlatformChecks.recording(state,BASE)}
+    state['walkthrough'][0]='../outside'
+    assert_raises(ArgumentError){PlatformChecks.recording(state,BASE)}
+  end
+
   def test_preview
     req={'profile'=>'balanced','text'=>'Build an app','files'=>['Notes.txt']}
     assert_equal ['First','Second'],PlanPreview.generate(req)[:steps]

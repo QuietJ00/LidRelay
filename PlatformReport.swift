@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreImage
+import WebKit
 
 struct PlatformResult: Decodable {
     let target, status, note: String
@@ -15,6 +16,8 @@ struct PlatformResult: Decodable {
 
 struct PlatformReport: View {
     let id: String
+    let hasRecording: Bool
+    @PanelState private var replay = false
     let results: [PlatformResult]
     let screens: [String]
     let baselines: [Bool]
@@ -25,6 +28,11 @@ struct PlatformReport: View {
             HStack {
                 Text("플랫폼 검사").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
+                if hasRecording {
+                    Button { replay = true } label: {
+                        Label("동작 녹화", systemImage: "play.rectangle")
+                    }.buttonStyle(.plain).font(.caption).sheet(isPresented: $replay) { ProbeRecording(run: id) }
+                }
                 if !screens.isEmpty {
                     Button { showing = true } label: {
                         Label("화면 \(screens.count)장", systemImage: "photo.on.rectangle")
@@ -134,4 +142,53 @@ private struct CheckGallery: View {
             difference = pair.1.flatMap(NSImage.init(data:))
         }
     }
+}
+
+private struct ProbeRecording: View {
+    let run: String
+    @Environment(\.dismiss) private var dismiss
+    @PanelState private var clip: Data?
+    @PanelState private var error = ""
+    var body: some View {
+        VStack {
+            HStack {
+                Text("390 × 844").font(.caption.monospacedDigit())
+                Spacer()
+                Button("사본 저장") {
+                    guard let clip else { return }
+                    let panel = NSSavePanel()
+                    panel.nameFieldStringValue = "walkthrough.webm"
+                    if panel.runModal() == .OK, let url = panel.url {
+                        do { try clip.write(to: url, options: .withoutOverwriting) }
+                        catch let issue { error = issue.localizedDescription }
+                    }
+                }.disabled(clip == nil)
+                Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            if !error.isEmpty { Text(error).foregroundStyle(.secondary) }
+            if let clip { OfflineVideo(clip: clip) }
+            else if error.isEmpty { ProgressView() }
+        }.padding(16).frame(width: 360, height: 570).task {
+            let result = await Task.detached { fetch("recording " + run) }.value
+            if let data = result.0, !data.isEmpty { clip = data }
+            else { error = result.1 ?? tr("녹화를 열 수 없습니다.") }
+        }
+    }
+}
+
+private struct OfflineVideo: NSViewRepresentable {
+    let clip: Data
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.loadHTMLString("""
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none';media-src data:;style-src 'unsafe-inline'">
+            <style>body{background:#111;margin:0}video{width:100%;height:100%}</style>
+            <video controls playsinline src="data:video/webm;base64,\(clip.base64EncodedString())"></video>
+            """, baseURL: nil)
+        return web
+    }
+    func updateNSView(_ web: WKWebView, context: Context) {}
 }

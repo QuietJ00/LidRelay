@@ -148,7 +148,7 @@ module Outcome
       return
     end
     keys=%w[cycle artifacts verification independent_review review_digest platform_checks layout visual_review review_fixes final_answer]
-    snapshot=s.slice('files','rendered','verification_log','platform_images','baseline_images','visual_samples','screen_hashes')
+    snapshot=s.slice('files','rendered','verification_log','walkthrough','platform_images','baseline_images','visual_samples','screen_hashes')
     snapshot['info']=i.slice(*keys)
     s['best_checked']=JSON.parse(JSON.generate(snapshot))
     # Keep a single passing snapshot on disk. Older checkpoints still use last_pass.

@@ -19,6 +19,7 @@ struct PendingRequest: Decodable {
 }
 struct RunDetail: Decodable {
     let attachmentNotes: [String]?
+    var hasRecording: Bool? = nil
     let baselines: [Bool]?
     let mission: MissionReport?
     let platformChecks: [PlatformResult]?, screenNames: [String]?
