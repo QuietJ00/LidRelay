@@ -103,7 +103,7 @@ struct Entry<'a> {
     crc: u32,
 }
 
-fn directory(bytes: &[u8]) -> Option<Vec<Entry<'_>>> {
+fn directory(bytes: &[u8], deck: bool) -> Option<Vec<Entry<'_>>> {
     let end = (bytes.len().saturating_sub(65_557)..=bytes.len().checked_sub(22)?)
         .rev()
         .find(|&i| {
@@ -123,6 +123,7 @@ fn directory(bytes: &[u8]) -> Option<Vec<Entry<'_>>> {
     }
     let mut cursor = start;
     let mut total = 0usize;
+    let max_total = if deck { super::DECK_LIMIT } else { LIMIT };
     let mut names = BTreeSet::new();
     let mut items = Vec::new();
     for _ in 0..count {
@@ -139,7 +140,7 @@ fn directory(bytes: &[u8]) -> Option<Vec<Entry<'_>>> {
         let packed = u32_at(h, 20)?;
         let length = u32_at(h, 24)?;
         total = total.checked_add(length)?;
-        if total > LIMIT {
+        if total > max_total || (deck && length > 64 * 1024 * 1024) {
             return None;
         }
         let n = u16_at(h, 28)?;
@@ -415,7 +416,8 @@ fn coordinates(attrs: &str, x: &str, y: &str) -> Option<(i64, i64)> {
 }
 
 pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> Result<String> {
-    let entries = directory(bytes).ok_or("손상되었거나 지원하지 않는 ZIP 구조입니다.")?;
+    let entries = directory(bytes, allow_image_bleed && format == "pptx")
+        .ok_or("손상되었거나 지원하지 않는 ZIP 구조입니다.")?;
     let (main, root) = match format {
         "pptx" => ("ppt/presentation.xml", "presentation"),
         "docx" => ("word/document.xml", "document"),

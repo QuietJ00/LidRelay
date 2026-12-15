@@ -634,7 +634,8 @@ fn install_using(
             } else {
                 state["info"]["requested_tools"] = json!([]);
             }
-            state["info"]["status"] = json!("queued");
+            state["info"]["status"] = json!("running");
+            state["worker_pid"] = json!(std::process::id());
             state["info"]["phase"] = json!("작업 재개");
             state["info"]["agent_summary"] = json!("개발 도구 설치 확인 완료 · 작업을 계속합니다.");
             if state["kind"] == "agent" {

@@ -39,6 +39,10 @@ func checkEnvironmentContract() throws {
         """)
     precondition(list.upgrades?["formula:node"] == "25")
     precondition(list.tools?.first?.pendingUpgrades.isEmpty == true && list.tools?.first?.installable == false)
+    var upgrade = DevTool(id:"formula:node",name:"node",found:true,version:"24",latest:"25")
+    precondition(upgrade.confirmedVersions == ["node":"25"])
+    upgrade.pendingUpgrades = ["node":"26", "icu4c":"78"]
+    precondition(upgrade.confirmedVersions == upgrade.pendingUpgrades)
     let approval = try decode(#"{"upgradeNeeded":{"node":"25"}}"#)
     precondition(approval.upgradeNeeded?["node"] == "25")
     do {

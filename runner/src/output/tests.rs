@@ -366,6 +366,7 @@ fn pptx_state() -> Value {
 fn publish_allows_picture_bleed_only_in_preserved_layouts() {
     let f = Fixture::new();
     let mut s = pptx_state();
+    assert_eq!(artifact_limit(&s), 128 << 20);
     let docs = pptx_fixture(0);
     let changes = Files::new();
     let error = publish(&f.0, &mut s, "Summary", &changes, &docs).unwrap_err();
@@ -373,6 +374,7 @@ fn publish_allows_picture_bleed_only_in_preserved_layouts() {
     assert!(!f.results("document.pptx").exists());
 
     s["slide_source"] = json!(sha(b"original deck"));
+    assert_eq!(artifact_limit(&s), 512 << 20);
     publish(&f.0, &mut s, "Summary", &changes, &docs).unwrap();
     assert_eq!(
         std::fs::read(f.results("document.pptx")).unwrap(),

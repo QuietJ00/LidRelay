@@ -250,7 +250,7 @@ fn render(base: &Path, job: &Path, s: &Value) -> Result<Rendered> {
     let mut artifacts = BTreeMap::new();
     for ext in list(&s["document_formats"]).iter().map(str_at) {
         let name = format!("document.{ext}");
-        let bytes = read_file(&dir.join(&name), 128 * 1024 * 1024)?;
+        let bytes = read_file(&dir.join(&name), crate::output::artifact_limit(s) as u64)?;
         if bytes.is_empty() {
             return Err("Empty rendered document".into());
         }
@@ -296,7 +296,7 @@ pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>
         if !checked_path(&path) {
             return Err("Invalid output path".into());
         }
-        let data = read_file(&path, 128 * 1024 * 1024)?;
+        let data = read_file(&path, crate::output::artifact_limit(s) as u64)?;
         if digest(&data) != str_at(&s["info"]["artifacts"][&name]) {
             return Err("Output changed".into());
         }

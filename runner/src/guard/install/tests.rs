@@ -186,7 +186,8 @@ fn approved_install_consumes_grant_before_fixture_and_resumes_same_work() {
         perform_install(&brew, state, items, approvals)
     })
     .unwrap();
-    assert_eq!(state["info"]["status"], "queued");
+    assert_eq!(state["info"]["status"], "running");
+    assert_eq!(state["worker_pid"], std::process::id());
     assert_eq!(state["tool_versions"]["tree"], "2.0");
     assert_eq!(state["next"], 2);
     assert_eq!(state["steps"], json!([{"command":"saved"}]));

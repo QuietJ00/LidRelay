@@ -366,3 +366,44 @@ fn document_layout_and_source_bundle_checkpoints() {
     assert_eq!(state["info"]["base_commit"], fsutil::sha(raw.as_bytes()));
     assert_eq!(state["turn_files"], json!(["소스 폴더 · 2개"]));
 }
+
+#[test]
+fn followup_prefers_new_deck_and_preserves_parent() {
+    let fixture = Fixture::new();
+    let mut req = agent_packet();
+    let a = fixture.0.join("a.pptx");
+    let b = fixture.0.join("b.pptx");
+    fsutil::write(&a, b"first").unwrap();
+    fsutil::write(&b, b"second").unwrap();
+    req["agent"] = json!(false);
+    req["automatic"] = json!(false);
+    req["project"] = json!("PPTX");
+    req["request"] = json!("Fix a typo");
+    req["document_formats"] = json!(["pptx"]);
+    req["slide_path"] = json!(a);
+    req["slide_source"] = json!(fsutil::sha(b"first"));
+    req["slide_runs"] = json!({"r1":"old"});
+    let id = fixture
+        .receive(req, &fixture.context(&[]).unwrap())
+        .unwrap();
+    let (old, mut parent) = fixture.checkpoint(&id);
+    parent["finished"] = json!(true);
+    parent["info"]["status"] = json!("done");
+    parent["files"] = json!({"document.json":"old changes"});
+    fs::write(old.join("checkpoint.json"), parent.to_string()).unwrap();
+    let context = fixture.context(&[("LIDRELAY_PARENT", &id)]).unwrap();
+    let mut new = agent_packet();
+    new["request"] = json!("Fix the attached deck");
+    new["items"] =
+        json!([{"id":"R1","name":"b.pptx","text":"new","sha256":fsutil::sha(b"second")}]);
+    new["slide_path"] = json!(b);
+    new["slide_source"] = json!(fsutil::sha(b"second"));
+    new["slide_runs"] = json!({"r2":"new"});
+    let child = fixture.receive(new, &context).unwrap();
+    let (job, s) = fixture.checkpoint(&child);
+    assert_eq!(s["slide_source"], fsutil::sha(b"second"));
+    assert_eq!(s["slide_runs"], json!({"r2":"new"}));
+    assert_eq!(s["files"], json!({}));
+    assert_eq!(fs::read(job.join("refs/original.pptx")).unwrap(), b"second");
+    assert_eq!(fs::read(old.join("refs/original.pptx")).unwrap(), b"first");
+}

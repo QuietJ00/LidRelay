@@ -258,16 +258,8 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
         || yes(&s["indexed_refs"])
         || (s["kind"] == "run" && !workspace::bounded(&s["files"]));
     let (mut a, view) = loop {
-        if ix == 2
-            && PROVIDERS
-                .iter()
-                .all(|p| exclude.iter().any(|v| v == p) || !s["quota"][*p].is_null())
-        {
-            if s["auto_wait"].as_u64().is_some()
-                && PROVIDERS.iter().any(|p| !exclude.iter().any(|v| v == p))
-            {
-                return Err("Independent reviewers are out of quota. Resume after reset.".into());
-            }
+        // Quota-limited reviewers still need to reach the shared reset scheduler.
+        if ix == 2 && PROVIDERS.iter().all(|p| exclude.iter().any(|v| v == p)) {
             return incomplete(base, s);
         }
         let mut view = uses_view
@@ -287,7 +279,7 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
                         &err,
                     )
                     && !(s["auto_wait"].as_u64().is_some()
-                        && matches_regex(r"(?i)quota|rate limit", &err)) =>
+                        && matches_regex(r"(?i)quota|rate limit|사용량 한도", &err)) =>
             {
                 crate::check(base, s)?;
                 return incomplete(base, s);

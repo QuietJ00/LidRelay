@@ -413,7 +413,10 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
             && (s["authorized"]["tool"] == "homebrew" || !s["installing_items"].is_null())
         {
             crate::guard::install(base, &mut s)?;
-            if s["finished"] == true || !s["pending"].is_null() {
+            if s["finished"] == true
+                || !s["pending"].is_null()
+                || s["info"]["status"] == "interrupted"
+            {
                 return Ok(());
             }
         }

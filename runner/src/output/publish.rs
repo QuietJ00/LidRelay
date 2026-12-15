@@ -37,9 +37,20 @@ pub(super) fn commit(
     }
     validate_tree(changes)?;
     let mut total = 0usize;
+    let limit = if agent {
+        MAX_BYTES
+    } else if artifact_limit(s) == DECK_LIMIT {
+        // Keep the small edit manifest separate from the preserved binary.
+        if artifacts.len() > 1 || artifacts.values().any(|v| v.len() > DECK_LIMIT) {
+            return Err("PPTX size limit".into());
+        }
+        DECK_LIMIT + MAX_BYTES
+    } else {
+        artifact_limit(s)
+    };
     for (key, bytes) in changes.iter().chain(artifacts.iter()) {
         total = total.saturating_add(bytes.len());
-        if total > if agent { MAX_BYTES } else { 128 * 1024 * 1024 } {
+        if total > limit {
             return Err("결과물 크기 한도를 초과했습니다.".into());
         }
         if SECRET.is_match(bytes) {

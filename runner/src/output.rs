@@ -19,6 +19,14 @@ type Files = BTreeMap<String, Vec<u8>>;
 type Result<T> = std::result::Result<T, String>;
 
 const MAX_FILES: usize = 20;
+pub(crate) const DECK_LIMIT: usize = 512 * 1024 * 1024;
+pub(crate) fn artifact_limit(s: &Value) -> usize {
+    if s["kind"] == "document" && s["slide_source"].is_string() {
+        DECK_LIMIT
+    } else {
+        128 * 1024 * 1024
+    }
+}
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const SOURCE: &str = "rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake";
 const MEDIA: &str = "csv tsv jsonl pdf xlsx pptx docx png jpg jpeg webp gif wav mp3 mp4 zip log";

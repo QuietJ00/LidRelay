@@ -453,6 +453,30 @@ pub(super) fn merge_refs(
     old: &Value,
     parent: &Path,
 ) -> Result<(), String> {
+    let new_deck = state["slide_source"]
+        .as_str()
+        .or_else(|| state["deck_digest"].as_str());
+    if let Some(digest) = new_deck {
+        let runs = if state["slide_source"].is_string() {
+            &state["slide_runs"]
+        } else {
+            &state["deck_runs"]
+        };
+        for key in ["slide_source", "slide_runs", "deck_digest", "deck_runs"] {
+            state::remove(next, key);
+        }
+        if next["kind"] == "document" && next["document_formats"] == json!(["pptx"]) {
+            next["slide_source"] = json!(digest);
+            next["slide_runs"] = runs.clone();
+            // Text edit IDs and old proposals are specific to the original deck.
+            next["files"] = json!({});
+            next["original"] = json!({});
+            next["history"] = json!([]);
+        } else if next["kind"] == "agent" {
+            next["deck_digest"] = json!(digest);
+            next["deck_runs"] = runs.clone();
+        }
+    }
     if !truth(&old["refs_digest"]) {
         next["refs_digest"] = state["refs_digest"].clone();
         next["indexed_refs"] = state["indexed_refs"].clone();
@@ -559,9 +583,10 @@ pub(super) fn merge_refs(
     let old_deck = old["slide_source"]
         .as_str()
         .or_else(|| old["deck_digest"].as_str());
-    if let Some(digest) = old_deck {
+    if let Some(digest) = new_deck.or(old_deck) {
+        let deck_dir = if new_deck.is_some() { &dir } else { &previous };
         fsutil::verified(
-            &previous.join("original.pptx"),
+            &deck_dir.join("original.pptx"),
             512 * MIB,
             None,
             digest,

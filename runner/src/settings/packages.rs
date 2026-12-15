@@ -397,7 +397,7 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
                 return Err(format!("다른 설치 패키지가 사용 중입니다 · {token}"));
             }
         }
-        if needs_update && !upgrading_target {
+        if needs_update || upgrading_target {
             changes.insert(token.as_str(), bottle.version.as_str());
         }
     }
