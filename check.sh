@@ -14,6 +14,7 @@ PY
 /usr/bin/ruby tests/requested_outputs.rb
 /usr/bin/ruby tests/quality.rb
 /usr/bin/ruby tests/run_control.rb
+/usr/bin/ruby tests/evidence_reader.rb
 /usr/bin/ruby tests/control_integration.rb
 /usr/bin/ruby tests/outcome.rb
 /usr/bin/ruby tests/visual_review.rb

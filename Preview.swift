@@ -10,6 +10,22 @@ import WebKit
     @Published var issue = ""
     @Published var loading = false
     @Published var local: URL?
+    @Published var excerpt: EvidenceExcerpt?
+    var evidenceRun: String?
+    func loadEvidence(_ run: String, id: String, line: String) {
+        evidenceRun = run
+        title = id
+        loading = true
+        worker = Task { [weak self] in
+            do {
+                let reply = try await libraryCall(["action":"extract","thread":run,"id":id,"line":line])
+                guard let self, !self.closed else { return }
+                self.excerpt = reply.extract
+                self.title = reply.extract?.name ?? id
+                self.loading = false
+            } catch { self?.failed(error) }
+        }
+    }
     @Published var source: String?
     @Published var showCode = false
     @Published var browser: WKWebView?
@@ -232,12 +248,17 @@ import WebKit
     }
     private func target() -> PreviewTab {
         visible = true
-        if current.local == nil && current.browser == nil && current.address.isEmpty && !current.loading
+        if current.evidenceRun == nil && current.local == nil && current.browser == nil && current.address.isEmpty && !current.loading
             && current.issue.isEmpty
         {
             return current
         }
         return add()
+    }
+    func evidence(_ run: String, _ citation: String) {
+        let parts = citation.components(separatedBy: ":L")
+        guard parts.count == 2 else { return }
+        target().loadEvidence(run, id: parts[0], line: parts[1])
     }
     func file(_ url: URL) {
         if let i = tabs.firstIndex(where: { $0.local == url }) {
@@ -455,6 +476,16 @@ private struct PreviewContent: View {
                 Spacer()
                 ProgressView().controlSize(.small)
                 Spacer()
+            } else if let row = tab.excerpt, let run = tab.evidenceRun {
+                HStack {
+                    Text(verbatim: "\(row.id) · L\(row.line)").font(.caption.monospacedDigit())
+                    Spacer()
+                    if let next = row.nextLine {
+                        Button("다음 부분") { tab.loadEvidence(run, id: row.id, line: String(next)) }
+                    }
+                }.padding(.horizontal, 12).frame(height: 38)
+                Divider()
+                SourcePages(text: row.text, target: tab.target).id(row.line)
             } else if let text = tab.source {
                 SourcePages(text: text, target: tab.target)
             } else if let url = tab.local, tab.imageFile {

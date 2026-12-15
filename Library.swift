@@ -53,6 +53,7 @@ struct Conversation: Codable, Identifiable {
     }
 }
 struct Turn: Decodable, Identifiable {
+    var citations: [String]? = nil
     var streamText: String? = nil
     var requestedTools: [String]?
     var approval: PendingRequest? = nil, permission: String? = nil
@@ -74,7 +75,13 @@ struct CLIUpdateStatus: Decodable {
     let state: String?
     var pending: Bool { state == "waiting" || state == "updating" }
 }
+struct EvidenceExcerpt: Decodable {
+    let name, id, text: String
+    let line: Int
+    let nextLine: Int?
+}
 struct LibraryReply: Decodable {
+    var extract: EvidenceExcerpt?
     var codexCLI: CLIUpdateStatus?
     var cliUpdates: [CLIUpdateStatus]?
     var automaticCLI: Bool?
@@ -984,6 +991,15 @@ struct StudioView: View {
                 if t.approval == nil {
                     HStack(spacing: 8) {
                         CopyResponse(text: t.answer)
+                        if let refs = t.citations, !refs.isEmpty {
+                            Menu {
+                                ForEach(refs, id: \.self) { ref in
+                                    Button(ref) { preview.evidence(t.id, ref) }
+                                }
+                            } label: {
+                                Label("근거 자료", systemImage: "text.book.closed").font(.caption)
+                            }.menuStyle(.borderlessButton).fixedSize()
+                        }
                         if let c, c.finished, t.files.isEmpty {
                             Button {
                                 derive(c, branch: true, regenerate: true)

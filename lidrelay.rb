@@ -18,6 +18,7 @@ require 'securerandom'
 require_relative 'host'
 require_relative 'run_control'
 require_relative 'answer_stream'
+require_relative 'evidence_reader'
 require_relative 'model_settings'
 HOME_DIR = Dir.home.freeze
 LOCAL_MODE = File.basename(__dir__) == 'lidrelay-local'
@@ -397,7 +398,7 @@ def guarded_answer(s,row,provider,prompt,job,tag,spec,visuals)
       raise TransientCLI.new('invalid_json') if needs_base || a['escalate']==true
     end
     valid=if s['kind']=='agent'
-            a.is_a?(Hash) && (%w[shell github web browser mcp finish blocked].include?(a['tool']) ||
+            a.is_a?(Hash) && ((s['refs_digest'] && a['tool']=='read') || %w[shell github web browser mcp finish blocked].include?(a['tool']) ||
               (s['automatic'] && (a['tool']=='handoff' || (a['tool']=='answer' && direct_answer?(s) &&
                 a['summary'].is_a?(String) && !a['summary'].strip.empty? && a.fetch('files',[])==[]))))
           else

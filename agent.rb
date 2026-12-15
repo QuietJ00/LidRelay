@@ -9,7 +9,7 @@ require 'tempfile'
 require 'tmpdir'
 
 def setup_agent(s,task)
-  %w[attempted_answer answer_candidate image_notes visual_notes visual_notes_failed analysis_reserve finish_reserve].each{|key|s.delete(key)}
+  %w[observed_visuals coverage_retry attempted_answer answer_candidate image_notes visual_notes visual_notes_failed analysis_reserve finish_reserve].each{|key|s.delete(key)}
   s['deliverables']=Deliverables.requirements(s['turn_text'] || task)
   limit={'economy'=>8,'balanced'=>16,'deep'=>26}.fetch(s['profile'])
   units=Quality.plan(s)
@@ -127,6 +127,7 @@ def agent_next(s,job,work)
       file=File.join(work,'references.json')
       File.open(file,File::WRONLY|File::CREAT|File::TRUNC|File::NOFOLLOW,0600){|f|f.write(JSON.generate(refs['items']))}
     end
+    prompt+="\n"+EvidenceReader::GUIDE unless refs['items'].empty?
     prompt+="\nReference index (first 24): "+JSON.generate(refs['items'].take(24).map{|r|r.slice('id','name','size')})
     prompt+="\nUse each item's file field when present for UTF-8 extracts. For images use visual_ids and .lr-visuals.json. If visual_ids are missing, no preview is available for that item. Do not deliver these source files." if s['indexed_refs']
     batch=Quality.visual_batch(images,s['steps'])
@@ -175,10 +176,14 @@ def agent_next(s,job,work)
     begin
       context=provider!='CODEX' && paths.any? ? prompt+"\nImages unavailable. Use extracted text and disclose limitations." : prompt
       a=guarded_answer(s,row,provider,context,job,"agent-#{info['stages'].size}",spec,provider=='CODEX' ? paths : [])
-      Quality.remember_visuals(s,batch,a['visual_notes']) if provider=='CODEX' && paths.any? && batch && !batch.empty?
+      if provider=='CODEX' && paths.any? && batch && !batch.empty?
+        Quality.remember_visuals(s,batch,a['visual_notes'])
+        ids=batch.map{|v|v['id']} & a['visual_notes'].to_s.scan(/\bV\d+\b/)
+        s['observed_visuals']=Array(s['observed_visuals']) | ids
+      end
       s['answer_provider']=provider
       row['status']='ok'
-      row['stage']={'answer'=>'답변','handoff'=>'작업 방식 선택','shell'=>'명령 실행','browser'=>'브라우저','mcp'=>'MCP','web'=>'웹 조회','github'=>'GitHub','finish'=>'결과 정리','blocked'=>'확인 필요'}.fetch(a['tool'])
+      row['stage']={'read'=>'자료 확인','answer'=>'답변','handoff'=>'작업 방식 선택','shell'=>'명령 실행','browser'=>'브라우저','mcp'=>'MCP','web'=>'웹 조회','github'=>'GitHub','finish'=>'결과 정리','blocked'=>'확인 필요'}.fetch(a['tool'])
       return a
     rescue RunControl::Stopped
       row['status']='interrupted'
@@ -609,6 +614,15 @@ def run_agent(s,job,override)
       step['next_load']=action['next_load'] if %w[light normal full].include?(action['next_load'])
       s['project']='자율 실행' if s['automatic']
       case tool
+      when 'read'
+        begin
+          excerpt=EvidenceReader.read(s,job,action['id'],action.fetch('line',1))
+          step['result']={'exit'=>0,'output'=>JSON.generate(excerpt)}
+          info['stages'].last['inspected']=["@#{excerpt[:id]}:L#{excerpt[:line]}"]
+        rescue ArgumentError, KeyError, RuntimeError, SystemCallError
+          step['error']='Extract unavailable. Check the reference ID, line range or visual index.'
+          info['stages'].last['status']='failed'
+        end
       when 'answer'
         unless direct_answer?(s) && !clean_note(action['summary'],48000).strip.empty?
           step['error']='A direct answer cannot replace requested actions or files. Use finish with evidence or a suitable handoff.'
@@ -734,6 +748,16 @@ def run_agent(s,job,override)
         begin
           latest=s['steps'].reverse.find{|item|item['result']}
           raise '먼저 도구로 작업을 수행하고 결과를 검증하세요.' unless latest && latest.dig('result','exit')==0
+          if info['cycle']+1<info['max_cycles'] && (gaps=EvidenceReader.gaps(s,action['summary']))
+            s['coverage_retry']=true
+            s['attempted_answer']=clean_note(action['summary'],48000)
+            s['repair']=["Full review requested. Check uncited inputs and pages lacking observations. Requery only missing evidence, preserve outputs, disclose unresolved gaps. Never invent citations.",gaps]
+            step['next_visuals']=gaps['visuals_without_notes']
+            step['error']='자료 범위 재확인'
+            s['steps']<<step
+            write_checkpoint(job,s)
+            next
+          end
           agent_publish(s,work,action)
           break
         rescue Mission::Limit

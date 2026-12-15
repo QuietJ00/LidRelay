@@ -188,6 +188,10 @@ def studio_events(s)
   end
   inspected=Array(i['stages']).flat_map{|r|Array(r['inspected'])}.uniq
   stages << {title:'조회한 자료',detail:clean_note(inspected.take(12).join(', '),360),state:'ok',time:''} unless inspected.empty?
+  if s['kind']=='agent' && (count=Array(i.dig('references','visuals')).size)>0
+    noted=Array(s['observed_visuals']).size
+    stages << {title:'이미지별 메모',detail:"#{noted}/#{count}",state:'info',time:''}
+  end
   names=Array(s['history']).flat_map{|r|Array(r['changed_paths'])}.uniq
   stages << {title:"파일 변경 #{names.size}개",detail:clean_note(names.take(8).join(', '),360),state:'ok',time:''} unless names.empty?
   stages << {title:'격리 환경',detail:i['environment'],state:'info',time:''} if i['environment']

@@ -130,6 +130,7 @@ if mode=='projects'
     when 'toolchain'
       require_relative 'toolchain'
       puts JSON.generate(Toolchain.api(req))
+    when 'extract' then puts JSON.generate(EvidenceReader.api(req))
     when 'search' then puts JSON.generate(hits:Discovery.search(catalog,req['query']))
     when 'suggest' then puts JSON.generate(suggestions:studio_suggestions(req.fetch('folder')))
     when 'sync'  then puts JSON.generate(projects_sync(req))
