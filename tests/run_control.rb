@@ -31,6 +31,16 @@ class ControlTest < Minitest::Test
     RunControl.check
   end
 
+  def test_stop_during_dispatch
+    @s['collaboration']={'status'=>'analyzing'}
+    @s['inflight']={'method'=>'POST'}
+    RunControl.interrupt(@s)
+    assert_equal 'fallback',@s['collaboration']['status']
+    assert_equal 'needs_user',@s['info']['status']
+    assert @s['finished']
+    refute RunControl.resumable?(@s)
+  end
+
   def test_worker_tree
     runner=Thread.new do
       Thread.current.report_on_exception=false

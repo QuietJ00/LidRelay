@@ -746,7 +746,9 @@ def run_agent(s,job,override)
         end
       when 'finish'
         begin
-          latest=s['steps'].reverse.find{|item|item['result']}
+          # A successful lookup must not mask a failed command.
+          latest=s['steps'].reverse.find{|item|item['result'] && item['tool']!='read'}
+          latest ||= s['steps'].reverse.find{|item|item['tool']=='read'} if s['deliverables'].to_h.empty?
           raise '먼저 도구로 작업을 수행하고 결과를 검증하세요.' unless latest && latest.dig('result','exit')==0
           if info['cycle']+1<info['max_cycles'] && (gaps=EvidenceReader.gaps(s,action['summary']))
             s['coverage_retry']=true

@@ -41,14 +41,14 @@ module EvidenceReader
       continuation=false
       while (part=io.gets("\n",65536))
         first=!continuation
-        continuation=!part.end_with?("\n")
+        continuation=!part.end_with?("\n") && !io.eof?
         if first && number>=line
           text=clean_note(part.chomp,limit)
           if !rows.empty? && (size+text.bytesize>limit || rows.size>=160)
             more=number
             break
           end
-          text=text.byteslice(0,limit).scrub('')+'…' if text.bytesize>limit || continuation || part.bytesize>limit
+          text=text.byteslice(0,limit).scrub('')+'…' if text.bytesize>limit || continuation || part.chomp.bytesize>limit
           rows<<"#{number}  #{text}"
           size+=text.bytesize
         end

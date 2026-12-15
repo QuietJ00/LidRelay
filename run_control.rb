@@ -28,6 +28,13 @@ module RunControl
     s['info'].delete('wake_at')
     s['info']['stages'].each{|r|r['status']='interrupted' if r['status']=='running'}
     s.delete('auto_wait')
+    team=s['collaboration']
+    team['status']='fallback' if team && %w[planning analyzing].include?(team['status'])
+    if s['inflight'] || s['authorized']
+      s['finished']=true
+      s['info']['status']='needs_user'
+      s['info']['agent_summary']=s['inflight'] ? '외부 요청 결과를 확인하세요. 자동으로 다시 보내지 않습니다.' : '승인한 요청을 실행하기 전에 중지했습니다.'
+    end
   end
 
   def resumable?(s)

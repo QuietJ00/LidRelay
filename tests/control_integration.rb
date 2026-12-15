@@ -17,7 +17,9 @@ Dir.mktmpdir do |dir|
       Object.send(:remove_const,:TOOLS); TOOLS=({'CLAUDE'=>File.join(BASE,'fixture')})
       def Host.tool(name); nil; end
     RUBY
-    File.write('lidrelay.rb',File.read('lidrelay.rb').sub('if __FILE__ == $PROGRAM_NAME',fixture+"\nif __FILE__ == $PROGRAM_NAME"))
+    source=File.read('lidrelay.rb')
+    raise 'Fixture entry point missing' unless source.lines.count{|line|line.chomp=='if __FILE__ == $PROGRAM_NAME'}==1
+    File.write('lidrelay.rb',source.sub('if __FILE__ == $PROGRAM_NAME',fixture+"\nif __FILE__ == $PROGRAM_NAME"))
     File.write('fixture',<<~'SCRIPT')
       #!/usr/bin/ruby
       require 'json'
@@ -54,6 +56,23 @@ Dir.mktmpdir do |dir|
     poll.call{|s|s['finished']}
     raise unless snapshot(id).dig('info','agent_summary').include?('hello')
     raise unless call.call('stopRun',token)['error']
+    manifest=JSON.generate(items:[{id:'R1',name:'sample',text:"first\n둘째"}])
+    FileUtils.mkdir_p(File.join(job,'refs'))
+    File.write(File.join(job,'refs','manifest.json'),manifest)
+    state=snapshot(id)
+    state['refs_digest']=Digest::SHA256.hexdigest(manifest)
+    write_checkpoint(job,state)
+    extract=lambda do
+      input=JSON.generate(action:'extract',thread:id,id:'R1',line:'2')
+      out,err,st=Open3.capture3('/usr/bin/ruby','menu-status.rb','projects',stdin_data:input)
+      raise err unless st.success?
+      JSON.parse(out)
+    end
+    reply=extract.call
+    raise reply.inspect unless reply.dig('extract','text')=='2  둘째'
+    edit_catalog{|db| db['threads'][db['runs'][id]]['trashed_at']=utc}
+    raise unless extract.call['error']
+    puts 'PASS cited extract and trash restriction'
     puts 'PASS isolated runner stream, stop, resume and stale request'
   end
 end

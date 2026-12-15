@@ -50,7 +50,7 @@ def exercise(page, steps):
 
 
 def run(files, entry, steps, out):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error, sync_playwright
     errors, warnings, images, metrics = [], [], [], []
     recorded = False
     started = time.monotonic()
@@ -64,8 +64,16 @@ def run(files, entry, steps, out):
                 missing, exceptions = set(), []
                 record = bool(steps) and width == 390 and theme == "light" and not any("fill" in s for s in steps if isinstance(s, dict))
                 options = {"record_video_dir": str(out), "record_video_size": {"width": 390, "height": 844}} if record else {}
-                context = engine.new_context(**options, viewport={"width": width, "height": height}, color_scheme=theme,
-                                             offline=True, service_workers="block", accept_downloads=False)
+                params = dict(viewport={"width": width, "height": height}, color_scheme=theme,
+                              offline=True, service_workers="block", accept_downloads=False)
+                try:
+                    context = engine.new_context(**options, **params)
+                except Error as exc:
+                    if not record or "ffmpeg" not in str(exc).lower():
+                        raise
+                    record = False
+                    warnings.append("녹화 도구 없음")
+                    context = engine.new_context(**params)
                 context.route_web_socket("**/*", lambda ws: ws.close())
 
                 def serve(route):

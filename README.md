@@ -5,6 +5,8 @@
 
 ## English
 
+**8.3.0 development build** · [Changes and limits](docs/roadmap.md) including run controls, source excerpts, editable copies, parallel code proposals, browser replay, interactive HTML and project styles. Use a matching runner on the execution Mac.
+
 **7.6.3** · Specialist time limits now account for workload, model and input size. Recent output can extend a call up to a hard limit. Eligible analyses can be reassigned once. Update the runner from this version with `bash setup.sh local` on the local Mac or `bash setup.sh remote` on the remote Mac.
 
 **7.6.2** · Queued and running jobs now use the same gentle rotation speed in the menu panel. The conversation header also shows when a job is queued.
@@ -44,6 +46,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**8.3.0 개발판** · 작업 중지·재개, 인용문 조회, 사본 편집, 병렬 코드 제안, 브라우저 재생, 인터랙티브 HTML, 프로젝트 디자인을 추가했습니다. 실행 Mac에도 같은 버전의 실행기가 필요합니다. [변경 내용과 지원 범위](docs/roadmap.md)
 
 **7.6.3** · 보조 AI의 작업량, 모델, 입력 크기에 따라 제한 시간을 조절하고 새 출력이 있으면 상한 내에서 연장합니다. 대체 가능한 분석은 한 번 재배정합니다. 이 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 원격 Mac에서 `bash setup.sh remote`를 실행해 실행기도 업데이트하세요.
 
