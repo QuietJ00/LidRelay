@@ -118,7 +118,7 @@ Requests and files may go to multiple providers, including fallbacks. Local stil
 
 ### Store original files
 
-Open the project menu → Instructions and shared files → Shared files. Turn off automatic attachment for new files, select the originals and save. Stored originals are excluded from future AI requests. Up to 512 visuals can be indexed. Beyond the first 48, Codex can summarize batches of up to 24 visuals. This uses additional calls and depends on availability and budget. Each project can store 128 files totaling 512 MiB. A request accepts 64 direct attachments totaling 512 MiB, with up to 512 analysis images or rendered pages within a shared 31 MiB encoded-image budget. When a document exceeds the visual budget, its text and a count of omitted visuals are still included.
+Open the project menu → Instructions and shared files → Shared files. Turn off automatic attachment for new files, select the originals and save. Stored originals are excluded from future AI requests. Up to 512 visuals can be indexed. Batch size depends on provider and image bytes. Additional batches contain up to 24 visuals. This uses additional calls and depends on availability and budget. Each project can store 128 files totaling 512 MiB. A request accepts 64 direct attachments totaling 512 MiB, with up to 512 analysis images or rendered pages within a shared 31 MiB encoded-image budget. When a document exceeds the visual budget, its text and a count of omitted visuals are still included.
 
 ### CLI updates
 
@@ -136,4 +136,4 @@ For document and code revisions, the runner can retain a previously checked cand
 
 The activity list shows how many rendered samples were inspected and how many corrections were requested. Autonomous jobs render every PDF page for blank detection and send up to eight PDF/image samples to Codex. Revised PDFs prioritize previously flagged page numbers, which may shift after reflow. Sampling cannot certify every page.
 
-The standard renderer uses first/middle/last PDF samples and supported Office first-screen previews. Web and app checks use available isolated screenshots. Autonomous Office checks cover structure and text, without certifying unseen layouts. Visual inspection uses an additional Codex call per round when available, including when Codex wrote the output. The visual observer cannot independently approve its own work. No new settings are required.
+The standard renderer uses first/middle/last PDF samples and supported Office first-screen previews. Web and app checks use available isolated screenshots. Autonomous Office checks cover structure and text, without certifying unseen layouts. Visual inspection uses an additional call per round when a suitable model is available. The visual observer cannot independently approve its own work. No new settings are required.

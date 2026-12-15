@@ -29,6 +29,7 @@ func checkEnvironmentContract() throws {
     precondition(patch.output() == Data("처음\n같음\n완료\n".utf8))
     patch.selected = []
     precondition(patch.output() == patch.before)
+    try checkPartialRestore()
     let active = try JSONDecoder().decode(Conversation.self, from: Data("""
         {"id":"job","thread":"t","folder":"","title":"Test","status":"running","label":"running",
          "profile":"balanced","pinned":false,"archived":false,"finished":false,"time":1,
@@ -117,4 +118,35 @@ import WebKit
         }
     }
     print("PASS offline artifact start, button, connection policy, stop")
+}
+
+private func checkPartialRestore() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+    try manager.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? manager.removeItem(at: root) }
+    let dir = root.appendingPathComponent("backup")
+    try manager.createDirectory(at: dir, withIntermediateDirectories: false)
+    let old = Data("old".utf8), new = Data("new".utf8)
+    let first = root.appendingPathComponent("file1"), second = root.appendingPathComponent("file2")
+    try old.write(to: dir.appendingPathComponent("0"))
+    try new.write(to: first)
+    try new.write(to: second)
+    let record = ApplyChanges.Record(root: root, entries: [
+        .init(name: "file1", old: ApplyChanges.digest(old), new: ApplyChanges.digest(new), mode: 420),
+        .init(name: "file2", old: nil, new: ApplyChanges.digest(new), mode: 420)])
+    let path = dir.appendingPathComponent("record")
+    try JSONEncoder().encode(record).write(to: path)
+    try ApplyChanges.restore(dir, record, selected: [0])
+    let remaining = try JSONDecoder().decode(ApplyChanges.Record.self, from: Data(contentsOf: path))
+    let read1 = try Data(contentsOf: first), read2 = try Data(contentsOf: second)
+    precondition(remaining.pending == [1] && read1 == old && read2 == new)
+    try old.write(to: second)
+    do {
+        try ApplyChanges.restore(dir, remaining)
+        preconditionFailure("changed file must block restoration")
+    } catch is ApplyChanges.Conflict {}
+    try new.write(to: second)
+    try ApplyChanges.restore(dir, remaining)
+    precondition(!manager.fileExists(atPath: second.path))
 }

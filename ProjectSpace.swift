@@ -55,6 +55,7 @@ struct ProjectSpace: View {
     @PanelState var profile = ProjectProfile()
     @PanelState var suggestions: [MemorySuggestion] = []
     @PanelState private var design = ProjectDesign()
+    @PanelState private var query = ""
     @PanelState private var autoAttach = true
     @PanelState private var uploads: [URL] = []
     @PanelState var section = 0
@@ -110,10 +111,16 @@ struct ProjectSpace: View {
                 } else if section == 3 {
                     ProjectDesignForm(design: $design)
                 } else if section == 1 {
-                    Toggle("추가할 파일을 새 대화에 자동 첨부", isOn: $autoAttach)
+                    HStack {
+                        Toggle("추가할 파일을 새 대화에 자동 첨부", isOn: $autoAttach)
+                        Spacer()
+                        if profile.assets.count > 4 || !query.isEmpty {
+                            TextField("자료 검색", text: $query).frame(maxWidth: 160)
+                        }
+                    }
                     ScrollView {
                         VStack(spacing: 5) {
-                            ForEach(profile.assets) { a in
+                            ForEach(profile.assets.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { a in
                                 row(
                                     a.name,
                                     (a.autoAttach == false ? tr("원본 보관") + " · " : "") + ByteCountFormatter.string(fromByteCount: Int64(a.bytes), countStyle: .file)

@@ -219,7 +219,7 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
         }
         let mut row = outcome(&s);
         let steering: Vec<_> = array(&s["steering"]).iter().map(|r| &r["text"]).collect();
-        let data = json!({"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
+        let data = json!({"webSources":crate::research::ledger(&s,&answer),"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
             "approval":state::approval(base,&s),"requestedTools":i["requested_tools"],
             "permission":if s["kind"]=="agent" { state::permission(base,&s) } else { "manual" },
             "parent":s["parent_run"],"events":events(&s),"steering":steering,"id":id,"request":clean_str(prompt,30_000),

@@ -503,3 +503,23 @@ fn search_and_suggestions_respect_thread_visibility_and_project_scope() {
         json!([])
     );
 }
+
+#[test]
+fn research_timeline_uses_actual_get_receipts() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "agent_done", true);
+    s["turn_text"] = json!("/research compare");
+    s["info"]["delivery"] = json!("answer");
+    s["info"]["final_answer"] = json!("Result @W1");
+    s["steps"] = json!([
+        {"tool":"web","request":{"tool":"web","url":"https://example.org/failed"},"result":{"exit":1,"output":"error"}},
+        {"tool":"web","request":{"tool":"web","url":"https://www.python.org/"},"result":{"exit":0,"output":"Python"}}
+    ]);
+    f.put(ID, &s);
+    f.project(json!({"action":"list"}));
+    let timeline = f.project(json!({"action":"timeline","thread":ID}));
+    assert_eq!(
+        timeline["turns"][0]["webSources"],
+        json!([{"id":"W1","url":"https://www.python.org/","cited":true}])
+    );
+}

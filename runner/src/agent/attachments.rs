@@ -415,15 +415,10 @@ impl Attachments {
             images.iter().take(width).collect()
         } else if let Some(step) = previous {
             let ids = selected_visuals(&step["next_visuals"]);
-            if !list(&ids).is_empty() && enabled(&s["collaboration"]["visual_evidence"]) {
-                prompt.push_str("\nVisual reselection unavailable with the current provider or delegated inspection. Rely on existing observations and disclose remaining gaps.");
-                Vec::new()
-            } else {
-                list(&ids)
-                    .iter()
-                    .filter_map(|id| images.iter().find(|v| v["id"] == *id))
-                    .collect()
-            }
+            list(&ids)
+                .iter()
+                .filter_map(|id| images.iter().find(|v| v["id"] == *id))
+                .collect()
         } else {
             Vec::new()
         };

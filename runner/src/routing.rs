@@ -185,8 +185,11 @@ fn ranked_at(
     let writer = (!list(&s["steps"]).is_empty())
         .then(|| s["primary_writer"].as_str())
         .flatten();
-    let visual_first =
-        agent_turn && !images.is_empty() && !team.is_some_and(|t| t["visual_evidence"] == true);
+    let visual_first = pin.is_none_or(|p| !allowed.contains(&p))
+        && lead.is_none_or(|p| !allowed.contains(&p))
+        && agent_turn
+        && !images.is_empty()
+        && !team.is_some_and(|t| t["visual_evidence"] == true);
     let mut result: Vec<_> = allowed
         .into_iter()
         .enumerate()
@@ -228,7 +231,7 @@ fn ranked_at(
                 if left < 8.0 {
                     score -= 5.0;
                 }
-                notes.push(format!("잔여 {left}%"));
+                notes.push(format!("잔여 {:.1}%", left));
             }
             let priority = if visual_first && key == "CODEX" {
                 notes[0] = "이미지 입력".into();

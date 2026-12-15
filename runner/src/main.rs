@@ -2,6 +2,7 @@ mod events;
 mod host;
 mod meter;
 mod provider;
+mod research;
 mod stream;
 mod vision;
 use regex::Regex;

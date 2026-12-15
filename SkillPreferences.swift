@@ -86,10 +86,12 @@ private struct CommandItem: Identifiable {
         let names = Dictionary(grouping: data.skills) { $0.name.lowercased() }
         let team = Self(id: "team", name: "team", command: "team", provider: "",
                         detail: tr("여러 AI에 병렬 분석 요청"), enabled: policy.team != "off")
+        let research = Self(id: "builtin-research", name: "research", command: "research", provider: "SHARED",
+                            detail: tr("웹 자료 교차 확인 및 출처 대조"), enabled: true)
         let rows = data.skills.map { skill in
             let duplicates = names[skill.name.lowercased()] ?? []
             var command = skill.name
-            if duplicates.count > 1 {
+            if duplicates.count > 1 || skill.name.lowercased() == "research" {
                 command = skill.provider.lowercased() + ":" + command
                 if duplicates.filter({ $0.provider == skill.provider }).count > 1 {
                     command += "@" + skill.id.prefix(12)
@@ -98,7 +100,7 @@ private struct CommandItem: Identifiable {
             return Self(id: skill.id, name: skill.name, command: command, provider: skill.provider,
                         detail: skill.description, enabled: enabled.contains(skill.id))
         }
-        return ((team.enabled ? [team] : []) + rows).filter { item in
+        return ((team.enabled ? [team] : []) + [research] + rows).filter { item in
             query.isEmpty || item.command.lowercased().hasPrefix(query) || item.name.lowercased().contains(query)
                 || (item.provider + ":" + item.name).lowercased().hasPrefix(query)
                 || item.provider.lowercased().hasPrefix(query) || (query == "gpt" && item.provider == "CODEX")
@@ -127,7 +129,7 @@ private struct CommandRows: View {
                             HStack(spacing: 4) {
                                 Button { pick(item.id) } label: {
                                     HStack(spacing: 8) {
-                                        Image(systemName: item.id == "team" ? "person.2" : "sparkle")
+                                        Image(systemName: item.id == "team" ? "person.2" : item.id == "builtin-research" ? "globe" : "sparkle")
                                             .frame(width: 18).foregroundStyle(.secondary)
                                         Text("/" + item.name).fontWeight(.medium).lineLimit(1)
                                             .layoutPriority(1)
@@ -136,7 +138,7 @@ private struct CommandRows: View {
                                         Text(item.providerLabel).font(.caption).foregroundStyle(.secondary)
                                     }.frame(maxWidth: .infinity).contentShape(Rectangle())
                                 }.help(item.command + " · " + item.detail)
-                                if item.id != "team" {
+                                if item.id != "team" && item.id != "builtin-research" {
                                     Button { toggle(item.id) } label: {
                                         Image(systemName: item.enabled ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(item.enabled ? Color.accentColor : .secondary)
@@ -252,7 +254,7 @@ private struct CommandRows: View {
         }
         let selectedScope = scope, draft = v.string, epoch = generation
         var policy = catalog.policy(selectedScope)
-        guard item.id != "team" else { return }
+        guard item.id != "team", item.id != "builtin-research" else { return }
         if item.enabled { policy.enabled.removeAll { $0 == id } }
         else { policy.enabled.append(id) }
         saving = true
