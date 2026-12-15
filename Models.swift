@@ -1,6 +1,12 @@
 import Foundation
 
 struct RunStage: Decodable {
+    struct Usage: Decodable {
+        let reported: String?
+        let input, output, cached: Int?
+    }
+    let effort: String?
+    let usage: [Usage]?
     let skills: [String]?, helpers: [String: Int]?, capabilityWarning: String?
     let name: String, cycle: Int, provider: String, model: String, status: String, duration: String, retries: Int
 }

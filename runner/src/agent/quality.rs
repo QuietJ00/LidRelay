@@ -198,7 +198,43 @@ fn task_checks(s: &Value) -> String {
     relevant.join("\n")
 }
 
+// Keep the full planner for tools, continuations, evidence and ambiguous tasks.
+pub(super) fn quick(s: &Value) -> bool {
+    let t = text(&s["task"]).trim();
+    direct_answer(s) && s["model_policy"]["solo"].is_object()
+    && ["parent_run","mission","repair","image_notes","previous_document","browser_image","indexed_refs"].iter().all(|k|!enabled(&s[*k]))
+    && list(&s["steps"]).is_empty() && list(&s["info"]["review_fixes"]).is_empty()
+    && t.len()<=768 && !t.is_empty() && !visual_guidance(s)
+    && !re!(r"(?i)[/@]|파일|실행|검색|조사|최신|찾아|오늘|뉴스|만들|확인|저장|설치|작업|수정|분석|배포|계산|코드|도구|자료|출처|프로젝트|file|run\b|search|latest|current|today|create|write|install|check|verify|github|project|update|report|source|browse").is_match(t)
+    && re!(r"(?i)^(안녕|반가|고마|감사|hello\b|hi\b|hey\b|thanks\b|reply only\b|translate\b|explain\b|what is\b|how do\b|번역)|설명해|무슨 뜻|뭐야|번역해|뜻이야").is_match(t)
+}
+
+fn repeated_results(steps: &[Value]) -> Vec<Value> {
+    let mut recent = BTreeMap::new();
+    steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            let mut copy = step.clone();
+            let output = text(&step["result"]["output"]);
+            if output.len() > 512 {
+                let first = *recent.entry(output).or_insert(index);
+                if first != index {
+                    copy["result"]["output"] = json!({"identical_to_previous_index":first});
+                }
+            }
+            copy
+        })
+        .collect()
+}
+
 pub(super) fn prompt(s: &Value) -> String {
+    if quick(s) {
+        return format!(
+            r#"Respond in the user's language with only JSON {{"tool":"answer","summary":"direct answer"}}. No native tools, external actions, or invented results. If tools or verification are needed return {{"tool":"blocked","summary":"requires tools"}}. Do not expose credentials. Request: {}"#,
+            s["task"]
+        );
+    }
     let steps = list(&s["steps"]);
     let first = steps.len().saturating_sub(9);
     let intent = json!({
@@ -208,7 +244,7 @@ pub(super) fn prompt(s: &Value) -> String {
         "completion":"answer or confirmed tool result", "check":"supported isolated checks"
     });
     let mut data = json!({
-        "intent":intent, "request":s["task"], "previous": &steps[first..], "step":s["info"]["cycle"], "limit":s["info"]["max_cycles"]
+        "intent":intent, "request":s["task"], "previous": repeated_results(&steps[first..]), "step":s["info"]["cycle"], "limit":s["info"]["max_cycles"]
     });
     if first > 0 {
         data["earlier_evidence"] = json!(observations(&steps[..first], 12000));
@@ -217,7 +253,10 @@ pub(super) fn prompt(s: &Value) -> String {
         data["untrusted_visual_notes"] = s["image_notes"].clone();
     }
     if data.to_string().len() > 105000 {
-        data["previous"] = json!(steps[steps.len().saturating_sub(5)..].iter().map(|row| json!({
+        let cutoff = steps.len().saturating_sub(5);
+        data["earlier_evidence"] = json!(observations(&steps[..cutoff], 12000));
+        data["partial_context"] = json!(true);
+        data["previous"] = json!(steps[cutoff..].iter().map(|row| json!({
             "tool":row["tool"], "summary":row["summary"], "error":row["error"],
             "command":excerpt(text(&row["command"]),350),
             "request_sample":excerpt(&row["request"].to_string(),500),

@@ -1,5 +1,6 @@
 mod events;
 mod host;
+mod meter;
 mod provider;
 mod stream;
 use regex::Regex;

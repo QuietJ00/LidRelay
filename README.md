@@ -5,6 +5,8 @@
 
 ## English
 
+**8.5.0** · Solo shortcuts for simple questions, compact repeated context and per-stage CLI token counts in task details. Goal mode can stop before the next step at a reported token threshold. This includes cache, excludes separate calls and may overshoot within a step. Missing usage is not estimated.
+
 **8.4.0** · Switch between **Orchestrator** and **Solo** in the composer for this conversation, or set a default in **Settings → AI & Models**. Pick GPT via Codex, Gemini via Antigravity or Claude via Claude Code, then choose the model and supported reasoning effort. Only the selected AI receives the task. There is no cross-provider fallback or independent AI review. Model lists come from the execution Mac. Sign in there and refresh the list. Install the matching runner for Solo and faster, event-driven updates.
 
 **8.3.0** · Claude Code, Codex and Antigravity can stream answers in the open conversation. The orchestration and permission checks now run in Rust.
@@ -52,6 +54,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**8.5.0** · 솔로에서 짧은 질문의 지침과 중복된 실행 기록을 줄였습니다. 작업 상세에서 단계별 토큰을 확인하고 목표 모드에서 예산을 설정하세요. 보고된 입출력과 캐시를 합산해 다음 단계 전에 멈춥니다. 별도 호출과 미보고 사용량은 제외되며 한 단계에서 예산을 넘을 수 있습니다.
 
 **8.4.0** · 입력창의 모델 메뉴에서 대화별로 **오케스트레이터**와 **솔로**를 전환하거나 **설정 → AI 및 모델**에서 새 작업 기본값을 바꿀 수 있습니다. GPT(Codex), Gemini(Antigravity), Claude(Claude Code) 중 하나를 고른 뒤 모델과 지원되는 추론 강도를 선택하세요. 선택한 AI만 작업을 받으며 다른 AI로 자동 전환하거나 독립 검토를 요청하지 않습니다. 실행 Mac에서 CLI에 로그인한 뒤 목록을 새로고침하세요. 솔로 모드와 변경 알림을 쓰려면 실행기도 함께 업데이트하세요.
 

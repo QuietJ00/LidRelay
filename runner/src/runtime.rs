@@ -21,6 +21,32 @@ pub fn invoke(
     tag: &str,
     timeout: impl Into<routing::Budget>,
 ) -> Result<Value, String> {
+    metered(
+        base,
+        s,
+        provider,
+        model,
+        effort,
+        prompt,
+        images,
+        tag,
+        timeout,
+        &mut Value::Null,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub fn metered(
+    base: &Path,
+    s: &Value,
+    provider: &str,
+    model: &str,
+    effort: &str,
+    prompt: &str,
+    images: &[String],
+    tag: &str,
+    timeout: impl Into<routing::Budget>,
+    row: &mut Value,
+) -> Result<Value, String> {
     let solo = &s["model_policy"]["solo"];
     if !solo.is_null()
         && (solo["provider"] != provider || solo["model"] != model || solo["effort"] != effort)
@@ -39,7 +65,8 @@ pub fn invoke(
     } else {
         budget.maximum
     };
-    provider::Request {
+    let mut receipt = Value::Null;
+    let result = provider::Request {
         base,
         state: s,
         provider,
@@ -51,7 +78,9 @@ pub fn invoke(
         timeout: budget.initial.min(maximum),
         maximum,
     }
-    .send(&exe, &job)
+    .send(&exe, &job, &mut receipt);
+    crate::meter::record(row, receipt);
+    result
 }
 
 fn attached(s: &Value, phase: usize, stage: &str) -> bool {
@@ -140,6 +169,9 @@ pub fn ask(
     exclude: &[String],
 ) -> Result<Value, String> {
     check(base, s)?;
+    if crate::meter::reached(s) {
+        return Err("단계 토큰 예산 도달".into());
+    }
     if phase > 4 {
         return Err("단계 오류".into());
     }
@@ -209,6 +241,9 @@ pub fn ask(
             }
             if request.len() > 240000 {
                 return Err("요청이 너무 큽니다.".into());
+            }
+            if crate::meter::reached(s) {
+                return Err("단계 토큰 예산 도달".into());
             }
             context::charge(base, s)?;
             check(base, s)?;

@@ -310,6 +310,15 @@ pub(super) fn mission(state: &mut Value, options: &Value) -> Result<(), String> 
         let items: Vec<_> = goals.iter().map(|goal| json!({"title":goal})).collect();
         state["mission"] = json!({"items":items,"debate":debate,"minutes":minutes,"limit":calls,
             "used":0,"deadline":Utc::now().timestamp()+minutes*60});
+        if let Some(limit) = options.get("tokenThreshold") {
+            if debate
+                || goals.is_empty()
+                || !matches!(limit.as_u64(), Some(25000 | 50000 | 100000 | 200000))
+            {
+                return Err(bad.into());
+            }
+            state["mission"]["tokenThreshold"] = limit.clone();
+        }
     }
     if ["short", "normal", "complex"].contains(&text(&options["reason"])) {
         state["smart_reason"] = options["reason"].clone();

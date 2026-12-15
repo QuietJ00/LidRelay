@@ -109,7 +109,7 @@ struct PlanReview: View {
                 Spacer()
                 let remaining = answers.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
                 if !steps.isEmpty {
-                    Text(String(format: tr(remaining > 0 ? "%lld단계 · 질문 %lld개 남음" : "%lld단계"), steps.count, remaining))
+                    Text(steps.count == 1 && remaining == 0 ? tr("1단계") : String(format: tr(remaining > 0 ? "%lld단계 · 질문 %lld개 남음" : "%lld단계"), steps.count, remaining))
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -176,6 +176,17 @@ struct PlanReview: View {
                     }
                 }.controlSize(.small)
             }
+            if !steps.isEmpty && goalMode && !config.debate {
+                HStack {
+                    Text("단계 토큰 예산")
+                    Spacer()
+                    Picker("단계 토큰 예산", selection: $config.tokenThreshold) {
+                        Text("제한 없음").tag(Int?.none)
+                        ForEach([25000, 50000, 100000, 200000], id: \.self) { Text($0.formatted()).tag(Optional($0)) }
+                    }.labelsHidden().fixedSize()
+                }.controlSize(.small)
+                    .help("보고된 입출력 합계가 예산에 도달하면 다음 단계를 시작하지 않습니다. 캐시 포함, 별도 호출 제외.")
+            }
             if !steps.isEmpty && (!error.isEmpty || approvedRequest.utf8.count > 30000) {
                 Text(error.isEmpty ? "요청과 계획을 합쳐 30KB 이내로 줄이세요." : error).font(.caption).foregroundStyle(.orange)
             }
@@ -187,6 +198,7 @@ struct PlanReview: View {
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("계획대로 실행") {
                     var settings = config
+                    if !goalMode || config.debate { settings.tokenThreshold = nil }
                     settings.goals = goalMode ? steps.map(\.text) : []
                     if approve(approvedRequest, goalMode || config.debate ? settings : nil) { dismiss() }
                     else { error = "요청 또는 첨부가 바뀌었습니다. 닫고 다시 확인하세요." }

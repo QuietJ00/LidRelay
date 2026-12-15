@@ -142,10 +142,11 @@ struct DetailBody: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(tint(s.status))
             }
-            Text("\(s.provider) · \(s.model)")
+            Text([s.provider, s.model, s.effort].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            StageUsage(stage: s)
             if let warning = s.capabilityWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
             if let skills = s.skills, !skills.isEmpty {
                 Text(skills.map { "/" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(.secondary)
@@ -171,5 +172,27 @@ struct DetailBody: View {
         if l.contains("완료") || l.contains("성공") || l.contains("done") || l.contains("pass") { return .green }
         if l.contains("진행") || l.contains("실행 중") || l.contains("run") { return .accentColor }
         return .secondary
+    }
+}
+
+struct StageUsage: View {
+    let stage: RunStage
+    var body: some View {
+        ForEach(Array((stage.usage ?? []).enumerated()), id: \.offset) { _, item in
+            if let model = item.reported, model != stage.model {
+                Text(verbatim: tr("응답 모델") + " " + model)
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            let parts = [
+                item.input.map { tr("입력") + " " + $0.formatted() },
+                item.cached.map { tr("캐시") + " " + $0.formatted() },
+                item.output.map { tr("출력") + " " + $0.formatted() }
+            ].compactMap { $0 }
+            if !parts.isEmpty {
+                Text(verbatim: parts.map { $0.replacingOccurrences(of: " ", with: "\u{00a0}") }.joined(separator: " · "))
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

@@ -299,3 +299,33 @@ fn recovery_checks_candidate_digests_and_filenames() {
     fs::write(folder.join("0"), b"changed").unwrap();
     assert!(recovery_action(&mut s, &work).unwrap().is_none());
 }
+
+#[test]
+fn quick_solo_only_and_lossless_repetition() {
+    let s = json!({"automatic":true,"task":"안녕","model_policy":{"solo":{"provider":"CODEX"}}});
+    assert!(quality::quick(&s));
+    let mut full = s.clone();
+    full["model_policy"]["solo"] = Value::Null;
+    assert!(quality::prompt(&s).len() * 5 < quality::prompt(&full).len());
+    for task in [
+        "안녕 PDF 만들어줘",
+        "최신 정보 검색",
+        "/team",
+        "실행해",
+        "hello, check the project",
+    ] {
+        let mut other = s.clone();
+        other["task"] = json!(task);
+        assert!(!quality::quick(&other));
+    }
+    let mut other = s.clone();
+    other["info"]["references"]["ids"] = json!(["R1"]);
+    assert!(!quality::quick(&other));
+    let step = json!({"tool":"shell","result":{"output":"가".repeat(1500),"exit":0}});
+    let mut run = s.clone();
+    run["steps"] = json!([step, step]);
+    let prompt = quality::prompt(&run);
+    assert!(prompt.contains("identical_to_previous_index"));
+    assert_eq!(prompt.matches(&"가".repeat(1500)).count(), 1);
+    assert_eq!(run["steps"][0], run["steps"][1]);
+}
