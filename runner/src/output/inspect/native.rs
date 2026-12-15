@@ -396,7 +396,7 @@ impl Pdf {
     pub fn text(&self, page: usize, limit: usize) -> Result<String> {
         self.text.page(page - 1, limit)
     }
-    pub fn render(&self, page: usize, preview: bool) -> Result<(bool, Vec<u8>)> {
+    pub fn render(&self, page: usize, preview: bool) -> Result<(bool, Vec<u8>, bool)> {
         const CROP_BOX: i32 = 1;
         let page = unsafe { CGPDFDocumentGetPage(self.doc.get(), page) };
         if page.is_null() {
@@ -418,6 +418,17 @@ impl Pdf {
             CGContextDrawPDFPage(ctx, page);
         })?;
         let blank = rgba.chunks_exact(4).all(|pixel| pixel == &rgba[..4]);
+        // Narrow edge marks against a nearly uniform border can be clipped text.
+        // Prioritize these pages for review; full bleed is not a hard error.
+        let border = rgba
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(i, px)| {
+                let (x, y) = (i % w, i / w);
+                (x == 0 || y == 0 || x + 1 == w || y + 1 == h) && px[..3].iter().any(|&c| c < 175)
+            })
+            .count();
+        let edge = !blank && border >= 2 && border < (w + h) / 4;
         Ok((
             blank,
             if preview {
@@ -425,6 +436,7 @@ impl Pdf {
             } else {
                 Vec::new()
             },
+            edge,
         ))
     }
 }

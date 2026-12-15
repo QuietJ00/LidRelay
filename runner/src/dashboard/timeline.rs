@@ -154,6 +154,7 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
         return Err("Not found".into());
     }
     let mut rows = Vec::new();
+    let ratings = crate::routing::ratings(base);
     for id in projects::members(db, root) {
         let s = state::snapshot(base, id).map_err(|_| PROJECT_ERROR)?;
         let i = &s["info"];
@@ -219,7 +220,12 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
         }
         let mut row = outcome(&s);
         let steering: Vec<_> = array(&s["steering"]).iter().map(|r| &r["text"]).collect();
-        let data = json!({"webSources":crate::research::ledger(&s,&answer),"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
+        let rating = array(&ratings)
+            .iter()
+            .rev()
+            .find(|r| r[0] == id)
+            .and_then(|r| r[3].as_i64());
+        let data = json!({"rating":rating,"matches":i["matches"],"tokens":crate::meter::total(i),"webSources":crate::research::ledger(&s,&answer),"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
             "approval":state::approval(base,&s),"requestedTools":i["requested_tools"],
             "permission":if s["kind"]=="agent" { state::permission(base,&s) } else { "manual" },
             "parent":s["parent_run"],"events":events(&s),"steering":steering,"id":id,"request":clean_str(prompt,30_000),

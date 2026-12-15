@@ -348,7 +348,79 @@ private struct DraftPreview: View {
     }
 }
 
+private struct SelectionEditor: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var range: NSRange
+    let editable: Bool
+    class Coordinator: NSObject, NSTextViewDelegate {
+        var owner: SelectionEditor
+        init(_ owner: SelectionEditor) { self.owner = owner }
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            owner.text = view.string
+            owner.range = view.selectedRange()
+        }
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView, view.string == owner.text else { return }
+            owner.range = view.selectedRange()
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        let view = scroll.documentView as! NSTextView
+        view.isRichText = false
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        view.allowsUndo = true
+        view.textContainerInset = NSSize(width: 8, height: 8)
+        return scroll
+    }
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView else { return }
+        context.coordinator.owner = self
+        if view.string != text {
+            view.delegate = nil
+            view.string = text
+            view.undoManager?.removeAllActions(withTarget: view)
+            if NSMaxRange(range) <= view.string.utf16.count { view.setSelectedRange(range) }
+        }
+        view.delegate = context.coordinator
+        view.isEditable = editable
+    }
+}
+
 struct ArtifactEditor: View {
+    @Environment(\.quickQuestion) private var query
+    @PanelState private var selection = NSRange(location: 0, length: 0)
+    @PanelState private var instruction = ""
+    @PanelState private var editing: Task<Void, Never>?
+
+    private func revise() {
+        guard let range = Range(selection, in: text), !range.isEmpty else { return }
+        let before = text, location = selection.location
+        var request = query
+        request.intent = "edit"
+        request.text = instruction
+        request.context = String(before[range])
+        failure = ""
+        busy = true
+        editing = Task {
+            defer { busy = false; editing = nil }
+            do {
+                let answer = try await request.answer()
+                guard !Task.isCancelled, text == before else { return }
+                priorSelection = before
+                text = before.replacingCharacters(in: range, with: answer)
+                selection = NSRange(location: location, length: answer.utf16.count)
+                instruction = ""
+            } catch {
+                if !Task.isCancelled { failure = String(localized: "편집 요청 실패") }
+            }
+        }
+    }
+
     @PanelState private var draft: String?
     @PanelState private var priorSelection: String?
     private var selectedText: String {
@@ -442,7 +514,17 @@ struct ArtifactEditor: View {
                     }
                 }
             } else {
-                TextEditor(text: Binding(get: { text }, set: { text = $0; priorSelection = nil })).font(.body.monospaced()).disabled(busy)
+                SelectionEditor(text: Binding(get: { text }, set: { text = $0; priorSelection = nil }), range: $selection, editable: !busy)
+                HStack {
+                    TextField("선택 영역에 요청할 수정 사항", text: $instruction)
+                        .disabled(busy)
+                    if let editing {
+                        Button("중지") { editing.cancel() }
+                    } else {
+                        Button("선택 영역 수정", action: revise)
+                            .disabled(busy || selection.length == 0 || instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
             }
             if !failure.isEmpty { Text(failure).foregroundStyle(.red).lineLimit(2) }
             HStack {
@@ -458,6 +540,7 @@ struct ArtifactEditor: View {
                     }.disabled(emptySelection)
                 } else if patch == nil, let previous = priorSelection {
                     Button("되돌리기") {
+                        selection = NSRange(location: 0, length: 0)
                         text = previous
                         priorSelection = nil
                     }.disabled(busy)
@@ -470,7 +553,8 @@ struct ArtifactEditor: View {
             .sheet(isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } })) {
                 if let draft { DraftPreview(file: file, text: draft) }
             }
-            .interactiveDismissDisabled(text != original)
+            .onDisappear { editing?.cancel() }
+            .interactiveDismissDisabled(text != original || busy)
             .confirmationDialog("변경 내용을 버릴까요?", isPresented: $confirmDiscard) {
                 Button("버리기", role: .destructive) { dismiss() }
             }

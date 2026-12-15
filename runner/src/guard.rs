@@ -893,3 +893,80 @@ pub fn run(base: &Path, args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests;
+
+// Only fixed parsers see candidate bytes. Neither paths nor model output
+// are interpolated into a command or executed as a test suite.
+pub(crate) fn probe_candidates(
+    base: &Path,
+    state: &Value,
+    files: &serde_json::Map<String, Value>,
+) -> Value {
+    let mut notes = json!({});
+    if files.is_empty() {
+        return notes;
+    }
+    let Ok(job) = crate::job_path(base, state) else {
+        return notes;
+    };
+    for (name, value) in files {
+        let Some(content) = value.as_str() else {
+            continue;
+        };
+        let suffix = Path::new(name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let script = match suffix {
+            "py" => r#""$PYEXE" -IS -c 'compile(open("input","rb").read(),"input","exec")'"#,
+            "json" => r#""$PYEXE" -IS -c 'import json; json.load(open("input","rb"))'"#,
+            "swift" => {
+                "/Library/Developer/CommandLineTools/usr/bin/swift-frontend -parse input.swift"
+            }
+            "sh" => "/bin/sh -n input",
+            _ => {
+                notes[name] = json!("not checked");
+                continue;
+            }
+        };
+        let Ok(id) = crate::nonce() else { continue };
+        let tmp = job.join(format!("candidate-{id}"));
+        if std::fs::create_dir(&tmp).is_err() {
+            continue;
+        }
+        let result = (|| {
+            let work = shell::ensure_workspace(&tmp).ok()?;
+            let file = work.join(if suffix == "swift" {
+                "input.swift"
+            } else {
+                "input"
+            });
+            std::fs::write(file, content).ok()?;
+            let cmd = shell::command(base, &tmp, script, &Value::Null, true).ok()?;
+            let outcome = process::capture(cmd, Control::new(&job, state), 8, true).ok()?;
+            Some(match outcome.exit {
+                0 => "syntax passed",
+                1 | 2 if !outcome.timed_out => "parser failed",
+                _ => "unavailable",
+            })
+        })();
+        let _ = std::fs::remove_dir_all(tmp);
+        notes[name] = json!(result.unwrap_or("unavailable"));
+    }
+    notes
+}
+
+#[cfg(test)]
+#[test]
+fn isolated_check_smoke() {
+    let Some(path) = std::env::var_os("LIDRELAY_TEST_SANDBOX") else {
+        return;
+    };
+    let base = std::path::PathBuf::from(path);
+    let state = json!({"info":{"run_id":"dev-20261215-000000-abc123"}});
+    let rows = json!({"one.py":"raise Exception('must never execute')","two.py":"def bad(","a.json":"{}","x.sh":"exit 42"});
+    let result = probe_candidates(&base, &state, rows.as_object().unwrap());
+    assert_eq!(
+        result,
+        json!({"one.py":"syntax passed","two.py":"parser failed","a.json":"syntax passed","x.sh":"syntax passed"})
+    );
+}

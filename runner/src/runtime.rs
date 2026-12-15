@@ -10,31 +10,6 @@ fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 #[allow(clippy::too_many_arguments)]
-pub fn invoke(
-    base: &Path,
-    s: &Value,
-    provider: &str,
-    model: &str,
-    effort: &str,
-    prompt: &str,
-    images: &[String],
-    tag: &str,
-    timeout: impl Into<routing::Budget>,
-) -> Result<Value, String> {
-    metered(
-        base,
-        s,
-        provider,
-        model,
-        effort,
-        prompt,
-        images,
-        tag,
-        timeout,
-        &mut Value::Null,
-    )
-}
-#[allow(clippy::too_many_arguments)]
 pub fn metered(
     base: &Path,
     s: &Value,
@@ -170,7 +145,7 @@ pub fn ask(
 ) -> Result<Value, String> {
     check(base, s)?;
     if crate::meter::reached(s) {
-        return Err("단계 토큰 예산 도달".into());
+        return Err("작업 토큰 예산 도달".into());
     }
     if phase > 4 {
         return Err("단계 오류".into());
@@ -253,7 +228,7 @@ pub fn ask(
                 return Err("요청이 너무 큽니다.".into());
             }
             if crate::meter::reached(s) {
-                return Err("단계 토큰 예산 도달".into());
+                return Err("작업 토큰 예산 도달".into());
             }
             context::charge(base, s)?;
             check(base, s)?;

@@ -40,5 +40,6 @@ struct RunDetail: Decodable {
     let id: String, name: String, label: String, phase: String, cycle: Int, max: Int, elapsed: String, started: String
     let approvedAt: String?, archived: Bool?, finished: Bool?, version: Int?, originalLabel: String?, parent: String?,
         child: String?
+    let tokens: UInt64?
     let reason: String, verification: String, review: String, stages: [RunStage], result: String?, wake: String?
 }

@@ -70,6 +70,9 @@ struct DetailBody: View {
                 }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                 PlatformReport(id: d.id, hasRecording: d.hasRecording == true, results: checks, screens: d.screenNames ?? [], baselines: d.baselines ?? [])
             }
+            if let tokens = d.tokens, tokens > 0 {
+                HStack { Text("보고된 토큰"); Spacer(); Text(tokens.formatted()).monospacedDigit() }.font(.caption).foregroundStyle(.secondary)
+            }
             if !d.stages.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 0) {

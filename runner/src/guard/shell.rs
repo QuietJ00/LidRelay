@@ -64,7 +64,7 @@ pub(super) fn ensure_workspace(job: &Path) -> Result<PathBuf, String> {
     workspace(job)
 }
 
-fn command(
+pub(super) fn command(
     base: &Path,
     job: &Path,
     text: &str,

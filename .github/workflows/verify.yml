@@ -76,3 +76,23 @@ jobs:
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/runner_submission.py runner/target/debug/lidrelay-runner
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/attachment_notes.py
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/figures.py
+          "$RUNNER_TEMP/worker/bin/python" -I -B tests/layout_full.py
+          # The production profile permits metadata on HOME, not RUNNER_TEMP.
+          probe="$(mktemp -d "$HOME/.lidrelay-ci.XXXXXX")"
+          trap 'rm -rf -- "$probe"' EXIT
+          mkdir -p "$probe/runs/dev-20261215-000000-abc123"
+          # Match setup.sh. The sandbox can access the resolved Python tree,
+          # but not a package manager's intermediate symlink directories.
+          python="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.executable))')"
+          "$python" -m venv --without-pip "$probe/doc-runtime"
+          "$python" -I - "$probe/doc-runtime/bin/python" <<'PY'
+          from pathlib import Path
+          import sys
+          link = Path(sys.argv[1]).with_name(Path(sys.executable).name)
+          interpreter = Path(sys.executable).resolve()
+          if not link.is_symlink() or link.resolve() != interpreter:
+              raise SystemExit("Unexpected sandbox interpreter")
+          link.unlink()
+          link.symlink_to(interpreter)
+          PY
+          LIDRELAY_TEST_SANDBOX="$(cd "$probe" && pwd -P)" cargo test --manifest-path runner/Cargo.toml --locked isolated_check_smoke

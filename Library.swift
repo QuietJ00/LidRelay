@@ -4,6 +4,7 @@ import SwiftUI
 struct ResearchSource: Decodable, Equatable, Identifiable {
     let id, url: String
     let cited: Bool
+    var quoteMatch: Bool? = nil
 }
 
 struct ResearchList: View {
@@ -26,7 +27,11 @@ struct ResearchList: View {
                                 Text(verbatim: item.url.replacingOccurrences(of: "https://", with: ""))
                                     .lineLimit(1).truncationMode(.middle)
                                 Spacer(minLength: 0)
-                                if item.cited {
+                                if let match = item.quoteMatch {
+                                    Image(systemName: match ? "text.quote" : "exclamationmark.triangle")
+                                        .foregroundStyle(match ? Color.secondary : Color.orange)
+                                        .help(match ? "인용문 일치" : "조회 내용에서 인용문을 찾지 못했습니다")
+                                } else if item.cited {
                                     Image(systemName: "quote.bubble").help("답변에 인용됨").accessibilityLabel("답변에 인용됨")
                                 }
                                 Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
@@ -110,6 +115,10 @@ struct Conversation: Equatable, Codable, Identifiable {
     }
 }
 struct Turn: Equatable, Decodable, Identifiable {
+    struct Match: Equatable, Decodable { let id: String; let line: Int }
+    var matches: [Match]? = nil
+    var rating: Int? = nil
+    var tokens: UInt64? = nil
     var citations: [String]? = nil
     var webSources: [ResearchSource]? = nil
     var streamText: String? = nil
@@ -617,6 +626,7 @@ private struct CopyResponse: View {
     }
 }
 struct StudioView: View {
+    @PanelState private var aside: Turn?
     @StateObject var preview = PreviewBoard()
     @AppStorage("studio.preview.ratio") private var ratio = 0.49
     @PanelState private var initialRatio: Double?
@@ -1067,6 +1077,10 @@ struct StudioView: View {
                 if t.approval == nil {
                     HStack(spacing: 8) {
                         CopyResponse(text: t.answer)
+                        Button { aside = t } label: {
+                            Image(systemName: "bubble.left.and.text.bubble.right").frame(width: 24, height: 24)
+                        }.buttonStyle(.plain).foregroundStyle(.secondary)
+                            .help("별도 질문 및 문맥").accessibilityLabel("별도 질문 및 문맥")
                         if let sites = t.webSources, !sites.isEmpty {
                             ResearchButton(sources: sites, board: preview)
                         }
@@ -1299,6 +1313,7 @@ struct StudioView: View {
                         draft.text += (draft.text.isEmpty ? "" : "\n\n") + note
                         preview.expanded = false
                     }.frame(width: preview.expanded ? w : right).clipped()
+                        .environment(\.quickQuestion, QuickQuestion(profile: model.draft.profile, solo: model.draft.solo))
                 }
             }.frame(width: geo.size.width, height: geo.size.height)
         }.ignoresSafeArea()
@@ -1332,6 +1347,10 @@ struct StudioView: View {
                 {
                     expanded.insert(j.folder)
                 }
+            }
+            .sheet(item: $aside) { turn in
+                SideDiscussion(turn: turn, query: QuickQuestion(profile: model.draft.profile, solo: model.draft.solo))
+                    .onDisappear { Task { await model.refresh(quiet: true) } }
             }
             .sheet(item: $settings) { ProjectSpace(folder: $0) }
             .sheet(item: $edit) { item in
@@ -1398,5 +1417,112 @@ private struct RenameSheet: View {
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 48)
             }
         }.padding(22).frame(width: 340).onAppear { name = item.name }
+    }
+}
+
+
+struct SideDiscussion: View {
+    let turn: Turn
+    let query: QuickQuestion
+    @Environment(\.dismiss) private var dismiss
+    @PanelState private var contextVisible = false
+    @PanelState private var rating = ""
+    @PanelState private var saving = false
+    private func rate(_ value: String) {
+        saving = true
+        let vote = rating == value ? "clear" : value
+        Task {
+            defer { saving = false }
+            do {
+                _ = try await libraryCall(["action":"rate","run":turn.id,"vote":vote])
+                rating = vote == "clear" ? "" : vote
+                failure = false
+            } catch { failure = true }
+        }
+    }
+    @PanelState private var history: [String] = []
+    @PanelState private var input = ""
+    @PanelState private var failure = false
+    @PanelState private var job: Task<Void, Never>?
+    private var excerpt: String {
+        let origin = String(turn.request.prefix(850)) + "\n\n" + String(turn.answer.prefix(3500))
+        let recent = String(history.suffix(6).joined(separator: "\n\n").suffix(2100))
+        return String(decoding: (origin + "\n\n" + recent).utf8.prefix(23996), as: UTF8.self)
+    }
+    private func send() {
+        guard job == nil, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        var request = query
+        request.context = excerpt
+        request.text = input
+        failure = false
+        job = Task {
+            defer { job = nil }
+            do {
+                let answer = try await request.answer()
+                guard !Task.isCancelled else { return }
+                history += [request.text, answer]
+                input = ""
+            } catch { failure = !Task.isCancelled }
+        }
+    }
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Picker("보기", selection: $contextVisible) {
+                    Text("별도 질문").tag(false)
+                    Text("문맥").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Spacer()
+                ForEach(["up","down"],id:\.self) { vote in
+                    let label = vote == "up" ? String(localized:"유용한 답변") : String(localized:"아쉬운 답변")
+                    Button { rate(vote) } label: {
+                        Image(systemName: (vote == "up" ? "hand.thumbsup" : "hand.thumbsdown") + (rating == vote ? ".fill" : "")).frame(width:22,height:22)
+                    }.buttonStyle(.plain).disabled(saving).help(label).accessibilityLabel(label)
+                }
+                Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if contextVisible {
+                        if let tokens = turn.tokens, tokens > 0 {
+                            LabeledContent("원본 작업 토큰", value: tokens.formatted())
+                        }
+                        if !turn.attachments.isEmpty {
+                            Text("원본 첨부").bold()
+                            Text(verbatim: turn.attachments.joined(separator: "\n"))
+                        }
+                        if let matches = turn.matches, !matches.isEmpty {
+                            Text("검색된 구절").bold()
+                            Text(verbatim: matches.map { "@\($0.id):L\($0.line)" }.joined(separator: " · "))
+                        }
+                        Text("다음 질문에 포함할 문맥").bold()
+                        Text(verbatim: excerpt)
+                    } else {
+                        Text(verbatim: turn.answer).lineLimit(3).foregroundStyle(.secondary)
+                        ForEach(history.indices, id: \.self) { i in
+                            Divider()
+                            Text(verbatim: history[i]).fontWeight(i.isMultiple(of: 2) ? .semibold : .regular)
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).padding(.trailing, 12)
+            }.defaultScrollAnchor(contextVisible || history.isEmpty ? .top : .bottom)
+                .id(contextVisible ? -1 : history.count)
+            if !contextVisible {
+                if failure { Text("응답을 받지 못했습니다").foregroundStyle(.orange) }
+                HStack {
+                    TextField("이 답변에 관해 질문", text: $input, axis: .vertical)
+                        .lineLimit(1...4).disabled(job != nil).onSubmit(send)
+                    if let job {
+                        ProgressView().controlSize(.small)
+                        Button("중지") { job.cancel() }
+                    } else {
+                        Button("보내기", action: send).disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+        }.padding(18).frame(width: 530, height: 420)
+            .onAppear { rating = turn.rating == 1 ? "up" : turn.rating == -1 ? "down" : "" }
+            .onDisappear { job?.cancel() }
     }
 }

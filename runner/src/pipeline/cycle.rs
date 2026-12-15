@@ -1,6 +1,9 @@
 use super::*;
 
 pub(super) fn mission_limit(s: &Value) -> Option<&'static str> {
+    if crate::meter::reached(s) {
+        return Some("작업 토큰 예산 도달");
+    }
     let m = &s["mission"];
     if m["deadline"]
         .as_i64()
@@ -439,4 +442,12 @@ mod tests {
         assert_eq!(result["files"]["main.py"], "first");
         assert_eq!(s["info"]["retained_cycle"], 1);
     }
+}
+
+#[test]
+fn token_limit_without_goals_or_after_debate() {
+    let mut state = serde_json::json!({"tokenThreshold":25000,"info":{"stages":[{"usage":[{"input":14000,"output":11000}]}]}});
+    assert_eq!(mission_limit(&state), Some("작업 토큰 예산 도달"));
+    state["mission"] = serde_json::json!({"debate":true,"deadline":0});
+    assert_eq!(mission_limit(&state), Some("작업 토큰 예산 도달"));
 }

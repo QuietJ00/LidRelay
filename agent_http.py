@@ -6,7 +6,8 @@ import ssl
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, quote
+from html.parser import HTMLParser
 
 def public_page(url, limit):
     parsed = urlsplit(url)
@@ -21,17 +22,56 @@ def public_page(url, limit):
     conn = http.client.HTTPSConnection(host,timeout=15,context=ssl.create_default_context())
     pinned = addresses[0][4][0]
     conn._create_connection = lambda address,timeout,source: socket.create_connection((pinned,443),timeout)
-    target=parsed.path or '/'
+    target=quote(parsed.path or '/', safe="/%:@!$&'()*+,;=-._~")
     if parsed.query:
-        target+='?'+parsed.query
+        target+='?'+quote(parsed.query, safe="/%:@!$&'()*+,;=?-._~")
     conn.request('GET',target,headers={'User-Agent':'LidRelay/2.0'})
     response=conn.getresponse()
     if not 200 <= response.status < 300:
         raise ValueError(f'HTTP {response.status}')
     return response.read(limit).decode('utf-8','replace')
 
+class PageText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.skip=None
+        self.parts=[]
+
+    def handle_starttag(self,tag,attrs):
+        if not self.skip and tag in ('script','style','template','svg','noscript'):
+            self.skip=tag
+
+    def handle_endtag(self,tag):
+        if self.skip==tag:
+            self.skip=None
+
+    def handle_data(self,data):
+        if not self.skip:
+            self.parts.append(data)
+
+def extract(url,body):
+    try:
+        return extract_document(url,body)
+    except (ValueError,KeyError,TypeError,AttributeError,RecursionError):
+        return body[:5500]
+
+def extract_document(url,body):
+    host=urlsplit(url).hostname
+    if host=='developer.mozilla.org' and urlsplit(url).path=='/api/v1/search':
+        return json.dumps([{'url':'https://developer.mozilla.org'+r['mdn_url'],
+                            'title':r['title'],'snippet':r.get('summary','')[:280]}
+                           for r in json.loads(body)['documents'][:6] if isinstance(r,dict) and str(r.get('mdn_url','')).startswith('/')],ensure_ascii=False)
+    if host=='api.openalex.org' and urlsplit(url).path=='/works':
+        return json.dumps([{k:r.get(k) for k in ('title','doi','publication_year')}
+                           for r in json.loads(body)['results'][:6]],ensure_ascii=False)
+    if body.lstrip().lower().startswith(('<!doctype html','<html')):
+        parser=PageText()
+        parser.feed(body)
+        return ' '.join(' '.join(parser.parts).split())
+    return body
+
 def web(url):
-    print(public_page(url,16000)[:5500])
+    print(extract(url,public_page(url,256*1024))[:5500])
 
 def github(a):
     paths = [Path.home()/'.local/bin/gh', Path('/opt/homebrew/bin/gh'), Path('/usr/local/bin/gh')]

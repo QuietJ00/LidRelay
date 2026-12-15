@@ -105,6 +105,8 @@ def test(home,edition,scenario):
     task='shell' if scenario=='solo-file' else 'direct' if solo else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
+    if scenario=='direct':
+        req['options']=dict(goals=[],debate=False,tokenThreshold=25000)
     if solo:
         key,model,tool=solo
         choice=dict(provider=key,model=model,effort='high')
@@ -131,6 +133,8 @@ def test(home,edition,scenario):
         state=json.loads(path.read_text())
         if state['info']['status'] not in ('queued','running'):break
         time.sleep(.08)
+    if scenario=='direct':
+        assert state.get('tokenThreshold')==25000 and not state.get('mission')
     info=state['info']
     def diagnostic():
         return (info.get('status'),info.get('error'),info.get('agent_summary','')[:200],state.get('steps',[])[:2])
@@ -157,6 +161,15 @@ def test(home,edition,scenario):
     else:
         assert state['finished'] and ('완료' if scenario=='solo-gpt' else '간단한 답변') in info['agent_summary'],diagnostic()
     assert menu('projects',action='timeline',thread=ident)['turns'][-1]['id']==ident
+    if scenario=='solo-claude':
+        for intent in ('edit','aside'):
+            result=menu('plan',intent=intent,text='Short response',context='Selection',profile='solo',solo=choice)
+            assert result.get('provider')=='CLAUDE' and result.get('summary'),result
+        for vote,expected in [('up',1),('down',-1),('clear',None)]:
+            assert menu('projects',action='rate',run=ident,vote=vote).get('ok')
+            turn=menu('projects',action='timeline',thread=ident)['turns'][-1]
+            assert turn.get('rating')==expected
+        print('PASS edit, aside and reversible preference',edition,flush=True)
     if solo and task=='direct':
         row=dict(action='enqueueSolo',thread=ident,parent=ident,request='a'*32,
                  text='짧게 답해줘',profile='deep',mode='after')

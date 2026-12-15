@@ -53,21 +53,48 @@ pub fn record(row: &mut Value, receipt: Value) {
     row["usage"].as_array_mut().unwrap().push(receipt);
 }
 
-pub fn reached(state: &Value) -> bool {
-    let Some(limit) = state["mission"]["tokenThreshold"].as_u64() else {
-        return false;
-    };
-    let used = state["info"]["stages"]
+pub fn helper(s: &mut Value, row: &Value) {
+    for r in row["usage"].as_array().into_iter().flatten() {
+        record(&mut s["info"]["auxiliary"], r.clone());
+    }
+}
+fn sum(row: &Value) -> u64 {
+    row["usage"]
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|stage| stage["usage"].as_array().into_iter().flatten())
         .flat_map(|row| [row["input"].as_u64(), row["output"].as_u64()])
         .flatten()
-        .fold(0u64, u64::saturating_add);
-    used >= limit
+        .fold(0u64, u64::saturating_add)
+}
+pub fn total(info: &Value) -> u64 {
+    info["stages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(sum)
+        .fold(sum(&info["auxiliary"]), u64::saturating_add)
+}
+pub fn reached_with(state: &Value, pending: &Value) -> bool {
+    state["tokenThreshold"]
+        .as_u64()
+        .or_else(|| state["mission"]["tokenThreshold"].as_u64())
+        .is_some_and(|limit| total(&state["info"]).saturating_add(sum(pending)) >= limit)
+}
+pub fn reached(state: &Value) -> bool {
+    reached_with(state, &Value::Null)
 }
 
+#[test]
+fn helpers_and_promotions_count() {
+    let mut s = json!({"info":{},"tokenThreshold":25000});
+    let row = json!({"usage":[{"input":11000,"output":2000,"cached":8000}]});
+    helper(&mut s, &row);
+    assert!(!reached(&s));
+    assert!(reached_with(&s, &row));
+    helper(&mut s, &row);
+    assert!(reached(&s));
+}
 #[test]
 fn threshold_uses_reported_totals_once() {
     let mut state =

@@ -80,7 +80,7 @@ mod routing;
 mod runtime;
 mod settings;
 
-use runtime::{ask, invoke};
+use runtime::ask;
 use serde_json::json;
 use std::{io::Read, os::unix::io::AsRawFd, path::PathBuf, process::ExitCode};
 

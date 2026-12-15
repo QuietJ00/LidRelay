@@ -5,6 +5,27 @@ import UniformTypeIdentifiers
 
 final class PasteFiles {
     private var generated = Set<URL>()
+    weak var editor: NSTextView?
+    @MainActor func dictate() -> Bool {
+        guard let editor, let window = editor.window, window.makeFirstResponder(editor) else { return false }
+        return NSApp.sendAction(Selector(("startDictation:")), to: nil, from: editor)
+    }
+    @MainActor func capture() async throws -> URL? {
+        let url = DraftShelf.root.appendingPathComponent("붙여넣기-\(UUID().uuidString).png")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-i", "-x", "-t", "png", url.path]
+        let status: Int32 = try await withCheckedThrowingContinuation { continuation in
+            process.terminationHandler = { p in continuation.resume(returning: p.terminationStatus) }
+            do { try process.run() } catch { continuation.resume(throwing: error) }
+        }
+        guard status == 0, FileManager.default.fileExists(atPath: url.path) else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        generated.insert(url)
+        return url
+    }
     func prune(_ files: [URL]) {
         for file in generated.subtracting(files) {
             if !DraftShelf.records().contains(where:{$0.files.contains(file)}) {try? FileManager.default.removeItem(at: file)}
@@ -129,6 +150,7 @@ struct RequestEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         let view = RequestTextView(frame: scroll.contentView.bounds)
+        draft.pasted.editor = view
         view.isRichText = false
         view.importsGraphics = false
         view.drawsBackground = false

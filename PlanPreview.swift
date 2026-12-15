@@ -176,16 +176,16 @@ struct PlanReview: View {
                     }
                 }.controlSize(.small)
             }
-            if !steps.isEmpty && goalMode && !config.debate {
+            if !steps.isEmpty {
                 HStack {
-                    Text("단계 토큰 예산")
+                    Text("작업 토큰 예산")
                     Spacer()
-                    Picker("단계 토큰 예산", selection: $config.tokenThreshold) {
+                    Picker("작업 토큰 예산", selection: $config.tokenThreshold) {
                         Text("제한 없음").tag(Int?.none)
                         ForEach([25000, 50000, 100000, 200000], id: \.self) { Text($0.formatted()).tag(Optional($0)) }
                     }.labelsHidden().fixedSize()
                 }.controlSize(.small)
-                    .help("보고된 입출력 합계가 예산에 도달하면 다음 단계를 시작하지 않습니다. 캐시 포함, 별도 호출 제외.")
+                    .help("캐시와 협업을 포함한 보고량 기준입니다. 진행 중인 호출은 초과할 수 있습니다.")
             }
             if !steps.isEmpty && (!error.isEmpty || approvedRequest.utf8.count > 30000) {
                 Text(error.isEmpty ? "요청과 계획을 합쳐 30KB 이내로 줄이세요." : error).font(.caption).foregroundStyle(.orange)
@@ -198,12 +198,44 @@ struct PlanReview: View {
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("계획대로 실행") {
                     var settings = config
-                    if !goalMode || config.debate { settings.tokenThreshold = nil }
                     settings.goals = goalMode ? steps.map(\.text) : []
-                    if approve(approvedRequest, goalMode || config.debate ? settings : nil) { dismiss() }
+                    if approve(approvedRequest, goalMode || config.debate || settings.tokenThreshold != nil ? settings : nil) { dismiss() }
                     else { error = "요청 또는 첨부가 바뀌었습니다. 닫고 다시 확인하세요." }
                 }.buttonStyle(.borderedProminent).disabled(!valid).keyboardShortcut(.return, modifiers: .command)
             }
         }.padding(20).frame(width: 534, height: 492).task(id: attempt) { await generate() }
+    }
+}
+
+
+struct QuickQuestion: Encodable {
+    var profile = "balanced"
+    var solo: SoloChoice?
+    var intent = "aside", text = "", context = ""
+    let live = true
+    private struct Response: Decodable { let summary: String }
+    func answer() async throws -> String {
+        guard !profile.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        let payload = try JSONEncoder().encode(self)
+        guard context.utf8.count <= 24000, text.utf8.count <= 30000 else { throw CocoaError(.fileReadTooLarge) }
+        let pipe = PreviewPipe()
+        defer { pipe.close() }
+        let (data, _) = await withTaskCancellationHandler {
+            await Task.detached { fetch("plan", body: payload, preview: pipe) }.value
+        } onCancel: { pipe.close() }
+        try Task.checkCancellation()
+        guard let data else { throw CocoaError(.fileReadUnknown) }
+        return try JSONDecoder().decode(Response.self, from: data).summary
+    }
+    init(profile: String = "balanced", solo: SoloChoice? = nil) {
+        self.profile = solo == nil ? profile : "solo"
+        self.solo = solo
+    }
+}
+private struct QuickKey: EnvironmentKey { static let defaultValue = QuickQuestion(profile: "") }
+extension EnvironmentValues {
+    var quickQuestion: QuickQuestion {
+        get { self[QuickKey.self] }
+        set { self[QuickKey.self] = newValue }
     }
 }

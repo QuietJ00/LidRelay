@@ -155,6 +155,18 @@ struct ComposeView: View {
     @PanelState private var receipt: String?
     @PanelState private var repository: URL?
     @PanelState private var typing = false
+    @PanelState private var capturing = false
+    private func capture() {
+        guard !capturing else { return }
+        capturing = true
+        let target = draft
+        Task {
+            defer { capturing = false; target.pasted.prune(target.files) }
+            do {
+                if let file = try await target.pasted.capture(), model.draft === target { attach([file]) }
+            } catch { message = String(localized: "화면을 캡처할 수 없습니다") }
+        }
+    }
     private func paste(_ board: NSPasteboard) {
         guard !sending, draft.pending == nil else { return }
         defer { draft.pasted.prune(files) }
@@ -381,12 +393,20 @@ struct ComposeView: View {
                     Button(action: choose) { Image(systemName: "paperclip") }.buttonStyle(.plain).help("완료 후 첨부")
                     QueueBar(model: model, immediate: $immediate)
                 } else {
-                    Button(action: choose) {
+                    Menu {
+                        Button("파일 첨부", action: choose)
+                        Button("화면 캡처", action: capture).disabled(capturing)
+                        Button("받아쓰기") {
+                            if !draft.pasted.dictate() { message = String(localized: "시스템 설정에서 받아쓰기를 확인하세요") }
+                        }
+                    } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "paperclip").font(.system(size: 13, weight: .medium))
                             if inputWidth > 410 { Text(files.isEmpty ? "파일 첨부" : "첨부 \(files.count)개") }
                         }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).keyboardShortcut("o", modifiers: .command)
+                    } primaryAction: { choose() }
+                    .keyboardShortcut("o", modifiers: .command)
+                    .menuStyle(.borderlessButton).fixedSize().disabled(capturing || draft.pending != nil || sending)
                         .help("파일 선택 (⌘O)").accessibilityLabel("파일 첨부")
                 }
                 if !queuing && !sending && requestBytes <= 27000 {
