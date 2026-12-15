@@ -267,7 +267,7 @@ pub fn invoke_adaptive(
         });
     }
     if crate::meter::reached_with(s, row) {
-        return Err("단계 토큰 예산 도달".into());
+        return Err("작업 토큰 예산 도달".into());
     }
     row["promoted_from"] = json!([model, effort]);
     row["model_requested"] = json!(ceiling.0);

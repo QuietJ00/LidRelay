@@ -431,6 +431,7 @@ pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> R
     let mut ids = BTreeSet::new();
     let mut slide_size = None;
     let mut slide_shapes = Vec::new();
+    let mut shape_budget = 300_000usize;
     for e in &entries {
         if e.name.split('/').any(|part| {
             SENSITIVE.is_match(part)
@@ -573,9 +574,9 @@ pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> R
                 return Err(format!("잘못된 Office XML 루트: {}", clean(e.name, 180)));
             }
             if slide && found == "sld" {
-                if slide_shapes.len() >= 300 {
-                    return Err("PowerPoint layout limit: 300 slides".into());
-                }
+                // Bound retained geometry, not the number of slides.
+                shapes.truncate(shape_budget);
+                shape_budget -= shapes.len();
                 slide_shapes.push((e.name, shapes));
             }
             if !content.is_empty() && evidence.len() < 60 {

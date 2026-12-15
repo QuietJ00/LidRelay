@@ -58,7 +58,7 @@ fn debate(base: &Path, s: &mut Value) -> Result<(), String> {
                 continue;
             }
             if crate::meter::reached(s) {
-                return Err("단계 토큰 예산 도달".into());
+                return Err("작업 토큰 예산 도달".into());
             }
             charge(base, s)?;
             let mode = if critique { "critique" } else { "proposal" };

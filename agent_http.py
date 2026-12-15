@@ -50,11 +50,17 @@ class PageText(HTMLParser):
             self.parts.append(data)
 
 def extract(url,body):
+    try:
+        return extract_document(url,body)
+    except (ValueError,KeyError,TypeError,AttributeError,RecursionError):
+        return body[:5500]
+
+def extract_document(url,body):
     host=urlsplit(url).hostname
     if host=='developer.mozilla.org' and urlsplit(url).path=='/api/v1/search':
         return json.dumps([{'url':'https://developer.mozilla.org'+r['mdn_url'],
                             'title':r['title'],'snippet':r.get('summary','')[:280]}
-                           for r in json.loads(body)['documents'][:6]],ensure_ascii=False)
+                           for r in json.loads(body)['documents'][:6] if isinstance(r,dict) and str(r.get('mdn_url','')).startswith('/')],ensure_ascii=False)
     if host=='api.openalex.org' and urlsplit(url).path=='/works':
         return json.dumps([{k:r.get(k) for k in ('title','doi','publication_year')}
                            for r in json.loads(body)['results'][:6]],ensure_ascii=False)

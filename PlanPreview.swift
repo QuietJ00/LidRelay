@@ -178,9 +178,9 @@ struct PlanReview: View {
             }
             if !steps.isEmpty {
                 HStack {
-                    Text("단계 토큰 예산")
+                    Text("작업 토큰 예산")
                     Spacer()
-                    Picker("단계 토큰 예산", selection: $config.tokenThreshold) {
+                    Picker("작업 토큰 예산", selection: $config.tokenThreshold) {
                         Text("제한 없음").tag(Int?.none)
                         ForEach([25000, 50000, 100000, 200000], id: \.self) { Text($0.formatted()).tag(Optional($0)) }
                     }.labelsHidden().fixedSize()
@@ -215,6 +215,7 @@ struct QuickQuestion: Encodable {
     let live = true
     private struct Response: Decodable { let summary: String }
     func answer() async throws -> String {
+        guard !profile.isEmpty else { throw CocoaError(.fileReadUnknown) }
         let payload = try JSONEncoder().encode(self)
         guard context.utf8.count <= 24000, text.utf8.count <= 30000 else { throw CocoaError(.fileReadTooLarge) }
         let pipe = PreviewPipe()
@@ -231,7 +232,7 @@ struct QuickQuestion: Encodable {
         self.solo = solo
     }
 }
-private struct QuickKey: EnvironmentKey { static let defaultValue = QuickQuestion() }
+private struct QuickKey: EnvironmentKey { static let defaultValue = QuickQuestion(profile: "") }
 extension EnvironmentValues {
     var quickQuestion: QuickQuestion {
         get { self[QuickKey.self] }

@@ -7,10 +7,10 @@ const PROVIDERS: &[&str] = &["CLAUDE", "CODEX", "ANTIGRAVITY"];
 
 pub(super) fn limit(s: &Value) -> Option<&'static str> {
     let m = &s["mission"];
-    if m.is_null() {
+    if crate::meter::reached(s) {
+        Some("작업 토큰 예산 도달")
+    } else if m.is_null() {
         None
-    } else if crate::meter::reached(s) {
-        Some("단계 토큰 예산 도달")
     } else if chrono::Utc::now().timestamp() >= m["deadline"].as_i64().unwrap_or_default() {
         Some("목표 시간 한도 도달")
     } else if m["used"].as_u64().unwrap_or_default() >= m["limit"].as_u64().unwrap_or_default() {
@@ -111,4 +111,12 @@ fn query(
             }
         }
     }
+}
+
+#[test]
+fn token_limit_without_goals_or_after_debate() {
+    let mut state = serde_json::json!({"tokenThreshold":25000,"info":{"stages":[{"usage":[{"input":14000,"output":11000}]}]}});
+    assert_eq!(limit(&state), Some("작업 토큰 예산 도달"));
+    state["mission"] = serde_json::json!({"debate":true,"deadline":0});
+    assert_eq!(limit(&state), Some("작업 토큰 예산 도달"));
 }

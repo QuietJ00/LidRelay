@@ -16,6 +16,13 @@ python3 -I -B tests/runner_session.py "${CARGO_TARGET_DIR:-runner/target}/debug/
 python3 -I -B tests/no_ruby.py
 python3 receipt_test.py
 python3 -I -B tests/project_design.py
+# Missing SF Symbols silently render as empty controls.
+swift - <<'SWIFT'
+import AppKit
+for name in ["hand.thumbsup", "hand.thumbsdown", "bubble.left.and.text.bubble.right", "text.quote"] {
+    precondition(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, name)
+}
+SWIFT
 cat ConversationState.swift tests/conversation-state.swift | /usr/bin/swift -
 cat SlashToken.swift tests/composer-commands.swift | /usr/bin/swift -
 cat RelaySession.swift tests/session-client.swift | /usr/bin/swift -

@@ -1471,12 +1471,12 @@ struct SideDiscussion: View {
                 Picker("보기", selection: $contextVisible) {
                     Text("별도 질문").tag(false)
                     Text("문맥").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 240)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 ForEach(["up","down"],id:\.self) { vote in
                     let label = vote == "up" ? String(localized:"유용한 답변") : String(localized:"아쉬운 답변")
                     Button { rate(vote) } label: {
-                        Image(systemName:"hand.thumb" + vote + (rating == vote ? ".fill" : "")).frame(width:22,height:22)
+                        Image(systemName: (vote == "up" ? "hand.thumbsup" : "hand.thumbsdown") + (rating == vote ? ".fill" : "")).frame(width:22,height:22)
                     }.buttonStyle(.plain).disabled(saving).help(label).accessibilityLabel(label)
                 }
                 Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
