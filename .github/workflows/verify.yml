@@ -63,8 +63,12 @@ jobs:
           simulator=$!
           checks=0
           bash check.sh || checks=$?
-          wait "$simulator"
-          exit "$checks"
+          ios=0
+          wait "$simulator" || ios=$?
+          if (( ios || checks )); then
+            echo "Verification failed (iOS $ios, worker and clients $checks)" >&2
+            exit 1
+          fi
       - name: Exercise single-provider routing, sandbox and result delivery
         run: |
           python3 -m venv "$RUNNER_TEMP/worker"

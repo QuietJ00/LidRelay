@@ -24,5 +24,9 @@ bash build.sh local --check &
 local_pid=$!
 remote_status=0
 bash build.sh remote --check || remote_status=$?
-wait "$local_pid"
-exit "$remote_status"
+local_status=0
+wait "$local_pid" || local_status=$?
+if (( local_status || remote_status )); then
+  echo "Build checks failed (Local $local_status, Remote $remote_status)" >&2
+  exit 1
+fi

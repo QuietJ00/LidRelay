@@ -138,17 +138,32 @@ impl Workspace {
             return Ok(());
         }
         let denied = "허용된 이미지 읽기만 가능합니다.";
-        let path = step["tool_info"]["parameters"]["Path"]
-            .as_str()
-            .ok_or(denied)?;
-        let file = self
-            .files
-            .iter()
-            .find(|f| f.as_path() == Path::new(path))
-            .ok_or(denied)?;
+        // This session permits exactly one tool. Missing or unrecognized
+        // tool identities cannot count as evidence, even when the CLI reports success.
         if step["tool_name"] != "read_file" || step["state"] == "ERROR" {
             return Err(denied.into());
         }
+        let raw = Path::new(
+            step["tool_info"]["parameters"]["Path"]
+                .as_str()
+                .ok_or(denied)?,
+        );
+        let path = if raw.is_absolute() {
+            // Resolve only the OS temp directory alias, never a model-selected symlink.
+            #[cfg(target_os = "macos")]
+            if let Ok(rest) = raw.strip_prefix("/var/folders") {
+                Path::new("/private/var/folders").join(rest)
+            } else {
+                raw.to_owned()
+            }
+            #[cfg(not(target_os = "macos"))]
+            raw.to_owned()
+        } else if raw.components().count() == 1 {
+            self.root()?.join(raw)
+        } else {
+            return Err(denied.into());
+        };
+        let file = self.files.iter().find(|f| **f == path).ok_or(denied)?;
         if step["state"] == "DONE" {
             self.read.insert(file.clone());
         }
@@ -212,6 +227,9 @@ fn encoding_and_read_evidence() {
     }
     assert!(!w.complete());
     e["step_update"]["state"] = json!("DONE");
+    e["step_update"]["tool_info"]["parameters"]["Path"] = json!("other.jpg");
+    assert!(w.observe(&e).is_err());
+    e["step_update"]["tool_info"]["parameters"]["Path"] = json!("visual-1.jpg");
     w.observe(&e).unwrap();
     assert!(w.complete());
     drop(w);
