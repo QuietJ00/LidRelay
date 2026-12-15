@@ -169,6 +169,31 @@ import WebKit
             "<style>body{margin:0;background:white}iframe{border:0;width:100%;height:100%}</style><iframe sandbox=\"\(interactive ? "allow-scripts" : "")\" srcdoc=\""
                 + safe + "\"></iframe>", baseURL: nil)
     }
+    private func loadOffline() async throws {
+        let web = makeWeb()
+        let rules = try await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "LidRelayOffline1",
+            encodedContentRuleList:
+                #"[{"trigger":{"url-filter":"^[a-z]+://"},"action":{"type":"block"}}]"#)
+        guard !closed else { return }
+        guard let rules else { throw CocoaError(.fileReadUnknown) }
+        web.configuration.userContentController.add(rules)
+        browser = web
+        displayHTML(interactive: false)
+    }
+
+    func previewDraft(_ text: String, file: URL) async {
+        guard !closed, browser == nil, local == nil, file.isFileURL,
+              ["html","htm"].contains(file.pathExtension.lowercased()), text.utf8.count <= 2_097_152 else {
+            issue = String(localized: "미리보기를 열 수 없습니다.")
+            return
+        }
+        local = file
+        source = text
+        loading = true
+        do { try await loadOffline() } catch { failed(error) }
+    }
+
     func read(_ url: URL) {
         title = url.lastPathComponent
         loading = true
@@ -199,18 +224,7 @@ import WebKit
                 local = url
                 source = text
                 if text != nil, ["html", "htm"].contains(url.pathExtension.lowercased()) {
-                    let web = makeWeb()
-                    let rules = try await WKContentRuleListStore.default().compileContentRuleList(
-                        forIdentifier: "LidRelayOffline1",
-                        encodedContentRuleList:
-                            #"[{"trigger":{"url-filter":"^[a-z]+://"},"action":{"type":"block"}}]"#)
-                    guard !closed, let rules else {
-                        loading = false
-                        return
-                    }
-                    web.configuration.userContentController.add(rules)
-                    browser = web
-                    displayHTML(interactive: false)
+                    try await loadOffline()
                 } else {
                     loading = false
                 }
@@ -309,7 +323,7 @@ import WebKit
     }
 }
 
-private struct LiveWeb: NSViewRepresentable {
+struct LiveWeb: NSViewRepresentable {
     let web: WKWebView
     func makeNSView(context: Context) -> WKWebView { web }
     func updateNSView(_ view: WKWebView, context: Context) {}

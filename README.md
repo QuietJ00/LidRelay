@@ -5,6 +5,8 @@
 
 ## English
 
+**9.0.0** · Edit selected changes and preview HTML offline. Use `/research` with public URLs to cross-check sources. Search project files, compare scoped parallel proposals, select files to undo and let the planner assign image review. [Usage and limits](docs/roadmap.md).
+
 **8.5.0** · Solo shortcuts for simple questions, compact repeated context and per-stage CLI token counts in task details. Goal mode can stop before the next step at a reported token threshold. This includes cache, excludes separate calls and may overshoot within a step. Missing usage is not estimated.
 
 **8.6.0** · Visual inputs for Solo on Claude Code and Antigravity alongside Codex. See per-image observation notes in task details. A note indicates a referenced image, not certification of correctness. Claude uses image blocks. Antigravity uses temporary read-only copies with successful read events required. Both paths have an 18 MiB per-call image budget.
@@ -56,6 +58,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**9.0.0** · 부분 편집과 오프라인 HTML 미리보기, `/research` 웹 출처 대조, 프로젝트 자료 검색, 병렬 구현안 비교, 파일별 되돌리기와 이미지 검토 배분을 통합했습니다. [사용법과 범위](docs/roadmap.md)
 
 **8.5.0** · 솔로에서 짧은 질문의 지침과 중복된 실행 기록을 줄였습니다. 작업 상세에서 단계별 토큰을 확인하고 목표 모드에서 예산을 설정하세요. 보고된 입출력과 캐시를 합산해 다음 단계 전에 멈춥니다. 별도 호출과 미보고 사용량은 제외되며 한 단계에서 예산을 넘을 수 있습니다.
 

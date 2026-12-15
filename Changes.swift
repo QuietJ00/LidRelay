@@ -58,7 +58,11 @@ enum ApplyChanges {
   struct Entry: Codable {
     let name: String, old: String?, new: String, mode: Int
   }
-  struct Record: Codable { let root: URL, entries: [Entry] }
+  struct Record: Codable {
+    let root: URL, entries: [Entry]
+    var restored: Set<Int>? = nil
+    var pending: Set<Int> { Set(entries.indices).subtracting(restored ?? []) }
+  }
   static let manager = FileManager.default
   static let lock = NSLock()
   static func digest(_ bytes: Data) -> String {
@@ -190,31 +194,41 @@ enum ApplyChanges {
     }
     throw Conflict(name: "복구 기록 없음")
   }
-  static func restore(_ dir: URL, _ record: Record) throws {
-    var originals = [Data?]()
-    for (i, e) in record.entries.enumerated() {
+  static func restore(_ dir: URL, _ record: Record, selected: Set<Int>? = nil) throws {
+    let indices = selected ?? record.pending
+    guard selected == nil || !indices.isEmpty, indices.isSubset(of: record.pending) else {
+      throw Conflict(name: "복구 기록 변경")
+    }
+    var originals = [Data?](repeating: nil, count: record.entries.count)
+    for (i, e) in record.entries.enumerated() where indices.contains(i) {
       let (_, current, _) = try inspect(record.root, e.name)
       let old = e.old == nil ? nil : try Data(contentsOf: dir.appendingPathComponent(String(i)))
       guard old.map(digest) == e.old, current == old || current.map(digest) == e.new else {
         throw Conflict(name: e.name)
       }
-      originals.append(old)
+      originals[i] = old
     }
-    for (i, e) in record.entries.enumerated().reversed() {
+    for (i, e) in record.entries.enumerated().reversed() where indices.contains(i) {
       let (url, current, _) = try inspect(record.root, e.name)
       if current == originals[i] { continue }
       guard current.map(digest) == e.new else { throw Conflict(name: e.name) }
       try write(originals[i], to: url, mode: e.mode, exists: true)
     }
+    if indices != record.pending {
+      var updated = record
+      updated.restored = (record.restored ?? []).union(indices)
+      try JSONEncoder().encode(updated).write(to: dir.appendingPathComponent("record"), options: .atomic)
+      return
+    }
     try manager.moveItem(
       at: dir.appendingPathComponent("record"), to: dir.appendingPathComponent("restored"))
   }
-  static func undo(_ run: String, expected: URL) throws {
+  static func undo(_ run: String, expected: URL, selected: Set<Int>) throws {
     lock.lock()
     defer { lock.unlock() }
     let (dir, record) = try latest(run)
     guard dir == expected else { throw Conflict(name: "복구 기록 변경") }
-    try restore(dir, record)
+    try restore(dir, record, selected: selected)
   }
 }
 
@@ -295,7 +309,65 @@ struct ChangeSheet: View {
   }
 }
 
+struct RestorePlan: Identifiable {
+  let id: URL, run: String, record: ApplyChanges.Record
+}
+
+struct RestoreSheet: View {
+  let plan: RestorePlan
+  @PanelState private var selected: Set<Int>
+  @PanelState private var busy = false
+  @PanelState private var errorText = ""
+  @Environment(\.dismiss) private var dismiss
+  init(plan: RestorePlan) {
+    self.plan = plan
+    _selected = PanelState(initialValue: plan.record.pending)
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("변경사항 되돌리기").font(.headline)
+      Text(verbatim: plan.record.root.path).foregroundStyle(.secondary)
+        .lineLimit(1).truncationMode(.middle).help(plan.record.root.path)
+      Divider()
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 10) {
+          ForEach(plan.record.pending.sorted(), id: \.self) { index in
+            let entry = plan.record.entries[index]
+            Toggle(isOn: Binding(get: { selected.contains(index) }, set: { on in
+              if on { selected.insert(index) } else { selected.remove(index) }
+            })) {
+              HStack {
+                Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle).help(entry.name)
+                Spacer()
+                if entry.old == nil { Text("새 파일 삭제").foregroundStyle(.red).font(.caption) }
+              }
+            }
+          }
+        }.padding(.trailing, 16).padding(.vertical, 4)
+      }.frame(height: min(CGFloat(plan.record.pending.count) * 32 + 8, 240))
+      if !errorText.isEmpty { Text(errorText).foregroundStyle(.red).lineLimit(3) }
+      HStack {
+        Text("\(selected.count) / \(plan.record.pending.count)").monospacedDigit().foregroundStyle(.secondary)
+        Spacer()
+        Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("되돌리기", role: .destructive) {
+          busy = true
+          let ids = selected, run = plan.run, dir = plan.id
+          Task {
+            do {
+              try await Task.detached { try ApplyChanges.undo(run, expected: dir, selected: ids) }.value
+              dismiss()
+            } catch { errorText = error.localizedDescription }
+            busy = false
+          }
+        }.disabled(selected.isEmpty)
+      }
+    }.padding(18).frame(width: 460).disabled(busy).interactiveDismissDisabled(busy)
+  }
+}
+
 struct ChangeMenu: View {
+  @PanelState private var rollback: RestorePlan?
   let item: RevisionItem
   @PanelState private var root: URL?
   @PanelState private var issue = ""
@@ -312,19 +384,7 @@ struct ChangeMenu: View {
         let run = item.ref.run
         do {
           let (dir, record) = try ApplyChanges.latest(run)
-          let alert = NSAlert()
-          alert.messageText = "파일 \(record.entries.count)개의 변경을 되돌릴까요?"
-          alert.informativeText =
-            record.root.path + "\n" + record.entries.map(\.name).prefix(6).joined(separator: "\n")
-          alert.addButton(withTitle: tr("되돌리기"))
-          alert.addButton(withTitle: tr("취소"))
-          if alert.runModal() == .alertFirstButtonReturn {
-            Task {
-              do {
-                try await Task.detached { try ApplyChanges.undo(run, expected: dir) }.value
-              } catch { issue = error.localizedDescription }
-            }
-          }
+          rollback = RestorePlan(id: dir, run: run, record: record)
         } catch { issue = "이 작업에서 되돌릴 적용 기록이 없습니다." }
       }
     } label: {
@@ -334,6 +394,7 @@ struct ChangeMenu: View {
     .sheet(isPresented: Binding(get: { root != nil }, set: { if !$0 { root = nil } })) {
       if let root { ChangeSheet(item: item, root: root) }
     }
+    .sheet(item: $rollback) { RestoreSheet(plan: $0) }
     .alert("변경사항", isPresented: Binding(get: { !issue.isEmpty }, set: { if !$0 { issue = "" } })) {
       Button("확인") {}
     } message: {

@@ -271,7 +271,7 @@ fn concurrent_specialists_preserve_files_and_detect_conflicts() {
     assert_eq!(s["collaboration"]["status"], "done");
     assert_eq!(
         s["collaboration"]["workspace"],
-        json!({"candidates":{}, "conflicts":["a.rs"]})
+        json!({"candidates":{}, "conflicts":["a.rs"],"alternatives":{"a.rs":["CODEX","ANTIGRAVITY"]}})
     );
     assert_eq!(s["files"], files);
     assert!(advice(&s).contains("확인 / Checked"));
@@ -279,6 +279,15 @@ fn concurrent_specialists_preserve_files_and_detect_conflicts() {
     let restored = s.clone();
     prepare(&dir.0, &mut s, &[]).unwrap();
     assert_eq!(s, restored);
+    let before = advice(&s);
+    assert!(before.contains("alternatives"));
+    s["steps"] = json!([{"tool":"read"},{"tool":"web"},{"tool":"shell","result":{"exit":1}}]);
+    assert!(advice(&s).contains("alternatives"));
+    s["steps"][2]["result"]["exit"] = json!(0);
+    let later = advice(&s);
+    assert!(!later.contains("alternatives"));
+    assert!(later.contains("확인 / Checked"));
+    assert!(later.len() < before.len());
     s["collaboration"]["status"] = json!("analyzing");
     prepare(&dir.0, &mut s, &[]).unwrap();
     assert_eq!(s["collaboration"]["status"], "fallback");
@@ -407,4 +416,19 @@ fn review_feedback_ui_and_active_writer_exclusion() {
         routing_notes(&dir.0, &s, 2, &[], &[])["CLAUDE"],
         "사용자 지정"
     );
+}
+
+#[test]
+fn chosen_reader_and_explicit_lead_are_respected() {
+    let dir = Fixture::new();
+    let mut s = state();
+    s["model_policy"]["providers"][1] = json!("CLAUDE");
+    let images = vec!["/fixture.png".into()];
+    assert_eq!(keys(&dir.0, &s, 4, &images, &[])[0], "CLAUDE");
+    s["fixture_plan"]["visual_provider"] = json!("ANTIGRAVITY");
+    prepare(&dir.0, &mut s, &images).unwrap();
+    assert_eq!(s["collaboration"]["visual_provider"], "ANTIGRAVITY");
+    assert_eq!(s["collaboration"]["visual_evidence"], true);
+    assert_eq!(s["collaboration"]["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(keys(&dir.0, &s, 4, &images, &[])[0], "CLAUDE");
 }

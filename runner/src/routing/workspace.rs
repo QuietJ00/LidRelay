@@ -242,10 +242,18 @@ pub(super) fn edits(data: &Value, result: &Value) -> Map<String, Value> {
 pub(super) fn merge(proposals: impl IntoIterator<Item = Map<String, Value>>) -> Value {
     let mut files = Map::new();
     let mut conflicts = BTreeSet::new();
+    let mut variants = Map::new();
+    let mut remaining = MAX_SCOPE * 2;
     for proposal in proposals {
         for (path, text) in proposal {
             if let Some(old) = files.get(&path) {
                 if old != &text {
+                    let pair = json!([old, text]);
+                    let size = pair.to_string().len();
+                    if size <= remaining && !variants.contains_key(&path) {
+                        remaining -= size;
+                        variants.insert(path.clone(), pair);
+                    }
                     conflicts.insert(path);
                 }
             } else {
@@ -254,5 +262,9 @@ pub(super) fn merge(proposals: impl IntoIterator<Item = Map<String, Value>>) -> 
         }
     }
     files.retain(|path, _| !conflicts.contains(path));
-    json!({"candidates": files, "conflicts": conflicts})
+    let mut merged = json!({"candidates": files, "conflicts": conflicts});
+    if !variants.is_empty() {
+        merged["alternatives"] = Value::Object(variants);
+    }
+    merged
 }

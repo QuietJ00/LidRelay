@@ -301,7 +301,64 @@ struct Comparison: View {
 
 // Local, non-destructive editing. Keep the signed download and its revision
 // identity unchanged. Edits are exported explicitly as a separate file.
+struct DraftControls: View {
+    let active: Bool, compact: Bool
+    let toggle: () -> Void, resize: () -> Void, close: () -> Void
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: resize) {
+                Image(systemName: compact ? "arrow.left.and.right" : "iphone")
+                    .frame(width: 20, height: 20)
+            }.help(compact ? "전체 너비" : "모바일 너비")
+                .accessibilityLabel(compact ? "전체 너비" : "모바일 너비")
+            Text(compact ? "390 pt" : "전체 너비").foregroundStyle(.secondary)
+            Spacer()
+            Button(action: toggle) {
+                Label(active ? "스크립트 중지" : "스크립트 실행", systemImage: active ? "stop.fill" : "play.fill")
+            }
+            Button("닫기", action: close).keyboardShortcut(.cancelAction)
+        }
+    }
+}
+
+private struct DraftPreview: View {
+    let file: URL
+    let text: String
+    @StateObject private var tab = PreviewTab()
+    @PanelState private var compact = false
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing: 0) {
+            DraftControls(active: tab.interactiveHTML, compact: compact,
+                          toggle: { tab.displayHTML(interactive: !tab.interactiveHTML) },
+                          resize: { compact.toggle() }, close: { dismiss() }).padding(12)
+            Divider()
+            ZStack {
+                if !tab.issue.isEmpty {
+                    Text(tab.issue).foregroundStyle(.secondary)
+                } else if let web = tab.browser {
+                    LiveWeb(web: web).frame(width: compact ? 390 : nil)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(minWidth: 480, idealWidth: 720, minHeight: 340, idealHeight: 500)
+            .task { await tab.previewDraft(text, file: file) }
+            .onDisappear { tab.dispose() }
+    }
+}
+
 struct ArtifactEditor: View {
+    @PanelState private var draft: String?
+    @PanelState private var priorSelection: String?
+    private var selectedText: String {
+        guard let patch else { return text }
+        return String(decoding: patch.output(), as: UTF8.self)
+    }
+    private var emptySelection: Bool {
+        patch.map { !$0.sections.isEmpty && $0.selected.isEmpty } == true
+    }
+
     let file: URL
     let original: String
     @Environment(\.dismiss) private var dismiss
@@ -345,6 +402,17 @@ struct ArtifactEditor: View {
                 Text(file.lastPathComponent).font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
+                if ["html", "htm"].contains(file.pathExtension.lowercased()) {
+                    Button("미리보기") {
+                        let snapshot = selectedText
+                        guard snapshot.utf8.count <= 2_097_152 else {
+                            failure = String(localized: "텍스트 미리보기는 2 MB까지 지원합니다.")
+                            return
+                        }
+                        failure = ""
+                        draft = snapshot
+                    }.disabled(busy || emptySelection)
+                }
                 if patch != nil {
                     Button("편집으로 돌아가기") { patch = nil }
                 } else {
@@ -374,7 +442,7 @@ struct ArtifactEditor: View {
                     }
                 }
             } else {
-                TextEditor(text: $text).font(.body.monospaced()).disabled(busy)
+                TextEditor(text: Binding(get: { text }, set: { text = $0; priorSelection = nil })).font(.body.monospaced()).disabled(busy)
             }
             if !failure.isEmpty { Text(failure).foregroundStyle(.red).lineLimit(2) }
             HStack {
@@ -382,11 +450,26 @@ struct ArtifactEditor: View {
                     if text == original { dismiss() } else { confirmDiscard = true }
                 }.keyboardShortcut(.cancelAction)
                 Spacer()
+                if let diff = patch, !diff.sections.isEmpty, diff.selected.count < diff.sections.count {
+                    Button("선택 적용") {
+                        priorSelection = text
+                        text = selectedText
+                        patch = nil
+                    }.disabled(emptySelection)
+                } else if patch == nil, let previous = priorSelection {
+                    Button("되돌리기") {
+                        text = previous
+                        priorSelection = nil
+                    }.disabled(busy)
+                }
                 Button("사본 저장", action: export).keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
-                    .disabled(busy || text == original || patch.map { !$0.sections.isEmpty && $0.selected.isEmpty } == true)
+                    .disabled(busy || text == original || emptySelection)
             }
         }.padding(18).frame(minWidth: 480, idealWidth: 660, minHeight: 340, idealHeight: 510)
+            .sheet(isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } })) {
+                if let draft { DraftPreview(file: file, text: draft) }
+            }
             .interactiveDismissDisabled(text != original)
             .confirmationDialog("변경 내용을 버릴까요?", isPresented: $confirmDiscard) {
                 Button("버리기", role: .destructive) { dismiss() }

@@ -1,6 +1,62 @@
 import AppKit
 import SwiftUI
 
+struct ResearchSource: Decodable, Equatable, Identifiable {
+    let id, url: String
+    let cited: Bool
+}
+
+struct ResearchList: View {
+    let sources: [ResearchSource]
+    let open: (String) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("웹 조회 기록").font(.headline)
+                Spacer()
+                CopyResponse(text: sources.map { "@" + $0.id + " " + $0.url }.joined(separator: "\n"), title: "출처 복사")
+            }
+            Divider()
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(sources) { item in
+                        Button { open(item.url) } label: {
+                            HStack(spacing: 10) {
+                                Text(item.id).monospacedDigit().foregroundStyle(.secondary).frame(width: 32, alignment: .leading)
+                                Text(verbatim: item.url.replacingOccurrences(of: "https://", with: ""))
+                                    .lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 0)
+                                if item.cited {
+                                    Image(systemName: "quote.bubble").help("답변에 인용됨").accessibilityLabel("답변에 인용됨")
+                                }
+                                Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+                            }.frame(height: 26).contentShape(Rectangle())
+                        }.buttonStyle(.plain).help(item.url)
+                    }
+                }.padding(.trailing, 12)
+            }.frame(height: min(240, CGFloat(sources.count) * 30))
+        }.padding(14).frame(width: 340)
+    }
+}
+
+private struct ResearchButton: View {
+    let sources: [ResearchSource], board: PreviewBoard
+    @PanelState private var shown = false
+    var body: some View {
+        Button { shown = true } label: {
+            Label("웹 조회 기록", systemImage: "globe").font(.caption)
+        }.buttonStyle(.plain).popover(isPresented: $shown) {
+            ResearchList(sources: sources) { link in
+                guard let url = URL(string: link), url.scheme == "https", PreviewTab.valid(url) else { return }
+                shown = false
+                let tab = board.add()
+                tab.address = link
+                tab.navigate()
+            }
+        }
+    }
+}
+
 // Keep the animation inside the progress text, independent of transcript layout.
 struct RunningSummary: View {
     let text: String
@@ -55,6 +111,7 @@ struct Conversation: Equatable, Codable, Identifiable {
 }
 struct Turn: Equatable, Decodable, Identifiable {
     var citations: [String]? = nil
+    var webSources: [ResearchSource]? = nil
     var streamText: String? = nil
     var requestedTools: [String]?
     var approval: PendingRequest? = nil, permission: String? = nil
@@ -541,6 +598,7 @@ private struct StudioDivider: View {
 }
 private struct CopyResponse: View {
     let text: String
+    var title: LocalizedStringKey = "답변 복사"
     @PanelState private var copied = false
     var body: some View {
         Button {
@@ -549,13 +607,13 @@ private struct CopyResponse: View {
             copied = board.setString(text, forType: .string)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
         } label: {
-            Label(copied ? "복사됨" : "답변 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? "복사됨" : title, systemImage: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 11, weight: .medium))
                 .frame(minWidth: 78, minHeight: 24, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(.secondary)
-        .help("답변 복사")
+        .help(Text(title))
     }
 }
 struct StudioView: View {
@@ -1009,6 +1067,9 @@ struct StudioView: View {
                 if t.approval == nil {
                     HStack(spacing: 8) {
                         CopyResponse(text: t.answer)
+                        if let sites = t.webSources, !sites.isEmpty {
+                            ResearchButton(sources: sites, board: preview)
+                        }
                         if let refs = t.citations, !refs.isEmpty {
                             Menu {
                                 ForEach(refs, id: \.self) { ref in

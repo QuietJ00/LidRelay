@@ -51,5 +51,8 @@ else
   swiftc -D "$flag" -D ENVIRONMENT_CONTRACT -whole-module-optimization -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
     "${sources[@]}" tests/environment-contract.swift -o "$stage/check-environment"
   "$stage/check-environment" --check-environment
+  if [[ "${CHECK_WEBKIT:-0}" = 1 ]]; then
+    "$stage/check-environment" --check-artifact
+  fi
   echo "빌드 및 서명 검증 완료 · 설치본 변경 없음"
 fi
