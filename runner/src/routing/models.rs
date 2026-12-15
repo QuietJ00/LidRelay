@@ -135,6 +135,14 @@ pub struct Budget {
     pub maximum: u64,
 }
 
+impl From<u64> for Budget {
+    fn from(seconds: u64) -> Self {
+        Self {
+            initial: seconds,
+            maximum: seconds,
+        }
+    }
+}
 impl Budget {
     pub fn for_call(
         profile: &str,

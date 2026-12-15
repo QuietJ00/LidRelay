@@ -188,15 +188,11 @@ pub(super) fn phase(s: &Value, library: bool) -> Option<&str> {
 }
 
 pub(super) fn resumable(s: &Value) -> bool {
-    [
-        "finished",
-        "pending",
-        "inflight",
-        "active_command",
-        "authorized",
-    ]
-    .iter()
-    .all(|key| !truth(&s[key]))
+    ["finished", "pending", "inflight", "active_command"]
+        .iter()
+        .all(|key| !truth(&s[key]))
+        && (!truth(&s["authorized"])
+            || (s["info"]["status"] == "interrupted" && s["authorized"]["tool"] == "homebrew"))
         && matches!(
             string(&s["info"]["status"]),
             "interrupted" | "failed" | "paused_quota"

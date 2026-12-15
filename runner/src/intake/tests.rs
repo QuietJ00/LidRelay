@@ -394,8 +394,7 @@ fn followup_prefers_new_deck_and_preserves_parent() {
     let context = fixture.context(&[("LIDRELAY_PARENT", &id)]).unwrap();
     let mut new = agent_packet();
     new["request"] = json!("Fix the attached deck");
-    new["items"] =
-        json!([{"id":"R1","name":"b.pptx","text":"new","sha256":fsutil::sha(b"second")}]);
+    new["items"] = json!([{"id":"R1","name":"b.pptx","text":"new","sha256":fsutil::sha(b"second")},{"id":"R2","name":"notes.txt","text":"notes","sha256":fsutil::sha(b"notes")}]);
     new["slide_path"] = json!(b);
     new["slide_source"] = json!(fsutil::sha(b"second"));
     new["slide_runs"] = json!({"r2":"new"});
@@ -403,7 +402,37 @@ fn followup_prefers_new_deck_and_preserves_parent() {
     let (job, s) = fixture.checkpoint(&child);
     assert_eq!(s["slide_source"], fsutil::sha(b"second"));
     assert_eq!(s["slide_runs"], json!({"r2":"new"}));
+    assert_eq!(s["slide_ref"], "R1");
+    assert_eq!(s["info"]["references"]["ids"], json!(["R1", "R2"]));
     assert_eq!(s["files"], json!({}));
     assert_eq!(fs::read(job.join("refs/original.pptx")).unwrap(), b"second");
     assert_eq!(fs::read(old.join("refs/original.pptx")).unwrap(), b"first");
+}
+
+#[test]
+fn indexed_deck_after_previous_extracts_uses_right_reference() {
+    let fixture = Fixture::new();
+    let parent = fixture.0.join("parent");
+    let job = fixture.0.join("child");
+    for path in [&parent, &job] {
+        fsutil::ensure_dir(&path.join("refs")).unwrap();
+    }
+    let manifest =
+        json!({"items":[{"id":"R1","text":"old","name":"A.pptx"}],"images":[],"omitted":0})
+            .to_string();
+    fs::write(parent.join("refs/manifest.json"), &manifest).unwrap();
+    let old =
+        json!({"refs_digest":fsutil::sha(manifest.as_bytes()),"slide_source":fsutil::sha(b"old")});
+    fs::write(job.join("refs/original.pptx"), b"replacement").unwrap();
+    fs::write(
+        job.join("refs/manifest.json"),
+        json!({"items":[{"id":"R1","text":"new","name":"B.pptx"}],"images":[],"omitted":0})
+            .to_string(),
+    )
+    .unwrap();
+    let new = json!({"indexed_refs":true,"deck_digest":fsutil::sha(b"replacement"),"deck_runs":{}});
+    let mut next = json!({"kind":"document","document_formats":["pptx"],"info":{}});
+    packet::merge_refs(&mut next, &job, &new, &old, &parent).unwrap();
+    assert_eq!(next["slide_ref"], "R2");
+    assert_eq!(fs::read(job.join("refs/R2")).unwrap(), b"new");
 }

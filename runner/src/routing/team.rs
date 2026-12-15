@@ -229,18 +229,8 @@ fn ask(
         std::process::id(),
         Utc::now().timestamp_micros()
     );
-    invoke(
-        base,
-        s,
-        key,
-        model,
-        effort,
-        prompt,
-        images,
-        &tag,
-        budget.initial,
-    )
-    .map_err(|e| Failure::from_error(&e))
+    invoke(base, s, key, model, effort, prompt, images, &tag, budget)
+        .map_err(|e| Failure::from_error(&e))
 }
 
 type Finding = (Value, Map<String, Value>);

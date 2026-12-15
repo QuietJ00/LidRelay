@@ -32,7 +32,8 @@ pub(super) fn prompt(s: &Value, ix: usize, data: &mut Value, format: &str) -> St
         data["source_runs"] = if yes(&s["indexed_refs"])
             && s["slide_runs"].as_object().is_some_and(Map::is_empty)
         {
-            json!("Read @R1 with inspect. Each line contains [exact run ID, text]. Only edit inspected IDs.")
+            let reference = s["slide_ref"].as_str().unwrap_or("R1");
+            json!(format!("Read @{reference} with inspect. Each line contains [exact run ID, text]. Only edit inspected IDs."))
         } else {
             s["slide_runs"].clone()
         };

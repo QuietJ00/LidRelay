@@ -59,11 +59,12 @@ pub(crate) fn invoke(
     prompt: &str,
     images: &[String],
     tag: &str,
-    timeout: u64,
+    timeout: impl Into<Budget>,
 ) -> Result<Value, String> {
     assert!(workspace::safe_tag(tag));
     assert!(images.iter().all(|p| Path::new(p).is_absolute()));
-    assert!(timeout > 0);
+    let timeout = timeout.into();
+    assert!(timeout.initial > 0 && timeout.initial <= timeout.maximum);
     let mut tags = TAGS.lock().unwrap();
     assert!(!tags.contains(&tag.to_owned()));
     tags.push(tag.into());

@@ -151,6 +151,11 @@ fn verifies_cache_digest_provenance_receipt_and_version_before_exposing_roots() 
 fn checked_upgrade_requires_the_same_version_and_no_installed_dependents() {
     let f = Fixture::new();
     let mut brew = FakeBrew::new(&f);
+    // The previously installed version disappeared after the approval dialog opened.
+    assert!(matches!(
+        apply(&brew, "tree", &json!({"tree":"1.0"})),
+        Err(InstallError::Upgrade(_))
+    ));
     brew.outdated = true;
     let needs = apply(&brew, "tree", &json!({"tree":"1.0"}));
     assert!(matches!(needs, Err(InstallError::Upgrade(ref changes)) if changes["tree"] == "2.0"));

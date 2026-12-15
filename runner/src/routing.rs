@@ -11,8 +11,7 @@ pub(crate) mod tests;
 
 pub use cache::{record, record_review};
 pub use models::invoke_adaptive;
-#[cfg(test)]
-use models::Budget;
+pub use models::Budget;
 pub use team::{advice, prepare};
 
 const PROVIDERS: [&str; 3] = ["CLAUDE", "CODEX", "ANTIGRAVITY"];

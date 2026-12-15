@@ -18,7 +18,14 @@ pub fn python_root(base: &Path) -> Result<PathBuf, String> {
         .parent()
         .and_then(Path::parent)
         .ok_or("Invalid Python runtime")?;
-    if base.starts_with(root)
+    let sibling_storage = base.parent().is_some_and(|p| {
+        p.ends_with(".local/share")
+            && root.starts_with(p)
+            && !root.starts_with(p.join("uv/python"))
+            && root != venv
+    });
+    if sibling_storage
+        || base.starts_with(root)
         || root.starts_with(base) && root != venv
         || root.parent().and_then(Path::parent).is_none()
     {

@@ -19,18 +19,19 @@ pub fn invoke(
     prompt: &str,
     images: &[String],
     tag: &str,
-    timeout: u64,
+    timeout: impl Into<routing::Budget>,
 ) -> Result<Value, String> {
     let exe = provider::tool(provider).ok_or("CLI 설치가 필요합니다.")?;
     let job = job_path(base, s)?;
-    let timeout = if let Some(t) = s["mission"]["deadline"].as_i64() {
+    let budget = timeout.into();
+    let maximum = if let Some(t) = s["mission"]["deadline"].as_i64() {
         let left = t - Utc::now().timestamp();
         if left <= 0 {
             return Err("목표 시간 한도 도달".into());
         }
-        timeout.min(left as u64)
+        budget.maximum.min(left as u64)
     } else {
-        timeout
+        budget.maximum
     };
     provider::Request {
         base,
@@ -41,7 +42,8 @@ pub fn invoke(
         prompt,
         images,
         tag,
-        timeout,
+        timeout: budget.initial.min(maximum),
+        maximum,
     }
     .send(&exe, &job)
 }
@@ -181,6 +183,12 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{prompt}\n{instructions}\n{skills}");
+            let images = if phase == 2 && key != "CODEX" && !images.is_empty() {
+                request.push_str("\nNo images are attached to this independent review. Ignore attached_now. Check the submitted text, source changes and test evidence only. Do not claim a visual inspection.");
+                &[][..]
+            } else {
+                images
+            };
             if stream && stage == "도구 선택" {
                 request.push_str("\nFor answer or finish write tool first, then summary, then remaining fields. No wrapper, JSON only.")
             }
@@ -361,7 +369,7 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
     if args.get(1).map(String::as_str) == Some("--attempt") {
         let token = args.get(2).ok_or("실행 ID 오류")?;
         if s["attempt_id"] != *token
-            || !s["authorized"].is_null()
+            || (!s["authorized"].is_null() && !(stale && s["authorized"]["tool"] == "homebrew"))
             || !s["inflight"].is_null()
             || !s["active_command"].is_null()
             || !(stale || matches!(status, Some("interrupted" | "failed" | "paused_quota")))
@@ -400,6 +408,19 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
     let _cli = (!publishing)
         .then(|| settings::guard_cli_updates(base))
         .transpose()?;
+    if stale
+        && s["authorized"]["tool"] == "homebrew"
+        && s["inflight"].is_null()
+        && s["active_command"].is_null()
+    {
+        // A lost worker must never consume the previous attempt's authorization.
+        let items = s["authorized"]["packages"]
+            .as_array()
+            .ok_or("Invalid interrupted install")?
+            .clone();
+        s["installing_items"] = json!(items);
+        s["installing_upgrades"] = s["authorized"]["upgrades"].clone();
+    }
     start_state(&mut s, keep_quota)?;
     save(base, &s)?;
     let result: Result<(), String> = (|| {

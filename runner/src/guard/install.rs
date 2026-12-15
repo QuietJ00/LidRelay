@@ -420,6 +420,14 @@ fn apply(
             changes.insert(token.clone(), json!(bottle.version));
         }
     }
+    for (token, bottle) in &bottles {
+        if approved
+            .get(token)
+            .is_some_and(|version| version != &bottle.version)
+        {
+            changes.insert(token.clone(), json!(bottle.version));
+        }
+    }
     if changes
         .iter()
         .any(|(token, version)| approved.get(token) != Some(version))

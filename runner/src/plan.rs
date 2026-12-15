@@ -70,6 +70,7 @@ pub fn run(base: &Path) -> Result<(), String> {
                 images: &[],
                 tag: key,
                 timeout: 600,
+                maximum: 600,
             };
             let Ok(reply) = query.send(&exe, &dir) else {
                 crate::check(base, &req)?;

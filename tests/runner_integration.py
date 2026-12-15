@@ -150,6 +150,16 @@ def test_stale_install(binary, home):
     run.command('resume', run.ident, '--attempt', token)
     assert run.snapshot() == recovered
 
+    # A crash before the installer consumes a grant needs a fresh decision too.
+    early = run.seed(kind='run', worker_pid=dead.pid, attempt_id=token,
+                     authorized={'tool':'homebrew','packages':['formula:fixture']})
+    early['info']['status'] = 'running'
+    run.write(early)
+    run.ui_resume(token)
+    wait(lambda: run.snapshot().get('pending') and 'worker_pid' not in run.snapshot())
+    assert run.snapshot()['pending']['action']['packages'] == ['formula:fixture']
+    assert not run.snapshot().get('authorized') and not run.calls()
+
     # A crash after dispatch leaves an uncertain side effect. Resume checks the
     # journal before opening a provider session or executing the command.
     state = run.seed(worker_pid=dead.pid, attempt_id=token, agent_dispatch={'tool': 'shell'})

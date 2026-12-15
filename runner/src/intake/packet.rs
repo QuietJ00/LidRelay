@@ -212,11 +212,11 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
     };
     let deck = if slide {
         if !packet["slide_runs"].is_object()
-            || !images.is_empty()
+            || (!automatic && !images.is_empty())
             || !((formats == &json!(["pptx"])
                 && (items.is_empty()
                     || (truth(&packet["indexed_slides"]) && spool.is_some() && items.len() == 1)))
-                || (automatic && items.len() == 1))
+                || (automatic && !items.is_empty() && items[0]["sha256"] == packet["slide_source"]))
         {
             return Err("Invalid PPTX request".into());
         }
@@ -493,6 +493,25 @@ pub(super) fn merge_refs(
     let new_data = fsutil::json_file(&dir.join("manifest.json"))?;
     if array(&old_data, "items")?.len() + array(&new_data, "items")?.len() > 3000 {
         return Err("누적 첨부 자료가 너무 많습니다.".into());
+    }
+    if new_deck.is_some() {
+        next["slide_ref"] = json!(format!("R{}", array(&old_data, "items")?.len() + 1));
+    } else if array(&new_data, "items")?
+        .iter()
+        .any(|item| text(&item["name"]).to_ascii_lowercase().ends_with(".pptx"))
+    {
+        for key in [
+            "slide_source",
+            "slide_runs",
+            "deck_digest",
+            "deck_runs",
+            "slide_ref",
+        ] {
+            state::remove(next, key);
+        }
+        if next["kind"] == "document" && old["slide_source"].is_string() {
+            return Err("편집할 프레젠테이션을 한 개만 선택하세요.".into());
+        }
     }
     let indexed = truth(&old["indexed_refs"])
         || truth(&state["indexed_refs"])

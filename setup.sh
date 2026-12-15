@@ -45,7 +45,7 @@ from pathlib import Path
 import sys
 base = Path(sys.argv[1]).resolve()
 root = Path(sys.executable).resolve().parent.parent
-if root in base.parents or base == root or base in root.parents or len(root.parents) < 2:
+if root in base.parents or (root.is_relative_to(base.parent) and not root.is_relative_to(base.parent/"uv/python")) or len(root.parents) < 2:
     sys.exit("Choose a dedicated Python installation outside the worker storage.")
 PYTHON
 "$python" -m venv "$base/doc-runtime"

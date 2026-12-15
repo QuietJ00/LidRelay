@@ -647,6 +647,7 @@ pub(super) fn continue_project(
             "document_formats",
             "slide_source",
             "slide_runs",
+            "slide_ref",
             "tool_evidence",
             "automatic",
             "deck_digest",
