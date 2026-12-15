@@ -281,7 +281,9 @@ fn concurrent_specialists_preserve_files_and_detect_conflicts() {
     assert_eq!(s, restored);
     let before = advice(&s);
     assert!(before.contains("alternatives"));
-    s["steps"] = json!([{"tool":"shell"},{"tool":"shell"},{"tool":"shell"}]);
+    s["steps"] = json!([{"tool":"read"},{"tool":"web"},{"tool":"shell","result":{"exit":1}}]);
+    assert!(advice(&s).contains("alternatives"));
+    s["steps"][2]["result"]["exit"] = json!(0);
     let later = advice(&s);
     assert!(!later.contains("alternatives"));
     assert!(later.contains("확인 / Checked"));

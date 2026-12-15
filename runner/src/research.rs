@@ -30,7 +30,18 @@ fn sources(s: &Value) -> Vec<&str> {
         if url.len() > 512
             || url.contains(['?', '#', '@', '\\'])
             || url.chars().any(|c| c.is_control() || c.is_whitespace())
-            || host.is_empty()
+            || !host.contains('.')
+            || host.rsplit('.').next().is_none_or(|tld| {
+                tld.len() < 2
+                    || !tld.bytes().all(|b| b.is_ascii_alphabetic())
+                    || matches!(
+                        tld.to_ascii_lowercase().as_str(),
+                        "local" | "localhost" | "internal" | "lan" | "home"
+                    )
+            })
+            || host
+                .split('.')
+                .any(|part| part.is_empty() || part.starts_with('-') || part.ends_with('-'))
             || !host
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
@@ -98,7 +109,7 @@ pub fn ledger(s: &Value, answer: &str) -> Value {
 #[test]
 fn references_follow_successful_receipts() {
     let row = |url: &str, exit: i32| json!({"tool":"web","request":{"tool":"web","url":url},"result":{"exit":exit,"output":"body"}});
-    let s = json!({"task":"/research topic","steps":[row("https://example.org/a",0),row("https://example.org/a",0),row("https://example.org/b",1),row("https://example.org/c?t=secret",0),row("https://other.org/",0)]});
+    let s = json!({"task":"/research topic","steps":[row("https://example.org/a",0),row("https://example.org/a",0),row("https://example.org/b",1),row("https://127.0.0.1/",0),row("https://test.local/",0),row("https://example.org/c?t=secret",0),row("https://other.org/",0)]});
     assert_eq!(
         ledger(&s, "@W10 @W1suffix @W0 @W2. @W3"),
         json!([{"id":"W1","url":"https://example.org/a","cited":false},{"id":"W2","url":"https://other.org/","cited":true}])

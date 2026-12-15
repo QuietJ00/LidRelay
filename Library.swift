@@ -14,7 +14,7 @@ struct ResearchList: View {
             HStack {
                 Text("웹 조회 기록").font(.headline)
                 Spacer()
-                CopyResponse(text: sources.map { "@" + $0.id + " " + $0.url }.joined(separator: "\n"))
+                CopyResponse(text: sources.map { "@" + $0.id + " " + $0.url }.joined(separator: "\n"), title: "출처 복사")
             }
             Divider()
             ScrollView {
@@ -598,6 +598,7 @@ private struct StudioDivider: View {
 }
 private struct CopyResponse: View {
     let text: String
+    var title: LocalizedStringKey = "답변 복사"
     @PanelState private var copied = false
     var body: some View {
         Button {
@@ -606,13 +607,13 @@ private struct CopyResponse: View {
             copied = board.setString(text, forType: .string)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
         } label: {
-            Label(copied ? "복사됨" : "답변 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? "복사됨" : title, systemImage: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 11, weight: .medium))
                 .frame(minWidth: 78, minHeight: 24, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(.secondary)
-        .help("답변 복사")
+        .help(Text(title))
     }
 }
 struct StudioView: View {
