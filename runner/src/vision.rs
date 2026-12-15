@@ -124,9 +124,10 @@ impl Workspace {
         }
         // Strict denies even an explicitly granted image read in agy 1.5.31.
         // Pin request-review rather than inheriting Auto/Turbo. The only
-        // workspace entries are verified images and every other permission
-        // category is denied regardless of inherited user grants.
-        let policy = json!({"toolPermission":"request-review","agentMode":"","allowNonWorkspaceAccess":false,"permissions":{"allow":allow,"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}});
+        // workspace entries are verified images. Deny by CLI permission
+        // category, not tool name (e.g. edit_file checks write_file).
+        // https://antigravity.google/docs/permissions/?tab=cli
+        let policy = json!({"toolPermission":"request-review","agentMode":"","allowNonWorkspaceAccess":false,"permissions":{"allow":allow,"deny":["write_file(*)","command(*)","unsandboxed(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}});
         Ok((policy.to_string(), instruction))
     }
     pub fn root(&self) -> Result<&Path, String> {
@@ -201,6 +202,7 @@ fn encoding_and_read_evidence() {
     );
     for operation in [
         "write_file",
+        "unsandboxed",
         "command",
         "mcp",
         "execute_url",

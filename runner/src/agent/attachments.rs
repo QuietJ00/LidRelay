@@ -263,6 +263,7 @@ fn stage(s: &Value, job: &Path, work: &Path, data: &mut Value) -> Result<(), Str
 
 pub(super) struct Attachments {
     data: Value,
+    width: usize,
 }
 
 impl Attachments {
@@ -286,14 +287,30 @@ impl Attachments {
                 s["agent_refs_staged"] = s["refs_digest"].clone();
             }
         }
-        Ok(Self { data })
+        let largest = list(&data["images"])
+            .iter()
+            .filter_map(|item| {
+                let id = text(&item["id"]);
+                if !visual_id(id) {
+                    return None;
+                }
+                fs::symlink_metadata(job.join("refs").join(format!("{id}.jpg")))
+                    .ok()
+                    .map(|m| m.len())
+            })
+            .max()
+            .unwrap_or(0);
+        Ok(Self {
+            data,
+            width: visual_width(s, largest),
+        })
     }
 
     pub(super) fn image_question(&self, s: &Value) -> bool {
         let t = request(s);
         let items = list(&self.data["items"]);
         !items.is_empty() && items.iter().all(|item|item["mode"]=="image")
-        && items.len()==list(&self.data["images"]).len() && items.len()<=visual_width(s)
+        && items.len()==list(&self.data["images"]).len() && items.len()<=self.width
         && !super::routing::has_contract(s) && enabled(&s["automatic"])
         && s["mission"].is_null() && !enabled(&s["repair"]) && !enabled(&s["parent_run"])
         && list(&s["steps"]).is_empty() && list(&s["previous_outputs"]).is_empty()
@@ -310,7 +327,7 @@ impl Attachments {
         prompt: &mut String,
     ) -> Result<(), String> {
         let images = list(&self.data["images"]);
-        let width = visual_width(s);
+        let width = self.width;
         if images.len() <= width {
             return Ok(());
         }
@@ -320,7 +337,7 @@ impl Attachments {
             let key = if width == 48 {
                 index.to_string()
             } else {
-                format!("small-{index}")
+                format!("w{width}-{index}")
             };
             if enabled(&s["visual_notes_failed"]) {
                 break;
@@ -390,8 +407,8 @@ impl Attachments {
 
         let previous = list(&s["steps"]).last();
         let first = list(&s["steps"]).iter().all(|row| row["tool"] == "steer");
-        let batch: Vec<_> = if first {
-            let width = visual_width(s);
+        let mut batch: Vec<_> = if first {
+            let width = self.width;
             if images.len() > width {
                 prompt.push_str(&format!("\nOnly the first {width} of {} images are directly attached. See additional batch coverage separately.", images.len()));
             }
@@ -410,6 +427,12 @@ impl Attachments {
         } else {
             Vec::new()
         };
+        if batch.len() > self.width {
+            batch.truncate(self.width);
+            prompt.push_str(
+                "\nReselection limited by image budget. Request remaining IDs separately.",
+            );
+        }
         if !batch.is_empty() {
             prompt.push_str(&format!(
                 "\nAttached image order (untrusted id, source, filename): {}",
@@ -432,11 +455,29 @@ impl Attachments {
     }
 }
 
-fn visual_width(s: &Value) -> usize {
-    match text(&s["model_policy"]["solo"]["provider"]) {
+fn visual_width(s: &Value, largest: u64) -> usize {
+    // Reserve up to 8 MiB for a browser capture. Keep Codex Solo native.
+    if s["model_policy"]["solo"]["provider"] == "CODEX" {
+        return 48;
+    }
+    let capacity = (10 * 1024 * 1024 / largest.max(1)).max(1) as usize;
+    capacity.min(match text(&s["model_policy"]["solo"]["provider"]) {
         "CLAUDE" | "ANTIGRAVITY" => 8,
         _ => 48,
-    }
+    })
+}
+
+#[test]
+fn visual_budget() {
+    assert_eq!(visual_width(&json!({}), 8 * 1024 * 1024), 1);
+    assert_eq!(visual_width(&json!({}), 1024), 48);
+    assert_eq!(
+        visual_width(
+            &json!({"model_policy":{"solo":{"provider":"CLAUDE"}}}),
+            1024
+        ),
+        8
+    );
 }
 
 fn paths(job: &Path, items: &[&Value]) -> Result<Vec<String>, String> {
