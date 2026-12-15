@@ -502,7 +502,7 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
             let name = stage_name(string(&r["stage"]));
             json!({"name":name,"cycle":either(&r["cycle"],&json!(1)),
                "provider":either(&r["actual"],either(&r["provider_attempted"],&json!("—"))),
-               "model":display(&r["model_requested"]),"skills":r["skills"],"helpers":r["helpers"],
+               "model":display(&r["model_requested"]),"effort":r["effort"].as_str(),"usage":r["usage"].as_array(),"skills":r["skills"],"helpers":r["helpers"],
                "capabilityWarning":r["capability_warning"],
                "status":if status == "retry_exhausted" { "재시도 한도" } else { label(status) },
                "duration":duration,"retries":ruby_array(&r["retries"]).len()})

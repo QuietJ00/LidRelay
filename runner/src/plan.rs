@@ -79,7 +79,7 @@ pub fn run(base: &Path) -> Result<(), String> {
                 timeout: 600,
                 maximum: 600,
             };
-            let Ok(reply) = query.send(&exe, &dir) else {
+            let Ok(reply) = query.send(&exe, &dir, &mut serde_json::Value::Null) else {
                 crate::check(base, &req)?;
                 continue;
             };

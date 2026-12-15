@@ -1,0 +1,113 @@
+//! Only CLI metadata is measured. Never take usage from the model's answer.
+use serde_json::{json, Value};
+
+pub fn observe(out: &mut Value, provider: &str, event: &Value) {
+    let r = &event["result"];
+    let (name, u) = match provider {
+        "CODEX" if event["method"] == "thread/tokenUsage/updated" => {
+            (&Value::Null, &event["params"]["tokenUsage"]["total"])
+        }
+        "CODEX" if event["id"] == 2 => (&r["model"], &Value::Null),
+        "CLAUDE" if event["type"] == "assistant" => (&event["message"]["model"], &Value::Null),
+        "CLAUDE" if event["type"] == "result" => (&event["model"], &event["usage"]),
+        "ANTIGRAVITY" if event["event"] == "result" => (&r["model"], r.get("usage").unwrap_or(r)),
+        _ => return,
+    };
+    if let Some(id) = name.as_str().filter(|v| {
+        v.len() <= 120
+            && !v.is_empty()
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_:./".contains(&b))
+    }) {
+        out["reported"] = json!(id);
+    }
+    let field = |a: &str, b: &str| {
+        u[a].as_u64()
+            .or_else(|| u[b].as_u64())
+            .filter(|&v| v <= 1_000_000_000)
+    };
+    if let (Some(mut input), Some(output)) = (
+        field("inputTokens", "input_tokens"),
+        field("outputTokens", "output_tokens"),
+    ) {
+        let cache = field("cachedInputTokens", "cache_read_input_tokens");
+        if provider == "CLAUDE" {
+            input += cache.unwrap_or_default()
+                + field("cache_creation_input_tokens", "cacheCreationInputTokens")
+                    .unwrap_or_default();
+        }
+        out["input"] = json!(input);
+        out["output"] = json!(output);
+        out["cached"] = json!(cache.filter(|&v| v <= input));
+    }
+}
+
+pub fn record(row: &mut Value, receipt: Value) {
+    if receipt.is_null() {
+        return;
+    }
+    if !row["usage"].is_array() {
+        row["usage"] = json!([]);
+    }
+    row["usage"].as_array_mut().unwrap().push(receipt);
+}
+
+pub fn reached(state: &Value) -> bool {
+    let Some(limit) = state["mission"]["tokenThreshold"].as_u64() else {
+        return false;
+    };
+    let used = state["info"]["stages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|stage| stage["usage"].as_array().into_iter().flatten())
+        .flat_map(|row| [row["input"].as_u64(), row["output"].as_u64()])
+        .flatten()
+        .fold(0u64, u64::saturating_add);
+    used >= limit
+}
+
+#[test]
+fn threshold_uses_reported_totals_once() {
+    let mut state =
+        json!({"info":{"stages":[{"usage":[{"input":20000,"cached":16000,"output":5000}]}]}});
+    assert!(!reached(&state));
+    state["mission"] = json!({"tokenThreshold":50000});
+    assert!(!reached(&state));
+    state["mission"]["tokenThreshold"] = json!(25000);
+    assert!(reached(&state));
+}
+
+#[test]
+fn only_last_cumulative_report_counts() {
+    let mut x = Value::Null;
+    observe(
+        &mut x,
+        "CODEX",
+        &json!({"method":"item/agentMessage/delta","inputTokens":3}),
+    );
+    assert!(x.is_null());
+    for n in [1, 2] {
+        observe(
+            &mut x,
+            "CODEX",
+            &json!({"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":14679,"cachedInputTokens":11008,"outputTokens":n}}}}),
+        );
+    }
+    assert_eq!(x, json!({"input":14679,"cached":11008,"output":2}));
+    let mut y = Value::Null;
+    observe(
+        &mut y,
+        "CLAUDE",
+        &json!({"type":"result","usage":{"input_tokens":2,"cache_read_input_tokens":649,"cache_creation_input_tokens":4682,"output_tokens":19}}),
+    );
+    assert_eq!(y["input"], 5333);
+    let mut z = Value::Null;
+    observe(
+        &mut z,
+        "ANTIGRAVITY",
+        &json!({"event":"result","result":{"model":"neon-low","usage":{"input_tokens":11471,"output_tokens":198}}}),
+    );
+    assert_eq!(z["output"], 198);
+    assert_eq!(z["reported"], "neon-low");
+}

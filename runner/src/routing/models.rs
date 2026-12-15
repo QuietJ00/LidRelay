@@ -2,7 +2,26 @@
 use super::tests::{check, invoke, save};
 use super::{flag, list, model_phase, PROVIDERS};
 #[cfg(not(test))]
-use crate::{check, invoke, save};
+use crate::{check, runtime::metered, save};
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn metered(
+    base: &Path,
+    s: &Value,
+    provider: &str,
+    model: &str,
+    effort: &str,
+    prompt: &str,
+    images: &[String],
+    tag: &str,
+    timeout: u64,
+    _row: &mut Value,
+) -> Result<Value, String> {
+    invoke(
+        base, s, provider, model, effort, prompt, images, tag, timeout,
+    )
+}
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -222,8 +241,8 @@ pub fn invoke_adaptive(
         prompt.to_owned()
     };
     check(base, s)?;
-    let first = invoke(
-        base, s, provider, model, effort, &request, images, tag, timeout,
+    let first = metered(
+        base, s, provider, model, effort, &request, images, tag, timeout, row,
     );
     check(base, s)?;
     let escalate = |answer: &Value| {
@@ -281,7 +300,7 @@ pub fn invoke_adaptive(
         s["mission"]["used"] = json!(used + 1);
         save(base, s)?;
     }
-    let second = invoke(
+    let second = metered(
         base,
         s,
         provider,
@@ -291,6 +310,7 @@ pub fn invoke_adaptive(
         images,
         &promoted_tag,
         timeout,
+        row,
     );
     check(base, s)?;
     second.and_then(|answer| {

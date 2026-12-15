@@ -153,7 +153,7 @@ pub struct Request<'a> {
     pub maximum: u64,
 }
 impl Request<'_> {
-    pub fn send(&self, exe: &Path, job: &Path) -> Result<Value, String> {
+    pub fn send(&self, exe: &Path, job: &Path, receipt: &mut Value) -> Result<Value, String> {
         let Self {
             base,
             state,
@@ -307,6 +307,7 @@ impl Request<'_> {
                     .map_err(|e| classify(&e))?;
                 write_codex(stdin, &frame, base, state, deadline)?;
             }
+            crate::meter::observe(receipt, provider, &e);
             if let Some((delta, reset)) = decoder.feed(provider, &e) {
                 if let Some(p) = &mut preview {
                     p.append(delta, reset)
@@ -410,7 +411,7 @@ printf '%s\n' "$$" > ../../child-pid
             maximum: if stop { 30 } else { 1 },
             timeout: if stop { 30 } else { 1 },
         }
-        .send(&exe, &root.0);
+        .send(&exe, &root.0, &mut Value::Null);
         let elapsed = start.elapsed();
         assert_eq!(fs::read(root.0.join("turn-byte")).unwrap(), b"{");
         let pid = fs::read_to_string(root.0.join("child-pid"))
@@ -458,7 +459,7 @@ printf '%s\n' "$$" > ../../child-pid
             .join(format!("lr-stream-test-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let s = json!({"attempt_id":"00000000000000000000000000000000"});
-        let result=Request{base:&root,state:&s,provider:&key,model:"default",effort:"low",prompt:r#"No tools. Respond only with this exact JSON: {"tool":"answer","summary":"OK"}"#,images:&[],tag:"agent-1",timeout:65,maximum:65}.send(&exe,&root);
+        let result=Request{base:&root,state:&s,provider:&key,model:"default",effort:"low",prompt:r#"No tools. Respond only with this exact JSON: {"tool":"answer","summary":"OK"}"#,images:&[],tag:"agent-1",timeout:65,maximum:65}.send(&exe,&root,&mut Value::Null);
         fs::remove_dir_all(root).unwrap();
         assert_eq!(result.unwrap()["summary"], "OK");
     }

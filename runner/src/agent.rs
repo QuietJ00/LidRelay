@@ -229,6 +229,7 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
             if attachments.is_none() {
                 attachments = Some(attachments::Attachments::load(s, &job, &work)?);
             }
+            let quick = quality::quick(s);
             let mut prompt = quality::prompt(s);
             prompt.push_str(&steering.context(s));
             match mission::context(base, s) {
@@ -243,7 +244,9 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
             if quality::visual_guidance(s) && attachments::stage_fonts(&canonical, &work)? {
                 prompt.push_str("\nFor Korean PDFs and drawings embed .lr-Regular.ttf and .lr-Bold.ttf with ReportLab TTFont. Use labeled paths, arrows and aligned timing grids. Refer to figures from the text. Wrap cells and preserve writing space.");
             }
-            extension_prompt(&canonical, s, &mut prompt);
+            if !quick {
+                extension_prompt(&canonical, s, &mut prompt);
+            }
             let refs = attachments.as_ref().unwrap();
             let (paths, batch) = match refs.context(base, s, &job, &work, &mut prompt) {
                 Ok(context) => context,
@@ -272,6 +275,14 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
                     break;
                 }
             };
+            if quick && proposal["tool"] != "answer" {
+                // Escalate only to the normal planner on the pinned provider.
+                push(
+                    &mut s["steps"],
+                    json!({"tool":"steer","summary":"Use full planner"}),
+                );
+                continue;
+            }
             remove(s, "browser_image");
             attachments::remember(s, &batch, text(&proposal["visual_notes"]));
             install_requests(s, &proposal);

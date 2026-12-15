@@ -9,6 +9,8 @@ pub(super) fn limit(s: &Value) -> Option<&'static str> {
     let m = &s["mission"];
     if m.is_null() {
         None
+    } else if crate::meter::reached(s) {
+        Some("단계 토큰 예산 도달")
     } else if chrono::Utc::now().timestamp() >= m["deadline"].as_i64().unwrap_or_default() {
         Some("목표 시간 한도 도달")
     } else if m["used"].as_u64().unwrap_or_default() >= m["limit"].as_u64().unwrap_or_default() {
