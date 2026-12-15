@@ -2,9 +2,30 @@ import Foundation
 
 // Exercise the same payload boundary as libraryCall, including older runners.
 func checkEnvironmentContract() throws {
+    precondition(GitHubRepo.name("깃허브에 비공개 레포 my-test 만들어줘") == "my-test")
+    precondition(GitHubRepo.name("깃허브에 공개 레포 my-test 만들어줘") == nil)
+    precondition(GitHubRepo.name("깃허브에 비공개 레포 ../foo 생성") == nil)
+    precondition(GitHubRepo.name("깃허브에 비공개 레포 repo.git 생성") == nil)
+    precondition(Endpoint.prepare(Process(), mode: "stream fake; ls") != nil)
+    let frame = try JSONDecoder().decode(Turn.self, from: Data("""
+        {"id":"test","request":"Hello","answer":"","files":[],"attachments":[],"streamText":"한글 😄"}
+        """.utf8))
+    precondition(frame.streamText == "한글 😄")
     func decode(_ json: String) throws -> LibraryReply {
         try JSONDecoder().decode(LibraryReply.self, from: Data(json.utf8))
     }
+    var patch = FilePatch("test", Data("처음\n같음\n끝\n".utf8), Data("시작\n같음\n완료\n".utf8))
+    precondition(patch.sections.count == 2)
+    patch.selected = [1]
+    precondition(patch.output() == Data("처음\n같음\n완료\n".utf8))
+    patch.selected = []
+    precondition(patch.output() == patch.before)
+    let active = try JSONDecoder().decode(Conversation.self, from: Data("""
+        {"id":"job","thread":"t","folder":"","title":"Test","status":"running","label":"running",
+         "profile":"balanced","pinned":false,"archived":false,"finished":false,"time":1,
+         "attemptID":"test","resumable":false}
+        """.utf8))
+    precondition(active.isActive && active.attemptID == "test" && active.resumable == false)
     let scan = try decode("""
         {"tools":[{"id":"node","name":"Node.js","found":true,"version":"24.21.0","installable":true,"relevant":false},
                   {"id":"go","name":"Go","found":false}],
@@ -18,6 +39,10 @@ func checkEnvironmentContract() throws {
         """)
     precondition(list.upgrades?["formula:node"] == "25")
     precondition(list.tools?.first?.pendingUpgrades.isEmpty == true && list.tools?.first?.installable == false)
+    var upgrade = DevTool(id:"formula:node",name:"node",found:true,version:"24",latest:"25")
+    precondition(upgrade.confirmedVersions == ["node":"25"])
+    upgrade.pendingUpgrades = ["node":"26", "icu4c":"78"]
+    precondition(upgrade.confirmedVersions == upgrade.pendingUpgrades)
     let approval = try decode(#"{"upgradeNeeded":{"node":"25"}}"#)
     precondition(approval.upgradeNeeded?["node"] == "25")
     do {
@@ -27,4 +52,51 @@ func checkEnvironmentContract() throws {
         precondition(key.stringValue == "found")
     }
     print("Environment response checks passed")
+}
+
+import AppKit
+import WebKit
+
+@MainActor func checkOfflineArtifact() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".html")
+    let html = """
+    <button onclick="this.textContent='done'">Start</button>
+    <script>
+    addEventListener('message', async () => {
+      document.querySelector('button').click();
+      let blocked = false;
+      try { await fetch('data:text/plain,blocked'); } catch { blocked = true; }
+      parent.postMessage(document.querySelector('button').textContent + ':' + blocked, '*')
+    })
+    </script>
+    """
+    try Data(html.utf8).write(to: url)
+    let tab = PreviewTab()
+    defer { tab.dispose(); try? FileManager.default.removeItem(at: url) }
+    tab.read(url)
+    for _ in 0..<150 {
+        if tab.browser != nil && !tab.loading { break }
+        try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    guard let web = tab.browser else { throw CocoaError(.fileReadUnknown) }
+    for mode in [false, true, false] {
+        tab.displayHTML(interactive: mode)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let value: String = try await withCheckedThrowingContinuation { continuation in
+        web.callAsyncJavaScript("""
+        return await new Promise(resolve => {
+            addEventListener("message", e=>resolve(e.data), {once:true});
+            document.querySelector("iframe").contentWindow.postMessage("test","*");
+            setTimeout(()=>resolve("stopped"), 900)
+        })
+        """, arguments: [:], in: nil, in: .page) { result in
+            continuation.resume(with: result.map { $0 as? String ?? "" })
+        }
+        }
+        guard value == (mode ? "done:true" : "stopped") else {
+            print("Unexpected artifact state", mode, String(describing: value))
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+    print("PASS offline artifact start, button, connection policy, stop")
 }

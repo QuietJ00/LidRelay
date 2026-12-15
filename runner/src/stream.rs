@@ -1,0 +1,442 @@
+// Convert only user-facing deltas. Never interpret tool arguments, reasoning,
+// reviewer output or a truncated JSON fragment as a completed response.
+use regex::Regex;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
+
+static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^\s*\{\s*"tool"\s*:\s*"(answer|finish)"\s*,\s*"summary"\s*:\s*""#).unwrap()
+});
+static CLOSING: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\s*\{\s*"summary"\s*:\s*""#).unwrap());
+static TAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(agent|closing)-[1-9][0-9]{0,5}(-promoted)?(-retry[1-9])?$").unwrap()
+});
+static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]{20,})").unwrap()
+});
+
+fn preview(raw: &str, closing: bool) -> Option<String> {
+    let start = if closing { &CLOSING } else { &PREFIX }.find(raw)?.end();
+    let mut escaped = false;
+    let mut end = start;
+    for (i, c) in raw[start..].char_indices() {
+        if !escaped && c == '"' {
+            break;
+        }
+        if !escaped && c == '\\' {
+            escaped = true;
+            continue;
+        }
+        escaped = false;
+        end = start + i + c.len_utf8();
+    }
+    // A buffer boundary can split a JSON escape or UTF-16 surrogate pair.
+    let mut portion = &raw[start..end];
+    for _ in 0..3 {
+        if let Ok(text) = serde_json::from_str::<String>(&format!("\"{portion}\"")) {
+            if text.trim().is_empty() || SECRET.is_match(&text) {
+                return None;
+            }
+            return Some(
+                text.chars()
+                    .filter(|c| !c.is_control() || "\n\t".contains(*c))
+                    .take(48000)
+                    .collect(),
+            );
+        }
+        let slash = portion.rfind("\\u")?;
+        if portion.len() - slash > 6 {
+            return None;
+        }
+        portion = &portion[..slash];
+    }
+    None
+}
+
+pub fn current(base: &Path, s: &Value) -> Option<String> {
+    let i = &s["info"];
+    let row = i["stages"].as_array()?.last()?;
+    if s["kind"] != "agent"
+        || s["finished"] == true
+        || i["status"] != "running"
+        || row["status"] != "running"
+        || !matches!(row["stage"].as_str()?, "도구 선택" | "최종 답변")
+    {
+        return None;
+    }
+    let tag = row["stream_tag"].as_str()?;
+    if !TAG.is_match(tag) {
+        return None;
+    }
+    let id = i["run_id"].as_str()?;
+    if !crate::valid_id(id) {
+        return None;
+    }
+    let path = base.join("runs").join(id).join(format!("{tag}.out"));
+    if path.canonicalize().ok()? != path || path.metadata().ok()?.len() > 200_000 {
+        return None;
+    }
+    let data: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    if data["attempt"] != s["attempt_id"] || !data["attempt"].is_string() {
+        return None;
+    }
+    Some(data["text"].as_str()?.to_owned())
+}
+
+pub struct Preview {
+    path: PathBuf,
+    attempt: String,
+    closing: bool,
+    raw: String,
+    last: Option<Instant>,
+    dirty: bool,
+}
+impl Preview {
+    pub fn new(job: &Path, tag: &str, s: &Value) -> Option<Self> {
+        if !TAG.is_match(tag) {
+            return None;
+        }
+        Some(Self {
+            path: job.join(format!("{tag}.out")),
+            attempt: s["attempt_id"].as_str()?.into(),
+            closing: tag.starts_with("closing-"),
+            raw: String::new(),
+            last: None,
+            dirty: false,
+        })
+    }
+    pub fn append(&mut self, delta: &str, reset: bool) {
+        if reset {
+            self.raw.clear();
+            let _ = fs::remove_file(&self.path);
+            self.last = None;
+        }
+        if self.raw.len() + delta.len() > 300_000 {
+            return;
+        }
+        if delta.is_empty() {
+            return;
+        }
+        self.dirty = true;
+        self.raw.push_str(delta);
+        if self
+            .last
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(120))
+        {
+            return;
+        }
+        self.flush();
+    }
+    pub fn flush(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        self.last = Some(Instant::now());
+        if let Some(text) = preview(&self.raw, self.closing) {
+            let _ = crate::atomic(&self.path, &json!({"attempt":self.attempt,"text":text}));
+        }
+    }
+}
+impl Drop for Preview {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[derive(Default)]
+pub struct Decoder {
+    thread: String,
+    turn: String,
+    item: String,
+    message: Option<String>,
+    pub done: Option<String>,
+    pub failure: Option<String>,
+}
+impl Decoder {
+    pub fn begin(&mut self, out: &mut impl Write) -> io::Result<()> {
+        writeln!(
+            out,
+            "{}",
+            json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"lidrelay","version":env!("CARGO_PKG_VERSION")}}})
+        )
+    }
+    pub fn rpc(
+        &mut self,
+        event: &Value,
+        out: &mut impl Write,
+        model: &str,
+        effort: &str,
+        input: &Value,
+        cwd: &Path,
+    ) -> Result<(), String> {
+        let send = |out: &mut dyn Write, v: Value| writeln!(out, "{v}").map_err(|e| e.to_string());
+        if let Some(id) = event.get("id") {
+            if event.get("method").is_some() {
+                return send(
+                    out,
+                    json!({"id":id,"error":{"code":-32601,"message":"Unavailable"}}),
+                );
+            }
+            if let Some(error) = event.get("error") {
+                return Err(error["message"]
+                    .as_str()
+                    .unwrap_or("Codex error")
+                    .to_owned());
+            }
+            let result = &event["result"];
+            match id.as_u64() {
+                Some(1) => {
+                    send(out, json!({"method":"initialized","params":{}}))?;
+                    let mut p = json!({"cwd":cwd,"sandbox":"read-only","approvalPolicy":"never","ephemeral":true});
+                    if model != "default" {
+                        p["model"] = model.into()
+                    }
+                    send(out, json!({"id":2,"method":"thread/start","params":p}))?
+                }
+                Some(2) if self.thread.is_empty() => {
+                    if result["sandbox"]["type"] != "readOnly"
+                        || result["sandbox"]["networkAccess"] != false
+                        || result["approvalPolicy"] != "never"
+                    {
+                        return Err("Codex sandbox mismatch".into());
+                    }
+                    self.thread = result["thread"]["id"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("Missing thread")?
+                        .to_owned();
+                    send(
+                        out,
+                        json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"effort":effort,"input":input}}),
+                    )?
+                }
+                Some(3) => {
+                    self.turn = result["turn"]["id"]
+                        .as_str()
+                        .ok_or("Missing turn")?
+                        .to_owned()
+                }
+                _ => return Err("Unexpected Codex reply".into()),
+            }
+        }
+        Ok(())
+    }
+    pub fn feed<'a>(&mut self, provider: &str, e: &'a Value) -> Option<(&'a str, bool)> {
+        match provider {
+            "CLAUDE" => match e["type"].as_str()? {
+                "stream_event" if e["event"]["delta"]["type"] == "text_delta" => {
+                    Some((e["event"]["delta"]["text"].as_str()?, false))
+                }
+                "result" => {
+                    if e["is_error"] == true {
+                        self.failure = Some(e["result"].to_string())
+                    } else {
+                        self.done = e["result"].as_str().map(str::to_owned)
+                    }
+                    None
+                }
+                _ => None,
+            },
+            "ANTIGRAVITY" => match e["event"].as_str()? {
+                "step_update" => {
+                    let u = &e["step_update"];
+                    if u["step_type"] != "agent_response"
+                        || !matches!(u["state"].as_str()?, "ACTIVE" | "DONE")
+                    {
+                        return None;
+                    }
+                    let key = u["step_index"].as_u64()?.to_string();
+                    let reset = self.item != key;
+                    self.item = key;
+                    Some((u["text_delta"].as_str()?, reset))
+                }
+                "error" => {
+                    self.failure = Some(e["error"].to_string());
+                    None
+                }
+                "result" => {
+                    let r = &e["result"];
+                    if r["status"] != "SUCCESS" || self.done.is_some() {
+                        self.failure = Some(r["error"].to_string())
+                    } else {
+                        self.done = r["response"].as_str().map(str::to_owned)
+                    }
+                    None
+                }
+                _ => None,
+            },
+            "CODEX" => {
+                let p = &e["params"];
+                if self.thread.is_empty() || self.turn.is_empty() || p["threadId"] != self.thread {
+                    return None;
+                }
+                let m = e["method"].as_str()?;
+                if m == "turn/completed" && p["turn"]["id"] == self.turn {
+                    if p["turn"]["status"] == "completed" {
+                        self.done = self.message.take()
+                    } else {
+                        self.failure = Some(p["turn"]["error"]["message"].to_string())
+                    }
+                    return None;
+                }
+                if p["turnId"] != self.turn {
+                    return None;
+                }
+                match m {
+                    "item/started" if p["item"]["type"] == "agentMessage" => {
+                        self.item = if p["item"]["phase"] == "commentary" {
+                            String::new()
+                        } else {
+                            p["item"]["id"].as_str()?.into()
+                        };
+                        self.message = None;
+                        Some(("", true))
+                    }
+                    "item/agentMessage/delta"
+                        if !self.item.is_empty() && p["itemId"] == self.item =>
+                    {
+                        Some((p["delta"].as_str()?, false))
+                    }
+                    "item/completed"
+                        if p["item"]["type"] == "agentMessage"
+                            && p["item"]["phase"] != "commentary" =>
+                    {
+                        self.message = p["item"]["text"].as_str().map(str::to_owned);
+                        None
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+// A single read-only connection follows the visible turn. Read large checkpoints
+// only on replacement, and send deltas instead of resending the whole timeline.
+pub fn watch(base: &Path, id: &str) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if !crate::valid_id(id) {
+        return Err("작업 ID 오류".into());
+    }
+    let path = base.join("runs").join(id).join("checkpoint.json");
+    if path.canonicalize().ok().as_ref() != Some(&path) {
+        return Err("경로 오류".into());
+    }
+    let mut last = None;
+    let mut state = Value::Null;
+    let mut previous = None::<String>;
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    let start = Instant::now();
+    let mut heartbeat = start;
+    while start.elapsed() < Duration::from_secs(600) {
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            break;
+        }
+        let rev = (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
+        if last != Some(rev) {
+            state = serde_json::from_slice(&fs::read(&path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            if state["info"]["run_id"] != id
+                || state["info"]["status"] != "running"
+                || state["finished"] == true
+            {
+                break;
+            }
+            last = Some(rev);
+        }
+        let next = current(base, &state);
+        let now = Instant::now();
+        if previous != next || heartbeat.elapsed() > Duration::from_secs(5) || heartbeat == start {
+            let frame = match (&previous, &next) {
+                (Some(a), Some(b)) if b.starts_with(a) && b != a => json!({"append":&b[a.len()..]}),
+                _ if previous == next && heartbeat != start => json!({}),
+                _ => json!({"replace":next.as_deref().unwrap_or("")}),
+            };
+            if writeln!(out, "{frame}").and_then(|_| out.flush()).is_err() {
+                break;
+            }
+            previous = next;
+            heartbeat = now;
+        }
+        std::thread::sleep(Duration::from_millis(160));
+    }
+    Ok(())
+}
+pub fn sensitive(text: &str) -> bool {
+    SECRET.is_match(text)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn streams() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/streams.json")).unwrap();
+        for case in cases {
+            let mut d = Decoder {
+                thread: "t".into(),
+                turn: "u".into(),
+                ..Default::default()
+            };
+            let mut raw = String::new();
+            let mut samples = Vec::new();
+            for event in case["events"].as_array().unwrap() {
+                if let Some((text, reset)) = d.feed(case["provider"].as_str().unwrap(), event) {
+                    if reset {
+                        raw.clear()
+                    }
+                    raw.push_str(text);
+                    if let Some(v) = preview(&raw, false) {
+                        samples.push(v);
+                    }
+                    assert!(d.done.is_none());
+                }
+            }
+            assert_eq!(samples, ["완", "완료"]);
+            assert_eq!(raw, d.done.unwrap());
+        }
+    }
+    #[test]
+    fn escaped_boundary() {
+        let raw = r#"{"tool":"finish","summary":"안녕\n\"🌎\" \ud83d\ude04","files":["private"]}"#;
+        let expected = "안녕\n\"🌎\" 😄";
+        for (i, _) in raw.char_indices() {
+            if let Some(s) = preview(&raw[..i], false) {
+                assert!(expected.starts_with(&s), "{s}")
+            }
+        }
+        assert_eq!(preview(raw, false).unwrap(), expected);
+        assert_eq!(preview(r#"{"summary":"최종"#, true).unwrap(), "최종");
+        for v in [
+            r#"{"summary":"tool data"}"#,
+            r#"{"tool":"shell","summary":"abc"#,
+            r#"{"tool":"answer","summary":"ghp_abcd"#,
+        ] {
+            assert!(preview(v, false).is_none())
+        }
+    }
+    #[test]
+    fn no_untrusted_sandbox() {
+        let mut out = vec![];
+        let result = Decoder::default().rpc(
+            &json!({"id":2,"result":{"sandbox":{"type":"dangerFullAccess"}}}),
+            &mut out,
+            "default",
+            "medium",
+            &json!([]),
+            Path::new("/"),
+        );
+        assert!(result.is_err() && out.is_empty());
+    }
+}

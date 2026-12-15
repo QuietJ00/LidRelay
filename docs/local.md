@@ -4,14 +4,14 @@
 
 ## 1. 실행할 Mac 준비
 
-Apple Silicon과 macOS 14 이상을 권장합니다. 앱 빌드에는 Swift 컴파일러가, 실행기에는 시스템 Ruby와 Python이 필요합니다. 터미널에서 다음을 확인합니다.
+Apple Silicon과 macOS 14 이상을 권장합니다. 앱 빌드에는 Swift 컴파일러가, 실행기에는 Rust 컴파일러와 Cargo, Python이 필요합니다. Homebrew를 쓴다면 `brew install rust`로 준비할 수 있습니다. 터미널에서 다음을 확인합니다.
 
 ```sh
 uname -m
 sw_vers -productVersion
 xcode-select -p
 swiftc --version
-/usr/bin/ruby --version
+cargo --version
 python3.12 --version
 ```
 

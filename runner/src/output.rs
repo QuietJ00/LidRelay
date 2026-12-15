@@ -1,0 +1,697 @@
+//! Validation, read-only review, and publication of run outputs.
+mod archive;
+mod deliverables;
+pub use deliverables::requirements;
+mod fs;
+mod inspect;
+mod publish;
+mod review;
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use crate::save;
+
+type Files = BTreeMap<String, Vec<u8>>;
+type Result<T> = std::result::Result<T, String>;
+
+const MAX_FILES: usize = 20;
+pub(crate) const DECK_LIMIT: usize = 512 * 1024 * 1024;
+pub(crate) fn artifact_limit(s: &Value) -> usize {
+    if s["kind"] == "document" && s["slide_source"].is_string() {
+        DECK_LIMIT
+    } else {
+        128 * 1024 * 1024
+    }
+}
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+const SOURCE: &str = "rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake";
+const MEDIA: &str = "csv tsv jsonl pdf xlsx pptx docx png jpg jpeg webp gif wav mp3 mp4 zip log";
+static RUN: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\Adev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}\z"));
+static SECRET: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+    regex::bytes::Regex::new(r"(?-u:-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,})").unwrap()
+});
+static SENSITIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)(?:secret|credential|password|private[_-]?key|token)|\A(?:google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)\z",
+    )
+});
+static AGENT_COMPONENT: LazyLock<regex::Regex> =
+    LazyLock::new(|| re(r"\A[\p{L}\p{N}_][\p{L}\p{N} ._@+\-]*\z"));
+static SOURCE_COMPONENT: LazyLock<regex::Regex> =
+    LazyLock::new(|| re(r"\A[A-Za-z0-9_][A-Za-z0-9_.@+\-]*\z"));
+static REF: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\AR[0-9]+\.txt\z"));
+static DRAFT: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\Acandidate-[A-Za-z0-9-]+\z"));
+
+fn re(pattern: &str) -> regex::Regex {
+    regex::Regex::new(pattern).expect("valid output regex")
+}
+fn rows(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+fn strings(v: &Value) -> impl Iterator<Item = &str> {
+    rows(v).iter().filter_map(Value::as_str)
+}
+fn word(list: &str, value: &str) -> bool {
+    list.split_ascii_whitespace().any(|x| x == value)
+}
+fn ext(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+fn leaf(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+fn sha(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn hashes(files: &Files) -> BTreeMap<&String, String> {
+    files.iter().map(|(k, v)| (k, sha(v))).collect()
+}
+fn clean(text: &str, limit: usize) -> String {
+    let redacted = SECRET.replace_all(text.as_bytes(), &b"[redacted]"[..]);
+    String::from_utf8_lossy(&redacted)
+        .chars()
+        .filter(|&c| !matches!(c, '\x00'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\x7f'))
+        .take(limit)
+        .collect()
+}
+fn remove(v: &mut Value, key: &str) {
+    if let Some(map) = v.as_object_mut() {
+        map.remove(key);
+    }
+}
+fn empty(v: &Value) -> bool {
+    v.is_null() || v.as_object().is_some_and(|m| m.is_empty())
+}
+fn truth(v: &Value) -> bool {
+    !v.is_null() && v != false
+}
+fn request(s: &Value) -> &str {
+    s["turn_text"]
+        .as_str()
+        .or_else(|| s["task"].as_str())
+        .unwrap_or("")
+}
+fn cycle(s: &Value) -> u64 {
+    s["info"]["cycle"].as_u64().unwrap_or(0)
+}
+fn max_cycles(s: &Value) -> u64 {
+    s["info"]["max_cycles"].as_u64().unwrap_or(0)
+}
+fn utc() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn id(s: &Value) -> Result<&str> {
+    s["info"]["run_id"]
+        .as_str()
+        .filter(|id| RUN.is_match(id))
+        .ok_or_else(|| "Invalid run ID / 작업 ID를 확인하세요.".into())
+}
+
+fn job(base: &Path, s: &Value) -> Result<PathBuf> {
+    let id = id(s)?;
+    let root = base
+        .canonicalize()
+        .map_err(|e| format!("Execution directory: {e}"))?;
+    let job = root.join("runs").join(id);
+    fs::dir(&job, false).map_err(|e| format!("작업 경로 오류: {e}"))?;
+    Ok(job)
+}
+
+fn output_path(name: &str, agent: bool) -> bool {
+    if name.is_empty()
+        || name.len() > 180
+        || name.split('/').any(|part| {
+            SENSITIVE.is_match(part)
+                || !(if agent {
+                    &AGENT_COMPONENT
+                } else {
+                    &SOURCE_COMPONENT
+                })
+                .is_match(part)
+        })
+    {
+        return false;
+    }
+    let extension = ext(name);
+    if agent {
+        word(SOURCE, &extension) || word(MEDIA, &extension)
+    } else {
+        (word(SOURCE, &extension)
+            || word(
+                "Makefile Dockerfile Gemfile Info.plist go.mod go.sum",
+                leaf(name),
+            ))
+            && !word("package-lock.json pnpm-lock.yaml yarn.lock", leaf(name))
+    }
+}
+
+fn allowed_agent(name: &str, s: &Value) -> bool {
+    output_path(name, true)
+        && !word("references.json previous-document.json", name)
+        && !(truth(&s["indexed_refs"]) && REF.is_match(name))
+}
+
+fn validate_requirements(req: &Value, names: &[String]) -> Result<()> {
+    if empty(req) {
+        return Ok(());
+    }
+    let formats = req["formats"]
+        .as_array()
+        .filter(|v| !v.is_empty() && v.iter().all(Value::is_string))
+        .ok_or("Invalid deliverables format list")?;
+    let count = req["count"]
+        .as_u64()
+        .filter(|c| *c <= MAX_FILES as u64)
+        .ok_or("Invalid deliverables count")? as usize;
+    if req["exact"] == true && names.len() != count {
+        return Err("정확한 파일 개수를 확인하세요.".into());
+    }
+    if !req["names"].is_null()
+        && !req["names"].as_array().is_some_and(|items| {
+            items.iter().all(|item| {
+                item.as_str()
+                    .is_some_and(|name| names.iter().any(|p| leaf(p) == name))
+            })
+        })
+    {
+        return Err("지정한 파일명을 사용하세요.".into());
+    }
+    let exts: Vec<_> = names.iter().map(|name| ext(name)).collect();
+    let wanted: Vec<_> = formats.iter().filter_map(Value::as_str).collect();
+    let matches = |fmt: &str, ext: &str| {
+        fmt == ext
+            || (fmt == "image" && word("png jpg jpeg webp gif", ext))
+            || (word("jpg jpeg", fmt) && word("jpg jpeg", ext))
+    };
+    if !wanted.iter().all(|f| exts.iter().any(|e| matches(f, e)))
+        || exts
+            .iter()
+            .filter(|e| wanted.iter().any(|f| matches(f, e)))
+            .count()
+            < count
+    {
+        return Err(format!(
+            "요청한 결과 파일이 부족합니다. {} · {count}개",
+            wanted.join(", ")
+        ));
+    }
+    if req["interactive"] == true && !exts.iter().any(|e| e == "html") {
+        return Err("인터랙티브 결과에 HTML 파일이 필요합니다.".into());
+    }
+    Ok(())
+}
+
+fn names(value: &Value, s: &Value) -> Result<Vec<String>> {
+    let list = value
+        .as_array()
+        .filter(|list| list.len() <= MAX_FILES)
+        .ok_or("결과 파일은 배열로 최대 20개까지 지정하세요.")?;
+    let mut seen = BTreeSet::new();
+    let mut names = Vec::new();
+    for item in list {
+        let name = item
+            .as_str()
+            .filter(|name| allowed_agent(name, s))
+            .ok_or("결과 파일 경로를 확인하세요. 작업 폴더 안의 상대 경로만 사용할 수 있습니다.")?;
+        if !seen.insert(name) {
+            return Err(format!("결과 파일이 중복됐습니다: {name}"));
+        }
+        names.push(name.into());
+    }
+    validate_requirements(&s["deliverables"], &names)?;
+    Ok(names)
+}
+
+fn read_outputs(job: &Path, names: &[String]) -> Result<Files> {
+    if names.is_empty() {
+        return Ok(Files::new());
+    }
+    let root = fs::dir(&job.join("work"), false).map_err(|e| format!("작업 경로 오류: {e}"))?;
+    let mut bytes_left = MAX_BYTES;
+    let mut changes = Files::new();
+    for name in names {
+        let bytes = fs::read(&root, Path::new(name), bytes_left)
+            .map_err(|_| format!("{name}: 결과 파일이 없거나 링크입니다. 일반 파일만 사용하고 합계 32MB를 확인하세요."))?;
+        bytes_left -= bytes.len();
+        if SECRET.is_match(&bytes) {
+            return Err(format!("{name}: 결과 파일에 민감정보가 포함됐습니다."));
+        }
+        changes.insert(name.clone(), bytes);
+    }
+    validate_tree(&changes)?;
+    Ok(changes)
+}
+
+fn validate_tree(files: &Files) -> Result<()> {
+    for key in files.keys() {
+        for (offset, _) in key.match_indices('/') {
+            if files.contains_key(&key[..offset]) {
+                return Err(format!("{key}: 파일 경로가 다른 파일과 충돌합니다."));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn infer_requirements(s: &mut Value) -> Result<()> {
+    if s["deliverables"].is_null() {
+        let req = requirements(request(s))?;
+        if !empty(&req) {
+            s["deliverables"] = req;
+        }
+    }
+    Ok(())
+}
+
+fn direct(s: &Value) -> bool {
+    empty(&s["deliverables"])
+        && s["automatic"] == true
+        && rows(&s["steps"])
+            .iter()
+            .all(|step| matches!(step["tool"].as_str(), Some("answer" | "steer")))
+        && !truth(&s["base_artifact"])
+        && rows(&s["previous_outputs"]).is_empty()
+        && rows(&s["info"]["references"]["ids"]).is_empty()
+        && rows(&s["info"]["references"]["visuals"]).is_empty()
+}
+
+fn summary(text: &str) -> Result<String> {
+    let text = clean(text, 48_000);
+    if text.trim().is_empty() {
+        Err("결과 요약이 필요합니다.".into())
+    } else {
+        Ok(text)
+    }
+}
+
+fn pending(s: &Value) -> bool {
+    ["pending", "active_command", "inflight"]
+        .iter()
+        .any(|key| truth(&s[*key]))
+}
+
+/// Validate the agent's explicitly named files and reject material review findings for rework.
+pub fn finish(base: &Path, s: &mut Value, action: &Value) -> Result<()> {
+    if pending(s) || s["finished"] == true {
+        return Err("현재 작업 상태에서 결과를 게시할 수 없습니다.".into());
+    }
+    if !action.is_object() || (action.get("tool").is_some() && action["tool"] != "finish") {
+        return Err("Invalid finish action".into());
+    }
+    if resume_publication(base, s)? {
+        return Ok(());
+    }
+    let summary = summary(action["summary"].as_str().unwrap_or(""))?;
+    s["attempted_answer"] = json!(summary);
+    infer_requirements(s)?;
+    let result = finish_candidate(base, s, action, summary);
+    if result.is_err()
+        && s["finish_reserve"] != true
+        && cycle(s) >= max_cycles(s)
+        && s["rejected_versions"].is_null()
+    {
+        review::extend(s, "finish");
+        s["finish_reserve"] = json!(true);
+    }
+    result
+}
+
+fn finish_candidate(base: &Path, s: &mut Value, action: &Value, mut summary: String) -> Result<()> {
+    let steps = rows(&s["steps"]);
+    let latest = steps
+        .iter()
+        .rev()
+        .find(|step| step["result"].is_object() && step["tool"] != "read")
+        .or_else(|| {
+            empty(&s["deliverables"])
+                .then(|| steps.iter().rev().find(|step| step["tool"] == "read"))
+                .flatten()
+        });
+    if latest.is_none_or(|step| step["result"]["exit"] != 0) {
+        return Err("먼저 도구로 작업을 수행하고 결과를 검증하세요.".into());
+    }
+    review::coverage(s, &summary)?;
+    let list = names(action.get("files").unwrap_or(&json!([])), s)?;
+    let job = job(base, s)?;
+    let files = read_outputs(&job, &list)?;
+    if !files.is_empty()
+        && s["unchanged_retry"] != true
+        && cycle(s).saturating_add(1) < max_cycles(s)
+        && draft_entries(s).is_some_and(|entries| {
+            entries.len() == files.len()
+                && entries
+                    .iter()
+                    .all(|(k, digest)| files.get(*k).is_some_and(|b| sha(b) == *digest))
+        })
+    {
+        s["unchanged_retry"] = json!(true);
+        return Err("결과 파일이 변경되지 않았습니다. 수정 내용을 반영해 다시 생성하세요.".into());
+    }
+    let inspection = inspect::outputs(&job, s, &list, &files)?;
+    if files.is_empty() {
+        summary = review::choose(base, s, summary);
+    }
+    s["answer_candidate"] = json!(summary);
+    let verdict = review::audit(base, s, &summary, &files, &inspection);
+    inspect::record_recheck(s, &inspection);
+    finalize(base, s, &job, summary, &files, verdict, false)
+}
+
+/// Complete a direct informational answer through the read-only review path.
+pub fn answer(base: &Path, s: &mut Value, summary_text: &str) -> Result<()> {
+    infer_requirements(s)?;
+    if !direct(s) || pending(s) || s["finished"] == true {
+        return Err("A direct answer cannot replace requested actions or files. Use finish with evidence or a suitable handoff.".into());
+    }
+    id(s)?;
+    let summary = review::choose(base, s, summary(summary_text)?);
+    s["answer_candidate"] = json!(summary);
+    let files = Files::new();
+    let verdict = review::audit(base, s, &summary, &files, &inspect::Inspection::default());
+    finalize(base, s, Path::new(""), summary, &files, verdict, true)
+}
+
+fn finalize(
+    base: &Path,
+    s: &mut Value,
+    job: &Path,
+    mut summary: String,
+    files: &Files,
+    verdict: review::Verdict,
+    direct: bool,
+) -> Result<()> {
+    match verdict {
+        review::Verdict::Approved => (),
+        review::Verdict::Unavailable => {
+            if review::previously_rejected(s, &summary, files) {
+                return Err(format!(
+                    "이전에 검토에서 거부된 결과입니다. {}",
+                    strings(&s["info"]["review_fixes"])
+                        .collect::<Vec<_>>()
+                        .join(" / ")
+                ));
+            }
+            summary.push_str("\n\n독립 검토를 완료하지 못했습니다.");
+            let fixes: Vec<_> = strings(&s["info"]["review_fixes"]).collect();
+            if !fixes.is_empty() {
+                summary.push_str("\n이전 검토 지적 사항은 재확인되지 않았습니다.\n");
+                summary.push_str(&fixes.join("\n"));
+            }
+        }
+        review::Verdict::Rejected => {
+            let regression = review::regressed(s);
+            let retry = review::retry(s, &summary, files);
+            if !files.is_empty() && !regression {
+                remember(base, s, job, files)?;
+            }
+            if retry {
+                remove(s, "unchanged_retry");
+            }
+            let message = format!(
+                "독립 검토 수정 요청 · {}",
+                strings(&s["info"]["review_fixes"])
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            );
+            save(base, s)?;
+            return Err(message);
+        }
+    }
+    store(base, s, summary, files, direct, false)
+}
+
+fn store(
+    base: &Path,
+    s: &mut Value,
+    mut summary: String,
+    files: &Files,
+    direct: bool,
+    partial: bool,
+) -> Result<()> {
+    let mut next = s.clone();
+    next["finished"] = json!(true);
+    let display_count = rows(&next["steps"]).len();
+    let info = &mut next["info"];
+    if info["visual_review"]["state"] == "unavailable" {
+        summary.push_str("\n\n파일 열기는 확인했지만 화면 배치는 검토하지 못했습니다.");
+        info["independent_review"] = json!(false);
+    }
+    info["delivery"] = json!(if partial {
+        "partial"
+    } else if files.is_empty() {
+        "answer"
+    } else {
+        "files"
+    });
+    info["status"] = json!(if info["independent_review"] == true {
+        "agent_done"
+    } else {
+        "review_incomplete"
+    });
+    info["agent_summary"] = json!(summary);
+    info["finished_utc"] = json!(utc());
+    if !direct {
+        info["verification"] = json!(format!(
+            "실행 기록 {display_count}건 · 결과 파일 {}개",
+            files.len()
+        ));
+        info["changes"] = json!(hashes(files));
+    }
+    let old_draft = s["checked_draft"]["folder"].as_str().map(str::to_owned);
+    remove(&mut next, "checked_draft");
+    remove(&mut next, "output_commit");
+    if !files.is_empty() {
+        next["info"]["mode"] = json!("agent");
+        s["output_commit"] = json!({"changes":next["info"]["changes"], "report_sha":sha(clean(&summary,60_000).as_bytes()),
+            "status":next["info"]["status"]});
+        save(base, s)?;
+        publish::commit(base, &mut next, &summary, files, &Files::new())?;
+    }
+    save(base, &next)?;
+    *s = next;
+    if let Some(folder) = old_draft {
+        forget(base, s, &folder);
+    }
+    Ok(())
+}
+
+fn resume_publication(base: &Path, s: &mut Value) -> Result<bool> {
+    if s["output_commit"].is_null() {
+        return Ok(false);
+    }
+    let Some(info) = publish::recover_commit(base, s)? else {
+        remove(s, "output_commit");
+        return Ok(false);
+    };
+    let old = s["checked_draft"]["folder"].as_str().map(str::to_owned);
+    let mut next = s.clone();
+    next["info"] = info;
+    next["finished"] = json!(true);
+    remove(&mut next, "checked_draft");
+    remove(&mut next, "output_commit");
+    save(base, &next)?;
+    *s = next;
+    if let Some(old) = old {
+        forget(base, s, &old);
+    }
+    Ok(true)
+}
+
+fn draft_entries(s: &Value) -> Option<Vec<(&str, &str)>> {
+    s["checked_draft"]["entries"]
+        .as_array()?
+        .iter()
+        .map(|row| {
+            let pair = row.as_array()?;
+            if pair.len() != 2 {
+                return None;
+            }
+            Some((pair[0].as_str()?, pair[1].as_str()?))
+        })
+        .collect()
+}
+
+fn remember(base: &Path, s: &mut Value, job: &Path, files: &Files) -> Result<()> {
+    let old = s["checked_draft"]["folder"].as_str().map(str::to_owned);
+    let stage = fs::Stage::new(job, "candidate-").map_err(|e| format!("검사본 저장: {e}"))?;
+    let mut entries = Vec::new();
+    for (index, (name, bytes)) in files.iter().enumerate() {
+        fs::write(&stage.root, Path::new(&index.to_string()), bytes)
+            .map_err(|e| format!("검사본 저장: {e}"))?;
+        entries.push(json!([name, sha(bytes)]));
+    }
+    let folder = stage.retain().map_err(|e| format!("검사본 저장: {e}"))?;
+    let mut next = s.clone();
+    next["checked_draft"] = json!({"folder":folder,"entries":entries,"summary":s["answer_candidate"],
+        "visual_review":s["info"]["visual_review"],"layout":s["info"]["layout"],"fixes":s["info"]["review_fixes"]});
+    if let Err(error) = save(base, &next) {
+        forget(base, s, &folder);
+        return Err(error);
+    }
+    *s = next;
+    if let Some(folder) = old {
+        forget(base, s, &folder);
+    }
+    Ok(())
+}
+
+fn forget(base: &Path, s: &Value, folder: &str) {
+    if DRAFT.is_match(folder) {
+        if let Ok(job) = job(base, s) {
+            let _ = std::fs::remove_dir_all(job.join(folder));
+        }
+    }
+}
+
+/// Recover a checked draft, explicitly named outputs, or an evidence-limited answer at shutdown.
+pub fn recover(base: &Path, s: &mut Value) -> Result<bool> {
+    if pending(s) || s["finished"] == true {
+        return Ok(false);
+    }
+    if resume_publication(base, s)? {
+        return Ok(true);
+    }
+    let job = job(base, s)?;
+    if !s["checked_draft"].is_null() {
+        let folder = s["checked_draft"]["folder"]
+            .as_str()
+            .filter(|p| DRAFT.is_match(p))
+            .ok_or("Invalid checked draft")?;
+        let root = fs::dir(&job.join(folder), false).map_err(|_| "검사본 경로 오류")?;
+        let entries = draft_entries(s).ok_or("Invalid checked draft entries")?;
+        let list = names(
+            &json!(entries.iter().map(|(k, _)| k).collect::<Vec<_>>()),
+            s,
+        )?;
+        let mut left = MAX_BYTES;
+        let mut files = Files::new();
+        for (index, (name, expected)) in entries.iter().enumerate() {
+            let bytes = fs::read(&root, Path::new(&index.to_string()), left)
+                .map_err(|_| "검사본을 열 수 없습니다.")?;
+            if sha(&bytes) != *expected || SECRET.is_match(&bytes) {
+                return Err("검사본이 변경됐습니다.".into());
+            }
+            left -= bytes.len();
+            files.insert((*name).into(), bytes);
+        }
+        if !list.is_empty() {
+            validate_tree(&files)?;
+            let mut validation = s.clone();
+            for key in ["review_media", "repair_pages", "repair_context"] {
+                remove(&mut validation, key);
+            }
+            remove(&mut validation["info"], "visual_review");
+            remove(&mut validation["info"], "review_fixes");
+            inspect::outputs(&job, &mut validation, &list, &files)?;
+            let mut next = s.clone();
+            next["info"]["independent_review"] = json!(false);
+            for (key, saved) in [
+                ("visual_review", "visual_review"),
+                ("layout", "layout"),
+                ("review_fixes", "fixes"),
+            ] {
+                next["info"][key] = s["checked_draft"][saved].clone();
+            }
+            for key in ["review_checks", "review_advisory"] {
+                remove(&mut next["info"], key);
+            }
+            let body = summary(s["checked_draft"]["summary"].as_str().unwrap_or(""))
+                .unwrap_or_else(|_| format!("다음 파일을 준비했습니다. {}", list.join(", ")));
+            let fixes: Vec<_> = strings(&next["info"]["review_fixes"]).collect();
+            let note = if fixes.is_empty() {
+                "초안 · 파일 확인을 마쳤지만 최종 검토를 마치지 못했습니다.".into()
+            } else {
+                format!("**확인할 부분**\n- {}", fixes.join("\n- "))
+            };
+            store(
+                base,
+                &mut next,
+                format!("{body}\n\n{note}"),
+                &files,
+                false,
+                false,
+            )?;
+            *s = next;
+            return Ok(true);
+        }
+    } else if !rows(&s["deliverables"]["names"]).is_empty()
+        && rows(&s["steps"])
+            .iter()
+            .any(|step| step["tool"] == "shell" && step["result"]["exit"] == 0)
+    {
+        let mut next = s.clone();
+        for key in [
+            "visual_review",
+            "layout",
+            "review_fixes",
+            "review_checks",
+            "review_advisory",
+            "review_note",
+            "review_stop",
+            "comparison",
+        ] {
+            remove(&mut next["info"], key);
+        }
+        for key in [
+            "answer_candidate",
+            "repair_pages",
+            "repair_context",
+            "review_media",
+        ] {
+            remove(&mut next, key);
+        }
+        if let Ok(list) = names(&s["deliverables"]["names"], &next) {
+            if let Ok(files) = read_outputs(&job, &list) {
+                if inspect::outputs(&job, &mut next, &list, &files).is_ok() {
+                    next["info"]["independent_review"] = json!(false);
+                    if list.iter().any(|name| inspect::visual(name)) {
+                        next["info"]["visual_review"] = review::unavailable_visual(&[]);
+                        next["info"]["layout"] = json!("시각 검토 미완료");
+                    }
+                    let body = format!("다음 파일을 준비했습니다. {}\n\n초안 · 파일 확인을 마쳤지만 최종 검토를 마치지 못했습니다.", list.join(", "));
+                    store(base, &mut next, body, &files, false, false)?;
+                    *s = next;
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    if let Some((body, complete)) = review::closing(base, s) {
+        let mut next = s.clone();
+        next["info"]["independent_review"] = json!(false);
+        for key in ["visual_review", "layout"] {
+            remove(&mut next["info"], key);
+        }
+        store(base, &mut next, body, &Files::new(), true, !complete)?;
+        *s = next;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Publish verified pipeline bytes using the dashboard's result location.
+pub fn publish(
+    base: &Path,
+    s: &mut Value,
+    summary: &str,
+    changes: &BTreeMap<String, Vec<u8>>,
+    artifacts: &BTreeMap<String, Vec<u8>>,
+) -> Result<()> {
+    let mut next = s.clone();
+    publish::commit(base, &mut next, summary, changes, artifacts)?;
+    save(base, &next)?;
+    *s = next;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

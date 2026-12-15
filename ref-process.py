@@ -648,6 +648,10 @@ def main():
               and not args.ref_pages and not args.ref_lines,
               "--keep-layout에는 --ref로 PPTX 한 개를 지정하세요.")
     pack = Packet()
+    # Editable text is the first extract even if supporting notes came first.
+    single_deck = sum(Path(path).suffix.lower()==".pptx" for path in args.ref)==1
+    if args.automatic and single_deck:
+        args.ref.sort(key=lambda path:Path(path).suffix.lower()!=".pptx")
     for f, spec, lines in (
         [(x, None, None) for x in args.ref]
         + [(x, y, None) for x, y in args.ref_pages]
@@ -683,7 +687,7 @@ def main():
             and v.name not in ("", ".", ".."),
             "전체 홈, 다운로드, 문서, 데스크탑은 선택할 수 없습니다",
         )
-        automatic_deck = (args.automatic and args.command=="agent" and len(args.ref)==1 and
+        automatic_deck = (args.automatic and args.command=="agent" and single_deck and
                           not args.ref_pages and not args.ref_lines and v.suffix.lower()==".pptx" and v.is_file())
         if args.keep_layout or automatic_deck:
             check(v.is_file() and safe(v.name) and v.suffix.lower()==".pptx" and v.stat().st_size<=512*Mi,
@@ -785,7 +789,7 @@ def main():
     data = (sha(body) + "\n").encode() + body
     sys.exit(
         subprocess.run(
-            ["/usr/bin/ruby", str(Path(__file__).resolve().with_name("ref-submit-v1.rb"))],
+            [str(Path(__file__).resolve().with_name("lidrelay-runner")), "receive"],
             input=data,
         ).returncode
     )

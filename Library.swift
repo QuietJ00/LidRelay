@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Keep the animation inside the progress text, independent of transcript layout.
-private struct RunningSummary: View {
+struct RunningSummary: View {
     let text: String
     @PanelState private var sweeping = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -42,6 +42,7 @@ struct Conversation: Codable, Identifiable {
     let id: String, thread: String, folder: String, title: String, status: String, label: String, profile: String
     let pinned: Bool, archived: Bool, finished: Bool
     let time: Double
+    var attemptID: String? = nil, resumable: Bool? = nil
     var outputs: [String]? = nil
     var phase: String? = nil, provider: String? = nil
     var isActive: Bool { ConversationState.active(status, finished: finished) }
@@ -52,6 +53,8 @@ struct Conversation: Codable, Identifiable {
     }
 }
 struct Turn: Decodable, Identifiable {
+    var citations: [String]? = nil
+    var streamText: String? = nil
     var requestedTools: [String]?
     var approval: PendingRequest? = nil, permission: String? = nil
     var parent: String? = nil
@@ -72,7 +75,13 @@ struct CLIUpdateStatus: Decodable {
     let state: String?
     var pending: Bool { state == "waiting" || state == "updating" }
 }
+struct EvidenceExcerpt: Decodable {
+    let name, id, text: String
+    let line: Int
+    let nextLine: Int?
+}
 struct LibraryReply: Decodable {
+    var extract: EvidenceExcerpt?
     var codexCLI: CLIUpdateStatus?
     var cliUpdates: [CLIUpdateStatus]?
     var automaticCLI: Bool?
@@ -92,7 +101,7 @@ struct LibraryReply: Decodable {
 }
 func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     try await Task.detached(priority: .userInitiated) {
-        let (data, error) = fetch("projects", body: try JSONEncoder().encode(request))
+        let (data, error) = fetch(request["action"] == "toolchain" ? "toolchain" : "projects", body: try JSONEncoder().encode(request))
         guard let data else { throw Submission.Issue(detail: error ?? "\(Endpoint.hostLabel)에 연결할 수 없습니다.") }
         let reply = try JSONDecoder().decode(LibraryReply.self, from: data)
         if let error = reply.error { throw Submission.Issue(detail: error) }
@@ -584,7 +593,7 @@ struct StudioView: View {
         }.padding(.leading, 10).padding(.trailing, 4).foregroundStyle(.secondary).frame(height: 26).padding(.top, 13)
             .padding(.bottom, 2)
     }
-    private func derive(_ c: Conversation, branch: Bool) {
+    private func derive(_ c: Conversation, branch: Bool, regenerate: Bool = false) {
         guard !model.sending else { return }
         let old = model.drafts["new-" + c.folder]
         guard old?.hasContent != true, old?.pending == nil else {
@@ -596,6 +605,9 @@ struct StudioView: View {
             let draft = model.draft
             draft.clear()
             draft.forkID = c.id
+            if regenerate {
+                draft.text = tr("이전 질문에 다시 답변해 주세요. 외부 작업은 반복하지 마세요.")
+            }
             draft.profile = c.profile
             draft.save()
         } else {
@@ -969,12 +981,31 @@ struct StudioView: View {
                 )
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
-            if running && !t.answer.isEmpty {
-                RunningSummary(text: t.answer)
+            if running {
+                LiveAnswer(turn: t, board: preview, deferWebView: deferWebView).id(t.id)
             } else if !t.answer.isEmpty {
                 AnswerBody(text: t.answer, board: preview, deferWebView: deferWebView).equatable()
                 if t.approval == nil {
-                    CopyResponse(text: t.answer)
+                    HStack(spacing: 8) {
+                        CopyResponse(text: t.answer)
+                        if let refs = t.citations, !refs.isEmpty {
+                            Menu {
+                                ForEach(refs, id: \.self) { ref in
+                                    Button(ref) { preview.evidence(t.id, ref) }
+                                }
+                            } label: {
+                                Label("근거 자료", systemImage: "text.book.closed").font(.caption)
+                            }.menuStyle(.borderlessButton).fixedSize()
+                        }
+                        if let c, c.finished, t.files.isEmpty {
+                            Button {
+                                derive(c, branch: true, regenerate: true)
+                            } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
+                            }.buttonStyle(.plain).foregroundStyle(.secondary)
+                                .help("새 분기에서 다시 답변").accessibilityLabel("새 분기에서 다시 답변")
+                        }
+                    }
                 }
             } else if let c, active, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)

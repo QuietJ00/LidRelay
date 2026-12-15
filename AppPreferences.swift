@@ -9,6 +9,13 @@ struct DevTool: Decodable, Identifiable {
     var version: String? = nil, latest: String? = nil
     // Local confirmation state must never be populated by a tool scan.
     var pendingUpgrades: [String:String] = [:]
+    var confirmedVersions: [String:String] {
+        var versions = pendingUpgrades
+        if found, id.hasPrefix("formula:"), let latest, versions[name] == nil {
+            versions[name] = latest
+        }
+        return versions
+    }
     var installable: Bool { id.hasPrefix("formula:") && (!found || latest != nil) }
     var operation: String { found ? "upgrade" : "install" }
     var channel: String { id.hasPrefix("cask:") ? "Cask" : (id.hasPrefix("formula:") ? "Formula" : "") }
@@ -142,8 +149,8 @@ private struct EnvironmentEditor: View {
         do {
             var request = ["action":"toolchain","install":tool.id,
                            "operation":tool.operation,"confirm":tool.operation + ":" + tool.id]
-            if !tool.pendingUpgrades.isEmpty {
-                request["upgrades"] = String(decoding:try JSONEncoder().encode(tool.pendingUpgrades),as:UTF8.self)
+            if !tool.confirmedVersions.isEmpty {
+                request["upgrades"] = String(decoding:try JSONEncoder().encode(tool.confirmedVersions),as:UTF8.self)
             }
             let reply = try await libraryCall(request)
             if let needed = reply.upgradeNeeded, !needed.isEmpty {
@@ -502,8 +509,8 @@ private struct EnvironmentEditor: View {
             }
             let action = tr(tool.found ? "업데이트" : "설치")
             var target = tr(Endpoint.hostLabel) + " · " + tool.channel + " · " + tool.name
-            for key in tool.pendingUpgrades.keys.sorted() {
-                target += "\n" + tr("업데이트") + " · " + key + " → " + (tool.pendingUpgrades[key] ?? "")
+            for key in tool.confirmedVersions.keys.sorted() {
+                target += "\n" + tr("업데이트") + " · " + key + " → " + (tool.confirmedVersions[key] ?? "")
             }
             return Alert(title:Text(action + " · " + tool.name),
                 message:Text(target + "\n" + tr("패키지와 의존성이 변경됩니다. 설치 스크립트가 실행될 수 있습니다.")),

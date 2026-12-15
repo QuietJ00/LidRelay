@@ -35,3 +35,9 @@ Build each app with `bash build.sh local --package` or `bash build.sh remote --p
 ```sh
 swift SignUpdate.swift "$KEY_OUTSIDE_CHECKOUT" "$ID.zip" "$BUILD_NUMBER" "$ID" > "$ID.json"
 ```
+
+## Run controls · 실행 제어
+
+With a compatible runner the empty composer shows Stop while running and Resume after interruption. A stop applies to one attempt. External requests in flight may already have completed. Ambiguous operations cannot be automatically replayed. Additional instructions are checked before an agent executes a proposed action. Use the response retry arrow to prepare a new branch and select a profile before sending. Claude Code, Codex and Antigravity send live previews when a direct answer, finish or final synthesis uses the expected JSON prefix. Short responses may arrive in one event. The final result replaces the preview.
+
+새 실행기에서 입력창이 비어 있으면 실행 중에는 중지, 중단 후에는 재개 버튼이 표시됩니다. 외부 요청이 이미 전송되어 처리 여부를 알 수 없으면 재실행하지 않습니다. 추가 지시는 에이전트가 제안한 작업을 실행하기 전에 확인합니다. 답변 아래의 다시 답변 버튼으로 별도 분기를 준비하고 프로필을 선택한 뒤 전송할 수 있습니다. Claude Code·Codex·Antigravity의 답변 또는 최종 정리 형식이 확인되면 작성 중인 본문을 표시합니다. 짧은 답변은 한 번에 나타날 수 있습니다.

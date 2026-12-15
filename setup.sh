@@ -16,17 +16,38 @@ if [[ -L "$base" || -L "$base/doc-runtime" || -L "$base/models.json" ]]; then
   exit 1
 fi
 if [[ -e "$link" || -L "$link" ]]; then
-  [[ -L "$link" && $(readlink "$link") == "$base/lidrelay.rb" ]] || {
+  [[ -L "$link" && ( $(readlink "$link") == "$base/lidrelay.rb" || $(readlink "$link") == "$base/lidrelay-runner" ) ]] || {
     echo "Existing command at $link" >&2; exit 1;
   }
 fi
+command -v cargo >/dev/null || { echo "Install Rust and Cargo first."; exit 1; }
+target=$(mktemp -d)
+trap 'rm -r -- "$target"' EXIT
+cargo build --locked --release --manifest-path runner/Cargo.toml --target-dir "$target"
 mkdir -p "$base" "$HOME/.local/bin"
+# Do not replace a worker while a checkpoint is in use.
+"$python" - "$base" <<'PYTHON'
+import fcntl, pathlib,sys
+for lock in pathlib.Path(sys.argv[1]).glob('runs/dev-*/run.lock'):
+    if lock.is_symlink():sys.exit('Unexpected lock path')
+    with lock.open("r") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:sys.exit('Wait for active jobs to finish before upgrading.')
+PYTHON
 for dir in "$base/runs" "$base/inbox" "$base/doc-fonts" "$HOME/$prefix-Results" "$HOME/$prefix-Projects"; do
   [[ ! -L "$dir" ]] || { echo "Refusing linked directory: $dir" >&2; exit 1; }
   mkdir -p "$dir"
 done
 # Use the resolved executable so the sandbox only needs access to one Python tree.
 python=$("$python" -c 'import os,sys; print(os.path.realpath(sys.executable))')
+"$python" -I - "$base" <<'PYTHON'
+from pathlib import Path
+import sys
+base = Path(sys.argv[1]).resolve()
+root = Path(sys.executable).resolve().parent.parent
+if root in base.parents or (root.is_relative_to(base.parent) and not root.is_relative_to(base.parent/"uv/python")) or len(root.parents) < 2:
+    sys.exit("Choose a dedicated Python installation outside the worker storage.")
+PYTHON
 "$python" -m venv "$base/doc-runtime"
 "$python" - "$base/doc-runtime/bin" <<'PYTHON'
 from pathlib import Path
@@ -42,14 +63,17 @@ PYTHON
 if [[ ! -e "$base/models.json" ]]; then
   install -m 600 models.example.json "$base/models.json"
 fi
-/usr/bin/ruby -r ./model_settings.rb -e 'ModelSettings.load(ARGV.fetch(0))' "$base/models.json"
-for source in *.py *.rb; do
-  case "$source" in *test*.rb|*test*.py|regress.rb|lidrelay.rb) continue ;; esac
+for source in *.py; do
+  case "$source" in *test*.py) continue ;; esac
   install -m 600 "$source" "$base/$source"
 done
 install -m 600 LayoutProbe.swift "$base/"
 install -m 600 doc-fonts/* "$base/doc-fonts/"
-install -m 700 lidrelay.rb "$base/lidrelay.rb"
-if [[ ! -L "$link" ]]; then ln -s "$base/lidrelay.rb" "$link"; fi
-"$link" models
+install -m 700 "$target/release/lidrelay-runner" "$base/.new-runner-$$"
+"$base/.new-runner-$$" models
+mv -f "$base/.new-runner-$$" "$base/lidrelay-runner"
+if [[ ! -L "$link" || $(readlink "$link") != "$base/lidrelay-runner" ]]; then
+  ln -s "$base/lidrelay-runner" "$link.new-$$"
+  mv -f "$link.new-$$" "$link"
+fi
 echo "Settings: $base/models.json"

@@ -47,24 +47,24 @@ enum Endpoint {
     #endif
 
     static func prepare(_ process: Process, mode: String) -> String? {
-        let valid = #"\A(jobs|upgrade (json|zip)|plan|models|capabilities|projects|action|submit|download|usage( (CLAUDE|CODEX|ANTIGRAVITY)(,(CLAUDE|CODEX|ANTIGRAVITY))*)?|(?:screen|baseline) dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6} (?:[0-9]|1[01])|detail dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6})\z"#
+        let valid = #"\A(jobs|upgrade (json|zip)|plan|models|toolchain|capabilities|projects|action|submit|download|usage( (CLAUDE|CODEX|ANTIGRAVITY)(,(CLAUDE|CODEX|ANTIGRAVITY))*)?|(?:screen|baseline) dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6} (?:[0-9]|1[01])|(?:recording|detail|stream) dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6})\z"#
         guard mode.range(of: valid, options: .regularExpression) != nil else { return "잘못된 작업 요청" }
         #if LOCAL_ONLY
         let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/lidrelay-local")
         let python = base.appendingPathComponent("doc-runtime/bin/python")
-        let script = mode == "submit" ? "menu-submit.py" : "menu-status.rb"
+        let script = mode == "submit" ? "menu-submit.py" : "lidrelay-runner"
         guard mode != "submit" || FileManager.default.isExecutableFile(atPath: python.path),
               FileManager.default.isReadableFile(atPath: base.appendingPathComponent(script).path)
         else { return "로컬 실행기 설치 필요 · bash setup.sh local" }
         process.currentDirectoryURL = base
-        process.executableURL = mode == "submit" ? python : URL(fileURLWithPath: "/usr/bin/ruby")
+        process.executableURL = mode == "submit" ? python : base.appendingPathComponent(script)
         process.arguments = mode == "submit" ? ["-I", "-B", "menu-submit.py"] :
-            ["menu-status.rb"] + mode.split(separator: " ").map(String.init)
+            ["menu"] + mode.split(separator: " ").map(String.init)
         #else
         guard let host else { return "설정에서 SSH 호스트를 지정하세요" }
         let base = "~/.local/share/lidrelay"
         let remote = mode == "submit" ? "\(base)/doc-runtime/bin/python -I -B \(base)/menu-submit.py" :
-            "/usr/bin/ruby \(base)/menu-status.rb " + mode
+            "\(base)/lidrelay-runner menu " + mode
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         process.arguments = ["-T", "-oBatchMode=yes", "-oConnectTimeout=5", "-oConnectionAttempts=1",
             "-oServerAliveInterval=6", "-oServerAliveCountMax=2", "-oStrictHostKeyChecking=yes",

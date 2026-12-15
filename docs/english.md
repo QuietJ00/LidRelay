@@ -6,7 +6,7 @@ LidRelay puts AI tasks, files and usage meters in a Mac menu bar app. Choose **L
 
 ## Requirements
 
-Use Apple Silicon and macOS 14 or later. Install Xcode Command Line Tools with `xcode-select --install` if needed. On the Mac that will run jobs, install Python 3.12, check `/usr/bin/ruby --version` and sign in to at least one supported CLI as the user running LidRelay. See [Claude Code](https://code.claude.com/docs/en/overview), [Codex](https://developers.openai.com/codex/cli/) or [Antigravity](https://antigravity.google/docs/cli). Use `brew install python@3.12 tmux` if you use Homebrew. tmux is needed for Claude usage. GitHub actions require a separate `gh auth login` on the execution host.
+Use Apple Silicon and macOS 14 or later. Install Xcode Command Line Tools with `xcode-select --install` if needed. On the Mac that will run jobs, install Python 3.12, install the stable Rust toolchain (Cargo and rustc) and sign in to at least one supported CLI as the user running LidRelay. See [Claude Code](https://code.claude.com/docs/en/overview), [Codex](https://developers.openai.com/codex/cli/) or [Antigravity](https://antigravity.google/docs/cli). Use `brew install rust python@3.12 tmux` if you use Homebrew. tmux is needed for Claude usage. GitHub actions require a separate `gh auth login` on the execution host.
 
 Clone the repository on each Mac involved. Use matching versions.
 
@@ -50,7 +50,7 @@ Check the host key fingerprint against the execution Mac before accepting. The b
 ```sh
 ssh-add ~/.ssh/id_ed25519_lidrelay
 ssh studio 'whoami'
-ssh -o BatchMode=yes -o StrictHostKeyChecking=yes studio '/usr/bin/ruby ~/.local/share/lidrelay/menu-status.rb jobs'
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes studio '~/.local/share/lidrelay/lidrelay-runner menu jobs'
 bash build.sh remote --install
 open "$HOME/Applications/LidRelay.app"
 ```

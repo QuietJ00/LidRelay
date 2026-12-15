@@ -56,7 +56,7 @@ Host studio
 chmod 600 ~/.ssh/config
 ssh-add ~/.ssh/id_ed25519_lidrelay
 ssh studio 'whoami'
-ssh -o BatchMode=yes -o StrictHostKeyChecking=yes studio '/usr/bin/ruby ~/.local/share/lidrelay/menu-status.rb jobs'
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes studio '~/.local/share/lidrelay/lidrelay-runner menu jobs'
 ```
 
 기존 별칭과 키를 쓰면 해당 이름과 경로로 바꿉니다. 처음 만나는 호스트의 지문은 실행 Mac에서 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`로 확인할 수 있습니다. 같은 키 유형의 지문이 일치할 때만 연결을 승인합니다. 마지막 명령에서 암호 입력 없이 작업 목록 JSON이 나오면 준비된 것입니다.

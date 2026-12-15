@@ -1,0 +1,19 @@
+[
+ {"provider":"CLAUDE","events":[
+ {"type":"stream_event","event":{"delta":{"type":"thinking_delta","text":"private"}}},
+ {"type":"stream_event","event":{"delta":{"type":"text_delta","text":"{\"tool\":\"answer\",\"summary\":\"완"}}},
+ {"type":"stream_event","event":{"delta":{"type":"text_delta","text":"료\"}"}}},
+ {"type":"result","result":"{\"tool\":\"answer\",\"summary\":\"완료\"}"}]},
+ {"provider":"ANTIGRAVITY","events":[
+ {"event":"step_update","step_update":{"step_index":0,"step_type":"user_input","state":"DONE","text_delta":"private"}},
+ {"event":"step_update","step_update":{"step_index":1,"step_type":"agent_response","state":"ACTIVE","text_delta":"{\"tool\":\"answer\",\"summary\":\"완"}},
+ {"event":"step_update","step_update":{"step_index":1,"step_type":"agent_response","state":"DONE","text_delta":"료\",\"files\":[]}"}},
+ {"event":"result","result":{"status":"SUCCESS","response":"{\"tool\":\"answer\",\"summary\":\"완료\",\"files\":[]}"}}]},
+ {"provider":"CODEX","events":[
+ {"method":"item/started","params":{"threadId":"t","turnId":"u","item":{"id":"i","type":"agentMessage"}}},
+ {"method":"item/agentMessage/delta","params":{"threadId":"other","turnId":"u","itemId":"i","delta":"private"}},
+ {"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"u","itemId":"i","delta":"{\"tool\":\"answer\",\"summary\":\"완"}},
+ {"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"u","itemId":"i","delta":"료\"}"}},
+ {"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"agentMessage","id":"i","text":"{\"tool\":\"answer\",\"summary\":\"완료\"}"}}},
+ {"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}]}
+]

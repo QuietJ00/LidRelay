@@ -1,0 +1,468 @@
+use crate::{
+    agent, check, context, job_path, lock, nonce, output, pipeline, provider, read_json, routing,
+    save, settings, valid_id,
+};
+use chrono::{SecondsFormat, Utc};
+use serde_json::{json, Value};
+use std::{io, path::Path, thread, time::Duration};
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+#[allow(clippy::too_many_arguments)]
+pub fn invoke(
+    base: &Path,
+    s: &Value,
+    provider: &str,
+    model: &str,
+    effort: &str,
+    prompt: &str,
+    images: &[String],
+    tag: &str,
+    timeout: impl Into<routing::Budget>,
+) -> Result<Value, String> {
+    let exe = provider::tool(provider).ok_or("CLI 설치가 필요합니다.")?;
+    let job = job_path(base, s)?;
+    let budget = timeout.into();
+    let maximum = if let Some(t) = s["mission"]["deadline"].as_i64() {
+        let left = t - Utc::now().timestamp();
+        if left <= 0 {
+            return Err("목표 시간 한도 도달".into());
+        }
+        budget.maximum.min(left as u64)
+    } else {
+        budget.maximum
+    };
+    provider::Request {
+        base,
+        state: s,
+        provider,
+        model,
+        effort,
+        prompt,
+        images,
+        tag,
+        timeout: budget.initial.min(maximum),
+        maximum,
+    }
+    .send(&exe, &job)
+}
+
+fn attached(s: &Value, phase: usize, stage: &str) -> bool {
+    s["kind"] == "agent"
+        && ((matches!(phase, 1 | 4) && stage == "도구 선택") || stage == "최종 답변")
+}
+fn failure(s: &mut Value, msg: &str) {
+    let pending = s["pending"].is_object();
+    let uncertain = s["inflight"].is_object() || !s["active_command"].is_null();
+    let authorized = !s["authorized"].is_null();
+    let stopped = msg == "작업 중지";
+    let i = &mut s["info"];
+    i.as_object_mut().unwrap().remove("wake_at");
+    if let Some(rows) = i["stages"].as_array_mut() {
+        for r in rows.iter_mut().filter(|v| v["status"] == "running") {
+            r["status"] = "interrupted".into();
+        }
+    }
+    if pending {
+        i["status"] = "awaiting_action".into();
+        return;
+    }
+    if uncertain || authorized {
+        i["status"] = "needs_user".into();
+        i["agent_summary"] = if uncertain {
+            "이미 보낸 요청의 처리 결과를 확인하세요. 자동으로 다시 보내지 않습니다."
+        } else {
+            "승인된 작업을 중지했습니다."
+        }
+        .into();
+        s["finished"] = true.into();
+    } else if stopped {
+        i["status"] = "interrupted".into();
+        i["agent_summary"] = "작업을 중지했습니다.".into();
+        if matches!(
+            s["collaboration"]["status"].as_str(),
+            Some("planning" | "analyzing")
+        ) {
+            s["collaboration"]["status"] = "fallback".into()
+        }
+        s.as_object_mut().unwrap().remove("auto_wait");
+    } else {
+        i["status"] = if msg == "사용량 한도" {
+            "paused_quota"
+        } else {
+            "failed"
+        }
+        .into();
+        i["error"] = msg.chars().take(600).collect::<String>().into();
+    }
+}
+fn auto_wait(base: &Path, s: &mut Value, exhausted: &[&str]) -> Result<(), String> {
+    let control = json!({"info":{"run_id":s["info"]["run_id"]},"attempt_id":s["attempt_id"]});
+    settings::after_quota(
+        base,
+        s,
+        exhausted,
+        |state| save(base, state),
+        |seconds| {
+            let start = std::time::Instant::now();
+            while start.elapsed().as_secs() < seconds {
+                check(base, &control)?;
+                thread::sleep(Duration::from_millis(350));
+            }
+            Ok(())
+        },
+    )
+    .map_err(|e| {
+        if check(base, s).is_err() {
+            e
+        } else {
+            s["info"]["status"] = "paused_quota".into();
+            "사용량 한도".to_string()
+        }
+    })?;
+    save(base, s)
+}
+
+pub fn ask(
+    base: &Path,
+    s: &mut Value,
+    phase: usize,
+    stage: &str,
+    prompt: &str,
+    images: &[String],
+    exclude: &[String],
+) -> Result<Value, String> {
+    check(base, s)?;
+    if phase > 4 {
+        return Err("단계 오류".into());
+    }
+    let stream = attached(s, phase, stage);
+    if phase <= 1
+        && s["mission"].is_null()
+        && s["collaboration"].is_null()
+        && !s["dispatch_started"].as_bool().unwrap_or(false)
+    {
+        s["dispatch_started"] = true.into();
+        save(base, s)?;
+        if routing::prepare(base, s, images).is_err() {
+            check(base, s)?;
+        }
+    }
+    let instructions = if s["kind"] == "agent" {
+        routing::advice(s)
+    } else {
+        context::instructions(base, s)?
+    };
+    let mut last = "사용 가능한 모델을 찾지 못했습니다.".to_owned();
+    loop {
+        let routes = routing::routes(base, s, phase, images, exclude);
+        let mut exhausted = Vec::new();
+        for (key, reset) in routes.exhausted {
+            if provider::tool(key).is_none() {
+                continue;
+            }
+            exhausted.push(key);
+            if s["quota"][key].is_null() {
+                s["quota"][key] = "사용량 한도".into();
+            }
+            if let Some(reset) = reset {
+                let prior = s["resets"][key].as_i64().unwrap_or(0);
+                s["resets"][key] = reset.max(prior).into();
+            }
+        }
+        for routing::Route {
+            key,
+            model,
+            effort,
+            note,
+        } in routes.ready
+        {
+            if provider::tool(key).is_none() {
+                continue;
+            }
+            let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
+            let mut request = format!("{prompt}\n{instructions}\n{skills}");
+            let images = if phase == 2 && key != "CODEX" && !images.is_empty() {
+                request.push_str("\nNo images are attached to this independent review. Ignore attached_now. Check the submitted text, source changes and test evidence only. Do not claim a visual inspection.");
+                &[][..]
+            } else {
+                images
+            };
+            if stream && stage == "도구 선택" {
+                request.push_str("\nFor answer or finish write tool first, then summary, then remaining fields. No wrapper, JSON only.")
+            }
+            if request.len() > 240000 {
+                return Err("요청이 너무 큽니다.".into());
+            }
+            context::charge(base, s)?;
+            check(base, s)?;
+            let n = s["info"]["stages"]
+                .as_array()
+                .ok_or("단계 기록 오류")?
+                .len()
+                + 1;
+            let prefix = if !stream {
+                "phase"
+            } else if stage == "최종 답변" {
+                "closing"
+            } else {
+                "agent"
+            };
+            let tag = format!("{prefix}-{n}");
+            let mut row = json!({"provider_attempted":key,"stage":stage,"cycle":s["info"]["cycle"],"status":"running","started_utc":now(),"model_requested":model,"effort":effort});
+            row["routing"] = note.into();
+            if stream {
+                row["stream_tag"] = tag.clone().into()
+            }
+            s["info"]["stages"]
+                .as_array_mut()
+                .unwrap()
+                .push(row.clone());
+            s["info"]["phase"] = stage.into();
+            save(base, s)?;
+            let valid = |v: &Value| {
+                if stage == "도구 선택" {
+                    matches!(
+                        v["tool"].as_str(),
+                        Some(
+                            "finish"
+                                | "answer"
+                                | "handoff"
+                                | "blocked"
+                                | "read"
+                                | "shell"
+                                | "github"
+                                | "mcp"
+                                | "browser"
+                                | "web"
+                        )
+                    )
+                } else if stage == "최종 답변" {
+                    v["summary"].is_string()
+                } else {
+                    v.is_object()
+                }
+            };
+            let result = routing::invoke_adaptive(
+                base, s, &mut row, phase, key, &request, images, &tag, 600, valid,
+            );
+            if let Ok(v) = &result {
+                if phase == 2 {
+                    routing::record_review(base, s, v)
+                }
+            }
+            check(base, s)?;
+            row["finished_utc"] = now().into();
+            match &result {
+                Ok(v) => {
+                    row["status"] = "ok".into();
+                    row["actual"] = key.into();
+                    if stream {
+                        if let Some(tool) = v["tool"].as_str() {
+                            row["stage"] = match tool {
+                                "read" => "자료 확인",
+                                "answer" => "답변",
+                                "finish" => "결과 정리",
+                                "shell" => "명령 실행",
+                                "browser" => "브라우저",
+                                "github" => "GitHub",
+                                "web" => "웹 조회",
+                                "mcp" => "MCP",
+                                "handoff" => "작업 방식 선택",
+                                _ => "확인 필요",
+                            }
+                            .into()
+                        }
+                    }
+                    s["answer_provider"] = key.into();
+                }
+                Err(err) => {
+                    last = err.clone();
+                    row["status"] = "failed".into();
+                    row["error"] = err.clone().into();
+                    if err == "사용량 한도" || err == "quota" {
+                        row["status"] = "quota".into();
+                        exhausted.push(key);
+                        s["quota"][key] = err.clone().into();
+                        if let Some(reset) = routing::cached_reset(base, key) {
+                            s["resets"][key] = reset.into();
+                        }
+                    }
+                }
+            }
+            routing::record(base, &row, phase);
+            s["info"]["stages"][n - 1] = row;
+            save(base, s)?;
+            if result.is_ok() {
+                return result;
+            }
+        }
+        if exhausted.is_empty() {
+            return Err(last);
+        }
+        auto_wait(base, s, &exhausted)?;
+    }
+}
+
+fn start_state(s: &mut Value, keep_quota: bool) -> Result<(), String> {
+    s["attempt_id"] = nonce()?.into();
+    s["worker_pid"] = std::process::id().into();
+    if !keep_quota {
+        s["quota"] = json!({});
+        s["resets"] = json!({});
+    }
+    let i = &mut s["info"];
+    i["status"] = "running".into();
+    let obj = i.as_object_mut().ok_or("상태 정보 오류")?;
+    for k in ["error", "wake_at", "finished_utc"] {
+        obj.remove(k);
+    }
+    let rows = i["stages"].as_array_mut().ok_or("단계 기록 오류")?;
+    for row in rows.iter_mut().filter(|r| r["status"] == "running") {
+        row["status"] = "interrupted".into()
+    }
+    Ok(())
+}
+
+fn worker_exited(s: &Value) -> bool {
+    s["worker_pid"]
+        .as_i64()
+        .and_then(|pid| libc::pid_t::try_from(pid).ok())
+        .filter(|&pid| pid > 0)
+        .is_some_and(|pid| {
+            let result = unsafe { libc::kill(pid, 0) };
+            result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        })
+}
+
+pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
+    let id = args
+        .first()
+        .filter(|v| valid_id(v))
+        .ok_or("작업 ID를 지정하세요.")?;
+    let job = base.join("runs").join(id);
+    if job.canonicalize().ok().as_ref() != Some(&job) {
+        return Err("작업 경로 오류".into());
+    }
+    let _guard = lock(&job.join("run.lock"), true)?;
+    let mut s = read_json(&job.join("checkpoint.json"))?;
+    if s["version"] != 1 || s["info"]["run_id"] != *id {
+        return Err("실행 기록 불일치".into());
+    }
+    pipeline::prepare_retry(&mut s);
+    if !s["pending"].is_null() || s["finished"] == true {
+        return Ok(());
+    }
+    let db = base.join("projects.json");
+    if db.exists() {
+        let catalog = read_json(&db)?;
+        if let Some(root) = catalog["runs"][id].as_str() {
+            if !catalog["threads"][root]["trashed_at"].is_null() {
+                return Err("휴지통에서 대화를 복원하세요.".into());
+            }
+        }
+    }
+    let status = s["info"]["status"].as_str();
+    let stale = matches!(status, Some("running" | "waiting_reset")) && worker_exited(&s);
+    let mut keep_quota = stale && status == Some("waiting_reset");
+    if args.get(1).map(String::as_str) == Some("--attempt") {
+        let token = args.get(2).ok_or("실행 ID 오류")?;
+        if s["attempt_id"] != *token
+            || (!s["authorized"].is_null() && !(stale && s["authorized"]["tool"] == "homebrew"))
+            || !s["inflight"].is_null()
+            || !s["active_command"].is_null()
+            || !(stale || matches!(status, Some("interrupted" | "failed" | "paused_quota")))
+        {
+            return Ok(());
+        }
+    } else if args.iter().any(|s| s == "--auto-resume") {
+        let mut max = 43200;
+        if let Some(i) = args.iter().position(|a| a == "--max-wait") {
+            let raw = args.get(i + 1).ok_or("시간 오류")?;
+            let units = if raw.ends_with('h') {
+                3600
+            } else if raw.ends_with('m') {
+                60
+            } else {
+                1
+            };
+            max = raw
+                .trim_end_matches(['h', 'm', 's'])
+                .parse::<u64>()
+                .ok()
+                .and_then(|n| n.checked_mul(units))
+                .filter(|v| (1..=604800).contains(v))
+                .ok_or("시간 오류")?;
+        }
+        keep_quota |= status == Some("paused_quota");
+        s["auto_wait"] = max.into();
+        let info = s["info"].as_object_mut().ok_or("상태 정보 오류")?;
+        info.remove("wait_deadline");
+        info.remove("auto_wakes");
+    }
+    let publishing = pipeline::publication_pending(&s);
+    if !publishing && !s["model_policy"].is_object() {
+        s["model_policy"] = settings::profile(base, s["profile"].as_str().unwrap_or("balanced"))?
+    }
+    let _cli = (!publishing)
+        .then(|| settings::guard_cli_updates(base))
+        .transpose()?;
+    if stale
+        && s["authorized"]["tool"] == "homebrew"
+        && s["inflight"].is_null()
+        && s["active_command"].is_null()
+    {
+        // A lost worker must never consume the previous attempt's authorization.
+        let items = s["authorized"]["packages"]
+            .as_array()
+            .ok_or("Invalid interrupted install")?
+            .clone();
+        s["installing_items"] = json!(items);
+        s["installing_upgrades"] = s["authorized"]["upgrades"].clone();
+    }
+    start_state(&mut s, keep_quota)?;
+    save(base, &s)?;
+    let result: Result<(), String> = (|| {
+        if !s["inflight"].is_null() || !s["active_command"].is_null() {
+            return Err("이전 요청의 처리 결과를 확인하세요.".to_string());
+        }
+        if publishing {
+            return pipeline::resume(base, &mut s);
+        }
+        if s["kind"] == "run"
+            && (s["authorized"]["tool"] == "homebrew" || !s["installing_items"].is_null())
+        {
+            crate::guard::install(base, &mut s)?;
+            if s["finished"] == true
+                || !s["pending"].is_null()
+                || s["info"]["status"] == "interrupted"
+            {
+                return Ok(());
+            }
+        }
+        if s["kind"] == "agent" {
+            if s["output_commit"].is_object() {
+                output::recover(base, &mut s)?;
+            } else {
+                agent::resume(base, &mut s)?
+            }
+        }
+        if s["kind"] != "agent" && s["finished"] != true && s["pending"].is_null() {
+            pipeline::resume(base, &mut s)?
+        }
+        if s["info"]["status"] == "running" && s["finished"] != true {
+            return Err("작업 완료 확인이 필요합니다.".into());
+        }
+        Ok(())
+    })();
+    if let Err(e) = &result {
+        failure(&mut s, e)
+    }
+    s.as_object_mut().unwrap().remove("worker_pid");
+    if s["pending"].is_null() {
+        s["info"]["finished_utc"] = now().into()
+    }
+    save(base, &s)?;
+    result
+}

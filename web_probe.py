@@ -50,8 +50,9 @@ def exercise(page, steps):
 
 
 def run(files, entry, steps, out):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error, sync_playwright
     errors, warnings, images, metrics = [], [], [], []
+    recorded = False
     started = time.monotonic()
     with sync_playwright() as api:
         engine = api.chromium.launch(chromium_sandbox=True, args=[
@@ -61,8 +62,18 @@ def run(files, entry, steps, out):
             for theme in ("light", "dark"):
                 label = f"{width} · {'밝게' if theme == 'light' else '어둡게'}"
                 missing, exceptions = set(), []
-                context = engine.new_context(viewport={"width": width, "height": height}, color_scheme=theme,
-                                             offline=True, service_workers="block", accept_downloads=False)
+                record = bool(steps) and width == 390 and theme == "light" and not any("fill" in s for s in steps if isinstance(s, dict))
+                options = {"record_video_dir": str(out), "record_video_size": {"width": 390, "height": 844}} if record else {}
+                params = dict(viewport={"width": width, "height": height}, color_scheme=theme,
+                              offline=True, service_workers="block", accept_downloads=False)
+                try:
+                    context = engine.new_context(**options, **params)
+                except Error as exc:
+                    if not record or "ffmpeg" not in str(exc).lower():
+                        raise
+                    record = False
+                    warnings.append("녹화 도구 없음")
+                    context = engine.new_context(**params)
                 context.route_web_socket("**/*", lambda ws: ws.close())
 
                 def serve(route):
@@ -81,6 +92,9 @@ def run(files, entry, steps, out):
                 page = context.new_page()
                 page.on("pageerror", lambda _: exceptions.append(True))
                 page.set_default_timeout(1600)
+                console_errors = []
+                page.on("console", lambda msg: console_errors.append(True) if msg.type == "error" else None)
+                current_step = 0
                 try:
                     page.goto(ORIGIN + "/" + quote(entry), timeout=5000)
                     page.wait_for_timeout(120)
@@ -88,7 +102,11 @@ def run(files, entry, steps, out):
                         if phase == "after":
                             if not steps:
                                 break
-                            exercise(page, steps)
+                            for current_step, step in enumerate(steps, 1):
+                                exercise(page, [step])
+                                if record:
+                                    page.wait_for_timeout(180)
+                            current_step = 0
                             page.wait_for_timeout(100)
                         overflow, overlap, clipped, blank = page.evaluate(LAYOUT)
                         if overflow:
@@ -105,9 +123,25 @@ def run(files, entry, steps, out):
                     values = {v["name"]: v["value"] for v in perf.send("Performance.getMetrics")["metrics"]}
                     metrics.append(int(values.get("JSHeapUsedSize", 0)))
                 except Exception as exc:
-                    errors.append(f"{label} 동작 또는 렌더 실패 ({type(exc).__name__})")
+                    where = f"{current_step}단계" if current_step else "렌더"
+                    errors.append(f"{label} {where} 실패 ({type(exc).__name__})")
+                    try:
+                        name = f"web-{width}-{theme}-failed.png"
+                        page.screenshot(path=out/name, animations="disabled", timeout=1200)
+                        images.append(name)
+                    except Exception:
+                        pass
                 finally:
                     context.close()
+                    if record and page.video:
+                        clip = Path(page.video.path())
+                        if clip.is_file() and 4 < clip.stat().st_size <= 4000000:
+                            clip.replace(out / "walkthrough.webm")
+                            recorded = True
+                        else:
+                            clip.unlink(missing_ok=True)
+                if console_errors:
+                    warnings.append(f"{label} 콘솔 오류 {len(console_errors)}건")
                 if missing:
                     warnings.append(f"{label} 제외된 리소스 {len(missing)}개")
                 if exceptions:
@@ -117,7 +151,7 @@ def run(files, entry, steps, out):
     if metrics and max(metrics):
         note += f" · 최대 JS 힙 {max(metrics)/1048576:.1f}MB"
     return {"status": "failed" if errors else ("partial" if warnings else "passed"), "note": note,
-            "errors": errors[:6], "warnings": warnings[:4], "images": images}
+            "errors": errors[:6], "warnings": warnings[:4], "images": images, "recorded": recorded}
 
 
 if __name__ == "__main__":

@@ -45,27 +45,7 @@ struct Submission: Encodable {
         guard files.isEmpty, format == "auto" else {
             throw Issue(detail: "결과물을 자동 선택으로 설정하고 첨부 파일을 해제하세요.")
         }
-        guard let script = Bundle.main.url(forResource: "GitHubRepo", withExtension: "rb") else {
-            throw Issue(detail: "저장소 생성 도구를 찾을 수 없습니다.")
-        }
-        let process = Process()
-        let input = Pipe()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ruby")
-        process.arguments = [script.path]
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = output
-        let payload = try JSONEncoder().encode(self)
-        try process.run()
-        try input.fileHandleForWriting.write(contentsOf: payload)
-        try input.fileHandleForWriting.close()
-        let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw Issue(detail: result == "요청 형식을 확인하세요." ? "예시  깃허브에 비공개 레포 my-project 만들어줘" : result)
-        }
+        let result = try GitHubRepo.create(text)
         return Receipt(id: nil, message: "비공개 저장소 생성 완료", repository: result, state: nil)
     }
 
@@ -439,6 +419,20 @@ struct ComposeView: View {
                         }.frame(height: 26).contentShape(Rectangle())
                     }.buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().help("프로필 · 계획 검토 · 자동 재개")
                 }
+                if let job = model.current, let attempt = job.attemptID,
+                   !job.finished, !sending, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   files.isEmpty, job.resumable == true || ["running", "waiting_reset"].contains(job.status) {
+                    let resume = job.resumable == true
+                    Button {
+                        model.mutate(resume ? "resumeRun" : "stopRun", thread: job.id, name: attempt)
+                    } label: {
+                        Image(systemName: resume ? "play.fill" : "stop.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                            .frame(width: 30, height: 30).background(Color.primary, in: Circle())
+                    }.buttonStyle(.plain).help(resume ? "이어서 실행" : "작업 중지")
+                        .accessibilityLabel(resume ? "이어서 실행" : "작업 중지")
+                } else {
                 Button(action: submit) {
                     ZStack {
                         Circle().fill(Color.primary.opacity(canSend ? 1 : 0.11))
@@ -452,6 +446,7 @@ struct ComposeView: View {
                 }.buttonStyle(.plain).disabled(!canSend).keyboardShortcut(.return, modifiers: .command).help(
                     "보내기 (⌘↩)"
                 ).accessibilityLabel("보내기")
+                }
             }.font(.system(size: 12, weight: .medium))
                 .padding(.leading, 17).padding(.trailing, 12).frame(height: 48)
         }

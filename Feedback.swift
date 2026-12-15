@@ -154,6 +154,7 @@ struct FeedbackBar: View {
     let allowAttachments: Bool
     let insert: (String, URL?) -> Void
     @FocusState private var typing: Bool
+    @PanelState private var editing = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if tab.commenting {
@@ -208,6 +209,13 @@ struct FeedbackBar: View {
                         } label: {
                             Label(tab.slides ? "슬라이드 피드백" : "피드백", systemImage: "text.bubble")
                         }.help("선택한 문장이나 코드에 의견 달기")
+                        if let file = tab.local, let source = tab.source {
+                            Button { editing = true } label: {
+                                Label("직접 편집", systemImage: "pencil")
+                            }.sheet(isPresented: $editing) {
+                                ArtifactEditor(file: file, original: source)
+                            }
+                        }
                         if tab.imageFile || (tab.browser != nil && !tab.showCode) {
                             Button {
                                 tab.picking = true
