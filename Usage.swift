@@ -2,12 +2,16 @@ import SwiftUI
 import AppKit
 
 enum Col {
-    static let label:CGFloat=34, value:CGFloat=48, reset:CGFloat=100, mark:CGFloat=16, gap:CGFloat=7
-    static let inset:CGFloat=18, heading:CGFloat=32
+    static let label: CGFloat = ["5시간", "주간"].reduce(CGFloat(34)) { width, key in
+        let size = (tr(key) as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)])
+        return max(width, ceil(size.width) + 1)
+    }
+    static let value:CGFloat=48, reset:CGFloat=100, mark:CGFloat=16, gap:CGFloat=7
+    static let inset:CGFloat=18
 }
 enum ProviderMark {
-    private static let names = ["CLAUDE": "claude", "CODEX": "chatgpt", "ANTIGRAVITY": "antigravity"]
-    private static let symbols = ["CLAUDE": "text.alignleft", "CODEX": "chevron.left.forwardslash.chevron.right", "ANTIGRAVITY": "sparkles"]
+    private static let names = ["GEMINI": "gemini", "CLAUDE": "claude", "CODEX": "chatgpt", "ANTIGRAVITY": "antigravity"]
+    private static let symbols = ["GEMINI": "sparkle", "CLAUDE": "text.alignleft", "CODEX": "chevron.left.forwardslash.chevron.right", "ANTIGRAVITY": "sparkles"]
     private static let icons: [String: NSImage] = names.compactMapValues { name in
         let root = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/LidRelay/ProviderMarks")
@@ -26,10 +30,10 @@ enum ProviderMark {
 func dayStamp(_ t:Double?)->String {
     guard let t=t else {return "—"}
     let d=Date(timeIntervalSince1970:t),c=Calendar.current
-    if c.isDateInToday(d) {return "오늘 "+stamp(d)}
-    if c.isDateInTomorrow(d) {return "내일 "+stamp(d)}
-    if c.isDateInYesterday(d) {return "어제 "+stamp(d)}
-    return stamp(d,"M/d(E) HH:mm")
+    if c.isDateInToday(d) {return tr("오늘 ")+stamp(d)}
+    if c.isDateInTomorrow(d) {return tr("내일 ")+stamp(d)}
+    if c.isDateInYesterday(d) {return tr("어제 ")+stamp(d)}
+    return stamp(d,tr("M/d(E) HH:mm"))
 }
 func resetLabel(_ r:WindowRow)->String {
     if let t=r.reset {return dayStamp(t)}
@@ -39,11 +43,13 @@ func resetLabel(_ r:WindowRow)->String {
 private func untilLabel(_ t:Double?)->String? {
     guard let t=t else {return nil}
     let s=Int(t-Date().timeIntervalSince1970)
-    guard s>0 else {return "초기화 시각 지남"}
+    guard s>0 else {return tr("초기화 시각 지남")}
     let h=s/3600,m=s%3600/60
     let body:String
-    if h>=24 {body="\(h/24)일 \(h%24)시간"} else if h>0 {body="\(h)시간 \(m)분"} else {body="\(max(1,m))분"}
-    return body+" 후 초기화"
+    if h>=24 { body=String(format:tr("%d일 %d시간"),h/24,h%24) }
+    else if h>0 { body=String(format:tr("%d시간 %d분"),h,m) }
+    else { body=String(format:tr("%d분"),max(1,m)) }
+    return body+tr(" 후 초기화")
 }
 
 struct BrandMark:View {
@@ -65,9 +71,9 @@ private struct UsageLine:View {
     var body:some View {
         let p=min(100,max(0,row.remaining)), low=p<20
         let remaining=pct(p), reset=resetLabel(row)
-        let detail=name+" 잔여 "+remaining+" · 초기화 "+(reset=="—" ? "시각 없음" : reset)
+        let detail=tr(name)+tr(" 잔여 ")+remaining+tr(" · 초기화 ")+(reset=="—" ? tr("시각 없음") : reset)
         HStack(spacing:Col.gap) {
-            Text(name).foregroundStyle(.secondary).frame(width:Col.label,alignment:.leading)
+            Text(tr(name)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.9).frame(width:Col.label,alignment:.leading)
             GeometryReader { geo in
                 ZStack(alignment:.leading) {
                     RoundedRectangle(cornerRadius:1.5).fill(Color.primary.opacity(0.1))
@@ -77,7 +83,7 @@ private struct UsageLine:View {
             }.frame(height:compact ? 3 : 4)
             Text(remaining).fontWeight(.medium).foregroundStyle(low ? Color.red : Color.primary).lineLimit(1)
                 .frame(width:Col.value,alignment:.trailing)
-            Text(reset).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            Text(reset).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85).truncationMode(.tail)
                 .frame(width:Col.reset,alignment:.trailing)
         }
         .font(.system(size:compact ? 11.5 : 12)).monospacedDigit().frame(height:compact ? 15 : 16)
@@ -141,7 +147,7 @@ struct UsageButton:View {
             ForEach(keys,id:\.self){ key in
                 let row=store.primaryUsage(key)
                 let value=row.map{pct($0.remaining)} ?? "—"
-                let hint=serviceName(key)+" · "+(row.map{$0.window+" 잔여 "+value+" · 초기화 "+resetLabel($0)} ?? "조회 정보 없음")
+                let hint=serviceName(key)+" · "+(row.map{tr($0.window)+tr(" 잔여 ")+value+tr(" · 초기화 ")+resetLabel($0)} ?? tr("조회 정보 없음"))
                 HStack(spacing:4) {
                     BrandMark(key:key)
                     Text(value).font(.system(size:11.5,weight:.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.82)
@@ -162,7 +168,7 @@ struct UsageButton:View {
                         Text("사용량").font(.system(size:12,weight:.semibold))
                         if store.busy.contains("usage") {ProgressView().controlSize(.mini)}
                         Spacer()
-                        Text(keys.isEmpty ? "표시 설정" : stale ? "이전 기록":"잔여").font(.system(size:11))
+                        Text(tr(keys.isEmpty ? "표시 설정" : stale ? "이전 기록":"잔여")).font(.system(size:11))
                         Image(systemName:"chevron.right").font(.system(size:9,weight:.semibold))
                     }.foregroundStyle(stale ? Color.orange:Color.secondary)
                     if !keys.isEmpty {figures}
@@ -186,7 +192,7 @@ struct UsageInspector:View {
             HStack(spacing:7){
                 Text("사용량").font(.system(size:13,weight:.semibold))
                 if let date=store.last["usage"],!store.enabled.isEmpty {
-                    Text(Calendar.current.isDateInToday(date) ? stamp(date)+" 기준":stamp(date,"M/d HH:mm")+" 기준").font(.caption).foregroundStyle(.secondary)
+                    Text(String(format:tr("%@ 기준"), Calendar.current.isDateInToday(date) ? stamp(date):stamp(date,"M/d HH:mm"))).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button{store.refresh("usage")}label:{
@@ -207,14 +213,14 @@ struct UsageInspector:View {
             }.buttonStyle(.plain)
             Divider()
             if let issue=store.errors["usage"],!store.enabled.isEmpty {
-                Label(issue+(groups.isEmpty ? "":" · 이전 조회 기록"),systemImage:"exclamationmark.triangle").foregroundStyle(.orange).font(.caption).fixedSize(horizontal:false,vertical:true)
+                Label(tr(issue)+(groups.isEmpty ? "":tr(" · 이전 조회 기록")),systemImage:"exclamationmark.triangle").foregroundStyle(.orange).font(.caption).fixedSize(horizontal:false,vertical:true)
             }
             if groups.isEmpty {
-                Text(store.enabled.isEmpty ? "오른쪽 위에서 표시할 서비스를 선택하세요." : store.busy.contains("usage") ? "\(Endpoint.hostLabel)에서 사용량을 확인하고 있습니다." : "조회 가능한 사용량이 없습니다.").font(.callout).foregroundStyle(.secondary).padding(.vertical,8)
+                Text(store.enabled.isEmpty ? tr("오른쪽 위에서 표시할 서비스를 선택하세요.") : store.busy.contains("usage") ? String(format:tr("%@에서 사용량을 확인하고 있습니다."),tr(Endpoint.hostLabel)) : tr("조회 가능한 사용량이 없습니다.")).font(.callout).foregroundStyle(.secondary).padding(.vertical,8)
             } else {
                 HStack(spacing:Col.gap) {
                     Text("서비스").frame(maxWidth:.infinity,alignment:.leading)
-                    Text("잔여").frame(width:Col.value,alignment:.trailing)
+                    Text("잔여").fixedSize()
                     Text("초기화").frame(width:Col.reset,alignment:.trailing)
                 }.font(.system(size:11,weight:.medium)).foregroundStyle(.secondary)
                 ForEach(groups.indices,id:\.self){i in UsageBlock(group:groups[i],compact:true)}

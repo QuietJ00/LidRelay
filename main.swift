@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var markLayout: [NSLayoutConstraint] = []
     var timers: [Timer] = []
     var wake: NSObjectProtocol?
+    var changes: NSObjectProtocol?
     lazy var menu: NSMenu = {
         let m = NSMenu()
         let r = NSMenuItem(title: tr("사용량 새로고침"), action: #selector(refreshUsage), keyEquivalent: "r")
@@ -67,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         render()
+        changes = NotificationCenter.default.addObserver(
+            forName: RelaySession.changed, object: nil, queue: .main
+        ) { [weak self] _ in self?.store.refreshAfterChange() }
         store.all()
         timers = [every(60, "jobs"), every(300, "usage")]
         let cliCheck = Timer.scheduledTimer(withTimeInterval: 21600, repeats: true) { _ in
@@ -77,7 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cliCheck.fire()
         wake = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.store.all() }
+        ) { [weak self] _ in
+            RelaySession.shared.reset()
+            self?.store.all()
+        }
     }
     @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         Composer.shared.show(store)
@@ -86,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ n: Notification) {
         Composer.shared.studio.flushDrafts()
         AppUpdater.shared.installOnExit()
+        if let changes { NotificationCenter.default.removeObserver(changes) }
+        RelaySession.shared.reset()
         timers.forEach { $0.invalidate() }
         if let w = wake { NSWorkspace.shared.notificationCenter.removeObserver(w) }
     }

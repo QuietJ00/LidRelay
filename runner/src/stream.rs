@@ -215,7 +215,11 @@ impl Decoder {
                         .to_owned();
                     send(
                         out,
-                        json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"effort":effort,"input":input}}),
+                        if effort == "default" {
+                            json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"input":input}})
+                        } else {
+                            json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"effort":effort,"input":input}})
+                        },
                     )?
                 }
                 Some(3) => {

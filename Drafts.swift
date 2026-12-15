@@ -28,6 +28,7 @@ enum DraftShelf {
     struct Record: Codable {
         var key: String, text: String, files: [URL], stamps: [String], profile: String, resume: Bool, cursor: Int
         var options: WorkOptions?, forkID: String?
+        var solo: SoloChoice?
         var permission: PermissionMode? = nil
         var reference: RevisionRef?
         var pending: String?, parent: String?, folder: String?, waitFor: String?
@@ -57,6 +58,7 @@ extension Studio {
                 if save() { pasted.prune(files) }
             }
         }
+        @Published var solo: SoloChoice? { didSet { schedule() } }
         @Published var options: WorkOptions? { didSet { schedule() } }
         @Published var forkID: String? { didSet { schedule() } }
         @Published var permission: PermissionMode = .manual { didSet { schedule() } }
@@ -83,6 +85,7 @@ extension Studio {
             self.key = key
             self.profile = record?.profile ?? profile
             if let r = record {
+                solo = r.solo
                 options = r.options
                 forkID = r.forkID
                 text = r.text
@@ -116,7 +119,7 @@ extension Studio {
                 } else {
                     let record = DraftShelf.Record(
                         key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
-                        cursor: cursor, options: options, forkID: forkID, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
+                        cursor: cursor, options: options, forkID: forkID, solo: solo, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
                         waitFor: waitFor)
                     let fresh = !FileManager.default.fileExists(atPath: url.path)
                     try JSONEncoder().encode(record).write(to: url, options: .atomic)
@@ -177,10 +180,15 @@ extension Studio {
         item.problem = ""
         if let mode = item.waitFor, mode != "files", let parent = item.parent {
             do {
-                _ = try await libraryCall([
+                var fields = [
                     "action": "enqueue", "thread": item.key, "request": key, "parent": parent, "text": item.text,
                     "mode": mode, "profile": item.profile, "resume": item.resume ? "1" : "0",
-                ])
+                ]
+                if let solo = item.solo {
+                    fields["action"] = "enqueueSolo"
+                    fields["solo"] = String(decoding:try JSONEncoder().encode(solo), as:UTF8.self)
+                }
+                _ = try await libraryCall(fields)
                 item.clear()
                 return ""
             } catch {
@@ -227,7 +235,7 @@ extension Studio {
             }
             try item.validate()
             let submission = Submission(
-                text: item.text, profile: item.profile, format: "auto", autoResume: item.resume,
+                text: item.text, profile: item.profile, format: item.solo == nil ? "auto" : "solo", autoResume: item.resume,
                 files: try Submission.read(item.files), preview: false, folderID: item.folder, parentID: item.parent,
                 requestID: key, reference: item.reference, permission: item.permission, options: item.options)
             let result = try await Task.detached { try submission.send(progress: progress) }.value

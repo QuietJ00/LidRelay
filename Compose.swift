@@ -115,6 +115,7 @@ struct ComposeView: View {
     let store: Store
     @ObservedObject var model: Studio
     @ObservedObject var draft: Studio.Draft
+    @ObservedObject private var soloCatalog = SoloCatalog.shared
     var previewFile: ((URL) -> Void)? = nil
     private var text: String {
         get { draft.text }
@@ -224,20 +225,25 @@ struct ComposeView: View {
         draft.checkFiles()
         guard canSend, !queuing else { return }
         plan = PlanInput(text: text, profile: profile, files: files.map(\.lastPathComponent), stamps: draft.stamps,
-                         draftKey: draft.key, parent: model.current?.id ?? "", folder: model.folder)
+                         draftKey: draft.key, parent: model.current?.id ?? "", folder: model.folder, solo: draft.solo)
     }
 
     private func submit() { sendRequest(nil) }
 
     private func sendRequest(_ reviewed: String?, options: WorkOptions? = nil) {
         guard canSend else { return }
+        if let choice = draft.solo, soloCatalog.known && !soloCatalog.supports(choice) {
+            message = tr("선택한 모델을 사용할 수 없습니다. 모델 목록을 새로고침하세요.")
+            return
+        }
         if queuing { draft.permission = .manual }
         if draft.permission == .turbo && !PermissionMode.confirmTurbo() { return }
         if let reviewed { draft.text = reviewed }
         draft.options = reviewed == nil ? nil : options
-        if draft.forkID != nil {
+        if draft.forkID != nil || draft.solo != nil {
             var config = draft.options ?? WorkOptions()
-            config.fork = true
+            config.solo = draft.solo
+            config.fork = draft.forkID != nil
             draft.options = config
         }
         progress = 0
@@ -383,6 +389,11 @@ struct ComposeView: View {
                     }.buttonStyle(.plain).keyboardShortcut("o", modifiers: .command)
                         .help("파일 선택 (⌘O)").accessibilityLabel("파일 첨부")
                 }
+                if !queuing && !sending && requestBytes <= 27000 {
+                    Divider().frame(height: 14)
+                    PermissionPicker(mode:$draft.permission,compact:inputWidth < 390)
+                        .disabled(draft.pending != nil)
+                }
                 if !queuing || !files.isEmpty { Spacer(minLength: 4) }
                 if sending {
                     Text(files.isEmpty || progress == 100 ? "접수 중" : "전송 중 \(progress)%")
@@ -392,32 +403,12 @@ struct ComposeView: View {
                         .foregroundStyle(requestBytes > 30000 ? Color.red : .secondary)
                 }
                 if !queuing {
-                    if !sending && requestBytes <= 27000 {
-                        PermissionPicker(mode:$draft.permission,compact:inputWidth < 390)
-                            .disabled(draft.pending != nil)
-                    }
-                    Menu {
-                        Picker("프로필", selection: $draft.profile) {
-                            Label("Auto", systemImage:"wand.and.stars").tag("smart")
-                            Label("Eco", systemImage: "leaf").tag("economy")
-                            Label("Balance", systemImage: "circle.lefthalf.filled").tag("balanced")
-                            Label("Deep", systemImage: "square.3.layers.3d").tag("deep")
-                        }.pickerStyle(.inline)
-                        Divider()
-                        Button(action: reviewPlan) {
-                            Label("계획 먼저 검토…", systemImage: "list.number")
-                        }.disabled(!canSend).keyboardShortcut(.return, modifiers: [.command, .shift])
-                        Toggle("사용량 초기화 후 자동 재개", isOn: $draft.resume)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(
-                                systemName: profile == "smart" ? "wand.and.stars" : profile == "balanced"
-                                    ? "circle.lefthalf.filled" : profile == "deep" ? "square.3.layers.3d" : "leaf")
-                            Text(profile == "smart" ? "Auto" : profile == "balanced" ? "Balance" : profile == "deep" ? "Deep" : "Eco")
-                            if autoResume { Image(systemName: "arrow.clockwise") }
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                        }.frame(height: 26).contentShape(Rectangle())
-                    }.buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize().help("프로필 · 계획 검토 · 자동 재개")
+                    ExecutionPicker(draft:draft, width:inputWidth, canPlan:canSend && !queuing, review:reviewPlan)
+                        .background {
+                            Button(action:reviewPlan) { EmptyView() }
+                                .keyboardShortcut(.return, modifiers:[.command,.shift]).frame(width:0,height:0)
+                                .accessibilityHidden(true).disabled(!canSend || queuing)
+                        }
                 }
                 if let job = model.current, let attempt = job.attemptID,
                    !job.finished, !sending, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -505,11 +496,16 @@ struct ComposeView: View {
                 PlanReview(input: original) { request, config in
                     draft.checkFiles()
                     guard canSend, !queuing, draft.key == original.draftKey, text == original.text,
-                          profile == original.profile, draft.stamps == original.stamps,
+                          profile == original.profile, draft.solo == original.solo, draft.stamps == original.stamps,
                           files.map(\.lastPathComponent) == original.files, model.folder == original.folder,
                           (model.current?.id ?? "") == original.parent else { return false }
                     sendRequest(request, options: config)
                     return true
+                }
+            }
+            .onChange(of:soloCatalog.preferred, initial:true) { _, value in
+                if model.selected == nil, !draft.hasContent, draft.pending == nil, draft.solo != value {
+                    draft.solo = value
                 }
             }
             .disabled(sending).onAppear {

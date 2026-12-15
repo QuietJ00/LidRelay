@@ -5,6 +5,8 @@
 
 ## English
 
+**8.4.0** · Switch between **Orchestrator** and **Solo** in the composer for this conversation, or set a default in **Settings → AI & Models**. Pick GPT via Codex, Gemini via Antigravity or Claude via Claude Code, then choose the model and supported reasoning effort. Only the selected AI receives the task. There is no cross-provider fallback or independent AI review. Model lists come from the execution Mac. Sign in there and refresh the list. Install the matching runner for Solo and faster, event-driven updates.
+
 **8.3.0** · Claude Code, Codex and Antigravity can stream answers in the open conversation. The orchestration and permission checks now run in Rust.
 
 **Upgrading from 7.x** · Wait for jobs to finish and update the worker first. Install stable Rust on the execution Mac, then run `bash setup.sh local` or `bash setup.sh remote` there from the matching source. App updates only replace the Mac client. Keep your existing projects, credentials and model settings.
@@ -50,6 +52,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**8.4.0** · 입력창의 모델 메뉴에서 대화별로 **오케스트레이터**와 **솔로**를 전환하거나 **설정 → AI 및 모델**에서 새 작업 기본값을 바꿀 수 있습니다. GPT(Codex), Gemini(Antigravity), Claude(Claude Code) 중 하나를 고른 뒤 모델과 지원되는 추론 강도를 선택하세요. 선택한 AI만 작업을 받으며 다른 AI로 자동 전환하거나 독립 검토를 요청하지 않습니다. 실행 Mac에서 CLI에 로그인한 뒤 목록을 새로고침하세요. 솔로 모드와 변경 알림을 쓰려면 실행기도 함께 업데이트하세요.
 
 **8.3.0** · Claude Code, Codex, Antigravity의 답변을 작성 중에 볼 수 있습니다. 작업 분배와 권한 처리를 Rust로 옮겼습니다.
 

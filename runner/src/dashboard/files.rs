@@ -208,7 +208,9 @@ pub(super) fn check_or_create_dir(path: &Path, create: bool) -> Reply<()> {
 
 pub(super) fn atomic_json(path: &Path, value: &Value) -> Reply<()> {
     let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    atomic_write(path, &bytes)
+    atomic_write(path, &bytes)?;
+    crate::events::changed(path);
+    Ok(())
 }
 
 pub(super) fn atomic_write(path: &Path, bytes: &[u8]) -> Reply<()> {

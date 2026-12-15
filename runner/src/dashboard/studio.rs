@@ -157,6 +157,15 @@ pub(super) fn manage_queue(base: &Path, req: &Value) -> Reply<Value> {
             }
             let mut row = json!({"id":random(8).map_err(|_| PROJECT_ERROR)?,"text":text,"mode":mode,
                 "parent":id,"state":"waiting","profile":profile,"resume":req["resume"]=="1"});
+            if req["action"] == "enqueueSolo" || !req["solo"].is_null() {
+                let raw = req["solo"].as_str().ok_or(PROJECT_ERROR)?;
+                let solo: Value = serde_json::from_str(raw).map_err(|_| PROJECT_ERROR)?;
+                crate::settings::models::solo_policy(&solo)?;
+                if mode == "steer" && state::snapshot(base, id)?["model_policy"]["solo"] != solo {
+                    return Err("실행 중에는 담당 AI를 변경할 수 없습니다.".into());
+                }
+                row["solo"] = solo;
+            }
             if !request.is_empty() {
                 row["request"] = json!(request);
             }
@@ -384,8 +393,11 @@ fn submit(base: &Path, parent: &str, folder: &str, row: &Value, send: bool) -> R
             lock(&receipts.join(format!("{request}.lock")), false)?.ok_or(message)?;
         let path = receipts.join(request);
         let marker = receipts.join(format!("{request}.run"));
-        let packet = json!({"requestID":request,"text":task,"profile":row["profile"],"format":"auto",
+        let mut packet = json!({"requestID":request,"text":task,"profile":row["profile"],"format":"auto",
             "autoResume":auto_resume,"files":[],"preview":false,"folderID":folder,"parentID":parent});
+        if !row["solo"].is_null() {
+            packet["solo"] = row["solo"].clone();
+        }
         let digest = sha(python_json(&packet));
         let old = optional_json(&path, Value::Null)?;
         if !old.is_null() && old["digest"] != digest && send {
@@ -426,11 +438,14 @@ fn submit(base: &Path, parent: &str, folder: &str, row: &Value, send: bool) -> R
     let body = json!({"version":1,"agent":true,"automatic":true,"project":"Agent","new":false,
         "request":task,"profile":profile,"auto_resume":auto_resume,"max_wait":null,"verify_web":false,
         "scopes":[],"items":[],"images":[],"omitted":0,"attachment_notes":[]}).to_string();
-    let options = if reason.is_empty() {
+    let mut options = if reason.is_empty() {
         json!({})
     } else {
         json!({"reason":reason})
     };
+    if !row["solo"].is_null() {
+        options["solo"] = row["solo"].clone();
+    }
     let mut command = review::runner(base)?;
     command
         .arg("receive")

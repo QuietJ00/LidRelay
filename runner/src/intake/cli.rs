@@ -38,9 +38,9 @@ pub(super) fn run(base: &Path, args: &[String]) -> Result<(), String> {
                 (None, None, &args[1..])
             };
             let flags = Flags::parse(tail, kind)?;
-            let state = state::initial(base, repo, task, flags)?;
-            let request = state::text(&state["task"]).to_owned();
             let context = Context::from_env(base)?;
+            let state = state::initial(base, repo, task, flags, &context.options["solo"])?;
+            let request = state::text(&state["task"]).to_owned();
             if context.bundle.is_some() {
                 return Err("새 작업으로 소스 폴더를 제출하세요.".into());
             }

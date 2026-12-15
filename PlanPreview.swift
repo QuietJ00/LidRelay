@@ -27,7 +27,18 @@ struct PlanInput: Encodable, Equatable, Identifiable {
     let files: [String]
     let stamps: [String]
     let draftKey, parent, folder: String
-    enum CodingKeys: CodingKey { case text, profile, files, live }
+    var solo: SoloChoice? = nil
+    enum CodingKeys: CodingKey { case text, profile, files, live, solo }
+
+    // Older runners reject this profile instead of rerouting a private plan.
+    func encode(to encoder: Encoder) throws {
+        var out = encoder.container(keyedBy:CodingKeys.self)
+        try out.encode(text,forKey:.text)
+        try out.encode(files,forKey:.files)
+        try out.encode(live,forKey:.live)
+        try out.encode(solo == nil ? profile : "solo",forKey:.profile)
+        try out.encodeIfPresent(solo,forKey:.solo)
+    }
 }
 
 struct PlanReview: View {
@@ -153,7 +164,7 @@ struct PlanReview: View {
             if !steps.isEmpty {
                 HStack(spacing: 14) {
                     Toggle("목표 모드", isOn: $goalMode).help("계획의 각 단계를 검증 조건으로 사용")
-                    Toggle("교차 토론", isOn: $config.debate).help("AI별 제안과 반론에 최대 6회 추가 호출")
+                    if input.solo == nil { Toggle("교차 토론", isOn: $config.debate).help("AI별 제안과 반론에 최대 6회 추가 호출") }
                     Spacer()
                     if goalMode || config.debate {
                         Picker("시간", selection: $config.minutes) {

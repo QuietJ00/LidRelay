@@ -37,11 +37,12 @@ struct RunningSummary: View {
     }
 }
 
-struct ProjectFolder: Codable, Identifiable { let id: String, name: String }
-struct Conversation: Codable, Identifiable {
+struct ProjectFolder: Equatable, Codable, Identifiable { let id: String, name: String }
+struct Conversation: Equatable, Codable, Identifiable {
     let id: String, thread: String, folder: String, title: String, status: String, label: String, profile: String
     let pinned: Bool, archived: Bool, finished: Bool
     let time: Double
+    var solo: SoloChoice? = nil
     var attemptID: String? = nil, resumable: Bool? = nil
     var outputs: [String]? = nil
     var phase: String? = nil, provider: String? = nil
@@ -52,7 +53,7 @@ struct Conversation: Codable, Identifiable {
             wake: nil, provider: nil, start: time, archived: archived, parent: nil)
     }
 }
-struct Turn: Decodable, Identifiable {
+struct Turn: Equatable, Decodable, Identifiable {
     var citations: [String]? = nil
     var streamText: String? = nil
     var requestedTools: [String]?
@@ -62,7 +63,7 @@ struct Turn: Decodable, Identifiable {
     var events: [RunEvent]? = nil, steering: [String]? = nil
     let id: String, request: String, answer: String, attachments: [String], files: [PublishedFile]
 }
-struct DeletedThread: Decodable, Identifiable { let id: String, title: String }
+struct DeletedThread: Equatable, Decodable, Identifiable { let id: String, title: String }
 struct SearchHit: Decodable, Identifiable { let id, kind, snippet: String }
 struct CLIUpdateStatus: Decodable {
     let id: String?
@@ -81,6 +82,8 @@ struct EvidenceExcerpt: Decodable {
     let nextLine: Int?
 }
 struct LibraryReply: Decodable {
+    var jobsPatch: RowPatch<Conversation>?
+    var turnsPatch: RowPatch<Turn>?
     var extract: EvidenceExcerpt?
     var codexCLI: CLIUpdateStatus?
     var cliUpdates: [CLIUpdateStatus]?
@@ -133,6 +136,7 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     private var recency: [String] = []
     private var timelineTicket = UUID()
     private var inFlight = false
+    private var pendingPoll = false
     var running: Bool {
         queue.contains { $0.state != "error" }
             || latest.contains { $0.isActive }
@@ -171,6 +175,7 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     var draft: Draft {
         if let value = drafts[draftKey] { return value }
         let value = Draft(key: draftKey, profile: current?.profile ?? "balanced")
+        value.solo = selected == nil ? SoloCatalog.shared.preferred : current?.solo
         drafts[draftKey] = value
         value.onFirstSave = { [weak self] in self?.saveNavigation() }
         return value
@@ -250,13 +255,18 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         inFlight = true
         let identity = timelineTicket
         let thread = selected
-        loading = !quiet
-        loadingThread = thread != nil && turns.isEmpty
+        if loading != !quiet { loading = !quiet }
+        let pending = thread != nil && turns.isEmpty
+        if loadingThread != pending { loadingThread = pending }
         defer {
             if ticket == mine {
-                loading = false
-                loadingThread = false
+                if loading { loading = false }
+                if loadingThread { loadingThread = false }
                 inFlight = false
+                if pendingPoll {
+                    pendingPoll = false
+                    Task { await self.poll() }
+                }
             }
         }
         var params = ["action": "sync"]
@@ -268,18 +278,27 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         do {
             let reply = try await libraryCall(params)
             guard ticket == mine else { return }
-            if let rows = reply.jobs {
-                folders = reply.folders ?? []
+            let newJobs = reply.jobs ?? reply.jobsPatch?.applying(to: jobs, token: revision)
+            let newTurns = reply.turns ?? thread.flatMap { id in
+                reply.turnsPatch?.applying(to: cached[id] ?? [], token: stamps[id])
+            }
+            if quiet && ((reply.jobsPatch != nil && newJobs == nil) ||
+                         (reply.turnsPatch != nil && newTurns == nil)) {
+                await refresh()
+                return
+            }
+            if let rows = newJobs {
+                if folders != (reply.folders ?? []) { folders = reply.folders ?? [] }
                 trashStamp = reply.trashStamp
-                trash = reply.trash ?? []
+                if trash != (reply.trash ?? []) { trash = reply.trash ?? [] }
                 for item in trash { cached[item.id] = nil; stamps[item.id] = nil }
-                jobs = rows
-                skipped = reply.skipped ?? 0
+                if jobs != rows { jobs = rows }
+                if skipped != (reply.skipped ?? 0) { skipped = reply.skipped ?? 0 }
                 revision = reply.revision
                 saveNavigation()
             }
             guard timelineTicket == identity else { return }
-            error = ""
+            if !error.isEmpty { error = "" }
             if show == nil && !sending { Task { await self.drain() } }
             if let show {
                 if let j = byID[show] {
@@ -293,8 +312,8 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
             if let waiting = reply.queue, waiting != queue { queue = waiting }
             if let j = current {
                 if folder != j.folder { folder = j.folder }
-                if let rows = reply.turns {
-                    turns = rows
+                if let rows = newTurns {
+                    if turns != rows { turns = rows }
                     cached[j.thread] = rows
                     stamps[j.thread] = reply.stamp
                     recency.removeAll { $0 == j.thread }
@@ -311,7 +330,8 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         } catch { if ticket == mine && timelineTicket == identity { self.error = error.localizedDescription } }
     }
     func poll() async {
-        guard !inFlight, !sending,
+        if inFlight { pendingPoll = true; return }
+        guard !sending,
             NSApp.windows.contains(where: {
                 $0.occlusionState.contains(.visible) && !$0.isMiniaturized && $0.title == Endpoint.name
             })
@@ -604,6 +624,7 @@ struct StudioView: View {
             model.fresh(c.folder)
             let draft = model.draft
             draft.clear()
+            draft.solo = c.solo
             draft.forkID = c.id
             if regenerate {
                 draft.text = tr("이전 질문에 다시 답변해 주세요. 외부 작업은 반복하지 마세요.")
@@ -1283,12 +1304,17 @@ struct StudioView: View {
                 if (note.object as? NSWindow)?.title == Endpoint.name { Task { await model.poll() } }
             }
             .onChange(of: store.last["jobs"]) { _, _ in
-                if !model.running { Task { await model.poll() } }
+                Task { await model.poll() }
             }
             .task {
+                var lastCheck = ContinuousClock.now
                 while !Task.isCancelled {
-                    do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-                    if model.running { await model.poll() }
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    // Also detect a worker killed without a final checkpoint.
+                    if model.running && (!RelaySession.shared.live || lastCheck.duration(to: .now) >= .seconds(15)) {
+                        await model.poll()
+                        lastCheck = .now
+                    }
                 }
             }
     }

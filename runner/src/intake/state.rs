@@ -117,6 +117,7 @@ pub(super) fn initial(
     repo: Option<&Path>,
     task: Option<&str>,
     flags: Flags,
+    solo: &Value,
 ) -> Result<Value, String> {
     let kind = if repo.is_some() { "run" } else { "pilot" };
     let task = if repo.is_some() {
@@ -161,7 +162,7 @@ pub(super) fn initial(
     );
     let mut state = json!({
         "version":1, "kind":kind, "task":task, "profile":profile,
-        "model_policy":crate::settings::profile(base, profile)?,
+        "model_policy":if solo.is_null(){crate::settings::profile(base, profile)?}else{crate::settings::models::solo_policy(solo)?},
         "next":0, "original":original, "files":original, "history":[], "quota":{},
         "verified_once":false, "finished":false, "project":name,
         "auto_wait":auto_wait, "scopes":flags.scopes,

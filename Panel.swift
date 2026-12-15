@@ -32,8 +32,8 @@ private struct JobLine: View {
         }
     }
     var stage: String {
-        if job.status == "queued" { return job.phase }
-        return [job.phase, "\(job.cycle)/\(job.max)차", job.provider ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        if job.status == "queued" { return tr(job.phase) }
+        return [tr(job.phase), String(format:tr("%d/%d차"),job.cycle,job.max), job.provider ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     var times: String {
         (job.status == "queued" ? tr("접수 ") : tr("시작 ")) + dayStamp(job.start) + (job.wake.map { tr(" · 재개 ") + dayStamp($0) } ?? "")
@@ -57,14 +57,14 @@ private struct JobLine: View {
                             )
                             .help(job.name)
                             Spacer(minLength: 4)
-                            Text(job.label).font(.system(size: 11)).foregroundStyle(tone).lineLimit(1)
-                                .frame(maxWidth: 110, alignment: .trailing).layoutPriority(1).help(job.label)
+                            Text(tr(job.label)).font(.system(size: 11)).foregroundStyle(tone).lineLimit(1)
+                                .frame(maxWidth: 110, alignment: .trailing).layoutPriority(1).help(tr(job.label))
                         }.frame(height: 16)
                         if job.active && !stage.isEmpty {
                             Text(stage).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                                 .truncationMode(.tail).help(stage)
                         }
-                        Text(job.status == "awaiting_action" ? "클릭하여 요청 확인" : times)
+                        Text(job.status == "awaiting_action" ? tr("클릭하여 요청 확인") : times)
                             .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                             .help(times)
                     }.monospacedDigit()
@@ -100,12 +100,12 @@ struct Panel: View {
     var offlineNote: String {
         let parts = [("사용량", "usage"), ("작업", "jobs")].compactMap { name, key -> String? in
             if key == "usage" && s.enabled.isEmpty { return nil }
-            return s.last[key].map { name + " " + dayStamp($0.timeIntervalSince1970) }
+            return s.last[key].map { tr(name) + " " + dayStamp($0.timeIntervalSince1970) }
         }
-        return parts.isEmpty ? "아직 조회된 데이터가 없습니다." : "마지막 조회 결과 표시 중 · " + parts.joined(separator: " · ")
+        return parts.isEmpty ? tr("아직 조회된 데이터가 없습니다.") : tr("마지막 조회 결과 표시 중 · ") + parts.joined(separator: " · ")
     }
     func since(_ m: String) -> String {
-        if s.busy.contains(m) { return "갱신 중" }
+        if s.busy.contains(m) { return tr("갱신 중") }
         return s.last[m].map { dayStamp($0.timeIntervalSince1970) } ?? ""
     }
     var body: some View {
@@ -113,8 +113,8 @@ struct Panel: View {
             HStack(spacing: Col.gap) {
                 Image(systemName: Endpoint.device).font(.system(size: 12)).frame(width: Col.mark, height: 20)
                     .foregroundStyle(.secondary).accessibilityHidden(true)
-                Text(Endpoint.hostLabel).font(.system(size: 13, weight: .semibold))
-                Text(statusText).font(.system(size: 11)).foregroundStyle(
+                Text(tr(Endpoint.hostLabel)).font(.system(size: 13, weight: .semibold))
+                Text(tr(statusText)).font(.system(size: 11)).foregroundStyle(
                     s.problem != nil ? Color.orange : Color.secondary
                 ).lineLimit(1)
                 Spacer(minLength: 4)
@@ -140,7 +140,7 @@ struct Panel: View {
                     Button("SSH 호스트 설정…") { DispatchQueue.main.async { Endpoint.configure() } }
                     #endif
                     Divider()
-                    Button(Endpoint.name + " 종료") { NSApp.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
+                    Button(String(format: tr("%@ 종료"), Endpoint.name)) { NSApp.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
                 } label: {
                     Image(systemName: "gearshape").font(.system(size: 13)).frame(width: 22, height: 22)
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("설정")
@@ -152,7 +152,7 @@ struct Panel: View {
                         Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(.orange)
                             .frame(width: Col.mark)
                             .accessibilityHidden(true)
-                        Text(problem).font(.system(size: 12, weight: .medium)).lineLimit(1).help(problem)
+                        Text(tr(problem)).font(.system(size: 12, weight: .medium)).lineLimit(2).fixedSize(horizontal:false,vertical:true).help(tr(problem))
                         Spacer(minLength: 4)
                         #if !LOCAL_ONLY
                         if s.sshDisconnected {
@@ -173,12 +173,12 @@ struct Panel: View {
                 ViewThatFits(in: .vertical) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: Col.gap) {
-                            Text("사용량").fontWeight(.semibold).frame(width: Col.heading, alignment: .leading)
+                            Text("사용량").fontWeight(.semibold).fixedSize()
                                 .accessibilityAddTraits(.isHeader)
                             Text(since("usage")).foregroundStyle(
                                 s.errors["usage"] != nil ? Color.orange : Color.secondary)
                             Spacer(minLength: 0)
-                            Text("잔여").frame(width: Col.value, alignment: .trailing).accessibilityHidden(true)
+                            Text("잔여").fixedSize().accessibilityHidden(true)
                             Text("초기화").frame(width: Col.reset, alignment: .trailing).accessibilityHidden(true)
                         }.font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
                         if usageGroups.isEmpty {
@@ -194,7 +194,7 @@ struct Panel: View {
                                 Spacer(minLength: 2)
                                 ForEach(["5시간", "주간"], id: \.self) { key in
                                     if let r = g.row(key) {
-                                        Text(key + " " + pct(r.remaining)).monospacedDigit().help(resetLabel(r))
+                                        Text(tr(key) + " " + pct(r.remaining)).monospacedDigit().help(resetLabel(r))
                                     }
                                 }
                             }.font(.system(size: 11))
@@ -204,10 +204,10 @@ struct Panel: View {
             }
             Divider()
             HStack(spacing: Col.gap) {
-                Text(
+                Text(tr(
                     ordered.first.map { $0.status == "awaiting_action" ? "확인 필요" : ($0.active ? "진행 중" : "최근 작업") }
                         ?? "작업"
-                ).fontWeight(.semibold)
+                )).fontWeight(.semibold)
                 Spacer()
                 Button {
                     launch(new: true)
@@ -223,7 +223,7 @@ struct Panel: View {
                 HStack(spacing: Col.gap) {
                     Image(systemName: "tray").font(.system(size: 11)).frame(width: Col.mark, height: 16)
                         .accessibilityHidden(true)
-                    Text(s.last["jobs"] == nil ? "작업 조회 대기 중" : "진행 중인 작업 없음")
+                    Text(tr(s.last["jobs"] == nil ? "작업 조회 대기 중" : "진행 중인 작업 없음"))
                 }.font(.system(size: 12)).foregroundStyle(.secondary)
             }
             if !ordered.isEmpty {

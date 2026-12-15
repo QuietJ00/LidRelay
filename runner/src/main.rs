@@ -1,3 +1,4 @@
+mod events;
 mod host;
 mod provider;
 mod stream;
@@ -32,6 +33,9 @@ fn atomic(path: &Path, data: &Value) -> Result<(), String> {
     let result = (save)();
     if result.is_err() {
         let _ = fs::remove_file(tmp);
+    }
+    if result.is_ok() {
+        events::changed(path)
     }
     result.map_err(|e| e.to_string())
 }
@@ -166,8 +170,8 @@ fn menu(base: &Path, args: &[String]) -> Result<(), String> {
         "stream" => stream::watch(base, args.get(1).ok_or("ID required")?),
         "plan" => plan::run(base),
         "models" | "capabilities" | "usage" | "toolchain" => settings::run(base, args),
-        "jobs" | "screen" | "recording" | "baseline" | "detail" | "action" | "upgrade"
-        | "download" | "projects" => dashboard::run(base, args),
+        "session" | "jobs" | "screen" | "recording" | "baseline" | "detail" | "action"
+        | "upgrade" | "download" | "projects" => dashboard::run(base, args),
         _ => Err("올바르지 않은 명령".into()),
     }
 }

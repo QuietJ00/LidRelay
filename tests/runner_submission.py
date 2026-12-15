@@ -14,11 +14,41 @@ from pathlib import Path
 
 root=Path.home()
 name=Path(sys.argv[0]).name
-if '-p' not in sys.argv: sys.exit(2)
+if name=='claude' and sys.argv[1:]==['auth','status','--json']:
+    online=(root/'scenario').read_text()!='solo-gemini'
+    print(json.dumps({'loggedIn':online}))
+    sys.exit(0 if online else 1)
+if name=='agy' and sys.argv[1:]==['models']:
+    print('gemini-test-high\tGemini\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-test\tOther')
+    sys.exit(0)
+if name=='codex':
+    def emit(v):print(json.dumps(v),flush=True)
+    def read():return json.loads(input())
+    init=read()
+    emit({'id':init['id'],'result':{}})
+    assert read()['method']=='initialized'
+    start=read()
+    if start['method']=='account/read':
+        account=None if (root/'scenario').read_text()=='solo-gemini' else {'type':'chatgpt'}
+        emit({'id':start['id'],'result':{'requiresOpenaiAuth':True,'account':account}})
+        sys.exit(0)
+    if start['method']=='model/list':
+        emit({'id':start['id'],'result':{'data':[{'model':'gpt-test','supportedReasoningEfforts':[{'reasoningEffort':'high'}]}]}})
+        sys.exit(0)
+    if start['method']!='thread/start':sys.exit(2)
+    assert start['params']['model']=='gpt-test'
+    emit({'id':2,'result':{'thread':{'id':'t'},'approvalPolicy':'never','sandbox':{'type':'readOnly','networkAccess':False}}})
+    assert read()['params']['effort']=='high'
+    emit({'id':3,'result':{'turn':{'id':'u'}}})
+elif '-p' not in sys.argv: sys.exit(2)
 mode=(root/'scenario').read_text()
 log=root/'requests'
 prior=log.read_text().splitlines() if log.exists() else []
 with log.open('a') as out:print(name,file=out)
+if mode.startswith('solo') and name!='codex':
+    assert sys.argv[sys.argv.index('--model')+1]==('gemini-test-high' if name=='agy' else 'sonnet')
+    assert sys.argv[sys.argv.index('--effort')+1]=='high'
+if mode=='solo-file': mode='shell'
 if mode=='permission':
     action={'tool':'github','method':'GET','path':'user','body':{},'summary':'계정 확인'}
 elif mode=='shell' and not prior:
@@ -30,7 +60,9 @@ elif mode=='shell':
 else:
     action={'tool':'answer','summary':'간단한 답변입니다.'}
 msg=json.dumps(action,ensure_ascii=False)
-if name=='agy':
+if name=='codex':
+    for event in json.loads((root/'events').read_text()):emit(event)
+elif name=='agy':
     print(json.dumps({'event':'result','result':{'status':'SUCCESS','response':msg}}))
 else:
     print(json.dumps({'type':'result','result':msg}))
@@ -66,9 +98,27 @@ def test(home,edition,scenario):
         reply=subprocess.run(args,cwd=base,input=data,env=env,timeout=20,capture_output=True)
         assert reply.returncode==0,reply.stderr[:400]
         return json.loads(reply.stdout)
-    req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘'}[scenario],
+    def menu(route,**fields):
+        return send([cli,'menu',route],json.dumps(fields).encode())
+    solo={'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
+          'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
+    task='shell' if scenario=='solo-file' else 'direct' if solo else scenario
+    req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
-    if scenario=='shell':
+    if solo:
+        key,model,tool=solo
+        choice=dict(provider=key,model=model,effort='high')
+        req.update(format='solo',options=dict(solo=choice),profile='deep')
+        events=json.loads(Path('runner/tests/streams.json').read_text())
+        (home/'events').write_text(json.dumps(next(x['events'] for x in events if x['provider']=='CODEX')))
+        catalog=menu('models',solo=True)
+        if scenario=='solo-gemini':
+            assert catalog['installed']==[key],catalog
+        assert key in catalog.get('installed',[]),catalog
+        assert 'high' in catalog['catalog'][key][model],catalog
+        assert 'claude-test' not in catalog['catalog']['ANTIGRAVITY']
+        assert catalog['geminiTitles']=={'gemini-pro-orchestrator':'Orchestrator (Carbon)'}
+    if task=='shell':
         req['files']=[dict(name='amounts.py',bytes=9)]
     packet=b'MP2 '+json.dumps(req).encode()+b'\n'+(b'amount=42' if req['files'] else b'')
     sub=[python,'-I','-B','menu-submit.py']
@@ -82,29 +132,53 @@ def test(home,edition,scenario):
         if state['info']['status'] not in ('queued','running'):break
         time.sleep(.08)
     info=state['info']
-    def menu(mode,**fields):
-        return send([cli,'menu',mode],json.dumps(fields).encode())
     def diagnostic():
         return (info.get('status'),info.get('error'),info.get('agent_summary','')[:200],state.get('steps',[])[:2])
+    if solo:
+        assert info['status']=='agent_done' and info['review_mode']=='solo',diagnostic()
+        assert '독립 검토를 완료하지' not in info['agent_summary']
+        calls=(home/'requests').read_text().splitlines()
+        assert set(calls)=={tool},calls
+        assert state['model_policy']['solo']==choice,diagnostic()
+        assert menu('projects',action='sync')['jobs'][0]['solo']==choice
     if scenario=='permission':
         assert info['status']=='awaiting_action',diagnostic()
         data=dict(action='deny',id=ident,text=state['pending']['nonce'])
         assert menu('action',**data)['ok']
         assert 'error' in menu('action',**data)
         assert not json.loads(path.read_text()).get('pending')
-    elif scenario=='shell':
+    elif task=='shell':
         assert state['finished'] and len(state['steps'])==1,diagnostic()
         assert state['steps'][0]['result']['exit']==0,diagnostic()
-        assert info.get('independent_review') is True,diagnostic()
+        assert bool(info.get('independent_review')) == (not solo),diagnostic()
         assert len(info['changes'])==1,diagnostic()
         outputs=list(result_root.rglob('totals.csv'))
         assert len(outputs)==1 and outputs[0].read_bytes()==b'id,total\n1,42\n',outputs
     else:
-        assert state['finished'] and '간단한 답변' in info['agent_summary'],diagnostic()
+        assert state['finished'] and ('완료' if scenario=='solo-gpt' else '간단한 답변') in info['agent_summary'],diagnostic()
     assert menu('projects',action='timeline',thread=ident)['turns'][-1]['id']==ident
+    if solo and task=='direct':
+        row=dict(action='enqueueSolo',thread=ident,parent=ident,request='a'*32,
+                 text='짧게 답해줘',profile='deep',mode='after')
+        assert menu('projects',**row).get('error')
+        row['solo']=json.dumps(choice)
+        assert menu('projects',**row).get('ok')
+        for _ in range(250):
+            other=[p for p in (base/'runs').glob('*/checkpoint.json') if p!=path]
+            if len(other)==1:
+                followup=json.loads(other[0].read_text())
+                if followup.get('finished'):break
+            time.sleep(.08)
+        else:
+            raise AssertionError('Solo follow-up did not complete')
+        assert followup['info']['status']=='agent_done'
+        assert followup['model_policy']['solo']==choice
+        requests=(home/'requests').read_text().splitlines()
+        assert len(requests)>len(calls) and set(requests)=={tool},requests
+        print('PASS queued solo',edition,scenario,flush=True)
     print('PASS',edition,scenario,flush=True)
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in ['lidrelay','lidrelay-local']:
-        for mode in ['direct','permission','shell']:
+        for mode in ['direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

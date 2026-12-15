@@ -222,14 +222,10 @@ impl Request<'_> {
             if model != "default" {
                 cmd.args(["--model", model]);
             }
-            cmd.args([
-                "--effort",
-                effort,
-                "--output-format",
-                "stream-json",
-                "-p",
-                prompt,
-            ]);
+            if effort != "default" {
+                cmd.args(["--effort", effort]);
+            }
+            cmd.args(["--output-format", "stream-json", "-p", prompt]);
         }
         crate::check(base, state)?;
         let mut group = Group(cmd.spawn().map_err(|e| e.to_string())?);

@@ -24,7 +24,8 @@ fn pair(value: &Value) -> Option<(&str, &str)> {
     }
     let model = a[0].as_str()?;
     let effort = a[1].as_str()?;
-    (valid_model(model) && EFFORTS.contains(&effort)).then_some((model, effort))
+    (valid_model(model) && (effort == "default" || EFFORTS.contains(&effort)))
+        .then_some((model, effort))
 }
 
 fn stage<'a>(policy: &'a Value, provider: &str, phase: usize) -> Option<(&'a str, &'a str)> {

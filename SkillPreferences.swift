@@ -162,6 +162,7 @@ private struct CommandRows: View {
 
 @MainActor final class ComposerCommands {
     private weak var editor:RequestTextView?
+    var solo: String? { didSet { if oldValue != solo { reset();schedule() } } }
     var scope="" {didSet {if oldValue != scope {reset();catalog=nil;schedule()}}}
     private var catalog:CatalogReply?, task:Task<Void,Never>?
     private var scheduled=false, index=0
@@ -213,6 +214,7 @@ private struct CommandRows: View {
             };return
         }
         items = CommandItem.catalog(data, scope: scope, query: now.query)
+        if let solo { items.removeAll { $0.provider != solo && $0.provider != "SHARED" } }
         guard !items.isEmpty else {reset();return}
         index=min(index,items.count-1);draw()
     }
