@@ -227,6 +227,25 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{prompt}\n{instructions}\n{skills}");
+            let images = if !images.is_empty()
+                && key != "CODEX"
+                && s["model_policy"]["solo"].is_null()
+                && phase == 2
+                && images
+                    .iter()
+                    .try_fold(0u64, |n, f| n.checked_add(std::fs::metadata(f).ok()?.len()))
+                    .is_none_or(|n| n > 18 * 1024 * 1024)
+            {
+                if stage == "시각 검토" {
+                    continue;
+                }
+                request.push_str(
+                    "\nNo images attached. Evaluate text only and never claim visual inspection.",
+                );
+                &[][..]
+            } else {
+                images
+            };
             if stream && stage == "도구 선택" {
                 request.push_str("\nFor answer or finish write tool first, then summary, then remaining fields. No wrapper, JSON only.")
             }

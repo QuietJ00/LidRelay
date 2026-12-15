@@ -216,7 +216,8 @@ impl Request<'_> {
                     r#"{"toolPermission":"strict","allowNonWorkspaceAccess":false,"agentMode":""}"#
                         .to_owned()
                 } else {
-                    let (policy, note) = workspace.stage(&dir, images)?;
+                    let (policy, note) = workspace.stage(images)?;
+                    cmd.current_dir(workspace.root()?);
                     request.push_str(&note);
                     policy
                 };
@@ -327,7 +328,7 @@ impl Request<'_> {
                     .map_err(|e| classify(&e))?;
                 write_codex(stdin, &frame, base, state, deadline)?;
             }
-            workspace.observe(&e);
+            workspace.observe(&e)?;
             crate::meter::observe(receipt, provider, &e);
             if let Some((delta, reset)) = decoder.feed(provider, &e) {
                 if let Some(p) = &mut preview {
