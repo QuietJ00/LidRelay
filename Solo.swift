@@ -46,6 +46,7 @@ struct SoloChoice: Codable, Equatable {
 @MainActor final class SoloCatalog: ObservableObject {
     static let shared = SoloCatalog()
     private struct Reply: Decodable {
+        let geminiTitles: [String:String]?
         let installed: [String]
         let catalog: [String:[String:[String]]]
     }
@@ -56,6 +57,10 @@ struct SoloChoice: Codable, Equatable {
     var providers: [String] { SoloChoice.keys.filter { reply?.installed.contains($0) == true } }
     var known: Bool { reply != nil }
     var models: [String:[String:[String]]] { reply?.catalog ?? [:] }
+    func displayName(_ provider: String, _ family: String) -> String {
+        if provider == "ANTIGRAVITY", let title = reply?.geminiTitles?[family] { return title }
+        return SoloChoice.title(family)
+    }
     private var key: String { "solo.v1." + Endpoint.storage }
     private func savedChoice(_ key: String) -> SoloChoice? {
         UserDefaults.standard.data(forKey:key).flatMap { try? JSONDecoder().decode(SoloChoice.self, from:$0) }
@@ -113,18 +118,57 @@ struct SoloChoice: Codable, Equatable {
     }
 }
 
+// SwiftUI's macOS segmented picker hugs its labels even in a wide frame.
+private struct ModeSegments: NSViewRepresentable {
+    let title: String
+    let items: [(String, String)]
+    @Binding var selection: String
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ title: String, _ selection: Binding<String>, _ items: [(String, String)]) {
+        self.title = title
+        self.items = items
+        self._selection = selection
+    }
+
+    final class Coordinator: NSObject {
+        var picker: ModeSegments
+        init(_ picker: ModeSegments) { self.picker = picker }
+        @MainActor @objc func changed(_ sender: NSSegmentedControl) {
+            let index = sender.selectedSegment
+            guard picker.items.indices.contains(index) else { return }
+            let value = picker.items[index].0
+            if picker.selection != value { picker.selection = value }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: items.map(\.1), trackingMode: .selectOne,
+                                          target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        control.segmentDistribution = .fillEqually
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        control.setAccessibilityLabel(title)
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.picker = self
+        control.isEnabled = enabled
+        control.selectedSegment = items.firstIndex { $0.0 == selection } ?? -1
+    }
+}
+
 struct ModeSelector: View {
     @ObservedObject var catalog: SoloCatalog
     @Binding var choice: SoloChoice?
 
     var body: some View {
-        Picker("실행 방식", selection: Binding(get:{choice != nil}, set:{ solo in
-            choice = solo ? catalog.initial() : nil
-        })) {
-            Text("오케스트레이터").tag(false)
-            Text("단독").tag(true)
-        }.labelsHidden().pickerStyle(.segmented)
-            .disabled(catalog.providers.isEmpty && choice == nil)
+        ModeSegments(tr("실행 방식"), Binding(get:{ choice == nil ? "auto" : "solo" }, set:{ mode in
+            choice = mode == "solo" ? catalog.initial() : nil
+        }), [("auto", tr("오케스트레이터")), ("solo", tr("솔로"))])
+        .disabled(catalog.providers.isEmpty && choice == nil)
     }
 }
 
@@ -159,17 +203,22 @@ struct SoloFields: View {
                 let variants = options.filter { $0.family == choice.family }
                 Grid(alignment:.leading, horizontalSpacing:12, verticalSpacing:9) {
                     GridRow {
-                        Text("모델")
+                        ZStack(alignment:.leading) {
+                            Text("추론 강도").hidden().accessibilityHidden(true)
+                            Text("모델")
+                        }
                         PipelinePopup(tr("모델"), Binding(get:{choice.family},set:{id in
                             select(options.filter { $0.family == id })
-                        }), families.map { ($0,SoloChoice.title($0)) }).frame(maxWidth:.infinity)
+                        }), families.map { ($0,catalog.displayName(choice.provider, $0)) }).frame(maxWidth:.infinity)
                     }
-                    GridRow {
-                        Text("추론 강도")
-                        PipelinePopup(tr("추론 강도"), Binding(get:{choice.effort},set:{value in
-                            if let item = variants.first(where: { $0.effort == value }) { self.choice = item }
-                        }), variants.map { ($0.effort, $0.effort == "default" ? tr("CLI 기본값") : $0.effort) })
-                            .frame(maxWidth:.infinity).disabled(variants.count < 2)
+                    if variants.count > 1 || choice.effort != "default" {
+                        GridRow {
+                            Text("추론 강도")
+                            PipelinePopup(tr("추론 강도"), Binding(get:{choice.effort},set:{value in
+                                if let item = variants.first(where: { $0.effort == value }) { self.choice = item }
+                            }), variants.map { ($0.effort, $0.effort == "default" ? tr("CLI 기본값") : $0.effort) })
+                                .frame(maxWidth:.infinity).disabled(variants.count < 2)
+                        }
                     }
                 }
             } else if !catalog.reading, let choice {
@@ -198,7 +247,7 @@ struct ExecutionPicker: View {
     private var label: String {
         if let solo = draft.solo {
             if width < 520 { return SoloChoice.label(solo.provider) }
-            let name = SoloChoice.title(solo.family)
+            let name = catalog.displayName(solo.provider, solo.family)
             return solo.effort == "default" ? name : name + " · " + solo.effort
         }
         let profile = ["smart":"Auto","economy":"Eco","deep":"Deep"][draft.profile] ?? "Balance"
@@ -224,24 +273,21 @@ struct ExecutionPicker: View {
             .popover(isPresented:$open,arrowEdge:.bottom) {
                 VStack(alignment:.leading,spacing:13) {
                     HStack(spacing:10) {
-                        ModeSelector(catalog:catalog, choice:choice)
+                        ModeSelector(catalog:catalog, choice:choice).frame(maxWidth:.infinity)
                         if catalog.reading {
-                            ProgressView().controlSize(.small).frame(width:20)
+                            ProgressView().controlSize(.small).frame(width:24,height:24)
                         } else {
                             Button { Task { await catalog.load(force:true) } } label: {
-                                Image(systemName:"arrow.clockwise").frame(width:20,height:20)
+                                Image(systemName:"arrow.clockwise").frame(width:24,height:24).contentShape(Rectangle())
                             }.buttonStyle(.plain).help("모델 목록 새로고침")
                         }
                     }
                     if draft.solo != nil {
                         SoloFields(catalog:catalog,choice:choice)
                     } else {
-                        Picker("프로필",selection:$draft.profile) {
-                            Text("Auto").tag("smart")
-                            Text("Eco").tag("economy")
-                            Text("Balance").tag("balanced")
-                            Text("Deep").tag("deep")
-                        }.labelsHidden().pickerStyle(.segmented)
+                        ModeSegments(tr("프로필"), $draft.profile, [
+                            ("smart", "Auto"), ("economy", "Eco"), ("balanced", "Balance"), ("deep", "Deep")
+                        ])
                     }
                     if catalog.failed {
                         Text("실행기의 모델 목록을 확인할 수 없습니다.").font(.caption).foregroundStyle(.secondary)

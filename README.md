@@ -53,7 +53,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**8.4.0** · 입력창의 모델 메뉴에서 대화별로 **오케스트레이터**와 **단독**을 전환하거나 **설정 → AI 및 모델**에서 새 작업 기본값을 바꿀 수 있습니다. GPT(Codex), Gemini(Antigravity), Claude(Claude Code) 중 하나를 고른 뒤 모델과 지원되는 추론 강도를 선택하세요. 선택한 AI만 작업을 받으며 다른 AI로 자동 전환하거나 독립 검토를 요청하지 않습니다. 실행 Mac에서 CLI에 로그인한 뒤 목록을 새로고침하세요. 단독 모드와 변경 알림을 쓰려면 실행기도 함께 업데이트하세요.
+**8.4.0** · 입력창의 모델 메뉴에서 대화별로 **오케스트레이터**와 **솔로**를 전환하거나 **설정 → AI 및 모델**에서 새 작업 기본값을 바꿀 수 있습니다. GPT(Codex), Gemini(Antigravity), Claude(Claude Code) 중 하나를 고른 뒤 모델과 지원되는 추론 강도를 선택하세요. 선택한 AI만 작업을 받으며 다른 AI로 자동 전환하거나 독립 검토를 요청하지 않습니다. 실행 Mac에서 CLI에 로그인한 뒤 목록을 새로고침하세요. 솔로 모드와 변경 알림을 쓰려면 실행기도 함께 업데이트하세요.
 
 **8.3.0** · Claude Code, Codex, Antigravity의 답변을 작성 중에 볼 수 있습니다. 작업 분배와 권한 처리를 Rust로 옮겼습니다.
 

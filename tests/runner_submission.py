@@ -19,7 +19,7 @@ if name=='claude' and sys.argv[1:]==['auth','status','--json']:
     print(json.dumps({'loggedIn':online}))
     sys.exit(0 if online else 1)
 if name=='agy' and sys.argv[1:]==['models']:
-    print('gemini-test-high\tGemini\nclaude-test\tOther')
+    print('gemini-test-high\tGemini\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-test\tOther')
     sys.exit(0)
 if name=='codex':
     def emit(v):print(json.dumps(v),flush=True)
@@ -98,8 +98,8 @@ def test(home,edition,scenario):
         reply=subprocess.run(args,cwd=base,input=data,env=env,timeout=20,capture_output=True)
         assert reply.returncode==0,reply.stderr[:400]
         return json.loads(reply.stdout)
-    def menu(mode,**fields):
-        return send([cli,'menu',mode],json.dumps(fields).encode())
+    def menu(route,**fields):
+        return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
     task='shell' if scenario=='solo-file' else 'direct' if solo else scenario
@@ -117,6 +117,7 @@ def test(home,edition,scenario):
         assert key in catalog.get('installed',[]),catalog
         assert 'high' in catalog['catalog'][key][model],catalog
         assert 'claude-test' not in catalog['catalog']['ANTIGRAVITY']
+        assert catalog['geminiTitles']=={'gemini-pro-orchestrator':'Orchestrator (Carbon)'}
     if task=='shell':
         req['files']=[dict(name='amounts.py',bytes=9)]
     packet=b'MP2 '+json.dumps(req).encode()+b'\n'+(b'amount=42' if req['files'] else b'')
@@ -156,6 +157,25 @@ def test(home,edition,scenario):
     else:
         assert state['finished'] and ('완료' if scenario=='solo-gpt' else '간단한 답변') in info['agent_summary'],diagnostic()
     assert menu('projects',action='timeline',thread=ident)['turns'][-1]['id']==ident
+    if solo and task=='direct':
+        row=dict(action='enqueueSolo',thread=ident,parent=ident,request='a'*32,
+                 text='짧게 답해줘',profile='deep',mode='after')
+        assert menu('projects',**row).get('error')
+        row['solo']=json.dumps(choice)
+        assert menu('projects',**row).get('ok')
+        for _ in range(250):
+            other=[p for p in (base/'runs').glob('*/checkpoint.json') if p!=path]
+            if len(other)==1:
+                followup=json.loads(other[0].read_text())
+                if followup.get('finished'):break
+            time.sleep(.08)
+        else:
+            raise AssertionError('Solo follow-up did not complete')
+        assert followup['info']['status']=='agent_done'
+        assert followup['model_policy']['solo']==choice
+        requests=(home/'requests').read_text().splitlines()
+        assert len(requests)>len(calls) and set(requests)=={tool},requests
+        print('PASS queued solo',edition,scenario,flush=True)
     print('PASS',edition,scenario,flush=True)
 
 with tempfile.TemporaryDirectory() as tmp:

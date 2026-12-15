@@ -4,8 +4,8 @@ enum PermissionMode: String, CaseIterable, Codable {
     case manual, auto, turbo
     var label: String {
         switch self {
-        case .manual: "수동"
-        case .auto: "Auto"
+        case .manual: tr("수동")
+        case .auto: tr("자동")
         case .turbo: "Turbo"
         }
     }
@@ -21,7 +21,7 @@ enum PermissionMode: String, CaseIterable, Codable {
         alert.alertStyle = .warning
         alert.messageText = tr("이 작업에서 Turbo를 사용할까요?")
         alert.informativeText =
-            "작업이 끝날 때까지 웹 조회와 GitHub 요청을 모두 자동 허용합니다. \(Endpoint.hostLabel) 로그인 계정으로 저장소 생성, 파일 변경, 외부 전송이 이루어질 수 있습니다. 신뢰하는 작업에만 사용하세요."
+            String(format: tr("작업이 끝날 때까지 웹 조회와 GitHub 요청을 모두 자동 허용합니다. %@ 로그인 계정으로 저장소 생성, 파일 변경, 외부 전송이 이루어질 수 있습니다. 신뢰하는 작업에만 사용하세요."), tr(Endpoint.hostLabel))
         alert.addButton(withTitle: tr("취소"))
         alert.addButton(withTitle: tr("Turbo 허용")).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
@@ -40,8 +40,8 @@ struct PermissionPicker: View {
                 } label: {
                     Label(
                         option.label
-                            + ["manual": "  ·  매번 확인", "auto": "  ·  지정한 자료 조회 허용", "turbo": "  ·  MCP 외 요청 허용"][
-                                option.rawValue, default: ""], systemImage: mode == option ? "checkmark" : option.icon
+                            + tr(["manual": "  ·  매번 확인", "auto": "  ·  지정한 자료 조회 허용", "turbo": "  ·  MCP 외 요청 허용"][
+                                option.rawValue, default: ""]), systemImage: mode == option ? "checkmark" : option.icon
                     )
                 }
             }
@@ -53,8 +53,8 @@ struct PermissionPicker: View {
             }.frame(height: 26).contentShape(Rectangle())
         }.buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize()
             .foregroundStyle(mode == .turbo ? Color.orange : Color.secondary)
-            .accessibilityLabel("권한 · " + mode.label)
-            .help("이번 작업의 외부 요청 권한 · " + mode.label)
+            .accessibilityLabel(tr("권한 · ") + mode.label)
+            .help(Text(tr("이번 작업의 외부 요청 권한 · ") + mode.label))
     }
 }
 

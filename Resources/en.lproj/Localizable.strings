@@ -711,7 +711,9 @@
 "흑연" = "Graphite";
 "새 작업 기본값" = "New tasks";
 "오케스트레이터" = "Orchestrator";
-"단독" = "Solo";
+"솔로" = "Solo";
+"수동" = "Manual";
+"작업이 끝날 때까지 웹 조회와 GitHub 요청을 모두 자동 허용합니다. %@ 로그인 계정으로 저장소 생성, 파일 변경, 외부 전송이 이루어질 수 있습니다. 신뢰하는 작업에만 사용하세요." = "Allow web and GitHub requests until this task ends. The signed-in account on %@ may create repositories, change files or send data externally. Only enable this for tasks you trust.";
 "CLI 기본값" = "CLI default";
 "사용 불가" = "Unavailable";
 "지원되는 모델로 변경" = "Choose a supported model";

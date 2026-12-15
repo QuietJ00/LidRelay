@@ -389,6 +389,11 @@ struct ComposeView: View {
                     }.buttonStyle(.plain).keyboardShortcut("o", modifiers: .command)
                         .help("파일 선택 (⌘O)").accessibilityLabel("파일 첨부")
                 }
+                if !queuing && !sending && requestBytes <= 27000 {
+                    Divider().frame(height: 14)
+                    PermissionPicker(mode:$draft.permission,compact:inputWidth < 390)
+                        .disabled(draft.pending != nil)
+                }
                 if !queuing || !files.isEmpty { Spacer(minLength: 4) }
                 if sending {
                     Text(files.isEmpty || progress == 100 ? "접수 중" : "전송 중 \(progress)%")
@@ -398,10 +403,6 @@ struct ComposeView: View {
                         .foregroundStyle(requestBytes > 30000 ? Color.red : .secondary)
                 }
                 if !queuing {
-                    if !sending && requestBytes <= 27000 {
-                        PermissionPicker(mode:$draft.permission,compact:inputWidth < 390)
-                            .disabled(draft.pending != nil)
-                    }
                     ExecutionPicker(draft:draft, width:inputWidth, canPlan:canSend && !queuing, review:reviewPlan)
                         .background {
                             Button(action:reviewPlan) { EmptyView() }

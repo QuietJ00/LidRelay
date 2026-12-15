@@ -135,7 +135,7 @@ pub(crate) fn solo_policy(solo: &Value) -> Result<Value> {
 pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
     if request == json!({"solo":true}) {
         let keys = installed();
-        let mut rows = std::thread::scope(|scope| {
+        let (mut rows, titles) = std::thread::scope(|scope| {
             let models =
                 scope.spawn(|| catalog(s, keys.contains(&"CODEX"), keys.contains(&"ANTIGRAVITY")));
             let codex = keys.contains(&"CODEX").then(|| {
@@ -159,14 +159,14 @@ pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
                         serde_json::from_slice::<Value>(&data).ok()
                     })
                     .is_some_and(|v| v["loggedIn"] == false);
-            let mut rows = models.join().unwrap_or_else(|_| json!({}));
+            let (mut rows, titles) = models.join().unwrap_or_else(|_| (json!({}), Map::new()));
             if keys.contains(&"CLAUDE") && !claude_off {
                 rows["CLAUDE"] = json!({"opus":["low","medium","high","max"],"sonnet":["low","medium","high"],"haiku":[]});
             }
             if codex.is_some_and(|check| check.join().unwrap_or(false)) {
                 rows["CODEX"] = json!({});
             }
-            rows
+            (rows, titles)
         });
         if let Some(models) = rows["ANTIGRAVITY"].as_object_mut() {
             models.retain(|name, _| name.starts_with("gemini-"));
@@ -175,10 +175,10 @@ pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
             .into_iter()
             .filter(|k| rows[k].as_object().is_some_and(|m| !m.is_empty()))
             .collect();
-        return Ok(json!({"installed":usable,"catalog":rows}));
+        return Ok(json!({"installed":usable,"catalog":rows,"geminiTitles":titles}));
     }
     if request == json!({"catalog":true}) {
-        return Ok(json!({"catalog":catalog(s, true, true)}));
+        return Ok(json!({"catalog":catalog(s, true, true).0}));
     }
     let path = s.base.join("models.json");
     let _guard =
@@ -223,7 +223,10 @@ fn codex_catalog(value: &Value) -> Map<String, Value> {
     rows
 }
 
-fn agy_catalog(text: &str) -> Map<String, Value> {
+type Titles = Map<String, Value>;
+
+fn agy_catalog(text: &str) -> (Map<String, Value>, Titles) {
+    let mut titles = Map::new();
     let mut rows = Map::new();
     for line in text.lines() {
         let Some((id, title)) = line.trim().split_once('\t') else {
@@ -233,6 +236,16 @@ fn agy_catalog(text: &str) -> Map<String, Value> {
             continue;
         }
         let level = id.rsplit('-').next().unwrap_or_default();
+        // A CLI alias may not encode the actual variant in its ID.
+        // Preserve its advertised name, keeping IDs as the only invocation keys.
+        let title = title.trim();
+        if id.starts_with("gemini-")
+            && !EFFORTS.contains(&level)
+            && title.len() <= 160
+            && !title.chars().any(char::is_control)
+        {
+            titles.insert(id.into(), json!(title));
+        }
         rows.insert(
             id.into(),
             if EFFORTS.contains(&level) {
@@ -245,10 +258,10 @@ fn agy_catalog(text: &str) -> Map<String, Value> {
             break;
         }
     }
-    rows
+    (rows, titles)
 }
 
-fn catalog(s: &Settings, codex: bool, agy: bool) -> Value {
+fn catalog(s: &Settings, codex: bool, agy: bool) -> (Value, Titles) {
     std::thread::scope(|scope| {
         let codex = codex.then(|| {
             scope.spawn(|| {
@@ -260,7 +273,7 @@ fn catalog(s: &Settings, codex: bool, agy: bool) -> Value {
         let agy = agy.then(|| {
             scope.spawn(|| {
                 let Some(exe) = process::host(s, "agy") else {
-                    return Map::new();
+                    return Default::default();
                 };
                 let mut cmd = process::command(s, &exe, Path::new("/"));
                 cmd.arg("models");
@@ -272,10 +285,13 @@ fn catalog(s: &Settings, codex: bool, agy: bool) -> Value {
         if let Some(thread) = codex {
             result["CODEX"] = json!(thread.join().unwrap_or_default());
         }
+        let mut titles = Map::new();
         if let Some(thread) = agy {
-            result["ANTIGRAVITY"] = json!(thread.join().unwrap_or_default());
+            let (rows, names) = thread.join().unwrap_or_default();
+            result["ANTIGRAVITY"] = json!(rows);
+            titles = names;
         }
-        result
+        (result, titles)
     })
 }
 
@@ -412,7 +428,7 @@ pub(super) fn profile(s: &Settings, name: &str) -> Result<Value> {
     if !(codex || agy || claude) {
         return Ok(adaptive(&initial[name], &Value::Null));
     }
-    let rows = catalog(s, codex, agy);
+    let (rows, _) = catalog(s, codex, agy);
     let update = || -> Result<Value> {
         let _lock =
             storage::lock(&s.base.join("models.json.lock"), libc::LOCK_EX).map_err(|_| ERROR)?;
@@ -525,7 +541,7 @@ mod tests {
             "gpt-5.9-sol"
         );
         assert_eq!(
-            agy_catalog("gemini-3-neon-high\tName\n../bad\tBad")["gemini-3-neon-high"],
+            agy_catalog("gemini-3-neon-high\tName\n../bad\tBad").0["gemini-3-neon-high"],
             json!(["high"])
         );
     }

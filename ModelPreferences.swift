@@ -211,13 +211,20 @@ struct ModelEditor: View {
     private func modelFields(_ key: String, _ label: String, _ path: Rows) -> some View {
         let model = setting(key, path, 0)
         let effort = setting(key, path, 1)
-        let options = models(key, path).map { ($0, $0 == "default" ? tr("CLI 기본 모델") : $0) }
+        let options = models(key, path).map { id in
+            let title = key == "ANTIGRAVITY" ? solo.displayName(key, id) : id
+            return (id, id == "default" ? tr("CLI 기본 모델") : title)
+        }
         let allowed = levels(key, model.wrappedValue)
         let values = allowed.contains(effort.wrappedValue) ? allowed : [effort.wrappedValue] + allowed
         return HStack(spacing: 12) {
             PipelinePopup(label + tr(" 모델"), model, options).frame(maxWidth: .infinity)
-            PipelinePopup(label + tr(" 추론 강도"), effort, values.map { ($0, $0) })
-                .frame(width: 152).disabled(values.count <= 1)
+            if key == "ANTIGRAVITY", catalog[key]?[model.wrappedValue]?.isEmpty == true {
+                Text("—").foregroundStyle(.secondary).frame(width: 152)
+            } else {
+                PipelinePopup(label + tr(" 추론 강도"), effort, values.map { ($0, $0) })
+                    .frame(width: 152).disabled(values.count <= 1)
+            }
         }
     }
 
