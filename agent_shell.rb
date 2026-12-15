@@ -114,6 +114,7 @@ module AgentShell
           output.append(chunk) if chunk.is_a?(String)
         end
 
+        RunControl.check if defined?(RunControl)
         if eof && !timed_out
           finished = Process.waitpid2(pid, Process::WNOHANG)
           if finished

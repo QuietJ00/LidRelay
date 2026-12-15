@@ -5,6 +5,12 @@ func checkEnvironmentContract() throws {
     func decode(_ json: String) throws -> LibraryReply {
         try JSONDecoder().decode(LibraryReply.self, from: Data(json.utf8))
     }
+    let active = try JSONDecoder().decode(Conversation.self, from: Data("""
+        {"id":"job","thread":"t","folder":"","title":"Test","status":"running","label":"running",
+         "profile":"balanced","pinned":false,"archived":false,"finished":false,"time":1,
+         "attemptID":"test","resumable":false}
+        """.utf8))
+    precondition(active.isActive && active.attemptID == "test" && active.resumable == false)
     let scan = try decode("""
         {"tools":[{"id":"node","name":"Node.js","found":true,"version":"24.21.0","installable":true,"relevant":false},
                   {"id":"go","name":"Go","found":false}],

@@ -16,6 +16,8 @@ require 'digest'
 require 'securerandom'
 
 require_relative 'host'
+require_relative 'run_control'
+require_relative 'answer_stream'
 require_relative 'model_settings'
 HOME_DIR = Dir.home.freeze
 LOCAL_MODE = File.basename(__dir__) == 'lidrelay-local'
@@ -51,6 +53,7 @@ def capture(args, dir, limit, tag, log_dir, env = {}, budget = nil)
   limit=[limit,90].min if tag.start_with?('compare-','screen-review-')
   out = File.join(log_dir,tag+'.out')
   err = File.join(log_dir,tag+'.err')
+  RunControl.check
   pid = Process.spawn(env,*args,chdir:dir,in:File::NULL,out:out,err:err,pgroup:true)
   begin
     st = if budget
@@ -60,10 +63,18 @@ def capture(args, dir, limit, tag, log_dir, env = {}, budget = nil)
         if tag.start_with?('preview-') && Thread.current[:preview_pipe]
           PlanPreview.wait_for_reply(pid,Thread.current[:preview_pipe])
         else
-          Process.wait2(pid)[1]
+          loop do
+            RunControl.check
+            result=Process.wait2(pid,Process::WNOHANG)
+            break result.last if result
+            sleep 0.15
+          end
         end
       end
     end
+  rescue RunControl::Stopped
+    (budget || Delegation::Budget.new(1,1)).stop(pid)
+    raise
   rescue Timeout::Error
     if budget
       budget.stop(pid)
@@ -241,7 +252,13 @@ def cli_exchange(provider,policy_prompt,job,tag,spec,visuals=[],budget=nil)
   x=TOOLS.fetch(provider)
   case provider
   when 'CLAUDE'
-    capture([x,'-p',*model_args,'--effort',effort,'--tools','','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence','--output-format','text',policy_prompt],exec_dir,600,tag,job,{},budget)
+    stream=tag.match?(/\Aagent-\d+\z/) && File.basename(job).match?(RUN_PATTERN)
+    format=stream ? ['--output-format','stream-json','--verbose','--include-partial-messages'] : ['--output-format','text']
+    code,out,err=capture([x,'-p',*model_args,'--effort',effort,'--tools','','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence',*format,policy_prompt],exec_dir,600,tag,job,{},budget)
+    return [code,out,err] unless stream
+    body=AnswerStream.read(File.join(job,tag+'.out'),final:true)
+    raise TransientCLI.new('invalid_json') if code==0 && !body.is_a?(String)
+    [code,body.to_s,err]
   when 'CODEX'
     dest=File.join(job,tag+'.final')
     c,o,e=capture([x,'-a','never','-c',%Q{model_reasoning_effort="#{effort}"},'exec',*model_args,'--sandbox','read-only','--ephemeral','--skip-git-repo-check','-o',dest,*visuals.flat_map {|p| ['--image',p]},*(visuals.empty? ? [] : ['--']),policy_prompt],exec_dir,600,tag,job,{},budget)
@@ -329,7 +346,7 @@ def provider_answer(provider,prompt,job,tag,spec=MODEL_PROFILES.fetch('balanced'
 end
 
 def retry_delay(seconds)
-  sleep(seconds)
+  RunControl.pause(seconds)
 end
 
 require_relative 'tool_requests'
@@ -1687,6 +1704,11 @@ def execute
   if resume
     run_id=ARGV.shift
     raise 'Use the exact run ID, e.g. dev-20000101-000000-abcdef' unless run_id && run_id.match?(/\Adev-\d{8}-\d{6}-[0-9a-f]{6}\z/)
+    if ARGV.first=='--attempt'
+      ARGV.shift
+      attempt=ARGV.fetch(0)
+      ARGV.shift
+    end
     wait_override=auto_options(ARGV) unless ARGV.empty?
     job=File.join(BASE,'runs',run_id)
     state=nil
@@ -1703,8 +1725,10 @@ def execute
     if resume
       state=JSON.parse(File.read(File.join(job,'checkpoint.json')))
       raise 'Unknown checkpoint format or run ID' unless state['version']==1 && state.dig('info','run_id')==run_id
+      return 0 if attempt && (attempt!=state['attempt_id'] || !RunControl.resumable?(state))
       return 0 if state['pending']
       return 0 unless ToolInstall.resume(state,job)
+      RunControl.bind(job,state)
       if state['kind']=='agent'
         outcome=run_agent(state,job,wait_override)
         return outcome unless outcome==:handoff
@@ -1725,6 +1749,7 @@ def execute
       state['info']['model_profile']||=state['profile']
       state['info']['stages'].select {|r| r['status']=='running'}.each {|r| r['status']='interrupted'; r['error']='Run stopped before commit; partial output was not applied'}
     end
+    RunControl.bind(job,state) unless resume
     init_cycles(state)
     info=state['info']
     state['worker_pid']=Process.pid
@@ -1735,6 +1760,7 @@ def execute
     write_checkpoint(job,state)
     begin
       while state['next']<PHASES.length
+        RunControl.check
         Mission.check(state)
         if state['next']==3 && info['independent_review'] && info['review_digest']!=Digest::SHA256.hexdigest(JSON.generate(state['files'].sort.to_h))
           info['independent_review']=false
@@ -1784,6 +1810,8 @@ def execute
     rescue RunPaused=>e
       info['status']='paused_quota'
       info['error']=clean_note(e.message)
+    rescue RunControl::Stopped
+      RunControl.interrupt(state)
     rescue Interrupt
       info['status']='interrupted'
       info['error']='Stopped by the operator. Completed stages remain in the checkpoint.'

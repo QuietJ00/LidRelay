@@ -112,6 +112,7 @@ def change_trash(req)
 end
 
 def project_action(req)
+  return RunControl.request(req) if %w[stopRun resumeRun].include?(req['action'])
   return RunPermission.revoke(req.fetch('thread')) if req['action']=='revoke'
   return empty_trash(req) if req['action']=='emptyTrash'
   return change_trash(req) if %w[trash untrash].include?(req['action'])
@@ -197,7 +198,7 @@ def project_list
           elsif s['audit_pending'] then '독립 재검토'
           else PHASE_NAMES[s['next']] end
     {outputs:(s['finished'] && respond_to?(:published_files,true) ? published_files(id).map{|r|r[:name]} : []),id:id,thread:root,folder:t['folder'],title:t['title'],pinned:t['pinned'],archived:m['archived']==true,finished:s['finished']==true,
-     phase:phase,provider:live && live['provider_attempted'],status:st,label:m['approved_at'] ? '승인 완료' : label,profile:s['profile'] || 'balanced',time:Time.iso8601(i['started_utc']).to_i}
+     attemptID:s['attempt_id'],resumable:RunControl.resumable?(s),phase:phase,provider:live && live['provider_attempted'],status:st,label:m['approved_at'] ? '승인 완료' : label,profile:s['profile'] || 'balanced',time:Time.iso8601(i['started_utc']).to_i}
   rescue StandardError
     nil
   end
@@ -234,7 +235,7 @@ def project_timeline(root)
       parts=Array(doc['sections']).first(12).map{|section|[section['heading'],*Array(section['paragraphs']),*Array(section['bullets'])].compact.join("\n")}
       answer=([doc['title']]+parts).compact.join("\n\n") unless parts.empty?
     end
-    {**outcome_summary(s),approval:RunPermission.pending(s),requestedTools:s.dig('info','requested_tools'),permission:s['kind']=='agent' ? RunPermission.mode(s) : 'manual',parent:s['parent_run'],events:studio_events(s),steering:Array(s['steering']).map{|r|r['text']},id:id,request:clean_note(prompt,30000),answer:clean_note(answer,48000),attachments:s['turn_files'] || [],files:published_files(id).map{|v|v.reject{|k,_|k==:path}}}
+    {**outcome_summary(s),streamText:AnswerStream.current(s),approval:RunPermission.pending(s),requestedTools:s.dig('info','requested_tools'),permission:s['kind']=='agent' ? RunPermission.mode(s) : 'manual',parent:s['parent_run'],events:studio_events(s),steering:Array(s['steering']).map{|r|r['text']},id:id,request:clean_note(prompt,30000),answer:clean_note(answer,48000),attachments:s['turn_files'] || [],files:published_files(id).map{|v|v.reject{|k,_|k==:path}}}
   end
   {turns:rows}
 end
@@ -371,7 +372,16 @@ def projects_sync(req)
   data.merge!(project_list) if req['revision']!=revision
   if thread && db['threads'].key?(thread) && !db.dig('threads',thread,'trashed_at')
     data[:queue]=inbox(thread)
-    stamp=Digest::SHA256.hexdigest(JSON.generate(['6.2',stamps.select{|id,_|db['runs'][id]==thread}]))
+    selected=stamps.select{|id,_|db['runs'][id]==thread}
+    head=selected.keys.max
+    stream=nil
+    if head
+      latest=snapshot(head)
+      if latest.dig('info','status')=='running'
+        stream=File.size?(File.join(BASE,'runs',head,"agent-#{latest['info']['stages'].size}.out"))
+      end
+    end
+    stamp=Digest::SHA256.hexdigest(JSON.generate(['7.7',selected,stream]))
     data[:stamp]=stamp
     data.merge!(project_timeline(thread)) unless req['stamp']==stamp
   end

@@ -94,6 +94,13 @@ def manage_queue(req)
   duplicate ? {ok:true,duplicate:true} : {ok:true}
 end
 
+def steering_waiting?(s)
+  id=s.dig('info','run_id')
+  return false unless RUN_PATTERN.match?(id.to_s)
+  root=catalog['runs'][id]
+  root && inbox(root).any?{|r| r['parent']==id && r['state']=='waiting' && r['mode']=='steer'}
+end
+
 def studio_context(s,job)
   id=s.dig('info','run_id')
   return '' unless id && RUN_PATTERN.match?(id)

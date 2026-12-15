@@ -42,6 +42,7 @@ struct Conversation: Codable, Identifiable {
     let id: String, thread: String, folder: String, title: String, status: String, label: String, profile: String
     let pinned: Bool, archived: Bool, finished: Bool
     let time: Double
+    var attemptID: String? = nil, resumable: Bool? = nil
     var outputs: [String]? = nil
     var phase: String? = nil, provider: String? = nil
     var isActive: Bool { ConversationState.active(status, finished: finished) }
@@ -52,6 +53,7 @@ struct Conversation: Codable, Identifiable {
     }
 }
 struct Turn: Decodable, Identifiable {
+    var streamText: String? = nil
     var requestedTools: [String]?
     var approval: PendingRequest? = nil, permission: String? = nil
     var parent: String? = nil
@@ -584,7 +586,7 @@ struct StudioView: View {
         }.padding(.leading, 10).padding(.trailing, 4).foregroundStyle(.secondary).frame(height: 26).padding(.top, 13)
             .padding(.bottom, 2)
     }
-    private func derive(_ c: Conversation, branch: Bool) {
+    private func derive(_ c: Conversation, branch: Bool, regenerate: Bool = false) {
         guard !model.sending else { return }
         let old = model.drafts["new-" + c.folder]
         guard old?.hasContent != true, old?.pending == nil else {
@@ -596,6 +598,9 @@ struct StudioView: View {
             let draft = model.draft
             draft.clear()
             draft.forkID = c.id
+            if regenerate {
+                draft.text = tr("이전 질문에 다시 답변해 주세요. 외부 작업은 반복하지 마세요.")
+            }
             draft.profile = c.profile
             draft.save()
         } else {
@@ -969,12 +974,25 @@ struct StudioView: View {
                 )
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
-            if running && !t.answer.isEmpty {
+            if running, let partial = t.streamText, !partial.isEmpty {
+                Text(verbatim: partial).lineSpacing(4).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if running && !t.answer.isEmpty {
                 RunningSummary(text: t.answer)
             } else if !t.answer.isEmpty {
                 AnswerBody(text: t.answer, board: preview, deferWebView: deferWebView).equatable()
                 if t.approval == nil {
-                    CopyResponse(text: t.answer)
+                    HStack(spacing: 8) {
+                        CopyResponse(text: t.answer)
+                        if let c, c.finished, t.files.isEmpty {
+                            Button {
+                                derive(c, branch: true, regenerate: true)
+                            } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
+                            }.buttonStyle(.plain).foregroundStyle(.secondary)
+                                .help("새 분기에서 다시 답변").accessibilityLabel("새 분기에서 다시 답변")
+                        }
+                    }
                 }
             } else if let c, active, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)

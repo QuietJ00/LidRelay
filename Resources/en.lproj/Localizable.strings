@@ -680,3 +680,7 @@
 "기억 후보" = "Suggested memories";
 "작업 분배 설정을 불러오지 못했습니다." = "Could not load task distribution settings.";
 "접수 " = "Submitted ";
+"새 분기에서 다시 답변" = "Regenerate in a new branch";
+"이전 질문에 다시 답변해 주세요. 외부 작업은 반복하지 마세요." = "Answer the previous question again without repeating external actions.";
+"이어서 실행" = "Resume";
+"작업 중지" = "Stop task";

@@ -145,6 +145,7 @@ module Delegation
       previous=0
       loop do
         now=Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        RunControl.check if defined?(RunControl)
         raise Timeout::Error if now>=deadline
         result=Process.wait2(pid,Process::WNOHANG)
         return result.last if result
@@ -273,11 +274,16 @@ module Delegation
     team['status']='analyzing'
     write_checkpoint(job,s)
     workers=tasks.map do |key,question|
-      Thread.new{specialist(s,job,key,phase,question,data,key=='CODEX' ? images : [])}
+      Thread.new do
+        specialist(s,job,key,phase,question,data,key=='CODEX' ? images : [])
+      rescue RunControl::Stopped
+        nil
+      end
     end
     notes=[]
     attempts=[]
     results=workers.map(&:value)
+    RunControl.check
     results.each do |result,attempt|
       attempts<<attempt
       record_quota(s,attempt['provider'],result)
