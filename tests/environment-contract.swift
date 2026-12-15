@@ -5,6 +5,12 @@ func checkEnvironmentContract() throws {
     func decode(_ json: String) throws -> LibraryReply {
         try JSONDecoder().decode(LibraryReply.self, from: Data(json.utf8))
     }
+    var patch = FilePatch("test", Data("처음\n같음\n끝\n".utf8), Data("시작\n같음\n완료\n".utf8))
+    precondition(patch.sections.count == 2)
+    patch.selected = [1]
+    precondition(patch.output() == Data("처음\n같음\n완료\n".utf8))
+    patch.selected = []
+    precondition(patch.output() == patch.before)
     let active = try JSONDecoder().decode(Conversation.self, from: Data("""
         {"id":"job","thread":"t","folder":"","title":"Test","status":"running","label":"running",
          "profile":"balanced","pinned":false,"archived":false,"finished":false,"time":1,

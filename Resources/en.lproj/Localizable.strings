@@ -688,3 +688,8 @@
 "다음 부분" = "Next section";
 "이미지별 메모" = "Image notes";
 "자료 확인" = "Reading sources";
+"직접 편집" = "Edit";
+"사본 저장" = "Save Copy";
+"변경 내용을 버릴까요?" = "Discard changes?";
+"편집으로 돌아가기" = "Back to Editor";
+"버리기" = "Discard";

@@ -298,3 +298,98 @@ struct Comparison: View {
         } catch { issue = error.localizedDescription }
     }
 }
+
+// Local, non-destructive editing. Keep the signed download and its revision
+// identity unchanged. Edits are exported explicitly as a separate file.
+struct ArtifactEditor: View {
+    let file: URL
+    let original: String
+    @Environment(\.dismiss) private var dismiss
+    @PanelState private var text: String
+    @PanelState private var patch: FilePatch?
+    @PanelState private var busy = false
+    @PanelState private var failure = ""
+    @PanelState private var confirmDiscard = false
+
+    init(file: URL, original: String) {
+        self.file = file
+        self.original = original
+        _text = PanelState(initialValue: original)
+    }
+
+    private func compare() {
+        let old = original, new = text, name = file.lastPathComponent
+        busy = true
+        Task {
+            patch = await Task.detached(priority: .userInitiated) {
+                FilePatch(name, Data(old.utf8), Data(new.utf8))
+            }.value
+            busy = false
+        }
+    }
+
+    private func export() {
+        let dialog = NSSavePanel()
+        let ext = file.pathExtension
+        dialog.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-edit" + (ext.isEmpty ? "" : "." + ext)
+        guard dialog.runModal() == .OK, let destination = dialog.url else { return }
+        do {
+            try (patch?.output() ?? Data(text.utf8)).write(to: destination, options: .withoutOverwriting)
+            dismiss()
+        } catch { failure = error.localizedDescription }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text(file.lastPathComponent).font(.headline).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                if patch != nil {
+                    Button("편집으로 돌아가기") { patch = nil }
+                } else {
+                    Button("비교", action: compare).disabled(text == original || busy || text.utf8.count > 2097152)
+                }
+            }
+            Divider()
+            if let diff = patch {
+                if diff.sections.isEmpty {
+                    HSplitView {
+                        ScrollView { Text(verbatim: original).textSelection(.enabled).padding(8) }
+                        ScrollView { Text(verbatim: text).textSelection(.enabled).padding(8) }
+                    }.font(.body.monospaced())
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(diff.labels.indices, id: \.self) { i in
+                                Toggle(isOn: Binding(get: { patch?.selected.contains(i) == true }, set: { on in
+                                    if on { patch?.selected.insert(i) } else { patch?.selected.remove(i) }
+                                })) {
+                                    Text(verbatim: diff.labels[i]).font(.callout.monospaced())
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Divider()
+                            }
+                        }.padding(8)
+                    }
+                }
+            } else {
+                TextEditor(text: $text).font(.body.monospaced()).disabled(busy)
+            }
+            if !failure.isEmpty { Text(failure).foregroundStyle(.red).lineLimit(2) }
+            HStack {
+                Button("취소") {
+                    if text == original { dismiss() } else { confirmDiscard = true }
+                }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("사본 저장", action: export).keyboardShortcut("s", modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy || text == original || patch.map { !$0.sections.isEmpty && $0.selected.isEmpty } == true)
+            }
+        }.padding(18).frame(minWidth: 480, idealWidth: 660, minHeight: 340, idealHeight: 510)
+            .interactiveDismissDisabled(text != original)
+            .confirmationDialog("변경 내용을 버릴까요?", isPresented: $confirmDiscard) {
+                Button("버리기", role: .destructive) { dismiss() }
+            }
+    }
+}
