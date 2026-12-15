@@ -273,6 +273,9 @@ fn infer_requirements(s: &mut Value) -> Result<()> {
 }
 
 fn direct(s: &Value) -> bool {
+    can_answer(s, false)
+}
+fn can_answer(s: &Value, visual: bool) -> bool {
     empty(&s["deliverables"])
         && s["automatic"] == true
         && rows(&s["steps"])
@@ -280,8 +283,13 @@ fn direct(s: &Value) -> bool {
             .all(|step| matches!(step["tool"].as_str(), Some("answer" | "steer")))
         && !truth(&s["base_artifact"])
         && rows(&s["previous_outputs"]).is_empty()
-        && rows(&s["info"]["references"]["ids"]).is_empty()
-        && rows(&s["info"]["references"]["visuals"]).is_empty()
+        && ((rows(&s["info"]["references"]["ids"]).is_empty()
+            && rows(&s["info"]["references"]["visuals"]).is_empty())
+            || (visual
+                && !rows(&s["info"]["references"]["visuals"]).is_empty()
+                && rows(&s["info"]["references"]["visuals"])
+                    .iter()
+                    .all(|v| rows(&s["observed_visuals"]).contains(&v[0]))))
 }
 
 fn summary(text: &str) -> Result<String> {
@@ -368,8 +376,16 @@ fn finish_candidate(base: &Path, s: &mut Value, action: &Value, mut summary: Str
 
 /// Complete a direct informational answer through the read-only review path.
 pub fn answer(base: &Path, s: &mut Value, summary_text: &str) -> Result<()> {
+    answer_with_evidence(base, s, summary_text, false)
+}
+pub(crate) fn answer_with_evidence(
+    base: &Path,
+    s: &mut Value,
+    summary_text: &str,
+    visual: bool,
+) -> Result<()> {
     infer_requirements(s)?;
-    if !direct(s) || pending(s) || s["finished"] == true {
+    if !can_answer(s, visual) || pending(s) || s["finished"] == true {
         return Err("A direct answer cannot replace requested actions or files. Use finish with evidence or a suitable handoff.".into());
     }
     id(s)?;

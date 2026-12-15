@@ -19,5 +19,14 @@ python3 -I -B tests/project_design.py
 cat ConversationState.swift tests/conversation-state.swift | /usr/bin/swift -
 cat SlashToken.swift tests/composer-commands.swift | /usr/bin/swift -
 cat RelaySession.swift tests/session-client.swift | /usr/bin/swift -
-bash build.sh local --check
-bash build.sh remote --check
+# Both checks use separate temporary bundles. Always collect both exit codes.
+bash build.sh local --check &
+local_pid=$!
+remote_status=0
+bash build.sh remote --check || remote_status=$?
+local_status=0
+wait "$local_pid" || local_status=$?
+if (( local_status || remote_status )); then
+  echo "Build checks failed (Local $local_status, Remote $remote_status)" >&2
+  exit 1
+fi

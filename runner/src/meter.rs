@@ -30,7 +30,8 @@ pub fn observe(out: &mut Value, provider: &str, event: &Value) {
         field("inputTokens", "input_tokens"),
         field("outputTokens", "output_tokens"),
     ) {
-        let cache = field("cachedInputTokens", "cache_read_input_tokens");
+        let cache = field("cachedInputTokens", "cache_read_input_tokens")
+            .or_else(|| field("cache_read_tokens", "cacheReadTokens"));
         if provider == "CLAUDE" {
             input += cache.unwrap_or_default()
                 + field("cache_creation_input_tokens", "cacheCreationInputTokens")

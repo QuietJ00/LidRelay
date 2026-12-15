@@ -514,3 +514,14 @@ fn partial_pipeline_report_does_not_occupy_final_result_path() {
     publish(&f.0, &mut s, "Complete", &sources, &Files::new()).unwrap();
     assert!(f.results("changes/sample.md").exists());
 }
+
+#[test]
+fn missing_page_and_file_requests_cannot_bypass_review() {
+    let mut s = json!({"automatic":true,"info":{"references":{"ids":["R1"],"visuals":[["V1","R1"],["V2","R1"]]}},"observed_visuals":["V1"]});
+    assert!(!can_answer(&s, true));
+    s["observed_visuals"] = json!(["V1", "V2"]);
+    assert!(!direct(&s));
+    assert!(can_answer(&s, true));
+    s["deliverables"] = json!({"formats":["pdf"]});
+    assert!(!can_answer(&s, true));
+}

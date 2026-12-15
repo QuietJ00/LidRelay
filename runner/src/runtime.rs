@@ -227,11 +227,21 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{prompt}\n{instructions}\n{skills}");
-            let images = if (phase == 2 || !s["model_policy"]["solo"].is_null())
+            let images = if !images.is_empty()
                 && key != "CODEX"
-                && !images.is_empty()
+                && s["model_policy"]["solo"].is_null()
+                && phase == 2
+                && images
+                    .iter()
+                    .try_fold(0u64, |n, f| n.checked_add(std::fs::metadata(f).ok()?.len()))
+                    .is_none_or(|n| n > 18 * 1024 * 1024)
             {
-                request.push_str("\nNo images are attached to this call. Ignore attached_now. Check the submitted text, source changes and test evidence only. Do not claim a visual inspection.");
+                if stage == "시각 검토" {
+                    continue;
+                }
+                request.push_str(
+                    "\nNo images attached. Evaluate text only and never claim visual inspection.",
+                );
                 &[][..]
             } else {
                 images

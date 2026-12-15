@@ -57,10 +57,18 @@ jobs:
           grep -Fx "version = \"$version\"" runner/Cargo.toml
       - name: Verify the SwiftUI test runner with a fixed macOS fixture
         run: python3 native_test.py macos
-      - name: Test the same view on the hosted iPhone simulator when available
-        run: python3 native_test.py ios
-      - name: Run regression tests and verify Local and Remote signatures
-        run: bash check.sh
+      - name: Verify iOS fixture, regressions and both app signatures
+        run: |
+          python3 native_test.py ios &
+          simulator=$!
+          checks=0
+          bash check.sh || checks=$?
+          ios=0
+          wait "$simulator" || ios=$?
+          if (( ios || checks )); then
+            echo "Verification failed (iOS $ios, worker and clients $checks)" >&2
+            exit 1
+          fi
       - name: Exercise single-provider routing, sandbox and result delivery
         run: |
           python3 -m venv "$RUNNER_TEMP/worker"
