@@ -1,0 +1,97 @@
+use crate::{nonce, provider, settings};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{self, BufRead, Read},
+    path::Path,
+};
+fn lines(rows: &Value, limit: usize) -> Result<Vec<String>, String> {
+    let data = rows
+        .as_array()
+        .filter(|rows| rows.len() <= limit)
+        .ok_or("목록 형식 오류")?;
+    data.iter()
+        .map(|v| {
+            v.as_str()
+                .filter(|t| !t.trim().is_empty() && t.len() <= 1200 && !crate::stream::sensitive(t))
+                .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                .ok_or_else(|| "항목을 확인하세요.".into())
+        })
+        .collect()
+}
+pub fn run(base: &Path) -> Result<(), String> {
+    let mut bytes = Vec::new();
+    io::stdin()
+        .lock()
+        .take(131073)
+        .read_until(b'\n', &mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 131072 {
+        return Err("요청이 너무 큽니다.".into());
+    }
+    let mut req: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let text = req["text"]
+        .as_str()
+        .filter(|t| !t.trim().is_empty() && t.len() <= 30000 && !crate::stream::sensitive(t))
+        .ok_or("요청을 확인하세요.")?;
+    let files = if req["files"].is_null() {
+        vec![]
+    } else {
+        lines(&req["files"], 100)?
+    };
+    let prompt=format!("Plan only. No tools, actions or commands. You have not read any files. Reply in the user's language. Return only JSON {{\"steps\":[\"step\"],\"questions\":[]}} with 2 to 8 short actionable steps including verification and up to 3 blocking questions.\n{}",json!({"request":text,"filenames":files}));
+    let policy = settings::profile(
+        base,
+        match req["profile"].as_str() {
+            Some("smart") => "deep",
+            Some(v) => v,
+            None => "balanced",
+        },
+    )?;
+    let first = policy["providers"][0].as_str().unwrap_or("AUTO");
+    let mut providers = ["CLAUDE", "CODEX", "ANTIGRAVITY"];
+    providers.sort_by_key(|k| *k != first);
+    req["preview_live"] = req["live"].clone();
+    let dir = base.join(format!("plan-{}", nonce()?));
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let result = (|| {
+        for key in providers {
+            let Some(exe) = provider::tool(key) else {
+                continue;
+            };
+            let pair = &policy[key][0];
+            let query = provider::Request {
+                base,
+                state: &req,
+                provider: key,
+                model: pair[0].as_str().unwrap_or("default"),
+                effort: pair[1].as_str().unwrap_or("medium"),
+                prompt: &prompt,
+                images: &[],
+                tag: key,
+                timeout: 600,
+            };
+            let Ok(reply) = query.send(&exe, &dir) else {
+                crate::check(base, &req)?;
+                continue;
+            };
+            let steps = lines(&reply["steps"], 8)?;
+            if steps.len() < 2 {
+                continue;
+            }
+            let questions = if reply["questions"].is_null() {
+                vec![]
+            } else {
+                lines(&reply["questions"], 3)?
+            };
+            println!(
+                "{}",
+                json!({"steps":steps,"questions":questions,"provider":key})
+            );
+            return Ok(());
+        }
+        Err("계획을 작성할 수 없습니다. 로그인과 사용량을 확인하세요.".into())
+    })();
+    let _ = fs::remove_dir_all(dir);
+    result
+}

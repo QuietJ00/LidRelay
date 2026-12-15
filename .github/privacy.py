@@ -12,9 +12,6 @@ MAIL = re.compile(rb"(?<![\w.+-])[\w][\w.+-]*@(?:[\w-]+\.)+[A-Za-z]{2,}\b")
 
 
 def sensitive(path, line):
-    if path == "execution_policy.rb":
-        line = line.replace(b"/Users/" + b"alice/", b"").replace(b"someone" + b"@example.com", b"")
-        line = line.replace(b"https://u:p" + b"@github.com/", b"").replace(b"https://u:p" + b"@gitlab.com/", b"")
     line = re.sub(rb"@[123]x\.(?:png|jpg|pdf|webp)\b", b"", line)
     line = line.replace(b"git@" + b"github.com:", b"")
     return HOME.search(line) or PHONE.search(line) or MAIL.search(line)

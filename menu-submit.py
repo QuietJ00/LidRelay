@@ -48,14 +48,14 @@ def submit(data, stream=None):
         raise ValueError('직접 첨부와 프로젝트 자동 첨부는 합계 64개까지입니다.')
     if len(files)>64:
         raise ValueError('파일은 최대 64개입니다.')
-    command = ['/usr/bin/ruby',str(BASE/'lidrelay.rb'),'ask',request,'--profile',profile]
+    command = [str(BASE/'lidrelay-runner'),'ask',request,'--profile',profile]
     permission=data.get('permission','manual')
     if permission not in ('manual','auto','turbo'): raise ValueError('권한 설정을 확인하세요.')
     bundle=None
     if kind=='auto' and (permission!='manual' or data.get('folderID') or data.get('parentID') or any(f['name'].endswith('.mp-source.txt') for f in files)):
         command=[str(BASE/'doc-runtime/bin/python'),'-I','-B',str(BASE/'ref-process.py'),'agent','Agent',request,'--automatic','--profile',profile]
     elif kind == 'agent':
-        command[2]='agent'
+        command[1]='agent'
     elif kind == 'edit':
         command.append('--keep-layout')
     elif kind != 'auto':

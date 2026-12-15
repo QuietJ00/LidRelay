@@ -1,0 +1,301 @@
+use super::*;
+use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const ID: &str = "dev-20261215-120000-123abc";
+
+struct Fixture {
+    base: PathBuf,
+    job: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        fs::create_dir_all(&root).unwrap();
+        let base = loop {
+            let path = root.join(format!(
+                "agent-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => break path.canonicalize().unwrap(),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let job = base.join("runs").join(ID);
+        fs::create_dir_all(job.join("work")).unwrap();
+        fs::create_dir(job.join("refs")).unwrap();
+        Self { base, job }
+    }
+
+    fn state(&self, task: &str) -> Value {
+        json!({"kind":"agent","automatic":true,"task":task,"profile":"balanced","steps":[],"info":{"run_id":ID,"cycle":1,"max_cycles":16,"stages":[]} })
+    }
+
+    fn refs(&self, state: &mut Value, manifest: Value) {
+        let bytes = manifest.to_string();
+        fs::write(self.job.join("refs/manifest.json"), &bytes).unwrap();
+        state["refs_digest"] = json!(sha(bytes.as_bytes()));
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.base).unwrap();
+    }
+}
+
+#[test]
+fn deliverable_heuristics_match_reference_fixtures() {
+    for (task, expected) in [
+        ("이 png로 뭐가 보이는지 설명해줘", json!({})),
+        ("csv 파일로 저장된 데이터 분석해줘", json!({})),
+        (
+            "CSV로 저장된 데이터와 결과.xlsx를 분석해서 표로 작성해",
+            json!({}),
+        ),
+        ("이 문서 검토 후 PDF 파일로 만들지 마세요", json!({})),
+        ("Give feedback on the formulas in model.xlsx", json!({})),
+        ("Write up errors you find in report.pdf", json!({})),
+        ("Write notes comparing a.csv to b.csv", json!({})),
+        ("Write a comparison of a.pdf and b.pdf", json!({})),
+        ("Give me a summary of report.pdf", json!({})),
+        (
+            "Review the PDF, PPTX and Markdown files. Make a table in chat.",
+            json!({}),
+        ),
+        (
+            "10개 파일을 하나의 pdf로 합쳐줘",
+            json!({"formats":["pdf"],"count":1}),
+        ),
+        (
+            "완벽 요약정리 PDF/ 기출 풀이 PDF 이렇게 두개로 만들어줘",
+            json!({"formats":["pdf"],"count":2}),
+        ),
+        ("CSV로 저장해줘", json!({"formats":["csv"],"count":1})),
+        (
+            "PDF 3개에서 핵심만 뽑아 PDF 하나로 만들어줘",
+            json!({"formats":["pdf"],"count":1}),
+        ),
+        (
+            "보고서 PDF 3개 만들어줘",
+            json!({"formats":["pdf"],"count":3}),
+        ),
+        (
+            "첨부한 ZIP과 PPTX를 검토하고 PDF와 DOCX로 만들어줘",
+            json!({"formats":["pdf","docx"],"count":2}),
+        ),
+        (
+            "Review the code and save the results to results.csv",
+            json!({"formats":["csv"],"count":1}),
+        ),
+        (
+            "Check data.xlsx and save the cleaned version as clean.xlsx",
+            json!({"formats":["xlsx"],"count":1}),
+        ),
+        (
+            "Review the PDF and write the conclusions to `findings.md`",
+            json!({"formats":["md"],"count":1}),
+        ),
+        (
+            "Compare a.csv and b.csv and export the merged dataset to final.json",
+            json!({"formats":["json"],"count":1}),
+        ),
+        (
+            "발표.pdf를 확인하고 검토 결과를 결과표.csv에 저장해줘",
+            json!({"formats":["csv"],"count":1}),
+        ),
+        (
+            "Review draft.docx and create a new XLSX",
+            json!({"formats":["xlsx"],"count":1}),
+        ),
+        (
+            "Compare table.xlsx and export to CSV",
+            json!({"formats":["csv"],"count":1}),
+        ),
+        (
+            "PDF 분석해서 report.docx 만들어줘",
+            json!({"formats":["docx"],"count":1}),
+        ),
+        (
+            "Review slides.pptx and save as notes.pdf",
+            json!({"formats":["pdf"],"count":1}),
+        ),
+        (
+            "이미지 검토 후 PNG로 저장해줘",
+            json!({"formats":["png"],"count":1}),
+        ),
+        (
+            "Create an interactive chart",
+            json!({"formats":["html"],"count":1,"interactive":true}),
+        ),
+    ] {
+        assert_eq!(routing::requirements(task).unwrap(), expected, "{task}");
+    }
+    assert!(routing::requirements("PDF 21개로 만들어줘").is_err());
+}
+
+#[test]
+fn file_contract_requires_distinct_named_results_and_excludes_inputs() {
+    let task = "기말 자료를 만들어줘. 한국어 PDF 파일 정확히 2개야.\n1권 파일명: 개념.pdf\n2권 파일명: 기출.pdf\n신규 예상문제 60문제 및 해설";
+    let s = json!({"deliverables":routing::requirements(task).unwrap()});
+    assert_eq!(quality::plan(&s).len(), 8);
+    assert_eq!(s["deliverables"]["solutions"], true);
+    assert!(routing::validate_files(&s, &json!(["out/개념.pdf", "기출.pdf"])).is_ok());
+    for invalid in [
+        json!(["개념.pdf", "개념.pdf"]),
+        json!(["개념.pdf", "기출.pdf", "extra.txt"]),
+        json!(["개념.pdf", "../기출.pdf"]),
+    ] {
+        assert!(routing::validate_files(&s, &invalid).is_err());
+    }
+    let s = json!({"indexed_refs":true});
+    for name in [
+        "references.json",
+        "previous-document.json",
+        "R39.txt",
+        ".lr-V1.jpg",
+        "dir/token.json",
+    ] {
+        assert!(
+            routing::validate_files(&s, &json!([name])).is_err(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn handoff_retains_evidence_and_applies_the_file_contract() {
+    let mut s = json!({"automatic":true,"info":{},"deliverables":{"formats":["pdf"],"count":1},"steps":[{"tool":"web","request":{"url":"https://example.invalid/"},"result":{"exit":0,"output":"Evidence"}}]});
+    routing::handoff(&mut s, &json!({"target":"document","formats":["docx"]})).unwrap();
+    assert_eq!(s["kind"], "document");
+    assert_eq!(s["next"], 0);
+    assert_eq!(s["document_formats"], json!(["pdf"]));
+    assert_eq!(s["tool_evidence"]["observations"][0]["output"], "Evidence");
+    let mut s = json!({"automatic":true,"info":{},"deliverables":{"formats":["csv"],"count":1}});
+    assert!(routing::handoff(&mut s, &json!({"target":"document","formats":["pdf"]})).is_err());
+    let mut s = json!({"automatic":true,"info":{},"deck_digest":"digest","deck_runs":{"slide":[]}, "deliverables":{}});
+    routing::handoff(&mut s, &json!({"target":"edit","formats":["pptx"]})).unwrap();
+    assert_eq!(s["slide_source"], "digest");
+    assert_eq!(s["slide_runs"]["slide"], json!([]));
+}
+
+#[test]
+fn resume_holds_pending_and_never_replays_uncertain_actions() {
+    let fixture = Fixture::new();
+    let mut pending = fixture.state("Hello");
+    pending["pending"] = json!({"action":{"tool":"github"}});
+    let original = pending.clone();
+    resume(&fixture.base, &mut pending).unwrap();
+    assert_eq!(pending, original);
+    for key in ["inflight", "active_command"] {
+        let mut state = fixture.state("Hello");
+        state[key] = json!("uncertain");
+        resume(&fixture.base, &mut state).unwrap();
+        assert_eq!(state["info"]["status"], "needs_user");
+        assert_eq!(state["finished"], true);
+        assert_eq!(state["steps"], json!([]));
+    }
+}
+
+#[test]
+fn reference_extract_is_paginated_and_digest_bound() {
+    let fixture = Fixture::new();
+    let mut s = fixture.state("Read all");
+    s["indexed_refs"] = json!(true);
+    let data = "한글 테스트\n".repeat(200) + "last\n";
+    fs::write(fixture.job.join("refs/R1"), &data).unwrap();
+    fixture.refs(&mut s, json!({"items":[{"id":"R1","name":"Evidence","stored":sha(data.as_bytes()),"text":""}],"images":[]}));
+    let read = attachments::read(&s, &fixture.job, &json!({"id":"R1"})).unwrap();
+    assert_eq!(read["nextLine"], 161);
+    assert!(text(&read["text"]).starts_with("1  한글 테스트"));
+    let read = attachments::read(&s, &fixture.job, &json!({"id":"R1","line":201})).unwrap();
+    assert_eq!(read["text"], "201  last");
+    assert!(attachments::read(&s, &fixture.job, &json!({"id":"../R1"})).is_err());
+    fs::write(fixture.job.join("refs/R1"), b"tampered").unwrap();
+    assert!(attachments::read(&s, &fixture.job, &json!({"id":"R1"})).is_err());
+}
+
+#[test]
+fn references_staged_as_copies_and_visual_paths_are_verified() {
+    let fixture = Fixture::new();
+    let mut s = fixture.state("Read the image");
+    s["indexed_refs"] = json!(true);
+    let jpg = b"visual test";
+    fs::write(fixture.job.join("refs/R1"), b"").unwrap();
+    fs::write(fixture.job.join("refs/V1.jpg"), jpg).unwrap();
+    fixture.refs(
+        &mut s,
+        json!({"items":[{"id":"R1","name":"Image","mode":"image","stored":sha(b""),"text":""}],
+        "images":[{"id":"V1","source":"R1 page","sha256":sha(jpg)}]}),
+    );
+    let work = fixture.job.join("work");
+    let refs = attachments::Attachments::load(&mut s, &fixture.job, &work).unwrap();
+    assert!(!work.join("R1.txt").exists());
+    assert_eq!(fs::read(work.join(".lr-V1.jpg")).unwrap(), jpg);
+    let mut prompt = String::new();
+    let (paths, batch) = refs
+        .context(&fixture.base, &mut s, &fixture.job, &work, &mut prompt)
+        .unwrap();
+    assert_eq!(paths, [fixture.job.join("refs/V1.jpg").to_str().unwrap()]);
+    s["answer_provider"] = json!("CODEX");
+    attachments::remember(&mut s, &batch, "Observed V1. V12 was not attached.");
+    assert_eq!(s["observed_visuals"], json!(["V1"]));
+    fs::write(fixture.job.join("refs/V1.jpg"), b"tamper").unwrap();
+    assert!(refs
+        .context(&fixture.base, &mut s, &fixture.job, &work, &mut prompt)
+        .is_err());
+}
+
+#[test]
+fn coverage_tracks_citations_observations_and_bounded_retry() {
+    let mut s = json!({"turn_text":"Review every input","refs_digest":"digest","info":
+        {"references":{"ids":["R1","R2","R3"],"visuals":[["V7","R3 p1"],["V8","R3 p2"]]},"stages":[{"inspected":["@R2:L1"]}]},
+        "observed_visuals":["V7"]});
+    assert_eq!(
+        attachments::gaps(&s, "Found @R1:L35").unwrap(),
+        json!({"uncited":[],"visuals_without_notes":["V8"]})
+    );
+    assert_eq!(
+        attachments::selected_visuals(&json!(["V81", "../V3", "V7", "V81", "V0"])),
+        json!(["V81", "V7"])
+    );
+    s["coverage_retry"] = json!(true);
+    assert!(attachments::gaps(&s, "").is_none());
+}
+
+#[test]
+fn failure_sample_and_budget_are_bounded() {
+    let output = "fatal error\nauthorization: redacted\n/private/tmp/sample/problem.py:21\n";
+    let (sample, key) = quality::failure("shell", 2, output);
+    assert_eq!(sample, "fatal error");
+    assert_eq!(key, quality::failure("shell", 2, "fatal error").1);
+    assert!(quality::excerpt(&"한".repeat(300), 128).len() <= 128);
+    let mut s = json!({"profile":"balanced","info":{"cycle":16,"max_cycles":16}});
+    quality::extend_budget(&mut s, "progress");
+    assert_eq!(s["info"]["max_cycles"], 24);
+    s["info"]["cycle"] = json!(32);
+    quality::extend_budget(&mut s, "finish");
+    assert_eq!(s["info"]["max_cycles"], 32);
+}
+
+#[test]
+fn recovery_checks_candidate_digests_and_filenames() {
+    let fixture = Fixture::new();
+    let work = fixture.job.join("work");
+    let folder = fixture.job.join("candidate-fixture");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("0"), b"checked").unwrap();
+    let mut s = fixture.state("Write a PDF");
+    s["checked_draft"] = json!({"folder":"candidate-fixture","entries":[["good.pdf",sha(b"checked")]],"summary":"first"});
+    let action = recovery_action(&mut s, &work).unwrap().unwrap();
+    let path = text(&action["files"][0]);
+    assert!(path.ends_with("/good.pdf"));
+    assert_eq!(fs::read(work.join(path)).unwrap(), b"checked");
+    fs::write(folder.join("0"), b"changed").unwrap();
+    assert!(recovery_action(&mut s, &work).unwrap().is_none());
+}

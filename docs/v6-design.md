@@ -8,7 +8,7 @@
 
 ## 회귀 검증
 
-- ruby tests/outcome.rb 로 후보 순서, 동점, 호출 제한, 외부 작업 제외와 이전 결과 선택을 확인한다.
+- `cargo test --locked --manifest-path runner/Cargo.toml output::` 로 후보 순서, 동점, 호출 제한, 외부 작업 제외와 이전 결과 선택을 확인한다.
 - bash check.sh 로 회귀 검사와 Local 및 Remote 앱 빌드·서명 검사를 수행한다.
 - 문서 런타임 Python에서 tests/figures.py 로 PDF와 Office 파일의 그림, 계열 길이, 첨부 식별자를 확인한다.
 - 실제 모델 비교 시 같은 질문과 입력을 사용하고 답변의 필수 수치, 형식, 시간, 실패 여부를 각각 기록한다. CLI 단독 실행과 각 서비스의 GUI 기능에는 차이가 있다.

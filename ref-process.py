@@ -785,7 +785,7 @@ def main():
     data = (sha(body) + "\n").encode() + body
     sys.exit(
         subprocess.run(
-            ["/usr/bin/ruby", str(Path(__file__).resolve().with_name("ref-submit-v1.rb"))],
+            [str(Path(__file__).resolve().with_name("lidrelay-runner")), "receive"],
             input=data,
         ).returncode
     )

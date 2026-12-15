@@ -1,0 +1,428 @@
+use super::*;
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::current_dir().unwrap().join("target");
+        std::fs::create_dir_all(&root).unwrap();
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = root.canonicalize().unwrap().join(format!(
+            "output-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::create_dir(path.join("LidRelay-Results")).unwrap();
+        let path = path.join(".local/share/lidrelay");
+        std::fs::create_dir_all(path.join("runs/dev-20000101-000000-abcdef/work")).unwrap();
+        Self(path)
+    }
+    fn work(&self, name: &str) -> PathBuf {
+        self.0
+            .join("runs/dev-20000101-000000-abcdef/work")
+            .join(name)
+    }
+    fn results(&self, name: &str) -> PathBuf {
+        self.0
+            .ancestors()
+            .nth(3)
+            .unwrap()
+            .join("LidRelay-Results/dev-20000101-000000-abcdef")
+            .join(name)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(self.0.ancestors().nth(3).unwrap()).unwrap();
+    }
+}
+
+fn state() -> Value {
+    json!({"kind":"agent","profile":"balanced","answer_provider":"CLAUDE","info":{"run_id":"dev-20000101-000000-abcdef","mode":"agent","cycle":1,"max_cycles":16},
+        "steps":[{"tool":"shell","result":{"exit":0,"output":"wrote files"}}]})
+}
+fn reply(provider: &str, value: Value) {
+    review::TEST_REPLIES.with(|q| q.borrow_mut().push_back((provider.into(), value)));
+}
+
+#[test]
+fn only_explicit_safe_regular_files_are_accepted() {
+    let f = Fixture::new();
+    std::fs::write(f.work("data.csv"), b"x,y\n1,2\n").unwrap();
+    std::os::unix::fs::symlink(f.work("data.csv"), f.work("link.csv")).unwrap();
+    std::fs::hard_link(f.work("data.csv"), f.work("hard.csv")).unwrap();
+    for items in [
+        json!(["../work/data.csv"]),
+        json!(["link.csv"]),
+        json!(["hard.csv"]),
+        json!(["references.json"]),
+        json!([1]),
+        json!(["data.csv", "data.csv"]),
+    ] {
+        assert!(finish(&f.0, &mut state(), &json!({"summary":"done","files":items})).is_err());
+    }
+    assert!(!f.results("run.json").exists());
+}
+
+#[test]
+fn verifies_requirements_and_publishes_client_manifest() {
+    let f = Fixture::new();
+    std::fs::write(f.work("결과.csv"), b"x,y\n1,2\n").unwrap();
+    let mut s = state();
+    s["deliverables"] = json!({"formats":["csv"],"count":1,"exact":true,"names":["결과.csv"]});
+    assert!(finish(&f.0, &mut s, &json!({"summary":"done","files":[]})).is_err());
+    std::fs::write(f.work("결과.csv"), b"\"bad").unwrap();
+    assert!(finish(
+        &f.0,
+        &mut s,
+        &json!({"summary":"done","files":["결과.csv"]})
+    )
+    .unwrap_err()
+    .contains("따옴표"));
+    std::fs::write(f.work("결과.csv"), b"x,y\n1,2\n").unwrap();
+    reply(
+        "CODEX",
+        json!({"review_ok":true,"checks":["CSV rows match the request"],"remaining":[]}),
+    );
+    finish(
+        &f.0,
+        &mut s,
+        &json!({"summary":"완료","files":["결과.csv"]}),
+    )
+    .unwrap();
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(f.results("run.json")).unwrap()).unwrap();
+    assert_eq!(manifest["changes"]["결과.csv"], sha(b"x,y\n1,2\n"));
+    assert_eq!(manifest["delivery"], "files");
+    assert_eq!(manifest["status"], "agent_done");
+    assert_eq!(s["answer_provider"], "CLAUDE");
+    assert!(s["mission"].is_null());
+    assert_eq!(
+        std::fs::read(f.results("changes/결과.csv")).unwrap(),
+        b"x,y\n1,2\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.results("report.md")).unwrap(),
+        "완료"
+    );
+}
+
+#[test]
+fn rejection_preserves_only_digest_bound_draft() {
+    let f = Fixture::new();
+    std::fs::write(f.work("result.txt"), b"candidate").unwrap();
+    let mut s = state();
+    let action = json!({"summary":"Candidate","files":["result.txt"]});
+    reply(
+        "CODEX",
+        json!({"review_ok":false,"remaining":["Add the requested explanation"]}),
+    );
+    assert!(finish(&f.0, &mut s, &action)
+        .unwrap_err()
+        .contains("Add the requested explanation"));
+    assert!(!f.results("run.json").exists());
+    assert!(!s["finished"].as_bool().unwrap_or(false));
+    assert!(finish(&f.0, &mut s, &action)
+        .unwrap_err()
+        .contains("변경되지"));
+    std::fs::write(f.work("result.txt"), b"not the checked bytes").unwrap();
+    assert!(recover(&f.0, &mut s).unwrap());
+    assert_eq!(s["info"]["status"], "review_incomplete");
+    assert_eq!(
+        std::fs::read(f.results("changes/result.txt")).unwrap(),
+        b"candidate"
+    );
+    assert!(s["checked_draft"].is_null());
+}
+
+#[test]
+fn direct_answer_review_and_unavailable_paths() {
+    let f = Fixture::new();
+    let mut s = state();
+    s["steps"] = json!([]);
+    s["automatic"] = json!(true);
+    reply(
+        "CODEX",
+        json!({"review_ok":true,"remaining":[],"checks":[]}),
+    );
+    answer(&f.0, &mut s, "Answer").unwrap();
+    assert_eq!(s["info"]["status"], "review_incomplete");
+    assert_eq!(s["info"]["delivery"], "answer");
+    assert!(!f.results("run.json").exists());
+}
+
+#[test]
+fn pipeline_publish_is_atomic_and_repeatable() {
+    let f = Fixture::new();
+    let mut s = state();
+    s["kind"] = json!("document");
+    s["info"]["mode"] = json!("document");
+    s["info"]["status"] = json!("verified");
+    s["verification_log"] = json!("checks passed\n");
+    s["original"]["document.json"] = json!("old");
+    let sources = Files::from([("document.json".into(), b"{}".to_vec())]);
+    let mut docs = Files::from([("document.md".into(), b"# Result\n".to_vec())]);
+    publish(&f.0, &mut s, "Summary", &sources, &docs).unwrap();
+    publish(&f.0, &mut s, "Summary", &sources, &docs).unwrap();
+    assert_eq!(s["info"]["base_digests"]["document.json"], sha(b"old"));
+    assert_eq!(s["info"]["artifacts"]["document.md"], sha(b"# Result\n"));
+    assert_eq!(
+        std::fs::read_to_string(f.results("tests.txt")).unwrap(),
+        "checks passed\n"
+    );
+    assert!(f
+        .0
+        .ancestors()
+        .nth(3)
+        .unwrap()
+        .join("LidRelay-Results/LATEST-lidrelay.txt")
+        .exists());
+    docs.insert("document.md".into(), b"other".to_vec());
+    assert!(publish(&f.0, &mut s, "New report", &sources, &docs).is_err());
+    assert_eq!(
+        std::fs::read(f.results("document.md")).unwrap(),
+        b"# Result\n"
+    );
+}
+
+#[test]
+fn request_fixtures_cover_formats_counts_and_input_only_mentions() {
+    for (turn, expected) in [
+        ("이 png로 뭐가 보이는지 설명해줘", json!({})),
+        ("csv 파일로 저장된 데이터 분석해줘", json!({})),
+        (
+            "10개 파일을 하나의 pdf로 합쳐줘",
+            json!({"formats":["pdf"],"count":1}),
+        ),
+        (
+            "완벽 요약정리 PDF/ 기출 풀이 PDF 이렇게 두개로 만들어줘",
+            json!({"formats":["pdf"],"count":2}),
+        ),
+        ("CSV로 저장해줘", json!({"formats":["csv"],"count":1})),
+        (
+            "Create an interactive simulation",
+            json!({"formats":["html"],"count":1,"interactive":true}),
+        ),
+        (
+            "인터랙티브 그래프를 PDF로 만들어줘",
+            json!({"formats":["pdf"],"count":1}),
+        ),
+        (
+            "Generate exactly 2 separate PDFs",
+            json!({"formats":["pdf"],"count":2,"exact":true}),
+        ),
+    ] {
+        assert_eq!(requirements(turn).unwrap(), expected, "{turn}");
+    }
+    assert!(requirements("PDF 21개로 만들어줘").is_err());
+}
+
+#[test]
+fn interactive_output_checks_inert_markup() {
+    let f = Fixture::new();
+    let job = f
+        .work("ignored")
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let list = vec!["app.html".into()];
+    let mut s = state();
+    s["deliverables"] = json!({"formats":["html"],"count":1,"interactive":true});
+    let good = "<button onclick=\"this.textContent=1\">Start</button>";
+    for (html, ok) in [
+        (good, true),
+        ("<button>Static</button>", false),
+        (
+            "<script src='remote.js'></script><details>Open</details>",
+            false,
+        ),
+        ("<!-- <button onclick='x()'> -->", false),
+        ("<details><summary>Open</summary>Content</details>", true),
+        ("<iframe></iframe><details>Open</details>", false),
+    ] {
+        let files = Files::from([("app.html".into(), html.as_bytes().to_vec())]);
+        assert_eq!(
+            inspect::outputs(&job, &mut s, &list, &files).is_ok(),
+            ok,
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn archive_checks_integrity_and_rejects_traversal() {
+    fn archive(name: &str) -> Vec<u8> {
+        fn n16(out: &mut Vec<u8>, n: u16) {
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        fn n32(out: &mut Vec<u8>, n: u32) {
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        let payload = b"\x01\x05\x00\xfa\xffhello";
+        let crc = archive::crc(b"hello");
+        let mut out = b"PK\x03\x04".to_vec();
+        for n in [20, 0, 8, 0, 0] {
+            n16(&mut out, n);
+        }
+        for n in [crc, payload.len() as u32, 5] {
+            n32(&mut out, n);
+        }
+        n16(&mut out, name.len() as u16);
+        n16(&mut out, 0);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(payload);
+        let central = out.len() as u32;
+        out.extend_from_slice(b"PK\x01\x02");
+        for n in [20, 20, 0, 8, 0, 0] {
+            n16(&mut out, n);
+        }
+        for n in [crc, payload.len() as u32, 5] {
+            n32(&mut out, n);
+        }
+        for n in [name.len() as u16, 0, 0, 0, 0] {
+            n16(&mut out, n);
+        }
+        n32(&mut out, 0);
+        n32(&mut out, 0);
+        out.extend_from_slice(name.as_bytes());
+        let end = out.len() as u32;
+        out.extend_from_slice(b"PK\x05\x06");
+        for n in [0, 0, 1, 1] {
+            n16(&mut out, n);
+        }
+        n32(&mut out, end - central);
+        n32(&mut out, central);
+        n16(&mut out, 0);
+        out
+    }
+    let mut bytes = archive("a.txt");
+    assert!(archive::validate(&bytes, "zip").unwrap().contains("a.txt"));
+    bytes[40] ^= 1;
+    assert!(archive::validate(&bytes, "zip").is_err());
+    assert!(archive::validate(&archive("../a.txt"), "zip").is_err());
+    assert!(archive::validate(&archive("a.txt"), "docx").is_err());
+}
+
+#[cfg(target_os = "macos")]
+fn pdf_fixture() -> Vec<u8> {
+    use std::fmt::Write as _;
+    let stream = "BT /F1 20 Tf 10 80 Td (Visible fixture) Tj ET\n";
+    let contents = format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len());
+    let mut pdf = "%PDF-1.4\n".to_owned();
+    let mut offsets = Vec::new();
+    for object in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>",
+        &contents,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ] {
+        offsets.push(pdf.len());
+        let _=writeln!(pdf,"{} 0 obj\n{object}\nendobj",offsets.len());
+    }
+    let at = pdf.len();
+    pdf.push_str("xref\n0 7\n0000000000 65535 f \n");
+    for offset in offsets {
+        let _ = writeln!(pdf, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        pdf,
+        "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
+    );
+    pdf.into_bytes()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pdf_rendering_and_visual_findings_are_bound_to_candidate() {
+    let f = Fixture::new();
+    let path = f.work("report.pdf");
+    let job = path.parent().unwrap().parent().unwrap();
+    let files = Files::from([("report.pdf".into(), pdf_fixture())]);
+    let list = vec!["report.pdf".into()];
+    let mut s = state();
+    let inspected = inspect::outputs(job, &mut s, &list, &files).unwrap();
+    assert_eq!(inspected.paths().len(), 2);
+    assert!(
+        inspected.evidence.contains("Visible fixture"),
+        "{}",
+        inspected.evidence
+    );
+    for path in inspected.paths() {
+        assert!(std::fs::read(path)
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+    let page1 = json!({"id":"file0.pdf.p1","observation":"Title is readable.","fix":""});
+    let page2 = json!({"id":"file0.pdf.p2","observation":"Text overflows at the edge.","fix":"Move the caption"});
+    assert!(review::visual_verdict(&json!({"pages":[page2,page1]}), &inspected).is_none());
+    reply("CODEX", json!({"pages":[page1,page2]}));
+    reply(
+        "CODEX",
+        json!({"review_ok":true,"remaining":[],"checks":["File has two pages"]}),
+    );
+    std::fs::write(path, &files["report.pdf"]).unwrap();
+    assert!(
+        finish(&f.0, &mut s, &json!({"summary":"Draft","files":list}))
+            .unwrap_err()
+            .contains("report.pdf 2쪽 · Move the caption")
+    );
+    assert!(!f.results("run.json").exists());
+    assert_eq!(s["info"]["visual_review"]["state"], "revise");
+}
+
+#[test]
+fn recovers_an_already_committed_result_from_its_checkpoint_intent() {
+    let f = Fixture::new();
+    let mut finished = state();
+    std::fs::write(f.work("report.txt"), b"result").unwrap();
+    finish(
+        &f.0,
+        &mut finished,
+        &json!({"summary":"Answer","files":["report.txt"]}),
+    )
+    .unwrap();
+    let mut pending = state();
+    pending["output_commit"] = json!({"changes":finished["info"]["changes"],"status":finished["info"]["status"],
+        "report_sha":sha(finished["info"]["agent_summary"].as_str().unwrap().as_bytes())});
+    assert!(recover(&f.0, &mut pending).unwrap());
+    assert_eq!(pending["info"], finished["info"]);
+    assert_eq!(pending["finished"], true);
+}
+
+#[test]
+fn partial_pipeline_report_does_not_occupy_final_result_path() {
+    let f = Fixture::new();
+    let mut s = state();
+    s["kind"] = json!("run");
+    s["info"]["mode"] = json!("run");
+    s["info"]["status"] = json!("paused_quota");
+    s["finished"] = json!(false);
+    let sources = Files::from([("sample.md".into(), b"# Candidate\n".to_vec())]);
+    publish(&f.0, &mut s, "Waiting", &sources, &Files::new()).unwrap();
+    assert!(!f.results("run.json").exists());
+    let root = f.0.ancestors().nth(3).unwrap().join("LidRelay-Results");
+    let published = std::fs::read_dir(&root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(published
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("-paused_quota-"));
+    assert!(!published.join("changes").exists());
+    assert!(std::fs::read_to_string(published.join("report.md"))
+        .unwrap()
+        .contains("resume"));
+    s["finished"] = json!(true);
+    s["info"]["status"] = json!("review_required");
+    publish(&f.0, &mut s, "Complete", &sources, &Files::new()).unwrap();
+    assert!(f.results("changes/sample.md").exists());
+}

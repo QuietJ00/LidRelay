@@ -45,27 +45,7 @@ struct Submission: Encodable {
         guard files.isEmpty, format == "auto" else {
             throw Issue(detail: "결과물을 자동 선택으로 설정하고 첨부 파일을 해제하세요.")
         }
-        guard let script = Bundle.main.url(forResource: "GitHubRepo", withExtension: "rb") else {
-            throw Issue(detail: "저장소 생성 도구를 찾을 수 없습니다.")
-        }
-        let process = Process()
-        let input = Pipe()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ruby")
-        process.arguments = [script.path]
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = output
-        let payload = try JSONEncoder().encode(self)
-        try process.run()
-        try input.fileHandleForWriting.write(contentsOf: payload)
-        try input.fileHandleForWriting.close()
-        let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw Issue(detail: result == "요청 형식을 확인하세요." ? "예시  깃허브에 비공개 레포 my-project 만들어줘" : result)
-        }
+        let result = try GitHubRepo.create(text)
         return Receipt(id: nil, message: "비공개 저장소 생성 완료", repository: result, state: nil)
     }
 

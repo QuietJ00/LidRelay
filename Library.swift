@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Keep the animation inside the progress text, independent of transcript layout.
-private struct RunningSummary: View {
+struct RunningSummary: View {
     let text: String
     @PanelState private var sweeping = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -101,7 +101,7 @@ struct LibraryReply: Decodable {
 }
 func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     try await Task.detached(priority: .userInitiated) {
-        let (data, error) = fetch("projects", body: try JSONEncoder().encode(request))
+        let (data, error) = fetch(request["action"] == "toolchain" ? "toolchain" : "projects", body: try JSONEncoder().encode(request))
         guard let data else { throw Submission.Issue(detail: error ?? "\(Endpoint.hostLabel)에 연결할 수 없습니다.") }
         let reply = try JSONDecoder().decode(LibraryReply.self, from: data)
         if let error = reply.error { throw Submission.Issue(detail: error) }
@@ -981,11 +981,8 @@ struct StudioView: View {
                 )
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
-            if running, let partial = t.streamText, !partial.isEmpty {
-                Text(verbatim: partial).lineSpacing(4).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if running && !t.answer.isEmpty {
-                RunningSummary(text: t.answer)
+            if running {
+                LiveAnswer(turn: t, board: preview, deferWebView: deferWebView).id(t.id)
             } else if !t.answer.isEmpty {
                 AnswerBody(text: t.answer, board: preview, deferWebView: deferWebView).equatable()
                 if t.approval == nil {

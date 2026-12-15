@@ -3,7 +3,8 @@ from pathlib import Path
 with tempfile.TemporaryDirectory() as td:
  p=Path(td)
  for f in ['menu-submit.py','receipts.py','studio_library.py']:shutil.copy(f,p)
- (p/'lidrelay.rb').write_text("File.open(File.join(__dir__,'launches'),'a'){|f| f.puts('1')}; sleep 0.2;puts 'RUN_ID dev-20000101-000000-abcdef'")
+ (p/'lidrelay-runner').write_text("#!/bin/sh\necho 1 >> \"$(dirname \"$0\")/launches\"\nsleep 0.2\necho RUN_ID dev-20000101-000000-abcdef\n")
+ (p/'lidrelay-runner').chmod(0o700)
  def send(data,blob=b''):
     r=subprocess.run([sys.executable,'-I','-B',str(p/'menu-submit.py')],input=b'MP2 '+json.dumps(data).encode()+b'\n'+blob,capture_output=True,check=True)
     return json.loads(r.stdout)

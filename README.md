@@ -5,7 +5,11 @@
 
 ## English
 
-**8.3.0 development build** · [Changes and limits](docs/roadmap.md) including run controls, source excerpts, editable copies, parallel code proposals, browser replay, interactive HTML and project styles. Use a matching runner on the execution Mac.
+**8.3.0** · Claude Code, Codex and Antigravity can stream answers in the open conversation. The orchestration and permission checks now run in Rust.
+
+**Upgrading from 7.x** · Wait for jobs to finish and update the worker first. Install stable Rust on the execution Mac, then run `bash setup.sh local` or `bash setup.sh remote` there from the matching source. App updates only replace the Mac client. Keep your existing projects, credentials and model settings.
+
+[Changes and limits](docs/roadmap.md) including run controls, source excerpts, editable copies, parallel code proposals, browser replay, interactive HTML and project styles. Use a matching runner on the execution Mac.
 
 **7.6.3** · Specialist time limits now account for workload, model and input size. Recent output can extend a call up to a hard limit. Eligible analyses can be reassigned once. Update the runner from this version with `bash setup.sh local` on the local Mac or `bash setup.sh remote` on the remote Mac.
 
@@ -47,7 +51,11 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**8.3.0 개발판** · 작업 중지·재개, 인용문 조회, 사본 편집, 병렬 코드 제안, 브라우저 재생, 인터랙티브 HTML, 프로젝트 디자인을 추가했습니다. 실행 Mac에도 같은 버전의 실행기가 필요합니다. [변경 내용과 지원 범위](docs/roadmap.md)
+**8.3.0** · Claude Code, Codex, Antigravity의 답변을 작성 중에 볼 수 있습니다. 작업 분배와 권한 처리를 Rust로 옮겼습니다.
+
+**7.x에서 업데이트할 때** · 진행 중인 작업이 끝나면 실행 Mac에 안정 버전 Rust를 설치하고 같은 버전 소스에서 `bash setup.sh local` 또는 `bash setup.sh remote`를 먼저 실행하세요. 앱 자동 업데이트는 클라이언트만 교체합니다. 기존 프로젝트와 로그인, 모델 설정은 유지됩니다.
+
+작업 중지·재개, 인용문 조회, 사본 편집, 병렬 코드 제안, 브라우저 재생, 인터랙티브 HTML, 프로젝트 디자인을 추가했습니다. 실행 Mac에도 같은 버전의 실행기가 필요합니다. [변경 내용과 지원 범위](docs/roadmap.md)
 
 **7.6.3** · 보조 AI의 작업량, 모델, 입력 크기에 따라 제한 시간을 조절하고 새 출력이 있으면 상한 내에서 연장합니다. 대체 가능한 분석은 한 번 재배정합니다. 이 버전의 소스에서 로컬판은 이 Mac에서 `bash setup.sh local`, 원격판은 원격 Mac에서 `bash setup.sh remote`를 실행해 실행기도 업데이트하세요.
 
@@ -105,7 +113,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 빠른 시작
 
-Apple Silicon Mac과 macOS 14 이상을 대상으로 합니다. 소스에서 빌드하며 별도의 서명된 설치 패키지는 제공하지 않습니다. Xcode Command Line Tools, 시스템 Ruby, 실행 Mac의 Python 3.12와 로그인된 지원 CLI를 준비하세요. [준비 방법](docs/local.md)
+Apple Silicon Mac과 macOS 14 이상을 대상으로 합니다. 소스에서 빌드하며 별도의 서명된 설치 패키지는 제공하지 않습니다. Xcode Command Line Tools, Rust 컴파일러와 Cargo, 실행 Mac의 Python 3.12와 로그인된 지원 CLI를 준비하세요. [준비 방법](docs/local.md)
 
 아래는 한 대에서 사용하는 경우입니다. 원격으로 사용하려면 [두 Mac에 나눠 설치하기](docs/remote.md)로 이동하세요.
 

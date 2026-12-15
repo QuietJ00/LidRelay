@@ -1,0 +1,326 @@
+use super::*;
+use std::collections::BTreeSet;
+
+pub(super) const FORMATS: [&str; 6] = ["pdf", "docx", "pptx", "xlsx", "md", "txt"];
+
+pub(super) fn validate_options(s: &Value) -> Result<()> {
+    if s["kind"] != "document" {
+        return Ok(());
+    }
+    let list = list(&s["document_formats"]);
+    if list.is_empty()
+        || list.iter().any(|x| !FORMATS.contains(&str_at(x)))
+        || list
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != list.len()
+        || (!s["slide_source"].is_null()
+            && (list != [json!("pptx")]
+                || !matches_regex(r"\A[a-f0-9]{64}\z", str_at(&s["slide_source"]))
+                || !s["slide_runs"].is_object()))
+    {
+        return Err("Invalid document formats or PPTX source".into());
+    }
+    Ok(())
+}
+
+pub(super) fn prompt(s: &Value, ix: usize, data: &mut Value, format: &str) -> String {
+    remove(data, "base_commit");
+    if !s["slide_source"].is_null() {
+        data["source_runs"] = if yes(&s["indexed_refs"])
+            && s["slide_runs"].as_object().is_some_and(Map::is_empty)
+        {
+            json!("Read @R1 with inspect. Each line contains [exact run ID, text]. Only edit inspected IDs.")
+        } else {
+            s["slide_runs"].clone()
+        };
+        let format = if ix < 2 {
+            r#"Return JSON only {"summary":"brief","decisions":[],"remaining":[],"checks":[],"files":{"document.json":{"edits":{"ID":"replacement text"}}}}. Supply the complete cumulative map of changed runs only, or files:{} if unchanged."#
+        } else {
+            format
+        };
+        return format!("Work only on existing PowerPoint text. Read adjacent source_runs in order. Preserve meaning, language, numbers, citations, names, order, paragraph boundaries, and leading and trailing spaces. Avoid length increases. Do not add lines, markup or edits to unrelated runs. Formatting is handled locally. {format}");
+    }
+    data["formats"] = s["document_formats"].clone();
+    let format = if ix < 2 {
+        r#"Return JSON only {"summary":"brief","decisions":[],"remaining":[],"checks":[],"files":{"document.json":{"title":"..."}}}. Replace the title example with the complete document object. Return files:{} if no further changes are needed."#
+    } else {
+        format
+    };
+    let role = [
+        "Write a complete first draft.",
+        "Refine the draft using supplied evidence.",
+        "Review the exact candidate without edits.",
+        "Decide whether the deliverable meets the request. Consider the renderer result.",
+    ][ix];
+    format!(
+        r#"{role} Use the user's language. Deliver the actual content. Respect lengths and exact slide counts. Do not invent sources. Preserve accepted work on revisions. Use plain text with no markup and no filenames except document.json.
+One object contains title, optional subtitle, and arrays for requested formats.
+pdf/docx/md/txt use sections:[{{"heading":"...","paragraphs":["..."],"bullets":["..."],"table":[["header"],["value"]]}}]. Each section needs content; tables are rectangular and at most six columns.
+pptx uses slides:[{{"title":"...","bullets":["..."]}}]. Use 1–5 lines of at most 60 characters, title at most 40. Count the title slide.
+xlsx uses sheets:[{{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}}]. Use up to 30 columns. Only SUM, AVERAGE, MIN, MAX and COUNT over a single local A1:B2 range are computed. No external links.
+For PDF/DOCX sections, PPTX slides and XLSX sheets supply an optional visual when useful and always include requested visuals. Use a verified image {{"kind":"image","id":"V1"}}, bar/line chart {{"kind":"bar","title":"...","labels":["A","B"],"values":[3,7]}}, flow {{"kind":"flow","title":"...","labels":["first","next"]}}, timing diagram {{"kind":"timing","title":"Cycles","labels":["load","use"],"rows":[["IF","EX"],["","IF"]]}}, paths with 2–4 nodes per row, or bit fields {{"kind":"fields","title":"Address","labels":["Tag","Set","Byte"],"widths":[22,6,4]}}. Use only supplied IDs, never paths. Use real values, units and short labels. With visuals use ≤20 Korean or 40 Latin characters per slide bullet.
+{format}"#
+    )
+}
+
+pub(super) fn writes(answer: &Value) -> Result<Files> {
+    let files = answer["files"]
+        .as_object()
+        .ok_or("files must be an object")?;
+    if files.is_empty() {
+        return Ok(Files::new());
+    }
+    if files.len() != 1 || !files.contains_key("document.json") {
+        return Err("Use document.json only".into());
+    }
+    let raw = &files["document.json"];
+    let value: Value = if let Some(raw) = raw.as_str() {
+        serde_json::from_str(raw).map_err(|_| "Invalid document JSON")?
+    } else {
+        raw.clone()
+    };
+    if !value.is_object() {
+        return Err("Expected a document object".into());
+    }
+    validate_content(&value)?;
+    Ok(BTreeMap::from([(
+        "document.json".into(),
+        value.to_string(),
+    )]))
+}
+
+fn validate_content(v: &Value) -> Result<()> {
+    match v {
+        Value::String(s) if !valid_text(s) => Err("Invalid document text".into()),
+        Value::Object(rows) => {
+            for (k, v) in rows {
+                if !valid_text(k) {
+                    return Err("Invalid document key".into());
+                }
+                validate_content(v)?;
+            }
+            Ok(())
+        }
+        Value::Array(items) => items.iter().try_for_each(validate_content),
+        _ => Ok(()),
+    }
+}
+
+fn image(job: &Path, row: &Value, remaining: u64) -> Result<(PathBuf, Vec<u8>)> {
+    let id = str_at(&row["id"]);
+    if !matches_regex(r"\AV[1-9][0-9]*\z", id) {
+        return Err("Invalid visual ID".into());
+    }
+    let p = job.join("refs").join(format!("{id}.jpg"));
+    if !checked_path(&p) {
+        return Err("Invalid reference path".into());
+    }
+    let data = read_file(&p, remaining)?;
+    if !data.starts_with(&[255, 216]) || digest(&data) != str_at(&row["sha256"]) {
+        return Err("Visual reference changed".into());
+    }
+    Ok((p, data))
+}
+pub(super) fn reference_images(job: &Path, manifest: &Value) -> Result<Vec<String>> {
+    let mut remaining = 32 * 1024 * 1024;
+    let mut paths = Vec::new();
+    for row in list(&manifest["images"]).iter().take(48) {
+        let (p, data) = image(job, row, remaining)?;
+        remaining -= data.len() as u64;
+        paths.push(p.to_str().ok_or("Invalid visual path")?.into());
+    }
+    Ok(paths)
+}
+
+fn stage_visuals(job: &Path, dir: &Path, s: &Value, doc: &Value) -> Result<()> {
+    let mut ids = BTreeSet::new();
+    for ext in list(&s["document_formats"]) {
+        let key = match str_at(ext) {
+            "pdf" | "docx" => "sections",
+            "pptx" => "slides",
+            "xlsx" => "sheets",
+            _ => continue,
+        };
+        for v in list(&doc[key]).iter().map(|item| &item["visual"]) {
+            if v["kind"] == "image" {
+                ids.insert(v["id"].as_str().ok_or("Invalid visual ID")?);
+            }
+        }
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    if ids.len() > 80 {
+        return Err("Too many visual references".into());
+    }
+    let manifest = workspace::manifest(s, job)?;
+    let mut remaining = 32 * 1024 * 1024;
+    for id in ids {
+        let row = list(&manifest["images"])
+            .iter()
+            .find(|row| row["id"] == id)
+            .ok_or("Unknown visual ID")?;
+        let (p, data) = image(job, row, remaining)?;
+        remaining -= data.len() as u64;
+        write_new(&dir.join(p.file_name().unwrap()), &data)?;
+    }
+    Ok(())
+}
+
+fn slide_count(task: &str) -> Option<usize> {
+    let re = regex::Regex::new(r"(?i)(?:pptx?|슬라이드|발표\s*자료|파워포인트)(?:를|는|로|총|분량|\s|약|의|[:：]){0,12}([1-9][0-9]?)\s*(?:장|매|슬라이드|페이지)|([1-9][0-9]?)\s*(?:장(?:짜리|의|으로|분량의)?\s*(?:pptx?|슬라이드|발표\s*자료)|[- ]?slides?\b)").unwrap();
+    re.captures_iter(task)
+        .last()
+        .and_then(|c| c.get(1).or_else(|| c.get(2)))
+        .and_then(|m| m.as_str().parse().ok())
+}
+
+pub(super) fn verify(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
+    remove(s, "rendered");
+    remove(&mut s["info"], "artifacts");
+    let result = render(base, job, s);
+    crate::check(base, s)?;
+    match result {
+        Ok((dir, raw_digest, artifacts, message)) => {
+            s["rendered"] = json!({"dir": dir.file_name(), "digest": raw_digest});
+            s["info"]["artifacts"] = json!(artifacts);
+            s["info"]["verification"] = json!(message);
+        }
+        Err(e) => {
+            s["info"]["verification"] = json!(format!(
+                "failed: document rendering · {}",
+                clean_note(&e, 320)
+            ))
+        }
+    }
+    Ok(())
+}
+
+type Rendered = (PathBuf, String, BTreeMap<String, String>, String);
+fn render(base: &Path, job: &Path, s: &Value) -> Result<Rendered> {
+    validate_options(s)?;
+    let raw = s["files"]["document.json"]
+        .as_str()
+        .ok_or("document.json missing")?;
+    let doc: Value = serde_json::from_str(raw).map_err(|_| "Invalid document JSON")?;
+    validate_content(&doc)?;
+    let dir = temp_dir(job, "render")?;
+    let mut cmd;
+    if s["slide_source"].is_null() {
+        stage_visuals(job, &dir, s, &doc)?;
+        if list(&s["document_formats"]).contains(&json!("pptx")) {
+            if let Some(n) = slide_count(str_at(&s["task"])) {
+                if list(&doc["slides"]).len() != n {
+                    return Err(format!("Expected {n} slides"));
+                }
+            }
+        }
+        cmd = process::python(base, "doc-runtime", "doc-render.py")?;
+        cmd.args(list(&s["document_formats"]).iter().map(str_at));
+    } else {
+        let source = job.join("refs/original.pptx");
+        if !checked_path(&source)
+            || digest(&read_file(&source, 512 * 1024 * 1024)?) != str_at(&s["slide_source"])
+        {
+            return Err("원본이 변경되었습니다. 다시 제출하세요.".into());
+        }
+        cmd = process::python(base, "doc-runtime", "ppt-edit.py")?;
+        cmd.arg("render")
+            .arg(source)
+            .arg(str_at(&s["slide_source"]));
+    }
+    write_new(&dir.join("input.json"), raw.as_bytes())?;
+    let output = process::capture(cmd, &dir, "render", 120, || crate::check(base, s))?;
+    if output.code != Some(0) {
+        return Err(if output.timed_out {
+            "renderer timed out".into()
+        } else {
+            output
+                .err
+                .lines()
+                .last()
+                .map(|x| clean_note(x, 300))
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| "renderer failed".into())
+        });
+    }
+    let mut artifacts = BTreeMap::new();
+    for ext in list(&s["document_formats"]).iter().map(str_at) {
+        let name = format!("document.{ext}");
+        let bytes = read_file(&dir.join(&name), 128 * 1024 * 1024)?;
+        if bytes.is_empty() {
+            return Err("Empty rendered document".into());
+        }
+        artifacts.insert(name, digest(&bytes));
+    }
+    let detail = if s["slide_source"].is_null() {
+        format!(
+            "파일 생성 및 다시 열기 확인 · {} (사실 검증 제외)",
+            artifacts.keys().cloned().collect::<Vec<_>>().join(", ")
+        )
+    } else {
+        format!("PPTX · {}", clean_note(output.out.trim(), 300))
+    };
+    Ok((
+        dir,
+        digest(raw.as_bytes()),
+        artifacts,
+        format!("passed: {detail}"),
+    ))
+}
+
+pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut artifacts = BTreeMap::new();
+    if s["kind"] != "document"
+        || s["rendered"].is_null()
+        || !str_at(&s["info"]["verification"]).starts_with("passed:")
+    {
+        return Ok(artifacts);
+    }
+    validate_options(s)?;
+    let dir = str_at(&s["rendered"]["dir"]);
+    let raw = s["files"]["document.json"]
+        .as_str()
+        .ok_or("Invalid document snapshot")?;
+    if !matches_regex(r"\Arender-[a-f0-9]{16}\z", dir)
+        || digest(raw.as_bytes()) != str_at(&s["rendered"]["digest"])
+    {
+        return Err("Invalid document snapshot".into());
+    }
+    for ext in list(&s["document_formats"]).iter().map(str_at) {
+        let name = format!("document.{ext}");
+        let path = job.join(dir).join(&name);
+        if !checked_path(&path) {
+            return Err("Invalid output path".into());
+        }
+        let data = read_file(&path, 128 * 1024 * 1024)?;
+        if digest(&data) != str_at(&s["info"]["artifacts"][&name]) {
+            return Err("Output changed".into());
+        }
+        artifacts.insert(name, data);
+    }
+    Ok(artifacts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draft_json_and_slide_counts_follow_the_renderer_contract() {
+        let files =
+            writes(&json!({"files":{"document.json":{"title":"보고서","sections":[]}}})).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&files["document.json"]).unwrap()["title"],
+            "보고서"
+        );
+        assert!(writes(&json!({"files":{"output.txt":"data"}})).is_err());
+        assert!(writes(&json!({"files":{"document.json":{"title":"invalid\u{0000}"}}})).is_err());
+        assert_eq!(slide_count("PPT 총 12장으로 만들어줘"), Some(12));
+        assert_eq!(slide_count("Make a 3-slide presentation"), Some(3));
+        assert_eq!(slide_count("Write a document"), None);
+    }
+}

@@ -55,3 +55,10 @@ jobs:
         run: python3 native_test.py ios
       - name: Run regression tests and verify Local and Remote signatures
         run: bash check.sh
+      - name: Exercise worker submission, sandbox and result delivery
+        run: |
+          python3 -m venv "$RUNNER_TEMP/worker"
+          "$RUNNER_TEMP/worker/bin/python" -m pip install --only-binary=:all: -r requirements.txt
+          "$RUNNER_TEMP/worker/bin/python" -I -B tests/runner_submission.py runner/target/debug/lidrelay-runner
+          "$RUNNER_TEMP/worker/bin/python" -I -B tests/attachment_notes.py
+          "$RUNNER_TEMP/worker/bin/python" -I -B tests/figures.py

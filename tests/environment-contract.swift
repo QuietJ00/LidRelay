@@ -2,6 +2,15 @@ import Foundation
 
 // Exercise the same payload boundary as libraryCall, including older runners.
 func checkEnvironmentContract() throws {
+    precondition(GitHubRepo.name("깃허브에 비공개 레포 my-test 만들어줘") == "my-test")
+    precondition(GitHubRepo.name("깃허브에 공개 레포 my-test 만들어줘") == nil)
+    precondition(GitHubRepo.name("깃허브에 비공개 레포 ../foo 생성") == nil)
+    precondition(GitHubRepo.name("깃허브에 비공개 레포 repo.git 생성") == nil)
+    precondition(Endpoint.prepare(Process(), mode: "stream fake; ls") != nil)
+    let frame = try JSONDecoder().decode(Turn.self, from: Data("""
+        {"id":"test","request":"Hello","answer":"","files":[],"attachments":[],"streamText":"한글 😄"}
+        """.utf8))
+    precondition(frame.streamText == "한글 😄")
     func decode(_ json: String) throws -> LibraryReply {
         try JSONDecoder().decode(LibraryReply.self, from: Data(json.utf8))
     }

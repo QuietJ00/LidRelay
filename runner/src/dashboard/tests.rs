@@ -1,0 +1,505 @@
+use super::files::{atomic_json, lock, random, sha};
+use super::*;
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
+
+const ID: &str = "dev-20000101-000000-abcdef";
+const SECOND: &str = "dev-20000102-000000-abcdef";
+const THIRD: &str = "dev-20000103-000000-abcdef";
+
+struct Fixture {
+    home: PathBuf,
+    base: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .canonicalize()
+            .unwrap();
+        let home = workspace
+            .join("target")
+            .join(format!("dashboard-fixture-{}", random(8).unwrap()));
+        let base = home.join(".local/share/lidrelay");
+        fs::create_dir_all(base.join("runs")).unwrap();
+        fs::create_dir(home.join("LidRelay-Results")).unwrap();
+        Self { home, base }
+    }
+
+    fn job(&self, id: &str, status: &str, finished: bool) -> Value {
+        let dir = self.dir(id);
+        fs::create_dir_all(&dir).unwrap();
+        let s = json!({"version":1,"kind":"agent","profile":"balanced","finished":finished,"automatic":true,
+            "task":"Original request","turn_text":"한국어 요청 fixture","info":{"run_id":id,"status":status,
+            "mode":"agent","started_utc":"2000-01-01T00:00:00Z","finished_utc":"2000-01-01T01:00:00Z","stages":[]}});
+        self.put(id, &s);
+        s
+    }
+
+    fn put(&self, id: &str, state: &Value) {
+        atomic_json(&self.dir(id).join("checkpoint.json"), state).unwrap();
+    }
+
+    fn dir(&self, id: &str) -> PathBuf {
+        self.base.join("runs").join(id)
+    }
+
+    fn reply(&self, mode: &[&str], input: Value) -> Value {
+        serde_json::from_slice(&self.raw(mode, input).unwrap()).unwrap()
+    }
+
+    fn raw(&self, mode: &[&str], input: Value) -> Reply<Vec<u8>> {
+        let mut out = Vec::new();
+        dispatch(
+            &self.base,
+            &mode.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            &mut input.to_string().as_bytes(),
+            &mut out,
+        )?;
+        Ok(out)
+    }
+
+    fn project(&self, input: Value) -> Value {
+        self.reply(&["projects"], input)
+    }
+
+    fn binary(&self, body: &str) {
+        let binary = self.base.join("lidrelay-runner");
+        fs::write(&binary, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(binary, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.home).unwrap();
+    }
+}
+
+#[test]
+fn jobs_group_active_and_detail_preserves_review_contract() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "running", false);
+    s["info"]["stages"] = json!([{"stage":"도구 선택","provider_attempted":"CLAUDE","status":"running","started_utc":"2000-01-01T00:00:00Z"}]);
+    s["pending"] = json!({"nonce":"abc","description":"승인","impact":"read","action":{"tool":"github"},"digest":"private"});
+    s["permission"] = json!({"id":"a".repeat(24),"run":ID,"mode":"auto"});
+    f.put(ID, &s);
+    let mut s = f.job(SECOND, "review_required", true);
+    s["kind"] = json!("run");
+    s["info"]["verification"] = json!("not run: fixture");
+    s["info"]["approved"] = json!(true);
+    s["info"]["independent_review"] = json!(true);
+    f.put(SECOND, &s);
+    fs::create_dir(f.dir(THIRD)).unwrap();
+
+    let jobs = f.reply(&["jobs"], Value::Null);
+    assert_eq!(jobs["skipped"], 1);
+    assert_eq!(jobs["jobs"][0]["id"], ID);
+    assert_eq!(jobs["jobs"][0]["provider"], "CLAUDE");
+    assert_eq!(jobs["jobs"][1]["status"], "ai_reviewed");
+    let detail = f.reply(&["detail", SECOND], Value::Null);
+    assert_eq!(detail["verification"], "미실행");
+    assert_eq!(detail["label"], "AI 검토 완료");
+    assert_eq!(detail["elapsed"], "01:00:00");
+    let approval = &f.reply(&["detail", ID], Value::Null)["approval"];
+    assert_eq!(
+        *approval,
+        json!({"description":"승인","nonce":"abc","impact":"read","mode":"auto"})
+    );
+    assert_eq!(
+        f.project(json!({"action":"revoke","thread":ID}))["ok"],
+        true
+    );
+    assert_eq!(
+        f.reply(&["detail", ID], Value::Null)["approval"]["mode"],
+        "manual"
+    );
+}
+
+#[test]
+fn manifest_order_controls_download_and_unsafe_entries_are_excluded() {
+    let f = Fixture::new();
+    f.job(ID, "agent_done", true);
+    let result = result_path(&f.base, ID).unwrap();
+    fs::create_dir_all(result.join("changes")).unwrap();
+    fs::write(result.join("changes/z.txt"), b"first").unwrap();
+    fs::write(result.join("changes/a.txt"), b"second").unwrap();
+    fs::write(result.join("changes/private_token.txt"), b"hidden").unwrap();
+    symlink(
+        result.join("changes/a.txt"),
+        result.join("changes/symlink.txt"),
+    )
+    .unwrap();
+    let first = sha("first");
+    let second = sha("second");
+    fs::write(result.join("run.json"),format!(
+        r#"{{"run_id":"{ID}","mode":"agent","changes":{{"z.txt":"{first}","a.txt":"{second}","../a.txt":"{second}","symlink.txt":"{second}","private_token.txt":"{first}"}}}}"#)).unwrap();
+    let detail = f.reply(&["detail", ID], Value::Null);
+    let entries = array(&detail["files"]);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["key"], "z.txt");
+    assert!(entries[0].get("path").is_none());
+    assert_eq!(
+        f.raw(&["download"], json!({"id":ID,"index":0,"sha":first}))
+            .unwrap(),
+        b"first"
+    );
+    assert!(f
+        .raw(&["download"], json!({"id":ID,"index":0,"sha":second}))
+        .is_err());
+    assert!(f
+        .raw(&["download"], json!({"id":ID,"index":-1,"sha":first}))
+        .is_err());
+    assert!(result_path(&f.base, &format!("{ID}/../../")).is_err());
+}
+
+#[test]
+fn recording_screen_baseline_and_upgrade_validate_binary_files() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "agent_done", true);
+    let layout = f.dir(ID).join("layout-fixture");
+    fs::create_dir(&layout).unwrap();
+    let video = b"\x1a\x45\xdf\xa3fixture";
+    fs::write(layout.join("walkthrough.webm"), video).unwrap();
+    fs::write(layout.join("screen.png"), b"image").unwrap();
+    s["walkthrough"] = json!(["layout-fixture", sha(video)]);
+    s["platform_images"] = json!([["layout-fixture", "screen.png", sha("image")]]);
+    s["baseline_images"] = json!([null, ["layout-fixture", "screen.png", sha("image")]]);
+    f.put(ID, &s);
+    assert_eq!(f.raw(&["recording", ID], Value::Null).unwrap(), video);
+    assert_eq!(f.raw(&["screen", ID, "0"], Value::Null).unwrap(), b"image");
+    assert_eq!(
+        f.raw(&["baseline", ID, "1"], Value::Null).unwrap(),
+        b"image"
+    );
+    assert!(f.raw(&["baseline", ID, "0"], Value::Null).is_err());
+    assert!(f.raw(&["screen", ID, "00"], Value::Null).is_err());
+    fs::write(layout.join("screen.png"), b"changed").unwrap();
+    assert!(f.raw(&["screen", ID, "0"], Value::Null).is_err());
+
+    assert!(f.raw(&["upgrade", "zip"], Value::Null).unwrap().is_empty());
+    let updates = f.base.join("updates");
+    fs::create_dir(&updates).unwrap();
+    fs::write(updates.join("app.json"), b"{}").unwrap();
+    assert_eq!(f.raw(&["upgrade", "json"], Value::Null).unwrap(), b"{}");
+    fs::write(updates.join("app.json"), vec![0; 4097]).unwrap();
+    assert!(f.raw(&["upgrade", "json"], Value::Null).is_err());
+    symlink(updates.join("app.json"), updates.join("app.zip")).unwrap();
+    assert!(f.raw(&["upgrade", "zip"], Value::Null).is_err());
+}
+
+#[test]
+fn sync_tracks_safe_stream_file_without_reissuing_the_catalog() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "running", false);
+    s["info"]["stages"] = json!([{"stage":"도구 선택","status":"running","stream_tag":"agent-1-promoted-retry2.out"}]);
+    f.put(ID, &s);
+    let output = f.dir(ID).join("agent-1-promoted-retry2.out");
+    fs::write(&output, b"first").unwrap();
+    let before = f.project(json!({"action":"sync","thread":ID}));
+    assert_eq!(before["jobs"][0]["thread"], ID);
+    assert_eq!(before["turns"][0]["request"], "한국어 요청 fixture");
+    let unchanged = f.project(
+        json!({"action":"sync","thread":ID,"revision":before["revision"],"stamp":before["stamp"]}),
+    );
+    assert!(unchanged.get("jobs").is_none());
+    assert!(unchanged.get("turns").is_none());
+    assert_eq!(unchanged["queue"], json!([]));
+    fs::write(&output, b"first and second").unwrap();
+    let next = f.project(
+        json!({"action":"sync","thread":ID,"revision":before["revision"],"stamp":before["stamp"]}),
+    );
+    assert_eq!(before["revision"], next["revision"]);
+    assert_ne!(before["stamp"], next["stamp"]);
+    assert!(next.get("turns").is_some());
+
+    s["info"]["stages"][0]["stream_tag"] = json!("../private");
+    assert!(projects::stream_stamp(&f.base, &s).is_null());
+    s["info"]["stages"][0]["stream_tag"] = json!("closing-1");
+    symlink(&output, f.dir(ID).join("closing-1.out")).unwrap();
+    assert!(projects::stream_stamp(&f.base, &s).is_null());
+    s["info"]["stages"][0]["stream_tag"] = json!("agent-1-promoted-retry2");
+    assert!(!projects::stream_stamp(&f.base, &s).is_null());
+}
+
+#[test]
+fn project_move_trash_and_purge_use_catalogue_and_safe_paths() {
+    let f = Fixture::new();
+    f.job(ID, "agent_done", true);
+    assert_eq!(f.project(json!({"action":"list"}))["jobs"][0]["thread"], ID);
+    let default = result_path(&f.base, ID).unwrap();
+    fs::create_dir_all(&default).unwrap();
+    fs::write(default.join("report.md"), b"result").unwrap();
+
+    let created = f.project(json!({"action":"create","name":"Cafe\u{301} 한"}));
+    assert_eq!(created["ok"], true);
+    let key = &created["folder"];
+    assert!(f
+        .project(json!({"action":"create","name":"CAFÉ 한"}))
+        .get("error")
+        .is_some());
+    assert!(f
+        .project(json!({"action":"create","name":"../outside"}))
+        .get("error")
+        .is_some());
+    assert_eq!(
+        f.project(json!({"action":"move","thread":ID,"folder":key}))["ok"],
+        true
+    );
+    let moved = result_path(&f.base, ID).unwrap();
+    assert!(moved.to_str().unwrap().contains("Café 한"));
+    assert_eq!(fs::read(moved.join("report.md")).unwrap(), b"result");
+    assert!(!default.exists());
+
+    let locked = lock(&f.dir(ID).join("run.lock"), true).unwrap().unwrap();
+    assert_eq!(
+        f.project(json!({"action":"trash","thread":ID,"head":ID}))["error"],
+        "작업이 실행 중입니다."
+    );
+    drop(locked);
+    assert!(f
+        .project(json!({"action":"trash","thread":ID,"head":SECOND}))
+        .get("error")
+        .is_some());
+    assert_eq!(
+        f.project(json!({"action":"trash","thread":ID,"head":ID}))["ok"],
+        true
+    );
+    assert_eq!(f.reply(&["jobs"], Value::Null)["jobs"], json!([]));
+    assert_eq!(
+        f.project(json!({"action":"timeline","thread":ID}))["error"],
+        "Not found"
+    );
+    assert_eq!(
+        f.project(json!({"action":"untrash","thread":ID}))["ok"],
+        true
+    );
+    assert_eq!(
+        f.project(json!({"action":"trash","thread":ID,"head":ID}))["ok"],
+        true
+    );
+    let list = f.project(json!({"action":"list"}));
+    assert_eq!(list["trash"][0]["id"], ID);
+    let stamp = &list["trashStamp"];
+    assert!(f
+        .project(json!({"action":"emptyTrash","stamp":"stale"}))
+        .get("error")
+        .is_some());
+    let extra = moved.parent().unwrap().join("extra.txt");
+    fs::write(&extra, b"keep").unwrap();
+    assert!(f
+        .project(json!({"action":"emptyTrash","stamp":stamp}))
+        .get("error")
+        .is_some());
+    assert!(f.dir(ID).exists());
+    fs::remove_file(extra).unwrap();
+    assert_eq!(
+        f.project(json!({"action":"emptyTrash","stamp":stamp}))["ok"],
+        true
+    );
+    assert!(!f.dir(ID).exists());
+    assert!(!moved.exists());
+}
+
+#[test]
+fn extract_checks_digests_and_paginates_and_timeline_renders_citations() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "review_incomplete", true);
+    let refs = f.dir(ID).join("refs");
+    fs::create_dir(&refs).unwrap();
+    let sample = format!("first\n둘째\n{}", "line\n".repeat(161));
+    let manifest = json!({"items":[{"id":"R1","name":"sample","text":"","stored":sha(&sample)}]});
+    let raw = manifest.to_string();
+    fs::write(refs.join("R1"), &sample).unwrap();
+    fs::write(refs.join("manifest.json"), &raw).unwrap();
+    s["refs_digest"] = json!(sha(raw));
+    s["info"]["references"] = json!({"ids":["R1"]});
+    s["info"]["delivery"] = json!("answer");
+    s["info"]["review_fixes"] = json!(["검토 의견"]);
+    s["info"]["final_answer"] = json!("결과 @R1:L2 @R1:L2 @R2:L3\n\n**확인할 부분**\n- 검토 의견");
+    f.put(ID, &s);
+    f.project(json!({"action":"list"}));
+    let timeline = f.project(json!({"action":"timeline","thread":ID}));
+    assert_eq!(timeline["turns"][0]["citations"], json!(["R1:L2"]));
+    assert_eq!(timeline["turns"][0]["answer"], "결과 @R1:L2 @R1:L2 @R2:L3");
+    let extract =
+        |line: &str| f.project(json!({"action":"extract","thread":ID,"id":"R1","line":line}));
+    let page = extract("2");
+    assert!(string(&page["extract"]["text"]).starts_with("2  둘째\n"));
+    assert_eq!(page["extract"]["nextLine"], 162);
+    fs::write(refs.join("R1"), "changed").unwrap();
+    assert_eq!(extract("2")["error"], "자료가 변경됐습니다.");
+    assert!(f
+        .project(json!({"action":"extract","thread":ID,"id":"../R1","line":"2"}))
+        .get("error")
+        .is_some());
+}
+
+#[test]
+fn queue_deduplicates_after_cancel_and_worker_submits_with_receipt() {
+    let f = Fixture::new();
+    f.job(ID, "agent_done", true);
+    f.project(json!({"action":"list"}));
+    let worker = lock(&f.dir(ID).join("inbox.json.worker"), true)
+        .unwrap()
+        .unwrap();
+    let request = "a".repeat(32);
+    let packet = json!({"action":"enqueue","thread":ID,"parent":ID,"text":"한국어 답변 작성","mode":"after","profile":"balanced","request":request});
+    assert_eq!(f.project(packet.clone()), json!({"ok":true}));
+    let mut duplicate = packet.clone();
+    duplicate["parent"] = json!(SECOND);
+    assert_eq!(
+        f.project(duplicate.clone()),
+        json!({"ok":true,"duplicate":true})
+    );
+    let queue = f.project(json!({"action":"sync","thread":ID}));
+    let item = &queue["queue"][0]["id"];
+    assert_eq!(
+        f.project(json!({"action":"cancel","thread":ID,"item":item})),
+        json!({"ok":true})
+    );
+    assert_eq!(f.project(duplicate), json!({"ok":true,"duplicate":true}));
+
+    let mut next = packet;
+    next["request"] = json!("b".repeat(32));
+    assert_eq!(f.project(next.clone()), json!({"ok":true}));
+    drop(worker);
+    f.binary(&format!(
+        r#"
+[ "$1" = receive ] || exit 3
+[ "$LIDRELAY_PERMISSION" = manual ] || exit 4
+[ "$LIDRELAY_PARENT" = {ID} ] || exit 5
+IFS= read -r checksum
+[ "${{#checksum}}" = 64 ] || exit 6
+/bin/cat > submitted.json
+printf 'RUN_ID {SECOND}\n'
+"#
+    ));
+    f.raw(&["projects", "--queue-worker", ID], Value::Null)
+        .unwrap();
+    assert_eq!(
+        f.project(json!({"action":"sync","thread":ID}))["queue"],
+        json!([])
+    );
+    assert_eq!(f.project(next), json!({"ok":true,"duplicate":true}));
+    let submitted: Value =
+        serde_json::from_slice(&fs::read(f.base.join("submitted.json")).unwrap()).unwrap();
+    assert_eq!(submitted["request"], "한국어 답변 작성");
+    assert_eq!(submitted["items"], json!([]));
+    let receipt = files::read_json(&f.base.join("receipts").join("b".repeat(32))).unwrap();
+    assert_eq!(receipt["id"], SECOND);
+}
+
+#[test]
+fn review_revision_and_run_controls_preserve_versions_and_runner_arguments() {
+    let f = Fixture::new();
+    let nonce = "a".repeat(16);
+    let token = "b".repeat(32);
+    f.binary(r#"printf '%s\n' "$*" >> commands"#);
+    let mut s = f.job(ID, "running", false);
+    s["attempt_id"] = json!(token);
+    f.put(ID, &s);
+    assert_eq!(
+        f.project(json!({"action":"stopRun","thread":ID,"name":token})),
+        json!({})
+    );
+    assert!(f.dir(ID).join(format!("stop-{token}")).exists());
+    assert_eq!(
+        f.reply(
+            &["action"],
+            json!({"action":"allow","id":ID,"text":nonce,"permission":"auto"})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        f.reply(&["action"], json!({"action":"deny","id":ID,"text":nonce}))["ok"],
+        true
+    );
+    s["info"]["status"] = json!("interrupted");
+    f.put(ID, &s);
+    assert_eq!(
+        f.project(json!({"action":"resumeRun","thread":ID,"name":token})),
+        json!({})
+    );
+    s["finished"] = json!(true);
+    s["info"]["status"] = json!("agent_done");
+    f.put(ID, &s);
+    f.project(json!({"action":"list"}));
+    assert_eq!(
+        f.reply(&["action"], json!({"action":"approve","id":ID,"version":0}))["ok"],
+        true
+    );
+    assert!(f
+        .reply(&["action"], json!({"action":"restore","id":ID,"version":0}))
+        .get("error")
+        .is_some());
+    let revised = f.reply(
+        &["action"],
+        json!({"action":"revise","id":ID,"version":1,"text":"Generate a CSV"}),
+    );
+    assert_eq!(revised["ok"], true);
+    let child = string(&revised["child"]);
+    let checkpoint = state::snapshot(&f.base, child).unwrap();
+    assert_eq!(checkpoint["parent_run"], ID);
+    assert_eq!(checkpoint["deliverables"]["formats"], json!(["csv"]));
+    assert_eq!(
+        f.project(json!({"action":"timeline","thread":ID}))["turns"][1]["id"],
+        child
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let commands = fs::read_to_string(f.base.join("commands")).unwrap();
+        assert!(commands
+            .lines()
+            .any(|line| line == format!("allow {ID} {nonce} auto")));
+        assert!(commands
+            .lines()
+            .any(|line| line == format!("deny {ID} {nonce}")));
+        if commands
+            .lines()
+            .any(|line| line == format!("resume {ID} --attempt {token}"))
+            && commands
+                .lines()
+                .any(|line| line == format!("resume {child}"))
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{commands}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn search_and_suggestions_respect_thread_visibility_and_project_scope() {
+    let f = Fixture::new();
+    let folder = f.project(json!({"action":"create","name":"검증"}))["folder"].clone();
+    let mut first = f.job(ID, "agent_done", true);
+    first["folder_id"] = folder.clone();
+    first["turn_text"] = json!("Always prefer concise responses.");
+    first["history"] =
+        json!([{"decisions":["Use a weekly summary"],"remaining":"Check the project header"}]);
+    f.put(ID, &first);
+    let mut second = f.job(SECOND, "agent_done", true);
+    second["folder_id"] = folder.clone();
+    second["steering"] = json!([{"text":"Always prefer concise responses."}]);
+    f.put(SECOND, &second);
+    f.project(json!({"action":"list"}));
+    let search = f.project(json!({"action":"search","query":"concise"}));
+    assert_eq!(search["hits"][0]["id"], ID);
+    let suggestions = f.project(json!({"action":"suggest","folder":folder}));
+    assert_eq!(
+        suggestions["suggestions"][0]["sources"],
+        json!([SECOND, ID])
+    );
+    assert_eq!(suggestions["suggestions"][1]["category"], "설계");
+    f.project(json!({"action":"trash","thread":ID,"head":ID}));
+    assert_eq!(
+        f.project(json!({"action":"search","query":"concise"}))["hits"],
+        json!([])
+    );
+    assert_eq!(
+        f.project(json!({"action":"suggest","folder":folder}))["suggestions"],
+        json!([])
+    );
+}

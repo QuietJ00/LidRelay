@@ -1,6 +1,6 @@
 # LidRelay 7.7–8.3
 
-Changes are staged in order. A source checkpoint does not imply release or installation.
+The Swift client follows the active conversation over one local process or SSH connection. The Rust worker forwards user-facing answer text from Claude Code, Codex and Antigravity. Tools and internal review stay in the activity view. A short reply can arrive in one chunk. Closing the view stops the live feed and leaves the job running.
 
 | Stage | User-visible outcome | Regression cases |
 |---|---|---|
@@ -14,9 +14,9 @@ Changes are staged in order. A source checkpoint does not imply release or insta
 
 Run the shared regressions and check both macOS clients. Exercise new protocols with isolated fixtures before live work. Check obsolete controls, pointer and keyboard access, long text, scroll clearance, and compatibility with older runners. Keep provider credentials, personal projects and user files outside fixtures.
 
-## 8.3 개발판 사용 범위
+## 8.3 사용 범위
 
-- 입력창이 비어 있으면 실행 중인 작업을 중지할 수 있습니다. 재개는 안전한 체크포인트에서만 가능합니다. 이미 보낸 외부 요청은 처리 여부를 확인해야 합니다. 다시 답변받기는 새 대화 초안을 만듭니다. 현재 실시간 본문은 Claude의 직접 답변에 적용됩니다.
+- 입력창이 비어 있으면 실행 중인 작업을 중지할 수 있습니다. 재개는 안전한 체크포인트에서만 가능합니다. 이미 보낸 외부 요청은 처리 여부를 확인해야 합니다. 다시 답변받기는 새 대화 초안을 만듭니다. Claude Code, Codex, Antigravity의 직접 답변과 최종 정리 본문이 작성 중에 표시됩니다.
 - 답변의 인용 메뉴에서 추출본의 줄을 확인합니다. 전체 검토 요청은 실행 여유가 있을 때 누락 후보를 한 번 더 확인합니다. 인용 수로 정독 여부를 판단할 수 없습니다.
 - UTF-8 텍스트·코드·HTML은 변경 구간을 선택해 사본으로 저장합니다. PDF와 슬라이드는 기존 피드백과 버전 비교를 사용합니다.
 - 보조 AI는 제한된 파일 사본에서 변경을 제안합니다. 같은 경로의 서로 다른 제안은 자동 적용 대상에서 제외합니다. 원본 저장소에 직접 쓰지 않습니다.

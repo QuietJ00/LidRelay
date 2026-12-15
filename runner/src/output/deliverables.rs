@@ -1,0 +1,174 @@
+use super::*;
+
+const FORMATS: &str =
+    "pdf|pptx?|docx|xlsx?|txt|md|csv|tsv|json|html|png|jpg|jpeg|webp|gif|wav|mp3|mp4|zip";
+static CREATE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)만들|뽑|생성|작성|저장|출력|변환|내보내|그려|제작|바꿔|합쳐|\b(?:generate|create|make|export|convert|save|draw|produce|give|write|render|output|deliver|return)\b",
+    )
+});
+static MENTION: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"(?i)\b(?:[\p{{L}}\p{{N}}_.-]{{1,200}}\.)?({FORMATS}|power\s*point|(?:ms|microsoft)\s*word|excel|markdown|(?:plain\s+)?text\s+file|plain\s+text)s?(?-u:\b)|(피디에프|워드|파워\s*포인트|피피티|엑셀|마크다운|메모장)"
+    ))
+});
+static BEFORE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r#"(?i)(?:\b(?:save|export|convert|render|write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)\s+(?:an?\s+)?|\b(?:save|write|export|create|generate|produce|deliver|return|make|give)\s+(?:me\s+)?(?:an?\s+)?(?:(?:exactly\s+)?[0-9]+\s+(?:separate\s+)?)?|(?:파일명|filename|결과물|output)\s*[:：]\s*[^\n,]{0,180})["'`]*\z"#,
+    )
+});
+static AFTER: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r#"(?i)\A["'`]*\s*(?:파일|문서|형식)?\s*(?:으로|로|에|을|를)?\s*(?:(?:결과(?:물)?를?|이렇게)\s*)?(?:(?:(?:정확히|총)\s*)?(?:[0-9]+|한|두|세)\s*(?:개|장|쪽|페이지)(?:로|를)?\s*)?(?:저장|내보내|변환해|만들어|합쳐|생성해|작성해|출력해|제작해|뽑아)"#,
+    )
+});
+static INPUT: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\A\s*(?:파일|형식)?\s*(?:으로|로|을|를)?\s*(?:저장된|저장되어|제공된|분석해|검토해|확인해|설명해|만들지\s*마|저장하지\s*마|생성하지\s*마|작성하지\s*마|출력하지\s*마)",
+    )
+});
+static NEGATIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(?:do not|don't|never)\s+(?:create|make|generate|produce|save|export|write)\b[^!?;\n]*\z",
+    )
+});
+static WANT_IMAGE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)(?:사진|이미지|그림)(?:을|를)?\s*(?:한\s*장\s*)?(?:만들|생성|뽑|그려)|\b(?:generate|create|draw)\s+(?:an?\s+)?(?:photo|image|picture)\b",
+    )
+});
+static WANT_INTERACTIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)(?:인터랙티브|상호작용|조작할 수 있|조절할 수 있|대화형|interactive).{0,42}(?:대시보드|그래프|차트|시뮬레|퀴즈|계산기|모형|프로토타입|dashboard|chart|graph|simulation|quiz|calculator|prototype)",
+    )
+});
+static COUNT: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*정확히\s*([0-9]+)\s*개(?:야|입니다)?(?:[.!\n]|$)|(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*(?:정확히|총)?\s*([0-9]+)\s*개(?:를|로)?\s*(?:만들어|생성해|출력해|제작해|작성해|내보내)\s*(?:줘|주세요|주십시오|라)?(?:[.!?\n]|$)|([0-9]+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)|\b(?:create|generate|make|export)\s+(?:exactly\s+)?([0-9]+)\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b",
+    )
+});
+static EXPLICIT_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(r"(?i)(?:파일명|filename)\s*[:：]\s*([\p{L}\p{N}_. -]+?\.(?:pdf|docx|pptx|xlsx|png|jpg))\b")
+});
+
+/// Infer file requirements from the current turn when the caller has not classified it yet.
+pub fn requirements(text: &str) -> Result<Value> {
+    static ROUTE: LazyLock<regex::Regex> =
+        LazyLock::new(|| re(r"(?i)/(?:codex|claude|antigravity):[\w-]+"));
+    static TWO: LazyLock<regex::Regex> = LazyLock::new(|| {
+        re(r"(?i)두\s*개로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b")
+    });
+    static JOIN: LazyLock<regex::Regex> =
+        LazyLock::new(|| re(r"(?i)\A\s*(?:[/,·+&]|and\b|또는|및|와|과)"));
+    let turn = ROUTE.replace_all(text, "");
+    let turn = turn.trim();
+    if !CREATE.is_match(turn) {
+        return Ok(json!({}));
+    }
+    let mut formats = Vec::<String>::new();
+    let mut pending = Vec::<String>::new();
+    let mut prior = 0;
+    for hit in MENTION.captures_iter(turn) {
+        let whole = hit.get(0).expect("whole match");
+        let after = &turn[whole.end()..];
+        let before = &turn[..whole.start()];
+        let clause = before
+            .rsplit(['.', '!', '?', ';', '\n'])
+            .next()
+            .unwrap_or("");
+        if !JOIN.is_match(&turn[prior..whole.start()]) {
+            pending.clear();
+        }
+        prior = whole.end();
+        if INPUT.is_match(after) || NEGATIVE.is_match(clause) {
+            pending.clear();
+            continue;
+        }
+        let token = hit
+            .get(1)
+            .or_else(|| hit.get(2))
+            .expect("format token")
+            .as_str()
+            .to_ascii_lowercase();
+        let compact: String = token.chars().filter(|c| !c.is_whitespace()).collect();
+        let format = match compact.as_str() {
+            "피디에프" => "pdf",
+            "msword" | "microsoftword" | "워드" => "docx",
+            "ppt" | "powerpoint" | "파워포인트" | "피피티" => "pptx",
+            "xls" | "excel" | "엑셀" => "xlsx",
+            "markdown" | "마크다운" => "md",
+            "textfile" | "plaintextfile" | "plaintext" | "메모장" => "txt",
+            _ => token.as_str(),
+        }
+        .to_owned();
+        if BEFORE.is_match(before) || AFTER.is_match(after) {
+            pending.push(format);
+            for format in pending.drain(..) {
+                if !formats.contains(&format) {
+                    formats.push(format);
+                }
+            }
+        } else {
+            pending.push(format);
+        }
+    }
+    if formats.is_empty()
+        && WANT_IMAGE.is_match(turn)
+        && !re(r"만들지|생성하지|그리지|(?i)do not|don't").is_match(turn)
+    {
+        formats.push("image".into());
+    }
+    let interactive = WANT_INTERACTIVE.is_match(turn)
+        && !re(r"(?i)만들지|제작하지|생성하지|do not (?:create|make)|without (?:an? )?interactive")
+            .is_match(turn)
+        && (formats.is_empty() || formats.iter().any(|f| f == "html"));
+    if interactive && formats.is_empty() {
+        formats.push("html".into());
+    }
+    if formats.is_empty() {
+        return Ok(json!({}));
+    }
+    let count = COUNT
+        .captures(turn)
+        .and_then(|c| c.iter().skip(1).flatten().next())
+        .map(|m| m.as_str())
+        .or_else(|| TWO.is_match(turn).then_some("2"));
+    let n = count
+        .map(|n| n.parse::<usize>().unwrap_or(usize::MAX))
+        .unwrap_or(0);
+    if n > MAX_FILES {
+        return Err("한 요청에 결과 파일은 최대 20개입니다.".into());
+    }
+    let mut req = json!({"formats":formats,"count":n.max(formats.len())});
+    if interactive {
+        req["interactive"] = json!(true);
+    }
+    if count.is_some() && re("(?i)정확히|exactly").is_match(turn) {
+        req["exact"] = json!(true);
+    }
+    let questions = re(
+        r"(?:신규|예상|새로운|새)\s*(?:연습)?문제\s*(?:정확히|총)?\s*([0-9]+)\s*(?:문제|개|문항)",
+    )
+    .captures(turn)
+    .and_then(|c| c[1].parse::<usize>().ok())
+    .filter(|n| (1..=500).contains(n));
+    if let Some(n) = questions.filter(|_| formats.iter().any(|f| f == "pdf")) {
+        req["questions"] = json!(n);
+        if re("해설|풀이").is_match(turn)
+            && !re(r"(?:해설|풀이)\s*(?:없이|제외|생략)").is_match(turn)
+        {
+            req["solutions"] = json!(true);
+        }
+    }
+    let mut names = Vec::new();
+    for c in EXPLICIT_NAME.captures_iter(turn) {
+        let name = c.get(1).expect("filename").as_str().trim();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if !names.is_empty() {
+        req["names"] = json!(names);
+    }
+    Ok(req)
+}
