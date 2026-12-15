@@ -156,6 +156,10 @@ def studio_events(s)
     route=[team['planner'],team['lead']].compact.uniq.map{|k|names[k]}.join(' → ')
     stages.unshift({title:'작업 분배',detail:[route,labels[state]].compact.join(' · '),
                     state:running ? 'running' : 'info',time:''})
+    if (workspace=team['workspace'])
+      conflicts=workspace['conflicts']
+      stages << {title:'변경 제안',detail:"#{workspace['candidates'].size} · 충돌 #{conflicts.size}",state:'info',time:''}
+    end
     attempts=team['attempts']
     if attempts
       reasons={'timeout'=>'시간 초과','quota'=>'한도 도달','invalid'=>'응답 형식 오류','failed'=>'호출 실패'}

@@ -79,6 +79,19 @@ class CapabilitiesTest < Minitest::Test
     [order,Array.new(calls.size){calls.pop}]
   end
 
+  def test_parallel_candidate_isolation
+    s=team_state('Implement the code in parallel')
+    s['files']={'a.rb'=>'old','b.rb'=>'keep','secret.rb'=>'private'}
+    plan={'lead'=>'CLAUDE','assignments'=>%w[CODEX ANTIGRAVITY].map{|key|{'provider'=>key,'question'=>key,'paths'=>['a.rb','secret.rb','../x']}}}
+    dispatch(s,plan){|key|{'summary'=>'ok','edits'=>[{'path'=>'a.rb','old'=>'old','new'=>key},{'path'=>'b.rb','old'=>'keep','new'=>'oops'}]}}
+    assert_equal({'candidates'=>{},'conflicts'=>['a.rb']},s.dig('collaboration','workspace'))
+    assert_equal 'old',s['files']['a.rb']
+    assert_equal 'keep',s['files']['b.rb']
+    assert_includes Delegation.advice(s),'conflicts'
+    assert_empty ParallelWorkspace.edits({'workspace'=>{'a'=>'abcabc'}},{'edits'=>[{'path'=>'a','old'=>'abc','new'=>'bad'}]})
+    assert_equal({'a'=>'new'},ParallelWorkspace.edits({'workspace'=>{'a'=>'abc'}},{'edits'=>[{'path'=>'a','old'=>'abc','new'=>'new'}]}))
+  end
+
   def test_short_deck_and_restart
     s=team_state
     raw=JSON.generate('items'=>[{'id'=>'R1','name'=>'sample.pptx','text'=>'slide text'}],'images'=>[{},{}])
