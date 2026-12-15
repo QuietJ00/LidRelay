@@ -394,7 +394,7 @@ struct ComposeView: View {
                     QueueBar(model: model, immediate: $immediate)
                 } else {
                     Menu {
-                        Button("파일 첨부", action: choose).keyboardShortcut("o", modifiers: .command)
+                        Button("파일 첨부", action: choose)
                         Button("화면 캡처", action: capture).disabled(capturing)
                         Button("받아쓰기") {
                             if !draft.pasted.dictate() { message = String(localized: "시스템 설정에서 받아쓰기를 확인하세요") }
@@ -405,6 +405,7 @@ struct ComposeView: View {
                             if inputWidth > 410 { Text(files.isEmpty ? "파일 첨부" : "첨부 \(files.count)개") }
                         }.contentShape(Rectangle())
                     } primaryAction: { choose() }
+                    .keyboardShortcut("o", modifiers: .command)
                     .menuStyle(.borderlessButton).fixedSize().disabled(capturing || draft.pending != nil || sending)
                         .help("파일 선택 (⌘O)").accessibilityLabel("파일 첨부")
                 }
