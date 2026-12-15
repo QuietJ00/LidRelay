@@ -10,31 +10,6 @@ fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 #[allow(clippy::too_many_arguments)]
-pub fn invoke(
-    base: &Path,
-    s: &Value,
-    provider: &str,
-    model: &str,
-    effort: &str,
-    prompt: &str,
-    images: &[String],
-    tag: &str,
-    timeout: impl Into<routing::Budget>,
-) -> Result<Value, String> {
-    metered(
-        base,
-        s,
-        provider,
-        model,
-        effort,
-        prompt,
-        images,
-        tag,
-        timeout,
-        &mut Value::Null,
-    )
-}
-#[allow(clippy::too_many_arguments)]
 pub fn metered(
     base: &Path,
     s: &Value,

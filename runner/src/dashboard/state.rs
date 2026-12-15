@@ -544,6 +544,6 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
         "started":run_time(&i["started_utc"])?.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string(),
         "reason":reasons(&s,st),"verification":verification,
         "review":if i["review_mode"] == "solo" {"단독"} else {match i["independent_review"].as_bool(){Some(true)=>"완료",Some(false)=>"미완료",None=>"판정 전"}},
-        "stages":stages,"result":validate_dir(&path).unwrap_or(false).then_some(path),"wake":wake}),
+        "tokens":crate::meter::total(i),"matches":i["matches"],"stages":stages,"result":validate_dir(&path).unwrap_or(false).then_some(path),"wake":wake}),
     )
 }

@@ -788,6 +788,11 @@ fn revoke(base: &Path, req: &Value) -> Reply<Value> {
 pub(super) fn dispatch(base: &Path, req: &Value) -> Reply<Value> {
     match string(&req["action"]) {
         "enqueue" | "enqueueSolo" | "cancel" => studio::manage_queue(base, req),
+        "rate" => {
+            let s = state::snapshot(base, string(&req["run"]))?;
+            crate::routing::rate(base, &s, string(&req["vote"]))?;
+            Ok(json!({"ok":true}))
+        }
         "extract" => evidence::api(base, req),
         "search" => Ok(json!({"hits":evidence::search(base,&catalog(base)?,&req["query"])})),
         "suggest" => Ok(

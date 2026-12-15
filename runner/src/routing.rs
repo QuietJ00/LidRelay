@@ -9,7 +9,7 @@ mod workspace;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use cache::{record, record_review};
+pub use cache::{rate, ratings, record, record_review};
 pub use models::invoke_adaptive;
 pub use models::Budget;
 pub use team::{advice, prepare};
@@ -197,6 +197,9 @@ fn ranked_at(
             let (model, effort) = models::spec(s, key, phase, "full")?;
             let mut score = if key == target { 3.0 } else { 0.0 } - index as f64 * 0.25;
             let mut notes = vec![reason.to_owned()];
+            if matches!(stage, 0 | 1 | 4) && pin.is_none() && s["model_policy"]["solo"].is_null() {
+                score += cache::preference(data, s, key, now);
+            }
             let reviews = cache::reviews(data, model, now);
             if matches!(stage, 0 | 1 | 4) && reviews.len() >= 2 {
                 let fraction =

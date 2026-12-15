@@ -103,9 +103,12 @@ pub(super) fn excerpt(value: &str, limit: usize) -> String {
 
 pub(super) fn observations(steps: &[Value], budget: usize) -> Vec<Value> {
     let events: Vec<_> = steps.iter().filter(|s| s["result"].is_object()).collect();
+    let mut seen = std::collections::HashSet::new();
     let mut sizes: Vec<_> = events
         .iter()
-        .map(|step| text(&step["result"]["output"]).len())
+        .map(|step| text(&step["result"]["output"]))
+        .filter(|v| seen.insert(*v))
+        .map(str::len)
         .collect();
     sizes.sort_unstable();
     let mut room = budget;
@@ -117,6 +120,7 @@ pub(super) fn observations(steps: &[Value], budget: usize) -> Vec<Value> {
         }
         room -= size;
     }
+    let mut first = std::collections::HashMap::new();
     events
         .iter()
         .enumerate()
@@ -125,8 +129,15 @@ pub(super) fn observations(steps: &[Value], budget: usize) -> Vec<Value> {
             let method = (step["request"]["tool"] == tool
                 && matches!(tool, "github" | "web" | "browser" | "mcp"))
             .then(|| step["request"]["method"].as_str().unwrap_or("GET"));
+            let body = text(&step["result"]["output"]);
+            let at = *first.entry(body).or_insert(i + 1);
+            let sample = if at != i + 1 && body.len() > 80 {
+                format!("[same output as step {at}]")
+            } else {
+                excerpt(body, cap)
+            };
             json!({"step": i + 1, "tool": tool, "exit": step["result"]["exit"],
-            "request_method": method, "sample": excerpt(text(&step["result"]["output"]), cap)})
+            "request_method": method, "sample": sample})
         })
         .collect()
 }

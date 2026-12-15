@@ -572,7 +572,10 @@ pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> R
             if expected.is_some_and(|expected| expected != found) {
                 return Err(format!("잘못된 Office XML 루트: {}", clean(e.name, 180)));
             }
-            if slide && found == "sld" && slide_shapes.len() < 300 {
+            if slide && found == "sld" {
+                if slide_shapes.len() >= 300 {
+                    return Err("PowerPoint layout limit: 300 slides".into());
+                }
                 slide_shapes.push((e.name, shapes));
             }
             if !content.is_empty() && evidence.len() < 60 {

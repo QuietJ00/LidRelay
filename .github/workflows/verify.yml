@@ -76,3 +76,8 @@ jobs:
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/runner_submission.py runner/target/debug/lidrelay-runner
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/attachment_notes.py
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/figures.py
+          "$RUNNER_TEMP/worker/bin/python" -I -B tests/layout_full.py
+          probe="$(mktemp -d)"
+          mkdir -p "$probe/runs/dev-20261215-000000-abc123"
+          python3 -m venv --without-pip "$probe/doc-runtime"
+          LIDRELAY_TEST_SANDBOX="$(cd "$probe" && pwd -P)" cargo test --manifest-path runner/Cargo.toml --locked isolated_check_smoke

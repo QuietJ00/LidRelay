@@ -5,6 +5,8 @@
 
 ## English
 
+**10.0.0** · Local passage search, team token budgets, document checks, research discovery, selection edits, isolated candidate checks, side chat, capture, dictation and ratings. [Usage and limits](docs/roadmap.md)
+
 **9.0.0** · Edit selected changes and preview HTML offline. Use `/research` with public URLs to cross-check sources. Search project files, compare scoped parallel proposals, select files to undo and let the planner assign image review. [Usage and limits](docs/roadmap.md).
 
 **8.5.0** · Solo shortcuts for simple questions, compact repeated context and per-stage CLI token counts in task details. Goal mode can stop before the next step at a reported token threshold. This includes cache, excludes separate calls and may overshoot within a step. Missing usage is not estimated.
@@ -58,6 +60,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**10.0.0** · 자료 검색, 협업 토큰 예산, 문서 검사, 웹 검색, 선택 편집, 수정안 격리 검사, 별도 질문, 캡처·받아쓰기와 답변 평가를 통합했습니다. [사용법과 범위](docs/roadmap.md)
 
 **9.0.0** · 부분 편집과 오프라인 HTML 미리보기, `/research` 웹 출처 대조, 프로젝트 자료 검색, 병렬 구현안 비교, 파일별 되돌리기와 이미지 검토 배분을 통합했습니다. [사용법과 범위](docs/roadmap.md)
 

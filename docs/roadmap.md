@@ -1,4 +1,33 @@
-# LidRelay 7.7–8.3
+# LidRelay 10.0
+
+## 10.0 · Local and Remote
+
+Update the runner on the execution Mac before upgrading the app. Local runs there on the same Mac. Remote uses your paired Mac. The following features ship together.
+
+- **Project files**. On the first agent turn, the runner ranks permitted attachment extracts locally using sparse term vectors, Korean bigrams and inverse document frequency. It supplies up to five unique lines. The index lives only for this request. It scans prefixes of up to 512 KiB per item, 8 MiB or 16,000 lines overall, and up to 560 characters per line. Continue with the numbered read tool for exact coverage. Shared project files follow existing attachment rules. No external embedding service.
+- **Usage**. Set a soft budget after previewing a plan. Reported input and output, cache, retries, collaboration and debate count within the run. In-flight calls can exceed the threshold. Missing CLI reports, separate previews and side questions are outside the total. Repeated long observations reference the earlier step.
+- **Documents**. For agent PDFs, every rendered page within the 300-page limit is screened for blank pages and edge marks. Suspects get priority in a limited review sample. PowerPoint geometry checks continue past slide 100. These checks cannot certify typography, readability or factual accuracy.
+- **Research**. Ask a public question with `/research` even without URLs. The model can query Wikipedia, MDN or OpenAlex with normal web permissions. Index providers receive search terms. Inspect the requested URL before approving. Open web sources to see citation IDs. An exact quote check compares “quoted text” immediately preceding an ID against the retrieved excerpt. A match does not validate a claim.
+- **Editing**. Select text in the copy editor, enter a change and choose **Edit Selection**. Only the selection and instruction go to the quick response model. Review the inline change or undo. Use Preview for HTML. Save a separate copy.
+- **Team**. For small specialist edits, separate disposable workspaces check Python compilation, shell and Swift syntax or JSON parsing when available. These checks never execute the proposed program. The lead still needs approved runtime tests. No automatic merge of conflicts.
+- **Side Chat**. Open the speech bubbles under an answer. Context shows the exact excerpt sent with the next side question. It includes the start of the original request and answer and recent side messages. The attachment list is informational. Closing the sheet discards the side conversation. Quick requests use the current draft selection, including Solo, without team calls.
+- **Input**. The attachment arrow offers interactive screenshot capture and macOS Dictation. Allow system permissions as needed. Check the input before sending.
+- **Feedback**. The two thumbs in Side Chat rate the original answer. Click again to clear. Only the execution Mac stores the run ID, AI provider, broad task category, vote and time. Up to eight recent ratings per provider and category in the last four weeks influence automatic ranking. Pins and Solo take priority.
+
+## 10.0 · 로컬판과 원격판
+
+앱을 교체하기 전에 작업을 실행할 Mac의 실행기를 먼저 업데이트하세요.
+
+- **프로젝트 검색**은 현재 작업에 제공된 자료만 실행 Mac에서 검색합니다. 단어와 한글 두 글자 단위로 관련도를 계산해 중복을 뺀 최대 다섯 줄을 사용합니다. 파일별 앞 512 KiB, 전체 8 MiB 또는 16,000줄, 줄마다 앞 560자까지 살핍니다. 전체 확인이 필요하면 원문 조회를 요청하세요.
+- **토큰 예산**은 계획 미리보기에서 정합니다. 실행 중 보고된 입출력과 캐시, 재시도, 협업과 토론을 합산합니다. 이미 시작한 호출로 예산을 넘을 수 있고 미보고량과 별도 미리보기·질문은 제외됩니다.
+- **문서 검사**는 에이전트 PDF 최대 300쪽의 빈 페이지와 가장자리 흔적을 검사합니다. AI가 보는 이미지 수는 제한됩니다. PPTX 도형 검사는 101장 이후도 이어집니다. 실제 서체와 모든 내용의 정확성까지 보장하지는 않습니다.
+- **웹 검색**은 공개 주제 앞에 `/research`를 붙입니다. 주소가 없어도 AI가 위키백과·MDN·OpenAlex에 검색을 요청할 수 있습니다. 검색어가 전달되므로 승인 전에 주소를 보세요. 웹 조회 기록에서는 출처 번호 직전의 “직접 인용”을 조회한 본문과 대조합니다. 사실 판단은 별도입니다.
+- **선택 편집**은 직접 편집에서 수정할 구간을 선택하고 요청을 입력합니다. 수정 결과를 확인하거나 되돌릴 수 있고 HTML은 미리보기가 됩니다. 사본 저장 전에는 원본이 유지됩니다.
+- **병렬 작업**은 각 협업 AI의 수정안을 분리된 폴더에서 검사합니다. 지원 환경에서 Python 컴파일, 셸·Swift 구문과 JSON 파싱을 확인합니다. 실제 프로그램 실행과 통합 테스트는 기존 승인 절차를 거칩니다.
+- **별도 질문**은 답변 아래 말풍선에서 엽니다. 문맥 탭에 다음 질문과 함께 전달할 발췌문이 표시됩니다. 첨부 목록은 참고용이며 창을 닫으면 별도 대화는 사라집니다. 선택 편집과 별도 질문은 현재 입력창의 모델 설정을 사용합니다.
+- **화면 캡처·받아쓰기**는 첨부 버튼 옆 화살표에서 엽니다. macOS 설정에 따라 권한이 필요합니다. 입력 내용을 확인한 뒤 전송하세요.
+- **답변 평가**는 별도 질문 창에서 원래 답변을 평가하며 다시 누르면 취소됩니다. 실행 Mac에 작업 ID와 제공자, 작업 유형, 평가, 시간만 기록합니다. 4주 이내 같은 유형과 제공자의 최근 평가 최대 8개를 자동 분배에 반영합니다. 직접 지정과 솔로가 우선입니다.
+
 
 ## 9.0 · Integrated release
 

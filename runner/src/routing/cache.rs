@@ -55,7 +55,12 @@ fn update(base: &Path, key: &str, row: Value) -> io::Result<()> {
     let mut data = read(base);
     let rows = list(&data[key]);
     let mut next = rows[rows.len().saturating_sub(119)..].to_vec();
-    next.push(row);
+    if key == "ratings" {
+        next.retain(|old| old[0] != row[0]);
+    }
+    if key != "ratings" || row[3] != 0 {
+        next.push(row);
+    }
     data[key] = Value::Array(next);
     let temp = loop {
         let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
@@ -168,4 +173,89 @@ pub(super) fn reviews(data: &Value, model: &str, now: i64) -> Vec<bool> {
         })
         .take(12)
         .collect()
+}
+
+fn category(s: &Value) -> &'static str {
+    if crate::research::requested(models::task(s)) {
+        "research"
+    } else if s["kind"] == "document" {
+        "document"
+    } else if s["source_index"].is_object() || s["kind"] == "code" {
+        "code"
+    } else if s["refs_digest"].is_string() {
+        "files"
+    } else {
+        "chat"
+    }
+}
+pub fn ratings(base: &Path) -> Value {
+    read(base)["ratings"].take()
+}
+pub fn rate(base: &Path, s: &Value, value: &str) -> Result<(), String> {
+    let vote = match value {
+        "up" => 1,
+        "down" => -1,
+        "clear" => 0,
+        _ => return Err("Invalid rating".into()),
+    };
+    let id = s["info"]["run_id"]
+        .as_str()
+        .filter(|id| crate::valid_id(id))
+        .ok_or("Invalid run")?;
+    let row = list(&s["info"]["stages"])
+        .iter()
+        .rev()
+        .find(|r| {
+            r["status"] == "ok"
+                && matches!(
+                    r["stage"].as_str(),
+                    Some(
+                        "답변"
+                            | "결과 정리"
+                            | "최종 답변"
+                            | "codex-implement"
+                            | "명령 실행"
+                            | "claude-plan-code"
+                    )
+                )
+        })
+        .ok_or("No completed answer")?;
+    let key = row["actual"]
+        .as_str()
+        .filter(|k| super::PROVIDERS.contains(k))
+        .ok_or("Missing provider")?;
+    update(
+        base,
+        "ratings",
+        json!([id, key, category(s), vote, Utc::now().timestamp()]),
+    )
+    .map_err(|e| e.to_string())
+}
+pub(super) fn preference(data: &Value, s: &Value, key: &str, now: i64) -> f64 {
+    let kind = category(s);
+    list(&data["ratings"])
+        .iter()
+        .rev()
+        .filter(|r| {
+            r[1] == key
+                && r[2] == kind
+                && r[4]
+                    .as_i64()
+                    .is_some_and(|t| (now - 4 * WEEK..=now).contains(&t))
+        })
+        .take(8)
+        .filter_map(|r| r[3].as_i64())
+        .map(|v| v.clamp(-1, 1) as f64 * 0.65)
+        .sum::<f64>()
+        .clamp(-3.5, 3.5)
+}
+
+#[test]
+fn scoped_and_expiring_preferences() {
+    let now = 7 * WEEK;
+    let data = json!({"ratings":[["a","CLAUDE","chat",1,now],["b","CLAUDE","chat",-1,0],["c","CODEX","files",-1,now]]});
+    let s = json!({"task":"hi"});
+    assert!(preference(&data, &s, "CLAUDE", now) > 0.);
+    assert_eq!(preference(&data, &s, "CODEX", now), 0.);
+    assert_eq!(preference(&data, &s, "CLAUDE", now + 5 * WEEK), 0.);
 }

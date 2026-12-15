@@ -14,7 +14,11 @@ def check(fmt):
         from pptx import Presentation
         doc=Presentation('document.pptx')
         for i,slide in enumerate(doc.slides,1):
-            if i>100: break
+            # Check every slide, bounding the diagnostics and pair comparisons.
+            if len(slide.shapes)>1000:
+                raise ValueError("Too many shapes to inspect on slide %d" % i)
+            del errors[6:]
+            boxes=[]
             for j,shape in enumerate(slide.shapes,1):
                 if shape.shape_type==13 and sys.argv[-1]=='new':
                     if min(shape.left,shape.top)<0 or shape.left+shape.width>doc.slide_width+2 or shape.top+shape.height>doc.slide_height+2:
@@ -28,12 +32,16 @@ def check(fmt):
                 if min(shape.left,shape.top)<-25400 or shape.left+shape.width>doc.slide_width+25400 or shape.top+shape.height>doc.slide_height+25400:
                     errors.append(f'slide {i} box {j} outside slide')
                 if sys.argv[-1]=='new':
+                    rect=(shape.left,shape.top,shape.left+shape.width,shape.top+shape.height)
+                    if rect in boxes and len(errors)<6:
+                        errors.append(f'slide {i} duplicate text bounds')
+                    boxes.append(rect)
                     p=shape.text_frame.paragraphs[0]
                     if p.font.size:
                         size=round(p.font.size.pt)
                         lines=sum(max(1,math.ceil(font(size).getlength(s)/max(1,shape.width/12700))) for s in shape.text.splitlines())
                         if lines*size > shape.height/12700+3:errors.append(f'slide {i} box {j} text too tall')
-        note=f'PPTX {min(100,len(doc.slides))}장 도형 경계 검사 · 실제 글꼴 배치 미확인'
+        note=f'PPTX {len(doc.slides)}장 도형 경계 검사 · 실제 글꼴 배치 미확인'
     else:
         from openpyxl import load_workbook
         doc=load_workbook('document.xlsx',keep_links=False)

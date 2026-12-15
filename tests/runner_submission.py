@@ -157,6 +157,15 @@ def test(home,edition,scenario):
     else:
         assert state['finished'] and ('완료' if scenario=='solo-gpt' else '간단한 답변') in info['agent_summary'],diagnostic()
     assert menu('projects',action='timeline',thread=ident)['turns'][-1]['id']==ident
+    if scenario=='solo-claude':
+        for intent in ('edit','aside'):
+            result=menu('plan',intent=intent,text='Short response',context='Selection',profile='solo',solo=choice)
+            assert result.get('provider')=='CLAUDE' and result.get('summary'),result
+        for vote,expected in [('up',1),('down',-1),('clear',None)]:
+            assert menu('projects',action='rate',run=ident,vote=vote).get('ok')
+            turn=menu('projects',action='timeline',thread=ident)['turns'][-1]
+            assert turn.get('rating')==expected
+        print('PASS edit, aside and reversible preference',edition,flush=True)
     if solo and task=='direct':
         row=dict(action='enqueueSolo',thread=ident,parent=ident,request='a'*32,
                  text='짧게 답해줘',profile='deep',mode='after')

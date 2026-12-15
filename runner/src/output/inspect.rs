@@ -477,6 +477,7 @@ struct Pdf {
     text: Vec<String>,
     images: Vec<(usize, Vec<u8>)>,
     blank: Vec<usize>,
+    edges: Vec<usize>,
 }
 
 #[cfg(target_os = "macos")]
@@ -497,10 +498,15 @@ fn pdf(bytes: &[u8], focus: &[usize], allocation: usize) -> Result<Pdf> {
         text: Vec::new(),
         images: Vec::new(),
         blank: Vec::new(),
+        edges: Vec::new(),
     };
     let mut left = 8_000_000;
     for page in 1..=n {
-        if document.render(page, false)?.0 {
+        let (blank, _, edge) = document.render(page, false)?;
+        if edge {
+            inspected.edges.push(page)
+        }
+        if blank {
             inspected.blank.push(page);
         }
         let text = document.text(page, left)?;
@@ -515,6 +521,7 @@ fn pdf(bytes: &[u8], focus: &[usize], allocation: usize) -> Result<Pdf> {
     }
     let mut candidates = focus.to_vec();
     candidates.push(1);
+    candidates.extend(inspected.edges.iter().take(2));
     for pattern in [
         "그림 미판독|회로도 누락|missing diagram",
         "회로|데이터패스|circuit|datapath",
@@ -679,8 +686,9 @@ pub(super) fn outputs(
                         allocation,
                     )?;
                     let mut note = format!(
-                        "{} rendered pages · blank pages: {:?}",
+                        "{} rendered pages · possible edge clipping: {:?} · blank pages: {:?}",
                         data.text.len(),
+                        data.edges.iter().take(10).collect::<Vec<_>>(),
                         data.blank.iter().take(10).collect::<Vec<_>>()
                     );
                     let per_page = (budget / data.text.len().max(1)).max(1);
