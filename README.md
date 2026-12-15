@@ -9,6 +9,8 @@
 
 **8.6.0** · Visual inputs for Solo on Claude Code and Antigravity alongside Codex. See per-image observation notes in task details. A note indicates a referenced image, not certification of correctness. Claude uses image blocks. Antigravity uses temporary read-only copies with successful read events required. Both paths have an 18 MiB per-call image budget.
 
+**8.7.0** · Edit HTML in memory, preview your selected changes at full or phone width, and opt into offline scripts. Apply selected text changes and continue editing before saving a separate copy.
+
 **8.4.0** · Switch between **Orchestrator** and **Solo** in the composer for this conversation, or set a default in **Settings → AI & Models**. Pick GPT via Codex, Gemini via Antigravity or Claude via Claude Code, then choose the model and supported reasoning effort. Only the selected AI receives the task. There is no cross-provider fallback or independent AI review. Model lists come from the execution Mac. Sign in there and refresh the list. Install the matching runner for Solo and faster, event-driven updates.
 
 **8.3.0** · Claude Code, Codex and Antigravity can stream answers in the open conversation. The orchestration and permission checks now run in Rust.
@@ -60,6 +62,8 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 **8.5.0** · 솔로에서 짧은 질문의 지침과 중복된 실행 기록을 줄였습니다. 작업 상세에서 단계별 토큰을 확인하고 목표 모드에서 예산을 설정하세요. 보고된 입출력과 캐시를 합산해 다음 단계 전에 멈춥니다. 별도 호출과 미보고 사용량은 제외되며 한 단계에서 예산을 넘을 수 있습니다.
 
 **8.6.0** · Codex에 이어 Claude와 Antigravity 솔로에서도 이미지를 읽습니다. 작업 상세에서 이미지별 관찰 기록을 확인하세요. 기록은 모델이 해당 이미지를 언급했다는 뜻입니다. Claude는 이미지 블록, Antigravity는 격리된 임시 복사본과 읽기 완료 기록을 사용합니다. 두 경로는 호출당 이미지 18 MiB까지 처리합니다.
+
+**8.7.0** · HTML 수정본을 전체 너비나 모바일 너비로 미리 보고, 원할 때만 오프라인 스크립트를 실행하세요. 비교 화면에서 고른 변경만 적용해 계속 편집하고 사본을 저장할 수 있습니다.
 
 **8.4.0** · 입력창의 모델 메뉴에서 대화별로 **오케스트레이터**와 **솔로**를 전환하거나 **설정 → AI 및 모델**에서 새 작업 기본값을 바꿀 수 있습니다. GPT(Codex), Gemini(Antigravity), Claude(Claude Code) 중 하나를 고른 뒤 모델과 지원되는 추론 강도를 선택하세요. 선택한 AI만 작업을 받으며 다른 AI로 자동 전환하거나 독립 검토를 요청하지 않습니다. 실행 Mac에서 CLI에 로그인한 뒤 목록을 새로고침하세요. 솔로 모드와 변경 알림을 쓰려면 실행기도 함께 업데이트하세요.
 

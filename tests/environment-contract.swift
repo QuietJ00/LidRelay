@@ -67,6 +67,10 @@ import AppKit
 import WebKit
 
 @MainActor func checkOfflineArtifact() async throws {
+    for draft in [false, true] { try await checkPreview(draft) }
+}
+
+@MainActor private func checkPreview(_ draft: Bool) async throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".html")
     let html = """
     <button onclick="this.textContent='done'">Start</button>
@@ -82,7 +86,12 @@ import WebKit
     try Data(html.utf8).write(to: url)
     let tab = PreviewTab()
     defer { tab.dispose(); try? FileManager.default.removeItem(at: url) }
-    tab.read(url)
+    let edited = html.replacingOccurrences(of: "done", with: "edited")
+    if draft {
+        await tab.previewDraft(edited, file: url)
+        let saved = try String(contentsOf: url, encoding: .utf8)
+        precondition(saved == html && tab.source == edited && !tab.interactiveHTML)
+    } else { tab.read(url) }
     for _ in 0..<150 {
         if tab.browser != nil && !tab.loading { break }
         try await Task.sleep(nanoseconds: 100_000_000)
@@ -102,7 +111,7 @@ import WebKit
             continuation.resume(with: result.map { $0 as? String ?? "" })
         }
         }
-        guard value == (mode ? "done:true" : "stopped") else {
+        guard value == (mode ? (draft ? "edited:true" : "done:true") : "stopped") else {
             print("Unexpected artifact state", mode, String(describing: value))
             throw CocoaError(.fileReadCorruptFile)
         }
