@@ -30,6 +30,7 @@ PY
 /usr/bin/ruby execution_policy.rb
 /usr/bin/ruby studio.rb --test-requests
 python3 receipt_test.py
+python3 -I -B tests/project_design.py
 cat ConversationState.swift tests/conversation-state.swift | /usr/bin/swift -
 cat SlashToken.swift tests/composer-commands.swift | /usr/bin/swift -
 bash build.sh local --check

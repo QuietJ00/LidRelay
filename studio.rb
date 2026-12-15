@@ -113,6 +113,14 @@ def studio_context(s,job)
     path=File.join(BASE,'studio-library',folder,'profile.json')
     if File.file?(path)
       profile=JSON.parse(File.read(path))
+      if (design=profile['design']).is_a?(Hash)
+        style={'editorial'=>'Editorial hierarchy, generous margins, short paragraphs and captioned figures.',
+               'technical'=>'Numbered sections, labeled diagrams, explicit units and compact reference tables.',
+               'presentation'=>'One key takeaway per slide or screen, large type, restrained labels and visual evidence.'}[design['template']]
+        accent=design['accent'] unless design['accent']=='auto'
+        preference=[style,accent && "Accent #{accent}. Maintain accessible contrast.",design['rules']].compact.reject(&:empty?)
+        fields['design_defaults_for_visual_outputs_only']=preference unless preference.empty?
+      end
       fields['project_preferences']=profile['instructions'].to_s
       fields['confirmed_project_notes']=profile['memory'].to_s
     end
@@ -245,7 +253,20 @@ if __FILE__==$PROGRAM_NAME && ARGV==['--test-requests']
       %i[BASE RUN_PATTERN MODEL_PROFILES SECRET].each{|name|Object.send(:remove_const,name)}
     end
     def catalog
-      {'threads'=>{ROOT=>{}},'runs'=>{ROOT=>ROOT}}
+      {'threads'=>{ROOT=>{'folder'=>@folder}},'runs'=>{ROOT=>ROOT}}
+    end
+    def test_design_preferences_are_scoped
+      @folder='a'*16
+      dir=File.join(BASE,'studio-library',@folder)
+      FileUtils.mkdir_p(dir)
+      File.write(File.join(dir,'profile.json'),JSON.generate(design:{template:'technical',accent:'#2563EB',rules:'serif'}))
+      state={'info'=>{'run_id'=>ROOT}}
+      context=studio_context(state,BASE)
+      assert_includes context,'Numbered sections'
+      assert_includes context,'#2563EB'
+      assert_includes context,'serif'
+      @folder='b'*16
+      assert_empty studio_context(state,BASE)
     end
     def packet(id)
       {'action'=>'enqueue','thread'=>ROOT,'parent'=>ROOT,'text'=>'합성 자료','mode'=>'after','profile'=>'balanced','request'=>id}

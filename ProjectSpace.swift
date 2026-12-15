@@ -8,7 +8,13 @@ struct MemorySuggestion: Decodable, Identifiable {
     let id:String, text:String, sources:[String]
     var category:String?
 }
+struct ProjectDesign: Codable, Equatable {
+    var template = "auto"
+    var accent = "auto"
+    var rules = ""
+}
 struct ProjectProfile: Decodable {
+    var design: ProjectDesign?
     var dismissed: [String]? = nil
     var version = "", instructions = "", memory = ""
     var assets: [SharedAsset] = []
@@ -16,6 +22,7 @@ struct ProjectProfile: Decodable {
 enum ProjectTransport {
     struct Packet: Encodable {
         let format = "library"
+        let design: ProjectDesign?
         let method: String, folderID: String, version: String, instructions: String, memory: String
         let dismissed: [String], keep: [String]
         let files: [Submission.Attachment]
@@ -26,7 +33,7 @@ enum ProjectTransport {
         try await Task.detached(priority: .userInitiated) {
             let p = save ?? ProjectProfile()
             let packet = Packet(
-                method: save == nil ? "read" : (originalsOnly ? "store-originals" : "save"), folderID: key, version: p.version,
+                design: p.design, method: save == nil ? "read" : (originalsOnly ? "store-originals" : "save"), folderID: key, version: p.version,
                 instructions: p.instructions, memory: p.memory, dismissed: p.dismissed ?? [], keep: p.assets.map(\.id),
                 files: try Submission.read(urls))
             var header = Data("MP2 ".utf8)
@@ -47,6 +54,7 @@ struct ProjectSpace: View {
     @Environment(\.dismiss) private var dismiss
     @PanelState var profile = ProjectProfile()
     @PanelState var suggestions: [MemorySuggestion] = []
+    @PanelState private var design = ProjectDesign()
     @PanelState private var autoAttach = true
     @PanelState private var uploads: [URL] = []
     @PanelState var section = 0
@@ -94,10 +102,13 @@ struct ProjectSpace: View {
                 Text("지침").tag(0)
                 Text("공용 자료").tag(1)
                 Text("기억").tag(2)
+                if profile.design != nil { Text("디자인").tag(3) }
             }.pickerStyle(.segmented).labelsHidden()
             VStack(alignment: .leading, spacing: 10) {
                 if section == 0 {
-                    editor("이 프로젝트의 모든 대화에 적용할 작업 원칙과 선호 사항", $profile.instructions)
+                    editor("작업 지침", $profile.instructions)
+                } else if section == 3 {
+                    ProjectDesignForm(design: $design)
                 } else if section == 1 {
                     Toggle("추가할 파일을 새 대화에 자동 첨부", isOn: $autoAttach)
                     ScrollView {
@@ -149,7 +160,7 @@ struct ProjectSpace: View {
                 if busy { ProgressView().controlSize(.small) }
                 Text(
                     issue.isEmpty
-                        ? (section == 1
+                        ? (section == 3 ? "\(design.rules.utf8.count) / 2,000 B" : section == 1
                             ? "\(profile.assets.count+uploads.count) / 128개"
                             : "\((profile.memory+profile.instructions).utf8.count) / 16,000 B") : issue
                 )
@@ -160,6 +171,7 @@ struct ProjectSpace: View {
                     busy = true
                     Task {
                         do {
+                            if profile.design != nil { profile.design = design }
                             _ = try await ProjectTransport.exchange(folder.id, profile, uploads, originalsOnly: !autoAttach)
                             dismiss()
                         } catch {
@@ -167,7 +179,7 @@ struct ProjectSpace: View {
                             busy = false
                         }
                     }
-                }.keyboardShortcut(.defaultAction).disabled(!ready || busy)
+                }.keyboardShortcut(.defaultAction).disabled(!ready || busy || design.rules.utf8.count > 2000)
             }
         }.padding(20).frame(width: 462, height: 408).interactiveDismissDisabled(busy)
             .task {
@@ -175,6 +187,7 @@ struct ProjectSpace: View {
                 busy = true
                 do {
                     profile = try await ProjectTransport.exchange(folder.id)
+                    design = profile.design ?? ProjectDesign()
                     ready = true
                     busy = false
                     let candidates = try? await libraryCall(["action": "suggest", "folder": folder.id])
@@ -184,5 +197,52 @@ struct ProjectSpace: View {
                     busy = false
                 }
             }
+    }
+}
+
+private struct ProjectDesignForm: View {
+    @Binding var design: ProjectDesign
+    private let accents = [("자동","auto"), ("파랑","#2563EB"), ("청록","#0F766E"),
+                           ("보라","#7C3AED"), ("황토","#B45309"), ("흑연","#374151")]
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
+            GridRow {
+                Text("템플릿")
+                Picker("템플릿", selection: $design.template) {
+                    Text("자동").tag("auto")
+                    Text("편집물").tag("editorial")
+                    Text("기술 문서").tag("technical")
+                    Text("발표").tag("presentation")
+                }.labelsHidden().pickerStyle(.segmented)
+            }
+            GridRow {
+                Text("강조 색상")
+                HStack(spacing: 8) {
+                    ForEach(accents, id: \.1) { name, hex in
+                        Button { design.accent = hex } label: {
+                            ZStack {
+                                if let rgb = Int(hex.dropFirst(), radix: 16) {
+                                    Circle().fill(Color(red: Double(rgb >> 16)/255, green: Double(rgb >> 8 & 255)/255,
+                                                        blue: Double(rgb & 255)/255)).frame(width: 18, height: 18)
+                                } else {
+                                    Image(systemName: "circle.lefthalf.filled").font(.system(size: 17))
+                                }
+                                if design.accent == hex { Circle().stroke(Color.primary, lineWidth: 1.5) }
+                            }.frame(width: 26, height: 26).contentShape(Circle())
+                        }.buttonStyle(.plain).help(tr(name)).accessibilityLabel(tr(name))
+                            .accessibilityAddTraits(design.accent == hex ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        HStack {
+            Text("디자인 지침").font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            Button("초기화") { design = ProjectDesign() }.controlSize(.small)
+                .disabled(design == ProjectDesign())
+        }
+        TextEditor(text: $design.rules).font(.body).scrollContentBackground(.hidden)
+            .padding(7).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+            .accessibilityLabel("디자인 지침")
     }
 }

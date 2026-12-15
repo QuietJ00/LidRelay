@@ -696,3 +696,16 @@
 "동작 녹화" = "Replay";
 "녹화를 열 수 없습니다." = "Unable to load recording.";
 "처음부터 실행" = "Restart";
+"템플릿" = "Template";
+"디자인" = "Design";
+"작업 지침" = "Instructions";
+"강조 색상" = "Accent";
+"편집물" = "Editorial";
+"기술 문서" = "Technical";
+"발표" = "Slides";
+"디자인 지침" = "Design guidelines";
+"파랑" = "Blue";
+"청록" = "Teal";
+"보라" = "Violet";
+"황토" = "Ochre";
+"흑연" = "Graphite";

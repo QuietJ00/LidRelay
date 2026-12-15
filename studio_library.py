@@ -36,11 +36,29 @@ def shared(key):
     root=directory(key)
     return [file_path(root,a) for a in load(root)['assets'] if a.get('autoAttach',True)]
 
+DEFAULT_DESIGN = dict(template="auto", accent="auto", rules="")
+
+
+def validate_design(design):
+    if not isinstance(design, dict) or set(design) != set(DEFAULT_DESIGN):
+        raise ValueError("디자인 설정을 확인하세요.")
+    if design["template"] not in ("auto", "editorial", "technical", "presentation"):
+        raise ValueError("템플릿을 확인하세요.")
+    if design["accent"] not in ("auto", "#2563EB", "#0F766E", "#7C3AED", "#B45309", "#374151"):
+        raise ValueError("강조 색상을 확인하세요.")
+    value = design["rules"]
+    if not isinstance(value, str) or len(value.encode()) > 2000 or SECRET.search(value) or "\0" in value:
+        raise ValueError("디자인 지침을 확인하세요.")
+    return design
+
+
 def library(req,stream):
     key=req['folderID']
     root=directory(key)
     if req['method']=='read':
-        return load(root)
+        result = load(root)
+        result.setdefault("design", DEFAULT_DESIGN.copy())
+        return result
     if req['method'] not in ('save','store-originals'):
         raise ValueError('잘못된 요청입니다.')
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -93,7 +111,8 @@ def library(req,stream):
             automatic=[a for a in assets if a.get('autoAttach',True)]
             if len(automatic)>64:
                 raise ValueError('자동 첨부는 64개까지입니다. 추가할 파일의 자동 첨부를 끄면 원본을 보관할 수 있습니다.')
-            profile=dict(version=secrets.token_hex(8),instructions=rules,memory=note,assets=assets,dismissed=rejected)
+            design=validate_design(req.get("design", old.get("design", DEFAULT_DESIGN)))
+            profile=dict(design=design,version=secrets.token_hex(8),instructions=rules,memory=note,assets=assets,dismissed=rejected)
             tmp=Path(folder)/'profile.json'
             tmp.write_text(json.dumps(profile,ensure_ascii=False))
             for a in added:
