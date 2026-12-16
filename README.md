@@ -5,6 +5,8 @@
 
 ## English
 
+**11.0.0** · The worker now carries a quality brief through creation, revision and review. Interrupted document jobs expose verified working files. New presentations can combine credited photos, editable tables and speaker notes. Layout previews approximate up to 16 slides and do not replace a review in the target app. Update the worker with the app.
+
 **10.0.3** · Fixes document delivery and preview paths, including older saved runs. Update the worker on the execution Mac, then resume any affected run. In the remote app, choose **Authenticate in Terminal** and leave **Save passphrase in Keychain** selected to reconnect after a restart. Clear it for one-hour SSH agent access. The local edition never uses SSH.
 
 **10.0.2** · When moving a conversation to Trash, keep its draft as a new task or discard it. If SSH authentication fails, choose **Authenticate in Terminal** in the remote app. LidRelay checks the connection again when Terminal finishes. This update also fixes navigation after sending, stale download indicators and model selection with limited catalogs.
@@ -66,6 +68,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**11.0.0** · 작업 종류별로 작성·수정·검토 기준을 적용하고 중단된 문서 작업에서도 검사한 작업본을 열 수 있습니다. 발표 자료에 출처가 있는 사진, 편집 가능한 표, 발표자 노트를 넣을 수 있습니다. 배치 미리보기는 최대 16장의 근사 화면이므로 최종 표시는 사용하는 앱에서 확인하세요. 실행기도 함께 업데이트하세요.
 
 **10.0.3** · 문서 생성 후 결과 전달과 미리보기가 중단되는 문제를 수정했습니다. 실행 Mac에서 실행기를 업데이트한 뒤 실패한 작업을 이어서 진행하세요. 원격판에서 **터미널에서 인증**을 누르고 **이 Mac의 키체인에 저장**을 선택하면 재시동 후에도 키체인으로 다시 연결합니다. 선택을 해제하면 SSH 에이전트에 1시간만 등록합니다. 로컬판은 SSH를 사용하지 않습니다.
 

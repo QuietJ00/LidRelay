@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 
 mod cycle;
 mod document;
+pub(crate) use document::working_folder;
 mod phase;
 mod platform;
 mod process;

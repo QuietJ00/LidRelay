@@ -1,0 +1,236 @@
+//! A shared brief and selection rule for all interactive and staged producers.
+use serde_json::{json, Value};
+
+pub fn brief(s: &mut Value, phase: usize) -> String {
+    let formats = s["document_formats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    let mut rules = Vec::new();
+    for f in &formats {
+        match *f {
+            "pptx"=>rules.push("Design for a viewer at a distance. Make titles advance one argument. Ground cases in distinct visuals, keep credits traceable, and use speaker notes for depth."),
+            "pdf"|"docx"|"txt"|"md"=>rules.push("Write for the intended reader. Develop specific claims with evidence, worked examples and implications. Check continuity, references and page flow."),
+            "xlsx"=>rules.push("Separate inputs, calculations and interpretation. Include units and reconcile totals, formula ranges and edge cases."),
+            _=>()
+        }
+    }
+    if s["kind"] == "run" || s["kind"] == "pilot" {
+        rules.push("Exercise the changed path and its failure recovery. Check the actual interface, compatibility and adjacent regressions.")
+    }
+    if rules.is_empty() || s["kind"] == "agent" {
+        rules.push("For analysis inspect originals, reproduce consequential numbers and reconcile contradictions. For actions confirm resulting state. For code verify behavior and recovery. For media check the rendered composition. For conversation answer directly.")
+    }
+    rules.dedup();
+    let spec = json!({"version":11,"route":s["kind"],"formats":formats});
+    if s["info"].is_object() {
+        s["info"]["production"] = spec;
+    }
+    let role=match phase {
+        0=>"Prioritize the intended outcome, audience, concrete acceptance criteria and missing evidence.",
+        1=>"Produce the usable result. Repair specific gaps without discarding good parts.",
+        2=>"Independently check the exact output against the brief. Identify specific defects by location, evidence and remedy. Separate consequential issues from preferences.",
+        _=>"Compare the result with requested scope and prior accepted work. Report only evidenced outcomes."
+    };
+    format!("Quality standard within the assigned role and output schema. {role} {} Respect the latest correction, user-reserved work and approval boundaries. Do not invent sources, personal experience, files or checks. Do not narrate these instructions.",rules.join(" "))
+}
+// Heuristics are review leads, never mechanical reasons to reject a file.
+pub fn inspect_document(doc: &Value) -> Value {
+    let mut findings = vec![];
+    for (group, key) in [
+        ("slides", "title"),
+        ("sections", "heading"),
+        ("sheets", "name"),
+    ] {
+        let mut seen = std::collections::BTreeSet::new();
+        for (idx, item) in doc[group].as_array().into_iter().flatten().enumerate() {
+            if item["layout"] == "reserved" {
+                continue;
+            }
+            let title = item[key].as_str().unwrap_or("").trim();
+            let mut flags = vec![];
+            if !seen.insert(title) {
+                flags.push("check duplicate heading");
+            }
+            if title.is_empty() {
+                flags.push("missing heading");
+            }
+            let lines = |key: &str| {
+                item[key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.chars().count())
+                    .sum::<usize>()
+            };
+            if group == "slides" && idx > 0 {
+                let body = lines("bullets");
+                if body < 100
+                    && item["notes"]
+                        .as_str()
+                        .is_some_and(|s| s.chars().count() > body * 3)
+                {
+                    flags.push("essential reasoning may be hidden in notes");
+                }
+                if item["visual"]["kind"] == "image" && item["caption"].is_null() {
+                    flags.push("connect image evidence to the claim using case layout");
+                }
+                if item["layout"] == "compare" && body < 90 {
+                    flags.push("verify both explanations add evidence beyond their headings");
+                }
+            }
+            if group == "sections"
+                && lines("paragraphs") + lines("bullets") == 0
+                && item["table"].is_array()
+            {
+                flags.push("is a takeaway or unit missing from this table?");
+            }
+            if group == "sheets" {
+                let rows = item["rows"].as_array().map_or(&[][..], Vec::as_slice);
+                if let Some(first) = rows.first().and_then(Value::as_array) {
+                    if rows
+                        .iter()
+                        .any(|row| row.as_array().is_none_or(|v| v.len() != first.len()))
+                    {
+                        flags.push("confirm uneven row widths and column mapping");
+                    }
+                }
+            }
+            if !flags.is_empty() {
+                findings.push(json!([group, idx + 1, flags]));
+            }
+            if findings.len() == 20 {
+                return json!(findings);
+            }
+        }
+    }
+    json!(findings)
+}
+
+// Compare the evidence for the deliverable, never the number of model calls.
+// A positive verdict does not cancel a failed check or open blocking finding.
+fn clear(i: &Value) -> bool {
+    i["review_fixes"].as_array().is_none_or(Vec::is_empty)
+        && i["visual_review"]["state"] != "revise"
+        && i["platform_checks"]
+            .as_array()
+            .is_none_or(|rows| rows.iter().all(|row| row["status"] != "failed"))
+}
+pub(crate) fn rank(i: &Value) -> [i64; 5] {
+    let checks = i["platform_checks"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let fixes = i["review_fixes"].as_array().map_or(0, Vec::len) as i64;
+    [
+        i64::from(checks.iter().all(|r| r["status"] != "failed")),
+        if i["independent_review"] == true && clear(i) {
+            2
+        } else if fixes == 0 {
+            1
+        } else {
+            0
+        },
+        match i["visual_review"]["state"].as_str().unwrap_or("") {
+            "checked" => 2,
+            "revise" => 0,
+            _ => 1,
+        },
+        checks.iter().filter(|r| r["status"] == "passed").count() as i64,
+        -fixes,
+    ]
+}
+
+pub fn prefer_saved(info: &Value, best: &Value) -> bool {
+    let prior = &best["info"];
+    prior.is_object()
+        && prior["cycle"] != info["cycle"]
+        && !(info["approved"] == true
+            && clear(info)
+            && info["independent_review"] == true
+            && info["check_state"] == "passed")
+        && (info["check_state"] != "passed" || rank(prior) > rank(info))
+}
+
+/// Protect the last recoverable bundle across rejected agent revisions too.
+/// Never use an older bundle to override a newly approved result.
+pub fn regressed(s: &Value, file_count: usize) -> bool {
+    let prior = &s["checked_draft"];
+    if !prior.is_object() {
+        return false;
+    }
+    let info = &s["info"];
+    let old = json!({"review_fixes":prior["fixes"],"visual_review":prior["visual_review"]});
+    let fixes = |v: &Value| v.as_array().map_or(0, Vec::len);
+    let before = fixes(&prior["fixes"]);
+    let after = fixes(&info["review_fixes"]);
+    let lost_visual =
+        prior["visual_review"]["state"] == "checked" && info["visual_review"]["state"] != "checked";
+    let lost_files = prior["entries"]
+        .as_array()
+        .is_some_and(|old| file_count < old.len());
+    (lost_files || lost_visual || rank(&old) > rank(info)) && after >= before
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compare_repairs_without_accepting_broken_work() {
+        let s = json!({"checked_draft":{"visual_review":{"state":"checked"},"fixes":["a"]},"info":{"visual_review":{"state":"unavailable"},"review_fixes":["b"]}});
+        assert!(regressed(&s, 0));
+        let saved = json!({"info":{"cycle":1,"independent_review":true,"visual_review":{"state":"checked"}}});
+        for defect in [
+            json!({"review_fixes":["bad"]}),
+            json!({"visual_review":{"state":"revise"}}),
+            json!({"platform_checks":[{"status":"failed"}]}),
+        ] {
+            let mut i =
+                json!({"cycle":2,"approved":true,"independent_review":true,"check_state":"passed"});
+            i.as_object_mut()
+                .unwrap()
+                .extend(defect.as_object().unwrap().clone());
+            assert!(prefer_saved(&i, &saved));
+        }
+    }
+    #[test]
+    fn visible_content_checks() {
+        let d = json!({"slides":[{"title":"cover"},{"title":"detail","visual":{"kind":"image"},"bullets":["x"],"notes":"critical context"},{"layout":"reserved"}],"sections":[{"heading":"data","table":[["a"]]}],"sheets":[{"name":"sample","rows":[["one","two"],[1]]}]});
+        let checks = inspect_document(&d);
+        assert_eq!(checks.as_array().unwrap().len(), 3);
+        assert_eq!(checks[0][1], 2);
+        assert_eq!(checks[0][2].as_array().unwrap().len(), 2);
+    }
+    #[test]
+    fn each_producer_has_a_brief() {
+        for (kind, formats, marker) in [
+            ("agent", vec![], "originals"),
+            ("run", vec![], "recovery"),
+            ("pilot", vec![], "interface"),
+            ("document", vec!["xlsx", "pdf", "pptx"], "units"),
+        ] {
+            let mut s = json!({"kind":kind,"info":{},"document_formats":formats});
+            let prompt = brief(&mut s, 2);
+            assert!(prompt.contains(marker) && prompt.contains("Independently"));
+            assert_eq!(s["info"]["production"]["version"], 11);
+            if kind == "document" {
+                assert!(prompt.contains("viewer") && prompt.contains("reader"));
+            }
+        }
+    }
+    #[test]
+    fn evidence_beats_recency() {
+        let prior = json!({"info":{"cycle":1,"visual_review":{"state":"checked"}}});
+        let mut now = json!({"cycle":2,"check_state":"passed","visual_review":{"state":"revise"}});
+        assert!(prefer_saved(&now, &prior));
+        now["independent_review"] = true.into();
+        now["approved"] = true.into();
+        assert!(prefer_saved(&now, &prior));
+        now["visual_review"]["state"] = "checked".into();
+        assert!(!prefer_saved(&now, &prior));
+        now["check_state"] = "failed".into();
+        assert!(prefer_saved(&now, &prior));
+    }
+}

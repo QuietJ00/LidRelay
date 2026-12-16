@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 INK = "#192F45"
 ACCENT = "#006C68"
+WASH = "#F1F6F7"
 
 
 @lru_cache(maxsize=32)
@@ -32,7 +33,7 @@ def figure(spec, index):
     labels = spec["labels"]
     if kind not in ("bar", "flow", "line", "timing", "paths", "fields") or not isinstance(labels, list) or not 2 <= len(labels) <= 7:
         raise ValueError("Expected 2–7 labels for diagram")
-    canvas = Image.new("RGB", (1440, 900), "#F1F6F7")
+    canvas = Image.new("RGB", (1440, 900), WASH)
     draw = ImageDraw.Draw(canvas)
 
     def label(x, y, text, width, size=42, color=INK, anchor="lm", bold=False):
@@ -100,7 +101,7 @@ def figure(spec, index):
         for i, text in enumerate(labels):
             y = 148 + (i + .5) * step
             if i:
-                draw.line((105, y-step, 105, y), "#80B9B4", 5)
+                draw.line((105, y-step, 105, y-36), ACCENT, 4)
             draw.ellipse((69, y-36, 141, y+36), ACCENT)
             label(105, y, str(i+1), 60, 36, "white", "mm", True)
             label(180, y, text, 1190)

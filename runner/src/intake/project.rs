@@ -539,32 +539,6 @@ fn artifact_base(base: &Path, db: &Value, context: &Context) -> Result<String, S
     Ok(id.to_owned())
 }
 
-fn rank(info: &Value) -> (bool, u8, u8, usize, std::cmp::Reverse<usize>) {
-    let checks = info["platform_checks"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let fixes = info["review_fixes"].as_array().map_or(0, Vec::len);
-    (
-        !checks.iter().any(|row| row["status"] == "failed"),
-        if info["independent_review"] == true {
-            2
-        } else {
-            u8::from(fixes == 0)
-        },
-        match text(&info["visual_review"]["state"]) {
-            "checked" => 2,
-            "revise" => 0,
-            _ => 1,
-        },
-        checks
-            .iter()
-            .filter(|row| row["status"] == "passed")
-            .count(),
-        std::cmp::Reverse(fixes),
-    )
-}
-
 fn result_snapshot(mut state: Value) -> Value {
     if !truth(&state["finished"]) {
         return state;
@@ -572,10 +546,7 @@ fn result_snapshot(mut state: Value) -> Value {
     let info = &state["info"];
     let best = &state["best_checked"];
     let checked = info["check_state"] == "passed";
-    let preferred = best.is_object()
-        && best["info"]["cycle"] != info["cycle"]
-        && !(truth(&info["approved"]) && truth(&info["independent_review"]) && checked)
-        && (!checked || rank(&best["info"]) > rank(info));
+    let preferred = crate::production::prefer_saved(info, best);
     let prior = if preferred {
         best
     } else if !checked {

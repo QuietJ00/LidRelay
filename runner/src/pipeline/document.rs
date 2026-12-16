@@ -45,26 +45,101 @@ pub(super) fn prompt(s: &Value, ix: usize, data: &mut Value, format: &str) -> St
         return format!("Work only on existing PowerPoint text. Read adjacent source_runs in order. Preserve meaning, language, numbers, citations, names, order, paragraph boundaries, and leading and trailing spaces. Avoid length increases. Do not add lines, markup or edits to unrelated runs. Formatting is handled locally. {format}");
     }
     data["formats"] = s["document_formats"].clone();
+    if let Some(raw) = s["files"]["document.json"].as_str() {
+        if let Ok(doc) = serde_json::from_str::<Value>(raw) {
+            data["editorial_checks"] = crate::production::inspect_document(&doc);
+        }
+    }
     let format = if ix < 2 {
         r#"Return JSON only {"summary":"brief","decisions":[],"remaining":[],"checks":[],"files":{"document.json":{"title":"..."}}}. Replace the title example with the complete document object. Return files:{} if no further changes are needed."#
     } else {
         format
     };
+    let deck = if list(&s["document_formats"]).contains(&json!("pptx")) {
+        r#"PPTX: choose one theme at the top level (forest, ink, amber, marine or plum) to match the brief. slides:[{"title":"...","layout":"...","bullets":["..."],"notes":"...","source":"..."}]. Count the cover. Use a short title (≤40 characters), 1–5 unnumbered lines ≤60 characters each. Design the visible slide to stand alone. Give each non-reserved slide a short contextual kicker (field kicker, ≤24 characters, no page numbers). Do not repeat it in title. For illustrated case or scene analysis use layout:"case", visual, caption (≤62 characters, explain the pivotal event using verified source material, not a literal description of a still; distinguish illustrative photos), and exactly three bullets with complete, distinct arguments (each 32–60 Korean characters when possible): explain the causal mechanism, compare to the user's specific problem, then propose a testable action. Optional labels: three parallel short subheads (≤16 characters) for these bullets. Do not invent a scene, observation or attribution. For a matrix use optional focus:[row,column] (one-based including headers) for a key cell. For comparisons give concrete mechanisms, thresholds or examples under each heading. Use substantive sentences rather than repeating the heading. No editorial directions, question numbers or placeholders on visible slides. For a user-reserved slide set layout:"reserved" with a title and bullets:[] only. Keep one idea per slide. Put extra context in optional speaker notes (≤4000 chars) and short verifiable source credits in source (≤80 chars). Avoid duplicating headlines, automatic numbering and filler.
+Compose by purpose: first slide is a cover with minimal metadata. For identification required in the upper right, put the exact verified name and affiliation in byline (≤40 characters). Never duplicate byline in bullets. Keep internal reference IDs in notes, use human-readable credits on screen. Use editorial for a short lead plus supporting evidence, steps only for ordered processes, compare for two sides (exactly four lines: left heading, left explanation, right heading, right explanation), body for one claim or a list. Use a native table via table:[["Axis","A","B"],["X","...","..."],["Y","...","..."]] plus short interpretation for a matrix or data comparison (2–5 rows and 2–4 columns including headers, ≤18 chars/cell, no visual on the same slide). When photographs are requested, use distinct relevant inspected images on the cover and across cases, with short credits and exact source URLs in notes if available. Never treat an illustrative still as evidence of an event it does not depict. Include substantive, ready-to-present notes. Use each scene to develop the argument rather than retell the plot. Avoid scaffolding, coaching instructions and placeholders in the final content. Keep slides reserved by the user editable and free of invented opinions. For case studies, connect a specific observed detail to a consequence and a decision. Keep repeated cases aligned. Carry the opening question into the conclusion: explain what changed, what to do and how to tell if it worked. Preserve the user's own conclusions and any slides explicitly reserved for them. Do not fabricate personal reactions. During revision retain stronger existing material unless a specific correction or requested change justifies replacement. Never substitute invented image IDs or describe a requested image as embedded when absent. Check evidence, missing assets, layout choice, consistency and unresolved placeholders during review."#
+    } else {
+        ""
+    };
     let role = [
         "Write a complete first draft.",
-        "Refine the draft using supplied evidence.",
+        "Edit the candidate for standalone readability. Act on the supplied editorial checks. Bring supporting evidence from speaker notes into the visible body. Rewrite tautologies, preserve factual details and respect all reserved work. Use the case structure for analytical photo sequences.",
         "Review the exact candidate without edits.",
         "Decide whether the deliverable meets the request. Consider the renderer result.",
     ][ix];
     format!(
         r#"{role} Use the user's language. Deliver the actual content. Respect lengths and exact slide counts. Do not invent sources. Preserve accepted work on revisions. Use plain text with no markup and no filenames except document.json.
-One object contains title, optional subtitle, and arrays for requested formats.
+One object contains title, optional subtitle, theme (marine, ink, amber, forest or plum) and arrays for requested formats. Choose one palette for the audience and keep it consistent across related files. Use headings that summarize the result. Place evidence next to the argument and supply units and column labels for data.
 pdf/docx/md/txt use sections:[{{"heading":"...","paragraphs":["..."],"bullets":["..."],"table":[["header"],["value"]]}}]. Each section needs content; tables are rectangular and at most six columns.
-pptx uses slides:[{{"title":"...","bullets":["..."]}}]. Use 1–5 lines of at most 60 characters, title at most 40. Count the title slide.
+{deck}
 xlsx uses sheets:[{{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}}]. Use up to 30 columns. Only SUM, AVERAGE, MIN, MAX and COUNT over a single local A1:B2 range are computed. No external links.
-For PDF/DOCX sections, PPTX slides and XLSX sheets supply an optional visual when useful and always include requested visuals. Use a verified image {{"kind":"image","id":"V1"}}, bar/line chart {{"kind":"bar","title":"...","labels":["A","B"],"values":[3,7]}}, flow {{"kind":"flow","title":"...","labels":["first","next"]}}, timing diagram {{"kind":"timing","title":"Cycles","labels":["load","use"],"rows":[["IF","EX"],["","IF"]]}}, paths with 2–4 nodes per row, or bit fields {{"kind":"fields","title":"Address","labels":["Tag","Set","Byte"],"widths":[22,6,4]}}. Use only supplied IDs, never paths. Use real values, units and short labels. With visuals use ≤20 Korean or 40 Latin characters per slide bullet.
+For PDF/DOCX sections, PPTX slides and XLSX sheets supply an optional visual when useful and always include requested visuals. Use a verified image {{"kind":"image","id":"V1"}}, bar/line chart {{"kind":"bar","title":"...","labels":["A","B"],"values":[3,7]}}, flow {{"kind":"flow","title":"...","labels":["first","next"]}}, timing diagram {{"kind":"timing","title":"Cycles","labels":["load","use"],"rows":[["IF","EX"],["","IF"]]}}, paths with 2–4 nodes per row, or bit fields {{"kind":"fields","title":"Address","labels":["Tag","Set","Byte"],"widths":[22,6,4]}}. Use only supplied IDs, never paths. Use real values, units and short labels. Use specific, clear sentences even with visuals. If the editorial checks flag a weakness, address it on the actual slide, section or sheet when warranted. Keep supporting detail in notes. Do not rely on notes for key evidence.
 {format}"#
     )
+}
+
+// Targeted repairs keep unrelated, previously checked material intact.
+// This is a bounded data transformation. It never accepts a path or code.
+pub(super) fn revision(s: &Value, answer: &Value) -> Result<Files> {
+    let Some(patch) = answer.get("repair") else {
+        return writes(answer);
+    };
+    if !s["slide_source"].is_null()
+        || !answer["files"].as_object().is_some_and(Map::is_empty)
+        || patch["base"] != digest_json(&s["files"])
+    {
+        return Err("Stale or ambiguous document revision".into());
+    }
+    let mut doc: Value = serde_json::from_str(
+        s["files"]["document.json"]
+            .as_str()
+            .ok_or("Missing base document")?,
+    )
+    .map_err(|_| "Invalid base document")?;
+    let items = list(&patch["items"]);
+    if !(1..=80).contains(&items.len()) {
+        return Err("Invalid repair count".into());
+    }
+    let mut seen = BTreeSet::new();
+    for row in items {
+        let group = str_at(&row["group"]);
+        let fields: &[&str] = match group {
+            "slides" => &[
+                "byline", "kicker", "labels", "caption", "focus", "title", "bullets", "layout",
+                "table", "notes", "source", "visual",
+            ],
+            "sections" => &["heading", "paragraphs", "bullets", "table", "visual"],
+            "sheets" => &["name", "rows", "visual"],
+            _ => return Err("Unknown repair group".into()),
+        };
+        let number = row["number"]
+            .as_u64()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or("Invalid item number")?;
+        if !seen.insert((group, number)) {
+            return Err("Duplicate document repair".into());
+        }
+        let current = doc[group]
+            .get_mut(number)
+            .and_then(Value::as_object_mut)
+            .ok_or("No such document item")?;
+        let edits = row["set"]
+            .as_object()
+            .filter(|e| !e.is_empty())
+            .ok_or("No changes")?;
+        for (key, value) in edits {
+            if !fields.contains(&key.as_str()) {
+                return Err("Unknown repair field".into());
+            }
+            if value.is_null() {
+                current.remove(key);
+            } else {
+                current.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    writes(&json!({"files":{"document.json":doc}}))
 }
 
 pub(super) fn writes(answer: &Value) -> Result<Files> {
@@ -279,6 +354,19 @@ pub(super) fn render_folder(s: &Value) -> Result<String> {
         .ok_or_else(|| "Invalid render directory".into())
 }
 
+// Share the document allowlist and checkpoint validation with read-only previews.
+pub(crate) fn working_folder(s: &Value, candidate: &Value) -> Result<String> {
+    validate_options(s)?;
+    let dir = render_folder(candidate)?;
+    let raw = candidate["files"]["document.json"]
+        .as_str()
+        .ok_or("Invalid document snapshot")?;
+    if digest(raw.as_bytes()) != str_at(&candidate["rendered"]["digest"]) {
+        return Err("Invalid document snapshot".into());
+    }
+    Ok(dir)
+}
+
 pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut artifacts = BTreeMap::new();
     if s["kind"] != "document"
@@ -287,14 +375,7 @@ pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>
     {
         return Ok(artifacts);
     }
-    validate_options(s)?;
-    let dir = render_folder(s)?;
-    let raw = s["files"]["document.json"]
-        .as_str()
-        .ok_or("Invalid document snapshot")?;
-    if digest(raw.as_bytes()) != str_at(&s["rendered"]["digest"]) {
-        return Err("Invalid document snapshot".into());
-    }
+    let dir = working_folder(s, s)?;
     for ext in list(&s["document_formats"]).iter().map(str_at) {
         let name = format!("document.{ext}");
         let path = job.join(&dir).join(&name);
@@ -313,6 +394,25 @@ pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scoped_repairs_preserve_siblings_and_reject_stale_edits() {
+        let doc = json!({"slides":[{"title":"one","notes":"keep"},{"title":"two"}],"sheets":[{"name":"data"}],"sections":[{"heading":"before"}]});
+        let s = json!({"files":{"document.json":doc.to_string()}});
+        let mut a = json!({"files":{},"repair":{"base":digest_json(&s["files"]),"items":[{"group":"slides","number":1,"set":{"title":"corrected"}},{"group":"sections","number":1,"set":{"heading":"after"}},{"group":"sheets","number":1,"set":{"name":"results"}}]}});
+        let out = revision(&s, &a).unwrap();
+        let updated: Value = serde_json::from_str(&out["document.json"]).unwrap();
+        assert_eq!(updated["slides"][0]["notes"], "keep");
+        assert_eq!(updated["slides"][1], doc["slides"][1]);
+        assert_eq!(updated["sections"][0]["heading"], "after");
+        assert_eq!(updated["sheets"][0]["name"], "results");
+        for invalid in [json!(0), json!(3), json!(-1)] {
+            let mut bad = a.clone();
+            bad["repair"]["items"][0]["number"] = invalid;
+            assert!(revision(&s, &bad).is_err());
+        }
+        a["repair"]["base"] = "stale".into();
+        assert!(revision(&s, &a).is_err());
+    }
 
     #[test]
     fn rendered_directory_survives_layout_checkpoint_and_publication() {
@@ -357,6 +457,19 @@ mod tests {
         fs::write(dir.join("document.txt"), "changed").unwrap();
         assert!(outputs(&job, &saved).is_err());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn deck_contract_reaches_writer_and_reviewer_without_changing_text_only_edits() {
+        let mut state = json!({"document_formats":["pptx"]});
+        for phase in 0..4 {
+            let text = prompt(&state, phase, &mut json!({}), "decision");
+            assert!(text.contains("native table") && text.contains("source credit"));
+        }
+        state["slide_source"] = json!("existing");
+        assert!(!prompt(&state, 1, &mut json!({}), "").contains("native table"));
+        state = json!({"document_formats":["pdf"]});
+        assert!(!prompt(&state, 0, &mut json!({}), "").contains("native table"));
     }
 
     #[test]

@@ -509,11 +509,7 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
         })
         .collect();
     let path = result_path(base, id)?;
-    let files = if truth(&s["finished"]) {
-        published_info(base, id)
-    } else {
-        Vec::new()
-    };
+    let files = available_info(base, id, &s);
     let screen_names: Vec<_> = array(&s["platform_images"]).iter().map(|r| &r[1]).collect();
     let baselines: Vec<_> = array(&s["baseline_images"])
         .iter()

@@ -6,38 +6,10 @@ use std::sync::LazyLock;
 pub(super) fn retained(s: &Value) -> Value {
     let i = &s["info"];
     let best = &s["best_checked"];
-    let rank = |i: &Value| {
-        let checks = array(&i["platform_checks"]);
-        (
-            checks.iter().all(|row| row["status"] != "failed"),
-            if i["independent_review"] == true {
-                2
-            } else if ruby_array(&i["review_fixes"]).is_empty() {
-                1
-            } else {
-                0
-            },
-            match string(&i["visual_review"]["state"]) {
-                "checked" => 2,
-                "revise" => 0,
-                _ => 1,
-            },
-            checks
-                .iter()
-                .filter(|row| row["status"] == "passed")
-                .count(),
-            -(ruby_array(&i["review_fixes"]).len() as i64),
-        )
-    };
     if !truth(&s["finished"]) {
         return s.clone();
     }
-    let prefer = truth(best)
-        && best["info"]["cycle"] != i["cycle"]
-        && !(truth(&i["approved"])
-            && truth(&i["independent_review"])
-            && i["check_state"] == "passed")
-        && (i["check_state"] != "passed" || rank(&best["info"]) > rank(i));
+    let prefer = crate::production::prefer_saved(i, best);
     let retained = if prefer {
         best
     } else if i["check_state"] != "passed" {
@@ -230,7 +202,7 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
             "permission":if s["kind"]=="agent" { state::permission(base,&s) } else { "manual" },
             "parent":s["parent_run"],"events":events(&s),"steering":steering,"id":id,"request":clean_str(prompt,30_000),
             "answer":clean_str(&answer,48_000),"attachments":either(&s["turn_files"],&json!([])),
-            "files":published_info(base,id)});
+            "files":available_info(base,id,&s)});
         if let Value::Object(data) = data {
             row.extend(data);
         }

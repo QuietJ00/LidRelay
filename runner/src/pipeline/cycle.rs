@@ -308,27 +308,7 @@ pub(super) fn remember(s: &mut Value) {
     }
 }
 
-fn rank(i: &Value) -> [i64; 5] {
-    let checks = list(&i["platform_checks"]);
-    let fixes = list(&i["review_fixes"]).len() as i64;
-    [
-        i64::from(checks.iter().all(|r| r["status"] != "failed")),
-        if yes(&i["independent_review"]) {
-            2
-        } else if fixes == 0 {
-            1
-        } else {
-            0
-        },
-        match str_at(&i["visual_review"]["state"]) {
-            "checked" => 2,
-            "revise" => 0,
-            _ => 1,
-        },
-        checks.iter().filter(|r| r["status"] == "passed").count() as i64,
-        -fixes,
-    ]
-}
+use crate::production::rank;
 pub(super) fn record(s: &mut Value) {
     if s["info"]["check_state"] != "passed" || !yes(&s["verified_once"]) {
         return;
@@ -350,10 +330,7 @@ pub(super) fn record(s: &mut Value) {
 pub(super) fn selected(s: &mut Value) -> Value {
     let i = &s["info"];
     let best = &s["best_checked"];
-    let use_best = !best.is_null()
-        && best["info"]["cycle"] != i["cycle"]
-        && !(yes(&i["approved"]) && yes(&i["independent_review"]) && i["check_state"] == "passed")
-        && (i["check_state"] != "passed" || rank(&best["info"]) > rank(i));
+    let use_best = crate::production::prefer_saved(i, best);
     let source = if use_best {
         best
     } else if i["check_state"] != "passed" {

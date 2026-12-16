@@ -167,6 +167,14 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
     } else {
         format!("{role}\n{format}\nFor requested browser testing, use lidrelay.ui.json steps with click, fill/value, visible or text (max 8). Preserve existing test scripts and dependencies. Report partial and skipped checks explicitly.")
     };
+    if s["kind"] == "document"
+        && ix < 2
+        && s["slide_source"].is_null()
+        && s["files"]["document.json"].is_string()
+    {
+        instructions.push_str(r#"
+For localized corrections prefer files:{} plus a top-level "repair":{"base":"copy current_file_digest exactly","items":[{"group":"slides","number":2,"set":{"title":"revised title"}}]}. Group is slides, sections or sheets. One edit per existing 1-based item. Set only changed fields, null removes a field. Never combine with full replacement. Use full replacement for structural changes."#);
+    }
     if ix == 3 && !s["mission"]["items"].is_null() {
         instructions.push_str("\nInclude goalEvidence, an array of exact excerpts from candidate files, in mission-goal order.");
     }
@@ -333,8 +341,9 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
         if !a["approve"].is_boolean() {
             return Err("approve must be true or false".into());
         }
-        if a.get("files")
-            .is_some_and(|v| !v.as_object().is_some_and(Map::is_empty))
+        if a.get("repair").is_some()
+            || a.get("files")
+                .is_some_and(|v| !v.as_object().is_some_and(Map::is_empty))
             || a.get("edits")
                 .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
         {
@@ -352,7 +361,7 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
         }
     } else {
         let mut writes = if s["kind"] == "document" {
-            document::writes(&a)?
+            document::revision(s, &a)?
         } else {
             file_map(&a["files"])?
         };

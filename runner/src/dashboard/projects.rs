@@ -271,14 +271,10 @@ fn project_list(base: &Path, db: &Value, ids: &[String]) -> Value {
                 label.push_str(&format!(" · 검토 의견 {count}건"));
             }
             let finished = s["finished"] == true;
-            let outputs: Vec<_> = if finished {
-                published_info(base, id)
-                    .into_iter()
-                    .map(|r| r["name"].clone())
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let outputs: Vec<_> = available_info(base, id, &s)
+                .into_iter()
+                .map(|r| r["name"].clone())
+                .collect();
             Some(
                 json!({"outputs":outputs,"id":id,"thread":root,"folder":t["folder"],"title":t["title"],
                 "solo":s["model_policy"]["solo"],"pinned":t["pinned"],"archived":m["archived"]==true,"finished":finished,"attemptID":s["attempt_id"],

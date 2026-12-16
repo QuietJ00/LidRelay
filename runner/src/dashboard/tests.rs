@@ -523,3 +523,58 @@ fn research_timeline_uses_actual_get_receipts() {
         json!([{"id":"W1","url":"https://www.python.org/","cited":true}])
     );
 }
+
+#[test]
+fn unfinished_document_can_be_downloaded_before_and_after_stop_without_resuming() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "running", false);
+    let folder = "render-1234567890abcdef";
+    let root = f.dir(ID).join(folder);
+    fs::create_dir(&root).unwrap();
+    let path = root.join("document.pptx");
+    fs::write(&path, b"snapshot").unwrap();
+    let h = sha("snapshot");
+    let req = json!({"id":ID,"index":0,"sha":h});
+    s["kind"] = json!("document");
+    s["document_formats"] = json!(["pptx"]);
+    s["info"]["mode"] = json!("document");
+    s["info"]["check_state"] = json!("passed");
+    s["info"]["verification"] = json!("passed: renderer");
+    s["files"] = json!({"document.json":"{}"});
+    s["rendered"] = json!({"dir":folder,"digest":sha("{}")});
+    s["info"]["artifacts"] = json!({"document.pptx":h,"../a":h});
+    s["verified_once"] = json!(true);
+    for st in ["running", "interrupted", "failed", "paused_quota"] {
+        s["info"]["status"] = json!(st);
+        f.put(ID, &s);
+        let detail = f.reply(&["detail", ID], Value::Null);
+        assert_eq!(detail["files"][0]["working"], true);
+        assert_eq!(detail["finished"], false);
+        f.project(json!({"action":"list"}));
+        let timeline = f.project(json!({"action":"timeline","thread":ID}));
+        assert_eq!(timeline["turns"][0]["files"], detail["files"]);
+        assert_eq!(f.raw(&["download"], req.clone()).unwrap(), b"snapshot");
+        assert_eq!(state::snapshot(&f.base, ID).unwrap(), s);
+    }
+    assert!(f
+        .raw(&["download"], json!({"id":ID,"index":0,"sha":sha("other")}))
+        .is_err());
+    fs::write(&path, b"tampered").unwrap();
+    assert!(f.raw(&["download"], req.clone()).is_err());
+    fs::remove_file(&path).unwrap();
+    symlink(f.dir(ID).join("checkpoint.json"), &path).unwrap();
+    assert!(f.raw(&["download"], req.clone()).is_err());
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, b"snapshot").unwrap();
+    s["last_pass"] = json!({"files":s["files"],"rendered":s["rendered"],"info":s["info"]});
+    s["verified_once"] = json!(false);
+    s["files"]["document.json"] = json!("new revision");
+    f.put(ID, &s);
+    assert_eq!(f.raw(&["download"], req.clone()).unwrap(), b"snapshot");
+    s["last_pass"]["rendered"]["dir"] = json!("../refs");
+    f.put(ID, &s);
+    assert!(f.raw(&["download"], req.clone()).is_err());
+    s["finished"] = json!(true);
+    f.put(ID, &s);
+    assert!(f.raw(&["download"], req).is_err());
+}
