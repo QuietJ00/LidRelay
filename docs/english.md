@@ -59,7 +59,7 @@ The remote runner lives in `~/.local/share/lidrelay`. Results go to `~/LidRelay-
 
 ### SSH reconnection
 
-When authentication is needed, select **Authenticate in Terminal**. **Save passphrase in Keychain** is selected by default. Enter the passphrase in Terminal. Apple's SSH client uses the configured private key file and verifies a fresh connection with the agent disabled. The app remembers only the choice for that host alias. It does not edit SSH configuration or store passphrases. The login keychain must be unlocked. A changed key or a locked keychain can require authentication again.
+When authentication is needed, select **Authenticate in Terminal**. **Save passphrase in Keychain** is selected by default. Enter the passphrase in Terminal. Apple's SSH client uses the configured private key file and verifies a fresh connection with the agent disabled. The app remembers only the choice for that host alias. It does not edit SSH configuration or store passphrases. macOS may store the passphrase when it unlocks the key, even if the server later refuses access. The login keychain must be unlocked. A changed key or a locked keychain can require authentication again.
 
 Clear the checkbox to use the SSH agent for one hour instead. This does not remove an existing Keychain entry. For hardware tokens and agent-only accounts, use your normal agent. Existing SSH settings apply until a successful choice. A host key warning requires separate fingerprint verification.
 

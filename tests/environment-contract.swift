@@ -186,7 +186,7 @@ func isolatedDraftRoot() throws -> URL {
     for remember in [true, false] {
         let script = Endpoint.authenticationScript(for: "test-host", remember: remember)!
         let commands = script.split(separator: "\n").filter { $0.hasPrefix("/usr/bin/ssh ") }
-        precondition(commands.count == (remember ? 2 : 1))
+        precondition(commands.count == 2)
         precondition(commands[0].contains("-oBatchMode=no"))
         for line in commands {
             for argument in ["StrictHostKeyChecking=yes", "ForwardAgent=no", "ClearAllForwardings=yes",
@@ -200,17 +200,19 @@ func isolatedDraftRoot() throws -> URL {
                 precondition(line.contains("UseKeychain=no") && line.contains("AddKeysToAgent=1h"))
             }
         }
-        if remember { precondition(commands[1].contains("-oBatchMode=yes")) }
+        precondition(commands[1].contains("-oBatchMode=yes"))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let ok = file.appendingPathExtension("ok"), done = file.appendingPathExtension("done")
         defer { try? FileManager.default.removeItem(at: ok); try? FileManager.default.removeItem(at: done) }
         let pid = file.appendingPathExtension("pid")
         defer { try? FileManager.default.removeItem(at: pid) }
-        precondition(!Endpoint.promptIsOpen(file))
+        let expired = ContinuousClock.now - .seconds(1)
+        precondition(!Endpoint.shouldWait(file, deadline: expired))
+        precondition(Endpoint.shouldWait(file, deadline: ContinuousClock.now + .seconds(60)))
         try Data("-1".utf8).write(to: pid)
         precondition(!Endpoint.promptIsOpen(file))
         try Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to: pid)
-        precondition(Endpoint.promptIsOpen(file))
+        precondition(Endpoint.shouldWait(file, deadline: expired))
         let before = Endpoint.remembers("test-host", defaults: defaults)
         let waiting = try Endpoint.finishAuthentication(file, alias: "test-host", remember: remember, defaults: defaults)
         precondition(!waiting)

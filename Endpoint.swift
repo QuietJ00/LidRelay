@@ -62,7 +62,7 @@ enum Endpoint {
         let options = remember
             ? "-oUseKeychain=yes -oIdentityAgent=none -oAddKeysToAgent=no"
             : "-oUseKeychain=no -oAddKeysToAgent=1h"
-        let verify = remember ? "\(ssh) \(options) -oBatchMode=yes -- \(alias) true" : "true"
+        let verify = "\(ssh) \(options) -oBatchMode=yes -- \(alias) true"
         return """
         #!/bin/sh
         set -e
@@ -93,6 +93,10 @@ enum Endpoint {
         return kill(pid, 0) == 0
     }
 
+    static func shouldWait(_ file: URL, deadline: ContinuousClock.Instant) -> Bool {
+        ContinuousClock.now < deadline || promptIsOpen(file)
+    }
+
     @MainActor static func authenticate(_ alias: String, remember: Bool) async throws {
         guard let script = authenticationScript(for: alias, remember: remember) else { throw CocoaError(.fileWriteInvalidFileName) }
         let fm = FileManager.default
@@ -108,7 +112,7 @@ enum Endpoint {
         repeat {
             if try finishAuthentication(file, alias: alias, remember: remember) { return }
             try await Task.sleep(nanoseconds: 500_000_000)
-        } while ContinuousClock.now < startupDeadline || promptIsOpen(file)
+        } while shouldWait(file, deadline: startupDeadline)
         if try !finishAuthentication(file, alias: alias, remember: remember) { throw AuthenticationError.timedOut }
     }
 
