@@ -204,6 +204,13 @@ func isolatedDraftRoot() throws -> URL {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let ok = file.appendingPathExtension("ok"), done = file.appendingPathExtension("done")
         defer { try? FileManager.default.removeItem(at: ok); try? FileManager.default.removeItem(at: done) }
+        let pid = file.appendingPathExtension("pid")
+        defer { try? FileManager.default.removeItem(at: pid) }
+        precondition(!Endpoint.promptIsOpen(file))
+        try Data("-1".utf8).write(to: pid)
+        precondition(!Endpoint.promptIsOpen(file))
+        try Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to: pid)
+        precondition(Endpoint.promptIsOpen(file))
         let before = Endpoint.remembers("test-host", defaults: defaults)
         let waiting = try Endpoint.finishAuthentication(file, alias: "test-host", remember: remember, defaults: defaults)
         precondition(!waiting)
@@ -218,6 +225,7 @@ func isolatedDraftRoot() throws -> URL {
         precondition(success)
         let reopened = UserDefaults(suiteName: suite)!
         precondition(Endpoint.remembers("other", defaults: reopened) == nil)
+        precondition(Endpoint.remembers("TEST-HOST", defaults: reopened) == nil)
         let args = Endpoint.connectionArguments("test-host", defaults: reopened)
         precondition(args.contains(remember ? "-oUseKeychain=yes" : "-oUseKeychain=no"))
         precondition(args.contains("-oBatchMode=yes") && args.contains("-oStrictHostKeyChecking=yes"))

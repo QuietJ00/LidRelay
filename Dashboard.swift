@@ -120,7 +120,7 @@ final class Store:ObservableObject {
     @MainActor static func authenticationAlert(_ host: String, defaults: UserDefaults = .standard) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = String(format: tr("‘%@’에 SSH로 연결할까요?"), host)
-        alert.informativeText = tr("터미널에서 키 암호를 입력하세요. 저장하지 않으면 1시간만 유지됩니다.")
+        alert.informativeText = tr("터미널에서 키 암호를 입력하세요. 저장하지 않으면 새 키는 1시간만 등록됩니다.")
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = tr("이 Mac의 키체인에 저장")
         alert.suppressionButton?.state = (Endpoint.remembers(host, defaults: defaults) ?? true) ? .on : .off

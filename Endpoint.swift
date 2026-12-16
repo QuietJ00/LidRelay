@@ -37,7 +37,7 @@ enum Endpoint {
     }
 
     // No preference means an existing host still follows the user's SSH config.
-    private static func preference(_ alias: String) -> String { "sshKeychain." + alias.lowercased() }
+    private static func preference(_ alias: String) -> String { "sshKeychain." + alias }
     static func remembers(_ alias: String, defaults: UserDefaults = .standard) -> Bool? {
         defaults.object(forKey: preference(alias)) as? Bool
     }
@@ -67,6 +67,7 @@ enum Endpoint {
         #!/bin/sh
         set -e
         trap '/usr/bin/touch "$0.done"' EXIT
+        echo "$$" > "$0.pid"
         \(ssh) \(options) -oBatchMode=no -- \(alias) true
         \(verify)
         /usr/bin/touch "$0.ok"
@@ -84,6 +85,14 @@ enum Endpoint {
         return true
     }
 
+    // A live Terminal prompt can outlast the startup timeout. Signal 0 only
+    // checks whether the command's shell still exists.
+    static func promptIsOpen(_ file: URL) -> Bool {
+        guard let text = try? String(contentsOf: file.appendingPathExtension("pid"), encoding: .utf8),
+              let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return false }
+        return kill(pid, 0) == 0
+    }
+
     @MainActor static func authenticate(_ alias: String, remember: Bool) async throws {
         guard let script = authenticationScript(for: alias, remember: remember) else { throw CocoaError(.fileWriteInvalidFileName) }
         let fm = FileManager.default
@@ -95,11 +104,12 @@ enum Endpoint {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
         _ = try await NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: .init())
-        for _ in 0..<360 {
+        let startupDeadline = ContinuousClock.now + .seconds(180)
+        repeat {
             if try finishAuthentication(file, alias: alias, remember: remember) { return }
             try await Task.sleep(nanoseconds: 500_000_000)
-        }
-        throw AuthenticationError.timedOut
+        } while ContinuousClock.now < startupDeadline || promptIsOpen(file)
+        if try !finishAuthentication(file, alias: alias, remember: remember) { throw AuthenticationError.timedOut }
     }
 
     @MainActor static func configure(initial: Bool = false) {
