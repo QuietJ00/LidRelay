@@ -570,6 +570,7 @@ pub(super) fn review_samples(base: &Path, job: &Path, s: &mut Value) -> Result<(
         let excluded = ["CLAUDE".to_owned(), "ANTIGRAVITY".to_owned()];
         let response = phase::ask(base, s, 2, "시각 검토", &prompt, &images, &excluded);
         crate::check(base, s)?;
+        phase::continue_after_optional_check(s);
         if let Ok(value) = response {
             let pages = list(&value["pages"]);
             if pages.len() == ids.len()
