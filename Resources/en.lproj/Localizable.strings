@@ -806,3 +806,9 @@
 "전송 대기를 취소한 뒤 삭제하세요." = "Cancel the pending send before deleting.";
 "초안이 남아 있습니다. 휴지통에서 대화를 복원하세요." = "Your draft was kept. Restore the conversation from Trash.";
 "삭제를 확인하지 못했습니다. 목록을 새로고침하세요." = "Deletion wasn’t confirmed. Refresh the list.";
+"원래 요청을 찾지 못했습니다." = "Couldn’t find the original request.";
+"새 작업의 초안이나 전송 상태를 확인하세요." = "Check the new task for a draft or pending send.";
+"요청 접수를 확인하지 못했습니다." = "Couldn’t confirm that the request was received.";
+"이전 작업이 중단됐습니다. 작업을 재개하거나 전송 대기를 취소하세요." = "The previous task stopped. Resume it or cancel the pending send.";
+"중단된 작업입니다." = "This task has stopped.";
+"초안을 새 작업으로 이동" = "Move Draft to New Task";

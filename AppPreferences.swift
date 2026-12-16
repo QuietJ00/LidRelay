@@ -447,7 +447,9 @@ private struct EnvironmentEditor: View {
                             .monospacedDigit()
                         Spacer()
                         if updater.busy { ProgressView().controlSize(.small) }
-                        Button("업데이트 확인") { updater.check(manual:true) }.disabled(updater.busy)
+                        if !updater.ready {
+                            Button("업데이트 확인") { updater.check(manual:true) }.disabled(updater.busy)
+                        }
                     }
                     if !updater.status.isEmpty {
                         Text(updater.status).font(.caption).foregroundStyle(.secondary)

@@ -211,5 +211,57 @@ private func checkPartialRestore() throws {
     ok = try await studio.trashThread("no-draft", folder: "", choice: .plain) { true }
     precondition(ok)
     print("PASS trash, draft move/discard, pending sends, conflicts and original files")
+
+    let stopped = Conversation(id: "job", thread: "thread", folder: "other", title: "Test",
+        status: "interrupted", label: "", profile: "deep", pinned: false, archived: false, finished: false, time: 1)
+    studio.jobs = [stopped]
+    studio.sending = true
+    studio.open(stopped, refreshNow: false)
+    precondition(studio.selected == nil)
+    studio.showReceipt(stopped.id, refreshNow: false)
+    precondition(studio.current == stopped && studio.sending)
+    studio.sending = false
+    studio.error = "action failed"
+    studio.didSync("offline")
+    studio.didSync()
+    precondition(studio.error == "action failed" && studio.syncError.isEmpty)
+    let held = studio.draft
+    held.text = "move me"
+    held.files = [attachment]
+    held.pending = "pending"
+    held.waitFor = "files"
+    let outcome = await studio.deliver(held, probe: false)
+    precondition(outcome == nil && !held.problem.isEmpty && held.pending != nil)
+    studio.moveStoppedDraft()
+    precondition(studio.selected == stopped.thread)
+    held.cancelPending()
+    studio.moveStoppedDraft()
+    precondition(studio.selected == nil && studio.draftKey == "new-other" && studio.draft.text == "move me")
+    precondition(studio.draft.files == [attachment] && studio.jobs == [stopped])
+    studio.changeFolder("project")
+    precondition(studio.draftKey == "new-other" && studio.drafts[key] === moved)
+
+    studio.changeFolder("free")
+    precondition(studio.draftKey == "new-free" && studio.draft.text == "move me" && studio.draft.files == [attachment])
+    precondition(studio.drafts["new-other"] == nil)
+    do {
+        try DraftShelf.insert(studio.draft.record)
+        preconditionFailure("Existing draft overwritten")
+    } catch {}
+    let older = PublishedFile(name: "a.pdf", bytes: 8, sha: "first")
+    let newer = PublishedFile(name: "a.pdf", bytes: 8, sha: "second")
+    let savedFile = FileDownloads.Saved(older, attachment)
+    precondition(savedFile.current(older) == attachment && savedFile.current(newer) == nil)
+    let upload = try Submission.read([attachment])[0]
+    try Data("replaced".utf8).write(to: attachment, options: .atomic)
+    precondition(savedFile.current(older) == nil)
+    do {
+        try upload.stream(FileHandle.nullDevice)
+        preconditionFailure("Accepted a replaced attachment")
+    } catch is Submission.Issue {}
+    let available = SoloChoice.choices("CLAUDE", rows: ["model-a": ["high"]])
+    precondition(SoloCatalog.fallback(available) == available.first && !available.isEmpty)
+    precondition(SoloCatalog.fallback([]) == nil)
+    print("PASS receipt navigation, stopped draft, sync, download freshness, attachment identity and Solo fallback")
 }
 #endif

@@ -19,7 +19,8 @@ struct UpdateRecord: Codable {
     static let shared = AppUpdater()
     @Published var busy = false
     @Published var status = ""
-    private var staged: URL?
+    @Published private var staged: URL?
+    var ready: Bool { staged != nil }
     private var executableHash = ""
     private var manualInstall = false
     private nonisolated static let root = "https://github.com/QuietJ00/LidRelay/releases/latest/download/"

@@ -75,7 +75,9 @@ struct QueueBar: View {
     @PanelState private var inspect = false
     var body: some View {
         HStack(spacing: 8) {
-            if model.current?.finished == true {
+            if model.current?.stopped == true {
+                EmptyView()
+            } else if model.current?.finished == true {
                 Text("후속 작업").foregroundStyle(.secondary)
             } else {
                 Menu {

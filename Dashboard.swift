@@ -83,6 +83,11 @@ func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((Fil
     }
     p.waitUntilExit()
     group.wait()
+    #if !LOCAL_ONLY
+    if p.terminationStatus == 255 {
+        return (nil, Endpoint.issue(255, String(decoding: streams.diagnostics, as: UTF8.self)))
+    }
+    #endif
     if streams.uploadFailed {
         return (nil, "전송이 중단됐습니다. 작업 목록과 첨부 파일을 확인하세요.")
     }
@@ -112,8 +117,8 @@ final class Store:ObservableObject {
     var problem:String? {errors["jobs"] ?? errors["usage"]}
     #if !LOCAL_ONLY
     @Published private(set) var authenticating = false
-    @MainActor func authenticateSSH() {
-        guard !authenticating, problem == Endpoint.authIssue, let host = Endpoint.host else { return }
+    @MainActor func authenticateSSH(issue: String? = nil, finished: @escaping @MainActor () -> Void = {}) {
+        guard !authenticating, (issue ?? problem) == Endpoint.authIssue, let host = Endpoint.host else { return }
         let alert = NSAlert()
         alert.messageText = String(format: tr("‘%@’에 SSH로 연결할까요?"), host)
         alert.informativeText = tr("터미널에서 키 암호를 입력하세요. 새로 등록되는 키는 SSH 에이전트에 1시간 동안 유지됩니다.")
@@ -124,7 +129,9 @@ final class Store:ObservableObject {
         Task {
             defer {
                 authenticating = false
+                RelaySession.shared.reset()
                 refreshAfterChange()
+                finished()
                 if busy.contains("usage") { pendingUsage.formUnion(enabled) } else { refresh("usage") }
             }
             do { try await Endpoint.authenticate(host) }
