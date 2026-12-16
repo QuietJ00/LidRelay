@@ -98,13 +98,14 @@ def figure(spec, index):
             x+=w
     elif kind == "flow":
         step = 690 / n
+        radius=min(48, round(step*.37))
         for i, text in enumerate(labels):
             y = 148 + (i + .5) * step
             if i:
-                draw.line((105, y-step, 105, y-36), ACCENT, 4)
-            draw.ellipse((69, y-36, 141, y+36), ACCENT)
-            label(105, y, str(i+1), 60, 36, "white", "mm", True)
-            label(180, y, text, 1190)
+                draw.line((105, y-step+radius, 105, y-radius), ACCENT, 4)
+            draw.ellipse((105-radius, y-radius, 105+radius, y+radius), ACCENT)
+            label(105, y, str(i+1), 66, radius, "white", "mm", True)
+            label(196, y, text, 1170, 59, bold=True)
     else:
         values = spec["values"]
         if not isinstance(values, list) or len(values) != n or not all(

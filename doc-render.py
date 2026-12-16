@@ -265,6 +265,7 @@ def pptx(path):
                 east.set('typeface',font)
                 paragraph.font._element.append(east)
 
+    case_run=0
     for i,s in enumerate(slides,1):
         slide = doc.slides.add_slide(doc.slide_layouts[6])
         heading = string(s['title'])
@@ -280,6 +281,8 @@ def pptx(path):
         compare = not img and not cover and layout=='compare' and len(lines) in (2,4)
         section = not img and not cover and not compare and not statement and (
             layout=='editorial' or (layout not in ('body','steps') and units(lines[0])<=50))
+        case=bool(not cover and img and s['visual']['kind']=='image' and s.get('caption') and len(lines)==3)
+        case_run=case_run+1 if case else 0
         dark=cover or compare
         bg = 'FFFFFF' if s.get('table') else ink if dark else wash if statement else 'FCFBF8'
         if s.get('table'): dark=False
@@ -323,20 +326,23 @@ def pptx(path):
                 stack(lines,54,318,398,162,19,light)
                 w,h=fit(img,444,410)
                 slide.shapes.add_picture(img[0],Pt(684-w/2),Pt(273-h/2),Pt(w),Pt(h))
-            elif s.get('caption') and len(lines)==3:
+            elif case:
                 box(54,53,852,82,heading,32,ink,True)
                 caption=string(s['caption'])
                 check(len(caption)<=90,'Shorten caption')
+                # Keep the reading order in the XML. Mirror consecutive cases as spreads.
+                mirror=s.get('image_side')=='right' or (s.get('image_side')!='left' and case_run%2==0)
+                photo_x,copy_x=(489,54) if mirror else (54,504)
                 w,h=fit(img,417,244)
-                slide.shapes.add_picture(img[0],Pt(54+(417-w)/2),Pt(138+(244-h)/2),Pt(w),Pt(h))
-                box(54,392,417,86,caption,17,ink,True)
+                slide.shapes.add_picture(img[0],Pt(photo_x+(417-w)/2),Pt(138+(244-h)/2),Pt(w),Pt(h))
+                box(photo_x,392,417,86,caption,17,ink,True)
                 labels=s.get('labels')
                 if not isinstance(labels,list) or len(labels)!=3: labels=['01','02','03']
                 for j,(label,line) in enumerate(zip(labels,lines)):
                     y=137+j*115
-                    rule(504,y,401,accent if j==2 else 'AAB1B5')
-                    box(504,y+7,401,23,string(str(label)),15,accent,True)
-                    box(504,y+32,401,80,line,19,ink,j==2)
+                    rule(copy_x,y,401,accent if j==2 else 'AAB1B5')
+                    box(copy_x,y+7,401,23,string(str(label)),15,accent,True)
+                    box(copy_x,y+32,401,80,line,19,ink,j==2)
             else:
                 box(54,54,852,84,heading,32,ink,True)
                 w,h=fit(img,428,325)
@@ -355,14 +361,16 @@ def pptx(path):
             box(56,106,848,149,heading,42,ink,True)
             box(58,287,820,177,lines[0],30,accent)
         elif compare:
-            box(54,54,852,108,heading,35,'FFFFFF',True)
+            box(54,54,852,104,heading,35,'FFFFFF',True)
             stride = len(lines)//2
             for n,x in enumerate((54,506)):
                 group = lines[n*stride:(n+1)*stride]
-                rule(x,177,397,light)
-                box(x,191,397,96,group[0],27,light,True)
+                rule(x,164,397,light)
+                box(x,180,397,85,group[0],27,light,True)
                 if stride==2:
-                    box(x,290,397,180,group[1],21,'FFFFFF')
+                    box(x,266,397,134,group[1],22,'FFFFFF')
+            if s.get('takeaway'):
+                box(54,405,852,75,string(s['takeaway']),21,light,True)
         elif section and sum(units(v) for v in lines[1:])<=360:
             box(54,56,346,222,heading,35,ink,True)
             box(55,301,345,161,lines[0],20,accent,True)

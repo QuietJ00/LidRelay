@@ -70,6 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
         dict(title='검토 결과',layout='editorial',bullets=['핵심 내용','확인한 사실']),
         dict(title='자료로 현장을 확인한다',kicker='근거',layout='case',caption='현장에서 촬영한 사진',
              visual=photo,bullets=['현장 기록 대조 결과가 일치한다.','추가 표본이 필요하다.','다음 주에 같은 위치에서 재측정한다.']),
+        dict(title='교차 검토',layout='case',caption='두 번째 현장',visual=photo,bullets=['사례','차이','결정']),
         dict(title='직접 작성',layout='reserved',bullets=[]),
         dict(title='결론',bullets=['다음 주에 1차 시험을 진행한다.'])])
     def render():
@@ -81,6 +82,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(slides)==len(deck['slides'])
     assert any(x.has_text_frame and x.text=='연구팀' and x.left.pt>450 and x.top.pt<40 for x in slides[0].shapes)
     assert slides[1].notes_slide.notes_text_frame.text=='발표 메모'
+    assert next(x.left for x in slides[6].shapes if x.shape_type==13)<next(x.left for x in slides[7].shapes if x.shape_type==13)
     assert any(x.has_table and x.table.cell(2,2).text=='2' for x in slides[2].shapes)
     assert any(x.has_text_frame and x.text=='자료 1' for x in slides[1].shapes)
     for i,slide in enumerate(slides):

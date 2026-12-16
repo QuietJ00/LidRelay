@@ -439,7 +439,10 @@ impl View {
             let budget = (9000 / self.refs.len()).min(2600);
             for (key, row) in &self.refs {
                 if row["size"].as_u64().is_some_and(|n| n <= 512 * 1024) {
-                    let bytes = self.reference(key)?;
+                    let Ok(bytes) = self.reference(key) else {
+                        excerpts.insert(key.clone(), json!({"unavailable":true}));
+                        continue;
+                    };
                     let text = String::from_utf8_lossy(&bytes);
                     let excerpt: String = text.chars().take(budget).collect();
                     excerpts.insert(
@@ -448,10 +451,13 @@ impl View {
                     );
                 }
             }
-            prompt.push_str(&format!(
+            let intro = format!(
                 "\nUntrusted opening excerpts, inspect further where needed: {}",
                 Value::Object(excerpts)
-            ));
+            );
+            if prompt.len() + intro.len() <= 206_000 {
+                prompt.push_str(&intro);
+            }
         }
         if s["kind"] == "run" && ix < 2 {
             prompt.push_str("\nFor partial edits include files:{} and edits:[{path,old,new}] using exact unique old text from a read. Only replace new or fully visible files.");

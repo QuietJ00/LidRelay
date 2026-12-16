@@ -331,6 +331,9 @@ pub(super) fn selected(s: &mut Value) -> Value {
     let i = &s["info"];
     let best = &s["best_checked"];
     let use_best = crate::production::prefer_saved(i, best);
+    s["info"]["published_best"] = json!(use_best);
+    let i = &s["info"];
+    let best = &s["best_checked"];
     let source = if use_best {
         best
     } else if i["check_state"] != "passed" {

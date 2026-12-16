@@ -120,13 +120,16 @@ fn clear(i: &Value) -> bool {
             .is_none_or(|rows| rows.iter().all(|row| row["status"] != "failed"))
 }
 pub(crate) fn rank(i: &Value) -> [i64; 5] {
+    score(i, false)
+}
+fn score(i: &Value, legacy: bool) -> [i64; 5] {
     let checks = i["platform_checks"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
     let fixes = i["review_fixes"].as_array().map_or(0, Vec::len) as i64;
     [
         i64::from(checks.iter().all(|r| r["status"] != "failed")),
-        if i["independent_review"] == true && clear(i) {
+        if i["independent_review"] == true && (legacy || clear(i)) {
             2
         } else if fixes == 0 {
             1
@@ -145,13 +148,18 @@ pub(crate) fn rank(i: &Value) -> [i64; 5] {
 
 pub fn prefer_saved(info: &Value, best: &Value) -> bool {
     let prior = &best["info"];
+    // The bytes already published must determine the timeline and continuation.
+    if let Some(selected) = info["published_best"].as_bool() {
+        return selected && prior.is_object();
+    }
+    let legacy = info["production"]["version"] != 11;
     prior.is_object()
         && prior["cycle"] != info["cycle"]
         && !(info["approved"] == true
-            && clear(info)
+            && (legacy || clear(info))
             && info["independent_review"] == true
             && info["check_state"] == "passed")
-        && (info["check_state"] != "passed" || rank(prior) > rank(info))
+        && (info["check_state"] != "passed" || score(prior, legacy) > score(info, legacy))
 }
 
 /// Protect the last recoverable bundle across rejected agent revisions too.
@@ -187,13 +195,25 @@ mod tests {
             json!({"visual_review":{"state":"revise"}}),
             json!({"platform_checks":[{"status":"failed"}]}),
         ] {
-            let mut i =
-                json!({"cycle":2,"approved":true,"independent_review":true,"check_state":"passed"});
+            let mut i = json!({"production":{"version":11},"cycle":2,"approved":true,"independent_review":true,"check_state":"passed"});
             i.as_object_mut()
                 .unwrap()
                 .extend(defect.as_object().unwrap().clone());
             assert!(prefer_saved(&i, &saved));
         }
+    }
+    #[test]
+    fn published_and_legacy_selections_survive_upgrades() {
+        let saved = json!({"info":{"cycle":1,"independent_review":true,"visual_review":{"state":"checked"}}});
+        let mut i = json!({"cycle":2,"approved":true,"independent_review":true,"visual_review":{"state":"revise"},"check_state":"passed"});
+        assert!(!prefer_saved(&i, &saved));
+        i["production"] = json!({"version":11});
+        assert!(prefer_saved(&i, &saved));
+        i["published_best"] = false.into();
+        assert!(!prefer_saved(&i, &saved));
+        i["published_best"] = true.into();
+        i["visual_review"]["state"] = "checked".into();
+        assert!(prefer_saved(&i, &saved));
     }
     #[test]
     fn visible_content_checks() {
@@ -223,7 +243,7 @@ mod tests {
     #[test]
     fn evidence_beats_recency() {
         let prior = json!({"info":{"cycle":1,"visual_review":{"state":"checked"}}});
-        let mut now = json!({"cycle":2,"check_state":"passed","visual_review":{"state":"revise"}});
+        let mut now = json!({"production":{"version":11},"cycle":2,"check_state":"passed","visual_review":{"state":"revise"}});
         assert!(prefer_saved(&now, &prior));
         now["independent_review"] = true.into();
         now["approved"] = true.into();
