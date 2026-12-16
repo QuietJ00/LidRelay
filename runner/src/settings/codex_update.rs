@@ -280,7 +280,7 @@ fn launch(s: &Settings, id: &str, target: &str, auto: bool) -> Result<()> {
     }
     let shared = unsafe { File::from_raw_fd(fd) };
     let mut cmd = process::command(s, &runner, &s.base);
-    cmd.arg("projects")
+    cmd.args(["menu", "toolchain"])
         .process_group(0)
         .stdin(input)
         .stdout(Stdio::null())

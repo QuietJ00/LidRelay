@@ -1,4 +1,5 @@
 """No user credentials or network. Drive both installed layouts as a client would."""
+import fcntl
 import hashlib
 import json
 import os
@@ -55,6 +56,54 @@ def wait(predicate, process=None, timeout=12):
             raise AssertionError((process.returncode,process.stderr.read()[:400]))
         time.sleep(.04)
     raise AssertionError('Timeout')
+
+
+def test_cli_update(binary, home, edition):
+    base = home / '.local/share' / edition
+    base.mkdir(parents=True)
+    runner = base / 'lidrelay-runner'
+    shutil.copy2(binary, runner)
+    updates = base.parent / '.lidrelay-updates'
+    updates.mkdir(mode=0o700)
+    (updates / 'claude-release').write_text(json.dumps({
+        'time': int(time.time()), 'version': '1.1.0',
+        'url': 'https://downloads.claude.ai/claude-code-releases/latest',
+    }))
+    cli = base.parent / 'claude/versions/1.0.0'
+    cli.parent.mkdir(parents=True)
+    cli.write_text('#!/bin/sh\ncase "$1" in\n'
+                   '  --version) cat "$HOME/version";;\n'
+                   '  update) echo update >> "$HOME/calls"; echo 1.1.0 > "$HOME/version";;\n'
+                   '  *) exit 1;;\nesac\n')
+    cli.chmod(0o700)
+    link = home / '.local/bin/claude'
+    link.parent.mkdir()
+    link.symlink_to(cli)
+    (home / 'version').write_text('1.0.0')
+    state = updates / 'claude-state'
+
+    def status(**params):
+        reply = subprocess.run([runner, 'menu', 'toolchain'], cwd=base, env={'HOME': str(home)},
+                               input=json.dumps(dict(action='toolchain', **params)),
+                               text=True, capture_output=True, check=True, timeout=15)
+        return next(c for c in json.loads(reply.stdout)['cliUpdates'] if c['id'] == 'claude')
+
+    if edition == 'lidrelay-local':
+        (updates / 'automatic').write_text('1')
+        request = dict(check='periodic')
+    else:
+        request = dict(update='claude', confirm='claude')
+    # The detached worker must outlive the menu command and respect active runs.
+    with (updates / 'active').open('w') as active:
+        fcntl.flock(active, fcntl.LOCK_SH)
+        assert status(**request)['state'] == 'waiting'
+        assert not (home / 'calls').exists()
+    wait(lambda: state.read_text() in ('failed', 'complete'))
+    assert state.read_text() == 'complete'
+    assert (home / 'calls').read_text().splitlines() == ['update']
+    row = status()
+    assert row['version'] == '1.1.0' and not row['available'], row
+    print('PASS', edition, 'CLI update after active run')
 
 
 class RegressionRun:
@@ -349,6 +398,7 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as td:
         root = Path(td).resolve()
         for variant in ['lidrelay','lidrelay-local']:
+            test_cli_update(binary,root/variant/'update',variant)
             for i,name in enumerate(['CLAUDE','CODEX','ANTIGRAVITY']):
                 test(binary,root/variant/name,variant,name,i)
         test_stale_install(binary, root / 'stale-install')
