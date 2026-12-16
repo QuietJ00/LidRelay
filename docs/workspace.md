@@ -30,7 +30,7 @@
 
 ## Release maintainers
 
-Build each app with `bash build.sh local --package` or `bash build.sh remote --package`. Use the corresponding bundle ID (`org.lidrelay.local` or `org.lidrelay.desktop`) as the basename for both release assets. Sign the exact ZIP with the offline Ed25519 key matching the pinned public key. Publish only the ZIP and JSON to a stable GitHub Release. Never commit the key. Forks must set their own public key and release URL before distribution.
+Follow [the release checks](../CONTRIBUTING.md#release-gate) on the reviewed revision. Run `bash release.sh PR_NUMBER` on clean main and use only the two archives in the new staging directory. Standalone `--package` ZIPs are for testing. Use the corresponding bundle ID (`org.lidrelay.local` or `org.lidrelay.desktop`) as the basename for both release assets. Sign the exact ZIP with the offline Ed25519 key matching the pinned public key. Publish only the ZIP and JSON to a stable GitHub Release. Never commit the key. Forks must set their own public key and release URL before distribution.
 
 ```sh
 swift SignUpdate.swift "$KEY_OUTSIDE_CHECKOUT" "$ID.zip" "$BUILD_NUMBER" "$ID" > "$ID.json"

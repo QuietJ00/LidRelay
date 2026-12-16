@@ -62,6 +62,12 @@ enum AppAppearance {
     }
 }
 
+#if ENVIRONMENT_CONTRACT
+@MainActor func settingsFixture(_ store: Store) -> some View {
+    EnvironmentEditor(run: nil, s: store)
+}
+#endif
+
 private struct EnvironmentEditor: View {
     let run: String?
     @ObservedObject var s: Store
@@ -395,16 +401,25 @@ private struct EnvironmentEditor: View {
         Grid(alignment:.topLeading,horizontalSpacing:18,verticalSpacing:14) {
             GridRow(alignment:.center) {
                 Text("화면 모드")
+                    #if ENVIRONMENT_CONTRACT
+                    .measureControl("appearance-label")
+                    #endif
                 Picker("화면 모드",selection:$appearance) {
                     Text("라이트 모드").tag("light")
                     Text("다크 모드").tag("dark")
                     Text("자동").tag("system")
                 }.labelsHidden().pickerStyle(.segmented)
                 .help("자동은 Mac의 화면 모드를 따릅니다.")
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("appearance")
+                #endif
                 .onChange(of:appearance) { _, value in AppAppearance.apply(value) }
             }
             GridRow(alignment: .firstTextBaseline) {
                 Text("언어")
+                    #if ENVIRONMENT_CONTRACT
+                    .measureControl("language-label")
+                    #endif
                 VStack(alignment:.leading,spacing:6) {
                     Picker("언어",selection:$language) {
                         Text("시스템 설정").tag("system")
@@ -414,6 +429,9 @@ private struct EnvironmentEditor: View {
                         if code == "system" { UserDefaults.standard.removeObject(forKey:"AppleLanguages") }
                         else { UserDefaults.standard.set([code], forKey:"AppleLanguages") }
                     }
+                    #if ENVIRONMENT_CONTRACT
+                    .measureControl("language")
+                    #endif
                     if language != Self.initialLanguage {
                         Text("다시 열면 적용됩니다.").font(.caption).foregroundStyle(.secondary)
                     }
@@ -449,6 +467,9 @@ private struct EnvironmentEditor: View {
                         if updater.busy { ProgressView().controlSize(.small) }
                         if !updater.ready {
                             Button("업데이트 확인") { updater.check(manual:true) }.disabled(updater.busy)
+                                #if ENVIRONMENT_CONTRACT
+                                .measureControl("update")
+                                #endif
                         }
                     }
                     if !updater.status.isEmpty {

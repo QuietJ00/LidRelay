@@ -1,0 +1,161 @@
+import AppKit
+import SwiftUI
+
+// Test-only probes on real controls. Keep every occurrence to detect duplicate paths.
+private struct Frames: PreferenceKey {
+    static let defaultValue: [String: [CGRect]] = [:]
+    static func reduce(value: inout [String: [CGRect]], nextValue: () -> [String: [CGRect]]) {
+        value.merge(nextValue(), uniquingKeysWith: +)
+    }
+}
+extension View {
+    func measureControl(_ name: String) -> some View {
+        background(GeometryReader { geo in
+            Color.clear.preference(key: Frames.self, value: [name: [geo.frame(in: .named("fixture"))]])
+        })
+    }
+}
+
+@MainActor private struct Fixture {
+    let directory: URL?
+    let dark: Bool
+
+    func render<V: View>(_ name: String, _ view: V, width: CGFloat, height: CGFloat,
+                         keys: [String]) -> [String: CGRect] {
+        var frames = Frames.defaultValue
+        let host = NSHostingView(rootView: view.coordinateSpace(name: "fixture")
+            .onPreferenceChange(Frames.self) { frames = $0 }
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, dark ? .dark : .light))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        host.layoutSubtreeIfNeeded()
+        let bounds = host.bounds
+        print(name, bounds.size, frames.count, "controls")
+        if let directory {
+            let image = host.bitmapImageRepForCachingDisplay(in: bounds)!
+            host.cacheDisplay(in: bounds, to: image)
+            let file = directory.appendingPathComponent(name + (dark ? "-dark.png" : "-light.png"))
+            try! image.representation(using: .png, properties: [:])!.write(to: file)
+        }
+        precondition(abs(bounds.width - width) <= 1 && bounds.height > 0 && bounds.height <= height, name)
+        precondition(Set(frames.keys) == Set(keys), "\(name) missing or unexpected controls \(frames.keys)")
+        var checked: [String: CGRect] = [:]
+        for (id, list) in frames {
+            precondition(list.count == 1, "\(name) duplicate \(id)")
+            let rect = list[0]
+            precondition(!rect.isEmpty && bounds.insetBy(dx: -1, dy: -1).contains(rect), "\(name) clipped \(id)")
+            for (other, previous) in checked {
+                let area = rect.intersection(previous)
+                precondition(area.width <= 1 || area.height <= 1, "\(name) overlap \(other) and \(id)")
+            }
+            checked[id] = rect
+        }
+        return checked
+    }
+
+    func check(_ store: Store, _ model: Studio) {
+        let general = render("settings", settingsFixture(store), width: 672, height: 480,
+                             keys: ["appearance-label", "language-label", "appearance", "language", "update"])
+        for pair in [("appearance", "language"), ("appearance-label", "language-label")] {
+            precondition(abs(general[pair.0]!.minX - general[pair.1]!.minX) <= 1, "Settings columns")
+        }
+        let settings = ["refresh", "settings", "new"]
+        let windows = ["5시간", "주간"]
+        let columns = ["remaining", "reset"] + windows.flatMap { ["value-"+$0, "time-"+$0, "gauge-"+$0] }
+        store.errors = [:]
+        store.groups = []
+        _ = render("empty", Panel(s: store), width: 356, height: 360, keys: settings + ["remaining", "reset"])
+        store.groups = [Group(key: "CODEX", title: "Codex", rows: [
+            WindowRow(window: windows[0], remaining: 9.5, reset: nil, text: "12/31 23:59"),
+            WindowRow(window: windows[1], remaining: 100, reset: nil, text: nil)])]
+        let panel = render("usage", Panel(s: store), width: 356, height: 360, keys: settings + columns)
+        precondition(abs(panel["refresh"]!.midY - panel["settings"]!.midY) <= 1, "Menu toolbar alignment")
+        for window in windows {
+            let value = panel["value-"+window]!, reset = panel["time-"+window]!, bar = panel["gauge-"+window]!
+            precondition(abs(value.maxX - panel["remaining"]!.maxX) <= 1 && abs(reset.maxX - panel["reset"]!.maxX) <= 1)
+            precondition(bar.width >= 36 && abs(bar.midY - value.midY) <= 1 && abs(value.midY - reset.midY) <= 1)
+        }
+        #if !LOCAL_ONLY
+        for (action, reason) in [("auth", Endpoint.authIssue), ("retry", "연결 안 됨 · SSH 연결 확인"),
+                                 ("host-key", Endpoint.hostKeyIssue)] {
+            store.errors = ["jobs": reason]
+            _ = render(action, Panel(s: store), width: 356, height: 360,
+                       keys: settings + columns + (action == "host-key" ? [] : [action]))
+        }
+        store.errors = [:]
+        #endif
+        for width in [360, 680] {
+            let input = ComposeView(store: store, model: model, draft: model.draft).frame(width: CGFloat(width))
+            let row = render("stopped-\(width)", input, width: CGFloat(width), height: 360, keys: ["stopped", "move"])
+            precondition(abs(row["stopped"]!.midY - row["move"]!.midY) <= 1)
+        }
+    }
+}
+
+@MainActor func checkLayout() {
+    let language = CommandLine.arguments[2]
+    precondition(tr("취소") == (language == "en" ? "Cancel" : "취소"), "Missing localized bundle")
+    #if LOCAL_ONLY
+    let edition = "local"
+    #else
+    let edition = "remote"
+    #endif
+    let directory = ProcessInfo.processInfo.environment["LIDRELAY_UI_REPORT"].map {
+        URL(fileURLWithPath: $0).appendingPathComponent(edition).appendingPathComponent(language)
+    }
+    if let directory { try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    let fixtureRoot = try! isolatedDraftRoot()
+    let suite = "LidRelay.Fixture." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: fixtureRoot)
+    }
+    let store = Store(defaults: defaults, fetchMode: { _ in fatalError("Unexpected live request") })
+    let studio = Studio()
+    let task = Conversation(id: "sample", thread: "sample", folder: "", title: "Sample", status: "interrupted",
+                            label: "", profile: "deep", pinned: false, archived: false, finished: false, time: 1)
+    studio.jobs = [task]
+    studio.open(task, refreshNow: false)
+    studio.draft.text = "Sample"
+    let files = (1...6).map { DraftShelf.root.appendingPathComponent("example-\($0).pdf") }
+    for file in files { try! Data().write(to: file) }
+    studio.draft.files = files
+    for dark in [true, false] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        Fixture(directory: directory, dark: dark).check(store, studio)
+        for (draft, blocked) in [(false, false), (true, false), (true, true)] {
+            let alert = Studio.trashAlert(title: task.title, hasDraft: draft, blocker: blocked ? "Conflict" : nil)
+            alert.layout()
+            let content = alert.window.contentView!
+            content.layoutSubtreeIfNeeded()
+            let buttons = alert.buttons
+            precondition(buttons.count == (draft ? 3 : 2) && buttons[0].title == tr("취소"))
+            precondition(buttons[0].keyEquivalent == "\r" && buttons.last!.hasDestructiveAction)
+            precondition(buttons[1].isEnabled == !blocked)
+            // AppKit frames include shadows and focus rings. Measure the layout
+            // rectangles in a common space even when buttons have different parents.
+            var placed = [(String, CGRect)]()
+            for button in buttons {
+                precondition(button.window === alert.window && !button.isHiddenOrHasHiddenAncestor)
+                let frame = button.alignmentRect(forFrame: button.frame)
+                let rect = content.convert(frame, from: button.superview)
+                let description = "\(button.title) frame=\(button.frame) alignment=\(rect)"
+                print(description)
+                precondition(!rect.isEmpty && content.bounds.insetBy(dx: -1, dy: -1).contains(rect), description)
+                precondition(!button.title.isEmpty && button.fittingSize.width <= button.frame.width + 2, description)
+                for (title, other) in placed {
+                    let overlap = rect.intersection(other)
+                    precondition(overlap.isEmpty, "\(description) overlaps \(title) \(other) by \(overlap)")
+                }
+                placed.append((button.title, rect))
+            }
+        }
+    }
+    print("PASS layout", edition, language, "light and dark")
+}

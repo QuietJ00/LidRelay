@@ -499,9 +499,15 @@ struct ComposeView: View {
             } else if model.current?.stopped == true && draft.hasContent {
                 HStack {
                     Text("중단된 작업입니다.").foregroundStyle(.secondary)
+                        #if ENVIRONMENT_CONTRACT
+                        .measureControl("stopped")
+                        #endif
                     Spacer()
                     Button("초안을 새 작업으로 이동") { model.moveStoppedDraft() }
                         .disabled(model.sending)
+                        #if ENVIRONMENT_CONTRACT
+                        .measureControl("move")
+                        #endif
                 }.font(.caption).padding(.top, 6)
             } else if queuing && !files.isEmpty {
                 Text("보내면 현재 작업 완료 후 이 Mac에서 전송합니다.").font(.caption).foregroundStyle(.secondary)

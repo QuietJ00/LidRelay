@@ -152,6 +152,21 @@ private func checkPartialRestore() throws {
 }
 
 #if ENVIRONMENT_CONTRACT
+// Check isolation before Studio can read persisted state or a fixture can own cleanup.
+func isolatedDraftRoot() throws -> URL {
+    let manager = FileManager.default
+    let root = DraftShelf.root
+    let resolved = root.resolvingSymlinksInPath()
+    let temporary = manager.temporaryDirectory.resolvingSymlinksInPath()
+    let contents = try manager.contentsOfDirectory(atPath: root.path)
+    guard UUID(uuidString: root.lastPathComponent) != nil,
+          resolved.deletingLastPathComponent().path == temporary.path,
+          resolved.lastPathComponent == root.lastPathComponent,
+          DraftNavigation.url.deletingLastPathComponent().path == root.path,
+          contents.isEmpty else { fatalError("Refusing a non-isolated draft fixture") }
+    return root
+}
+
 @MainActor func checkTrashContract() async throws {
     #if !LOCAL_ONLY
     precondition(Endpoint.issue(255, "Permission denied (publickey).") == Endpoint.authIssue)
@@ -167,8 +182,9 @@ private func checkPartialRestore() throws {
         precondition(script.contains(argument))
     }
     #endif
+    let fixtureRoot = try isolatedDraftRoot()
+    defer { try? FileManager.default.removeItem(at: fixtureRoot) }
     let studio = Studio()
-    defer { try? FileManager.default.removeItem(at: DraftShelf.root) }
     let attachment = DraftShelf.root.appendingPathComponent("original.pdf")
     try Data("original".utf8).write(to: attachment)
     let source = Studio.Draft(key: "stopped", profile: "deep")

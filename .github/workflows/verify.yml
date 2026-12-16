@@ -58,6 +58,9 @@ jobs:
       - name: Verify the SwiftUI test runner with a fixed macOS fixture
         run: python3 native_test.py macos
       - name: Verify iOS fixture, regressions and both app signatures
+        env:
+          CHECK_WEBKIT: '1'
+          LIDRELAY_UI_REPORT: ${{ runner.temp }}/lidrelay-ui
         run: |
           python3 native_test.py ios &
           simulator=$!
@@ -69,6 +72,21 @@ jobs:
             echo "Verification failed (iOS $ios, worker and clients $checks)" >&2
             exit 1
           fi
+      - name: Save synthetic UI fixtures for visual review
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: layout-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/lidrelay-ui/**/*.png
+          retention-days: 7
+          if-no-files-found: error
+      - name: Test browser recording and failed interaction
+        run: |
+          python3 -m venv "$RUNNER_TEMP/web"
+          browser="$RUNNER_TEMP/web/bin/python"
+          "$browser" -m pip install --only-binary=:all: playwright==1.65.3
+          "$browser" -m playwright install chromium --only-shell
+          "$browser" -I -B tests/browser_recording.py
       - name: Exercise single-provider routing, sandbox and result delivery
         run: |
           python3 -m venv "$RUNNER_TEMP/worker"

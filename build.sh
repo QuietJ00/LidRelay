@@ -39,7 +39,7 @@ swiftc -D "$flag" -whole-module-optimization -swift-version 5 -target arm64-appl
 swiftc -target arm64-apple-macos14.0 -O Update.swift -o "$dest/MacOS/InstallUpdate"
 codesign --force --sign - "$dest/MacOS/InstallUpdate"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 if [[ "$action" == --install ]]; then
   if [[ ${LIDRELAY_MARKS:-0} == 1 ]]; then python3 Icon/providers.py; fi
   /usr/bin/swift Update.swift "$app" "$target" "$identifier"
@@ -49,8 +49,12 @@ elif [[ "$action" == --package ]]; then
 else
   # CI cross-compiles the release binary on Intel. Run the test on the host.
   swiftc -D "$flag" -D ENVIRONMENT_CONTRACT -whole-module-optimization -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-    "${sources[@]}" tests/environment-contract.swift -o "$stage/check-environment"
+    "${sources[@]}" tests/environment-contract.swift tests/dashboard.swift tests/ui-contract.swift -o "$stage/check-environment"
   "$stage/check-environment" --check-environment
+  cp -R Resources/{ko,en}.lproj "$stage/"
+  for language in ko en; do
+    "$stage/check-environment" --check-layout "$language" -AppleLanguages "($language)" -installedIcons NO
+  done
   if [[ "${CHECK_WEBKIT:-0}" = 1 ]]; then
     "$stage/check-environment" --check-artifact
   fi
