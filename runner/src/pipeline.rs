@@ -393,6 +393,31 @@ fn random_hex(n: usize) -> Result<String> {
 fn private_dir(path: &Path) -> Result<()> {
     fs::DirBuilder::new().mode(0o700).create(path).map_err(io)
 }
+// Paths in checkpoint JSON must be text. Older workers serialized OsStr
+// as {"Unix":[...]}. Only decode bounded UTF-8 names before the caller's
+// existing directory allowlist, canonical path and digest checks.
+fn saved_folder(value: &Value) -> Option<String> {
+    if let Some(name) = value.as_str() {
+        return (name.len() <= 80).then(|| name.to_owned());
+    }
+    let object = value.as_object()?;
+    let bytes = object.get("Unix")?.as_array()?;
+    if object.len() != 1 || bytes.len() > 80 {
+        return None;
+    }
+    let data = bytes
+        .iter()
+        .map(|v| u8::try_from(v.as_u64()?).ok())
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(data).ok()
+}
+
+fn folder_name(path: &Path) -> Result<&str> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid folder name".into())
+}
+
 fn temp_dir(parent: &Path, prefix: &str) -> Result<PathBuf> {
     let path = parent.join(format!("{prefix}-{}", random_hex(8)?));
     private_dir(&path)?;

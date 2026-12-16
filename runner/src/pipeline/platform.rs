@@ -235,9 +235,9 @@ pub(super) fn samples(job: &Path, s: &Value) -> Vec<String> {
         .iter()
         .take(3)
         .filter_map(|row| {
-            let dir = str_at(&row[0]);
+            let dir = saved_folder(&row[0])?;
             let name = str_at(&row[1]);
-            if !matches_regex(r"\A(?:layout|render)-[a-zA-Z0-9_-]+\z", dir)
+            if !matches_regex(r"\A(?:layout|render)-[a-zA-Z0-9_-]+\z", &dir)
                 || !matches_regex(r"\A[a-zA-Z0-9_.-]+\.png\z", name)
             {
                 return None;
@@ -414,11 +414,7 @@ pub(super) fn layout(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     let mut formats = Vec::new();
     let dir;
     if s["kind"] == "document" && !s["rendered"].is_null() {
-        let name = str_at(&s["rendered"]["dir"]);
-        if !matches_regex(r"\Arender-[a-f0-9]{16}\z", name) {
-            return Err("Invalid render directory".into());
-        }
-        dir = job.join(name);
+        dir = job.join(document::render_folder(s)?);
         formats.extend(
             list(&s["document_formats"])
                 .iter()
@@ -473,7 +469,7 @@ pub(super) fn layout(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
                     if let Ok(bytes) = media(&dir.join(n), 3_000_000, PNG) {
                         push(
                             &mut s["visual_samples"],
-                            json!([dir.file_name(), n, digest(&bytes)]),
+                            json!([folder_name(&dir)?, n, digest(&bytes)]),
                         );
                     }
                 }
@@ -574,6 +570,7 @@ pub(super) fn review_samples(base: &Path, job: &Path, s: &mut Value) -> Result<(
         let excluded = ["CLAUDE".to_owned(), "ANTIGRAVITY".to_owned()];
         let response = phase::ask(base, s, 2, "시각 검토", &prompt, &images, &excluded);
         crate::check(base, s)?;
+        phase::continue_after_optional_check(s);
         if let Ok(value) = response {
             let pages = list(&value["pages"]);
             if pages.len() == ids.len()

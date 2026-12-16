@@ -129,6 +129,28 @@ extension View {
     for dark in [true, false] {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         Fixture(directory: directory, dark: dark).check(store, studio)
+        #if !LOCAL_ONLY
+        let auth = Store.authenticationAlert("test-host", defaults: defaults)
+        auth.layout()
+        let content = auth.window.contentView!
+        content.layoutSubtreeIfNeeded()
+        let option = auth.suppressionButton!
+        precondition(option.state == .on && !option.isHiddenOrHasHiddenAncestor)
+        precondition(option.title == tr("이 Mac의 키체인에 저장"))
+        let box = content.convert(option.alignmentRect(forFrame: option.frame), from: option.superview)
+        precondition(!box.isEmpty && content.bounds.insetBy(dx: -1, dy: -1).contains(box))
+        precondition(option.fittingSize.width <= option.frame.width + 2, "Clipped Keychain option")
+        for button in auth.buttons {
+            let rect = content.convert(button.alignmentRect(forFrame: button.frame), from: button.superview)
+            precondition(box.intersection(rect).isEmpty, "SSH action overlaps Keychain option")
+        }
+        if let directory {
+            let image = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+            content.cacheDisplay(in: content.bounds, to: image)
+            let file = directory.appendingPathComponent(dark ? "keychain-dark.png" : "keychain-light.png")
+            try! image.representation(using: .png, properties: [:])!.write(to: file)
+        }
+        #endif
         for (draft, blocked) in [(false, false), (true, false), (true, true)] {
             let alert = Studio.trashAlert(title: task.title, hasDraft: draft, blocker: blocked ? "Conflict" : nil)
             alert.layout()

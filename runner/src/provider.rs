@@ -104,6 +104,9 @@ fn classify(text: &str) -> String {
     if [
         "quota",
         "usage limit",
+        "hit your limit",
+        "session limit reached",
+        "weekly limit reached",
         "rate_limit",
         "rate limit",
         "429",
@@ -378,6 +381,15 @@ impl Request<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhausted_session_is_not_a_generic_cli_failure() {
+        assert_eq!(classify("You've hit your limit · resets 9:30pm"), "quota");
+        assert_eq!(classify("Session limit reached"), "quota");
+        assert_eq!(classify("Weekly limit reached"), "quota");
+        assert_eq!(classify("Output token limit exceeded"), "AI 실행 실패");
+        assert_eq!(classify("Authentication required"), "로그인이 필요합니다.");
+    }
 
     struct TestDir(PathBuf);
 

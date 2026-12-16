@@ -47,7 +47,7 @@ fn anonymous(text: &str) -> String {
 }
 fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String> {
     let signoff = "Return only JSON {\"summary\":\"substantive user-facing answer\",\"approve\":true or false,\"action\":\"accept|revise|needs_user|blocked\",\"fixes\":[],\"decisions\":[],\"remaining\":[],\"checks\":[]}. Use accept with approve=true only when ready for human review. For repairable gaps choose revise with concrete file, defect and acceptance check strings. No file writes.";
-    let review = "Read-only review of the exact candidate. Inspect focus paths and dependencies. Check each requested outcome against observed evidence, and pair each check with a requirement and concrete evidence or limitation. Report blocking defects in remaining. Return JSON only {\"summary\":\"findings\",\"review_ok\":true or false,\"files\":{},\"remaining\":[],\"decisions\":[],\"checks\":[]}.";
+    let review = "Read-only review of the exact candidate. Inspect focus paths and dependencies. Check each requested outcome against observed evidence, and pair each check with a requirement and concrete evidence or limitation. Use only plain strings in checks, decisions and remaining, never objects. If review_ok is true, include at least one substantive check and leave remaining empty. Otherwise describe blocking defects in remaining. Always include files as an empty object. Return JSON only {\"summary\":\"findings\",\"review_ok\":true or false,\"files\":{},\"remaining\":[],\"decisions\":[],\"checks\":[]}.";
     let write = "Return JSON only {\"summary\":\"specific actions and findings\",\"decisions\":[],\"remaining\":[],\"checks\":[],\"files\":{\"relative/source.ext\":\"complete replacement file contents\"}}. Use files:{} if unchanged. Do not delete files.";
     let history = list(&s["history"]);
     let history: Vec<_> = history.iter().enumerate().filter(|(n, _)| *n == 0 || *n + 6 >= history.len()).map(|(_, h)| {
@@ -231,7 +231,17 @@ fn meaningful(v: &Value) -> bool {
     list(v).iter().any(|x| nonempty(x).is_some())
 }
 
+// An optional check may exhaust its providers while the worker continues.
+// Keep per-provider quota records for routing. Required calls still propagate quota errors.
+pub(super) fn continue_after_optional_check(s: &mut Value) {
+    if s["info"]["status"] == "paused_quota" {
+        s["info"]["status"] = json!("running");
+        remove(&mut s["info"], "wake_at");
+    }
+}
+
 fn incomplete(base: &Path, s: &mut Value) -> Result<()> {
+    continue_after_optional_check(s);
     s["info"]["independent_review"] = json!(false);
     s["info"]["review_note"] = json!("No independent provider available to recheck reviewer edits");
     remove(s, "audit_pending");
@@ -440,4 +450,45 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
         cycle::advance(s, &a)?;
     }
     crate::save(base, s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_review_quota_does_not_pause_the_next_phase() {
+        let base = temp_dir(&std::env::temp_dir().canonicalize().unwrap(), "review-test").unwrap();
+        let id = "dev-20261216-120000-123abc";
+        let job = base.join("runs").join(id);
+        fs::create_dir_all(&job).unwrap();
+        let mut state = json!({"info":{"run_id":id,"status":"paused_quota","wake_at":123},
+            "next":2,"quota":{"CLAUDE":"quota"},"resets":{"CLAUDE":123}});
+        incomplete(&base, &mut state).unwrap();
+        let saved: Value =
+            serde_json::from_slice(&fs::read(job.join("checkpoint.json")).unwrap()).unwrap();
+        assert_eq!(saved["next"], 3);
+        assert_eq!(saved["info"]["status"], "running");
+        assert!(saved["info"].get("wake_at").is_none());
+        assert_eq!(saved["info"]["independent_review"], false);
+        assert_eq!(saved["quota"]["CLAUDE"], "quota");
+        assert_eq!(saved["resets"]["CLAUDE"], 123);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn independent_review_requires_evidence_or_concrete_findings() {
+        let mut review = json!({"review_ok":true,"files":{},"remaining":[],"checks":[]});
+        assert!(!valid_review(&review));
+        review["checks"] = json!([{"claim":"done"}]);
+        assert!(!valid_review(&review));
+        review["checks"] = json!(["Slide 2 matches the reference."]);
+        assert!(valid_review(&review));
+        review["remaining"] = json!(["Slide 3 is missing."]);
+        assert!(!valid_review(&review));
+        review["review_ok"] = json!(false);
+        assert!(valid_review(&review));
+        review["files"] = json!({"document.json":"changed"});
+        assert!(!valid_review(&review));
+    }
 }

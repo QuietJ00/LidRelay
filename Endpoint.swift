@@ -36,20 +36,69 @@ enum Endpoint {
         return "연결 안 됨 · SSH 연결 확인"
     }
 
-    // Terminal owns the TTY and passphrase. Only a completion signal returns to the app.
-    static func authenticationScript(for alias: String) -> String? {
+    // No preference means an existing host still follows the user's SSH config.
+    private static func preference(_ alias: String) -> String { "sshKeychain." + alias }
+    static func remembers(_ alias: String, defaults: UserDefaults = .standard) -> Bool? {
+        defaults.object(forKey: preference(alias)) as? Bool
+    }
+
+    static func connectionArguments(_ alias: String, defaults: UserDefaults = .standard) -> [String] {
+        var options = ["-T", "-oBatchMode=yes", "-oConnectTimeout=5", "-oConnectionAttempts=1",
+                       "-oServerAliveInterval=6", "-oServerAliveCountMax=2", "-oStrictHostKeyChecking=yes",
+                       "-oForwardAgent=no", "-oClearAllForwardings=yes"]
+        if let enabled = remembers(alias, defaults: defaults) {
+            options += [enabled ? "-oUseKeychain=yes" : "-oUseKeychain=no", "-oAddKeysToAgent=no"]
+        }
+        return options + ["--", alias]
+    }
+
+    // Only Terminal and Apple's ssh handle the passphrase. A second, fresh session
+    // must succeed without an agent before enabling Keychain for this host.
+    static func authenticationScript(for alias: String, remember: Bool) -> String? {
         guard let alias = validated(alias) else { return nil }
+        let ssh = "/usr/bin/ssh -T -oPreferredAuthentications=publickey -oStrictHostKeyChecking=yes " +
+            "-oForwardAgent=no -oClearAllForwardings=yes -oControlPath=none " +
+            "-oConnectTimeout=10 -oConnectionAttempts=1"
+        let options = remember
+            ? "-oUseKeychain=yes -oIdentityAgent=none -oAddKeysToAgent=no"
+            : "-oUseKeychain=no -oAddKeysToAgent=1h"
+        let verify = "\(ssh) \(options) -oBatchMode=yes -- \(alias) true"
         return """
         #!/bin/sh
+        set -e
         trap '/usr/bin/touch "$0.done"' EXIT
-        /usr/bin/ssh -T -oBatchMode=no -oPreferredAuthentications=publickey -oAddKeysToAgent=1h \
-        -oStrictHostKeyChecking=yes -oForwardAgent=no -oClearAllForwardings=yes \
-        -oControlPath=none -oConnectTimeout=10 -oConnectionAttempts=1 -- \(alias) true
+        echo "$$" > "$0.pid"
+        \(ssh) \(options) -oBatchMode=no -- \(alias) true
+        \(verify)
+        /usr/bin/touch "$0.ok"
         """
     }
 
-    @MainActor static func authenticate(_ alias: String) async throws {
-        guard let script = authenticationScript(for: alias) else { throw CocoaError(.fileWriteInvalidFileName) }
+    enum AuthenticationError: Error { case failed, timedOut }
+
+    static func finishAuthentication(_ file: URL, alias: String, remember: Bool,
+                                     defaults: UserDefaults = .standard) throws -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: file.path + ".done") else { return false }
+        guard fm.fileExists(atPath: file.path + ".ok") else { throw AuthenticationError.failed }
+        defaults.set(remember, forKey: preference(alias))
+        return true
+    }
+
+    // A live Terminal prompt can outlast the startup timeout. Signal 0 only
+    // checks whether the command's shell still exists.
+    static func promptIsOpen(_ file: URL) -> Bool {
+        guard let text = try? String(contentsOf: file.appendingPathExtension("pid"), encoding: .utf8),
+              let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return false }
+        return kill(pid, 0) == 0
+    }
+
+    static func shouldWait(_ file: URL, deadline: ContinuousClock.Instant) -> Bool {
+        ContinuousClock.now < deadline || promptIsOpen(file)
+    }
+
+    @MainActor static func authenticate(_ alias: String, remember: Bool) async throws {
+        guard let script = authenticationScript(for: alias, remember: remember) else { throw CocoaError(.fileWriteInvalidFileName) }
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -59,10 +108,12 @@ enum Endpoint {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
         _ = try await NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: .init())
-        for _ in 0..<360 {
-            if fm.fileExists(atPath: file.path + ".done") { return }
+        let startupDeadline = ContinuousClock.now + .seconds(180)
+        repeat {
+            if try finishAuthentication(file, alias: alias, remember: remember) { return }
             try await Task.sleep(nanoseconds: 500_000_000)
-        }
+        } while shouldWait(file, deadline: startupDeadline)
+        if try !finishAuthentication(file, alias: alias, remember: remember) { throw AuthenticationError.timedOut }
     }
 
     @MainActor static func configure(initial: Bool = false) {
@@ -110,9 +161,7 @@ enum Endpoint {
         let remote = mode == "submit" ? "\(base)/doc-runtime/bin/python -I -B \(base)/menu-submit.py" :
             "\(base)/lidrelay-runner menu " + mode
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = ["-T", "-oBatchMode=yes", "-oConnectTimeout=5", "-oConnectionAttempts=1",
-            "-oServerAliveInterval=6", "-oServerAliveCountMax=2", "-oStrictHostKeyChecking=yes",
-            "-oForwardAgent=no", "-oClearAllForwardings=yes", "--", host, remote]
+        process.arguments = connectionArguments(host) + [remote]
         #endif
         return nil
     }
