@@ -281,6 +281,10 @@ pub fn invoke_adaptive(
                     && stage["status"] == "running"
             })
         }) {
+            if row["work_tag"] == tag {
+                row["work_tag"] = json!(promoted_tag);
+                stage["work_tag"] = row["work_tag"].clone();
+            }
             if row["stream_tag"] == tag {
                 row["stream_tag"] = json!(promoted_tag);
                 stage["stream_tag"] = row["stream_tag"].clone();

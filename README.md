@@ -5,6 +5,8 @@
 
 ## English
 
+**12.0.0 preview** · Open the current stage in chat to see active workers, completed draft sections, changed file summaries and available inspection images. Use the arrows to pause following text and compare revisions when available. Send changes through the chat box. Drafts are temporary. The viewer reads the existing stream without calling a model. Update both the app and worker.
+
 **11.0.0** · The worker now carries a quality brief through creation, revision and review. Interrupted document jobs expose verified working files. New presentations can combine credited photos, editable tables and speaker notes. Layout previews approximate up to 16 slides and do not replace a review in the target app. Update the worker with the app.
 
 **10.0.3** · Fixes document delivery and preview paths, including older saved runs. Update the worker on the execution Mac, then resume any affected run. In the remote app, choose **Authenticate in Terminal** and leave **Save passphrase in Keychain** selected to reconnect after a restart. Clear it for one-hour SSH agent access. The local edition never uses SSH.
@@ -68,6 +70,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**12.0.0 미리보기** · 채팅에서 진행 중인 단계를 누르면 담당 AI와 작성된 문단·슬라이드·시트, 파일 변경 요약, 검사 이미지가 있는 경우 해당 화면을 볼 수 있습니다. 화살표로 이전 항목을 읽거나 변경 전 내용을 비교하고, 수정 요청은 채팅창에 입력하세요. 진행본은 임시 표시되며 미리보기 자체에는 AI 사용량이 들지 않습니다. 앱과 실행기를 함께 업데이트하세요.
 
 **11.0.0** · 작업 종류별로 작성·수정·검토 기준을 적용하고 중단된 문서 작업에서도 검사한 작업본을 열 수 있습니다. 발표 자료에 출처가 있는 사진, 편집 가능한 표, 발표자 노트를 넣을 수 있습니다. 배치 미리보기는 최대 16장의 근사 화면이므로 최종 표시는 사용하는 앱에서 확인하세요. 실행기도 함께 업데이트하세요.
 

@@ -39,6 +39,7 @@ import WebKit
     @Published var includeFile = false
     @Published var version: RevisionItem?
     @Published var comparing = false
+    var liveRun: String?
     var origin: String?
     var base: URL?
     var worker: Task<Void, Never>?
@@ -234,6 +235,19 @@ import WebKit
 }
 
 @MainActor final class PreviewBoard: ObservableObject {
+    let feed = WorkFeed()
+    func workspace(_ run: String) {
+        if let i = tabs.firstIndex(where: { $0.liveRun == run }) {
+            selected = i
+            visible = true
+            return
+        }
+        let t = target()
+        t.liveRun = run
+        t.origin = "live-" + run
+        t.title = tr("작업 현황")
+        objectWillChange.send()
+    }
     @Published var tabs = [PreviewTab()]
     @Published var selected = 0
     @Published var visible = false
@@ -262,7 +276,7 @@ import WebKit
     }
     private func target() -> PreviewTab {
         visible = true
-        if current.evidenceRun == nil && current.local == nil && current.browser == nil && current.address.isEmpty && !current.loading
+        if current.liveRun == nil && current.evidenceRun == nil && current.local == nil && current.browser == nil && current.address.isEmpty && !current.loading
             && current.issue.isEmpty
         {
             return current
@@ -391,7 +405,7 @@ private struct TabName: View {
     @ObservedObject var tab: PreviewTab
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: tab.local != nil ? "doc" : "globe").foregroundStyle(.secondary)
+            Image(systemName: tab.liveRun != nil ? "waveform.path.ecg" : tab.local != nil ? "doc" : "globe").foregroundStyle(.secondary)
             Text(tab.title).lineLimit(1).truncationMode(.middle)
         }.font(.system(size: 12, weight: .medium)).help(tab.title)
     }
@@ -589,11 +603,15 @@ struct PreviewPane: View {
                 }.help("미리보기 접기")
             }.padding(.leading, board.expanded ? 122 : 12).padding(.trailing, 14).frame(height: 42)
             Divider()
+            if let run = board.current.liveRun {
+                WorkPanel(run:run, model:model, feed:board.feed, board:board).id(board.current.id)
+            } else {
             RevisionPanel(tab: board.current, board: board, model: model, sending: sending) {
                 PreviewContent(
                     tab: board.current, choose: board.choose, allowAttachments: allowAttachments, insert: insert
                 ).id(board.current.id).disabled(sending)
             }.id(board.current.id)
+            }
         }.buttonStyle(.plain).background(Color(nsColor: .windowBackgroundColor))
             .dropDestination(for: URL.self) { urls, _ in
                 let files = urls.filter { $0.isFileURL }

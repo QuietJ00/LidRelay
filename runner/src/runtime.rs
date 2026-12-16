@@ -251,6 +251,9 @@ pub fn ask(
             let tag = format!("{prefix}-{n}");
             let mut row = json!({"provider_attempted":key,"stage":stage,"cycle":s["info"]["cycle"],"status":"running","started_utc":now(),"model_requested":model,"effort":effort});
             row["routing"] = note.into();
+            if phase == 1 && s["kind"] == "document" && stage == "codex-implement" {
+                row["work_tag"] = tag.clone().into();
+            }
             if stream {
                 row["stream_tag"] = tag.clone().into()
             }

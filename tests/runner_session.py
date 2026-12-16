@@ -1,4 +1,6 @@
 """Local pipes, synthetic job metadata and a separate writer. No model calls."""
+import base64
+import hashlib
 import json
 import select
 import shutil
@@ -62,7 +64,35 @@ def exercise(home, edition):
         finally:
             if child.poll() is None:
                 child.kill()
-    print('PASS', edition, 'session events and deltas')
+    png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+    sha = hashlib.sha256(png).hexdigest()
+    proof = job/'layout-abc'/'proof-1.png'
+    proof.parent.mkdir()
+    proof.write_bytes(png)
+    info.update(status='running', stages=[dict(stage='codex-implement', status='running', work_tag='phase-1')])
+    state.update(kind='document', finished=False, attempt_id='current',
+                 files={'document.json':json.dumps(dict(slides=[dict(title='persisted',notes='private')]))},
+                 visual_samples=[[proof.parent.name,proof.name,sha]])
+    (job/'checkpoint.json').write_text(json.dumps(state))
+    for attempt in ('stale', 'current'):
+        (job/'phase-1.work').write_text(json.dumps(dict(attempt=attempt,pages=[dict(key='slides-1',name='live',body='ok')])))
+        with subprocess.Popen([cli,'menu','stream',key,'live'],env=env,cwd=base,stdout=subprocess.PIPE) as stream:
+            try:
+                assert select.select([stream.stdout], [], [], 4)[0]
+                line = stream.stdout.readline()
+                assert b'private' not in line
+                frame = json.loads(line)['workspace']
+                assert frame['pages'][0]['name'] == ('live' if attempt == 'current' else 'persisted')
+                assert frame['proofs'] == ([] if attempt == 'current' else [sha])
+            finally:
+                stream.terminate()
+                stream.wait(timeout=5)
+    command = [cli,'menu','proof',key,sha]
+    assert subprocess.check_output(command,env=env,cwd=base,timeout=5) == png
+    proof.write_bytes(png+b'changed')
+    bad = subprocess.run(command,env=env,cwd=base,timeout=5,capture_output=True)
+    assert bad.returncode != 0 and png not in bad.stdout
+    print('PASS', edition, 'session events, live reconnect and preview integrity')
 
 
 with tempfile.TemporaryDirectory() as tmp:

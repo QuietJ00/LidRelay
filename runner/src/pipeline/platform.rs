@@ -230,6 +230,42 @@ fn media(path: &Path, cap: u64, magic: &[u8]) -> Result<Vec<u8>> {
 }
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+pub(crate) fn proof(base: &Path, id: &str, sha: &str) -> Result<()> {
+    if !crate::valid_id(id) || !matches_regex(r"\A[a-f0-9]{64}\z", sha) {
+        return Err("Invalid preview".into());
+    }
+    let root = base.join("runs").join(id);
+    let p = root.join("checkpoint.json");
+    if !checked_path(&p) {
+        return Err("Invalid checkpoint".into());
+    }
+    let s: Value = serde_json::from_slice(&fs::read(p).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    if s["info"]["run_id"] != id {
+        return Err("Wrong checkpoint".into());
+    }
+    for row in list(&s["visual_samples"]).iter().take(12) {
+        if row[2] != sha {
+            continue;
+        }
+        let dir = saved_folder(&row[0]).ok_or("Invalid folder")?;
+        let name = str_at(&row[1]);
+        if !matches_regex(r"\A(?:layout|render)-[a-zA-Z0-9_-]+\z", &dir)
+            || !matches_regex(r"\A[a-zA-Z0-9_.-]+\.png\z", name)
+        {
+            continue;
+        }
+        let bytes = media(&root.join(dir).join(name), 3_000_000, PNG)?;
+        if digest(&bytes) == sha {
+            return std::io::stdout()
+                .lock()
+                .write_all(&bytes)
+                .map_err(|e| e.to_string());
+        }
+    }
+    Err("Preview changed".into())
+}
+
 fn format_of(name: &str) -> &'static str {
     if name.starts_with("proof-") || name.ends_with(".pptx.png") {
         "pptx"

@@ -349,6 +349,29 @@ fn events(s: &Value) -> Vec<Value> {
                 "",
             ));
         }
+        if active && status == "analyzing" {
+            if let Some(retry) = team["retrying"].as_str() {
+                rows.push(event(
+                    provider(retry),
+                    clean(&team["specs"][retry][0], 80),
+                    "running",
+                    "",
+                ));
+            } else if let Some(assigned) = team["assigned"].as_object() {
+                for key in assigned.keys().take(3) {
+                    if !matches!(key.as_str(), "CODEX" | "CLAUDE" | "ANTIGRAVITY") {
+                        continue;
+                    }
+                    let state = team["reported"][key].as_str().unwrap_or("running");
+                    rows.push(event(
+                        provider(key),
+                        clean(&team["specs"][key][0], 80),
+                        state,
+                        "",
+                    ));
+                }
+            }
+        }
         let mut notes = array(&team["notes"]).iter();
         if truth(&team["attempts"]) {
             for (index, attempt) in array(&team["attempts"]).iter().enumerate() {

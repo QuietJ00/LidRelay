@@ -1,5 +1,6 @@
 // Convert only user-facing deltas. Never interpret tool arguments, reasoning,
 // reviewer output or a truncated JSON fragment as a completed response.
+mod work;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
@@ -93,6 +94,8 @@ pub fn current(base: &Path, s: &Value) -> Option<String> {
 pub struct Preview {
     path: PathBuf,
     attempt: String,
+    work: bool,
+    rendered: Value,
     closing: bool,
     raw: String,
     last: Option<Instant>,
@@ -100,11 +103,14 @@ pub struct Preview {
 }
 impl Preview {
     pub fn new(job: &Path, tag: &str, s: &Value) -> Option<Self> {
-        if !TAG.is_match(tag) {
+        let work = work::producing(tag, s);
+        if !work && !TAG.is_match(tag) {
             return None;
         }
         Some(Self {
-            path: job.join(format!("{tag}.out")),
+            work,
+            rendered: Value::Null,
+            path: job.join(format!("{tag}.{}", if work { "work" } else { "out" })),
             attempt: s["attempt_id"].as_str()?.into(),
             closing: tag.starts_with("closing-"),
             raw: String::new(),
@@ -115,6 +121,7 @@ impl Preview {
     pub fn append(&mut self, delta: &str, reset: bool) {
         if reset {
             self.raw.clear();
+            self.rendered = Value::Null;
             let _ = fs::remove_file(&self.path);
             self.last = None;
         }
@@ -128,7 +135,7 @@ impl Preview {
         self.raw.push_str(delta);
         if self
             .last
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(120))
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(if self.work { 650 } else { 120 }))
         {
             return;
         }
@@ -140,7 +147,9 @@ impl Preview {
         }
         self.dirty = false;
         self.last = Some(Instant::now());
-        if let Some(text) = preview(&self.raw, self.closing) {
+        if self.work {
+            work::write(&self.path, &self.attempt, &self.raw, &mut self.rendered);
+        } else if let Some(text) = preview(&self.raw, self.closing) {
             let _ = crate::atomic(&self.path, &json!({"attempt":self.attempt,"text":text}));
         }
     }
@@ -326,7 +335,7 @@ impl Decoder {
 
 // A single read-only connection follows the visible turn. Read large checkpoints
 // only on replacement, and send deltas instead of resending the whole timeline.
-pub fn watch(base: &Path, id: &str) -> Result<(), String> {
+pub fn watch(base: &Path, id: &str, live: bool) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     if !crate::valid_id(id) {
         return Err("작업 ID 오류".into());
@@ -338,6 +347,9 @@ pub fn watch(base: &Path, id: &str) -> Result<(), String> {
     let mut last = None;
     let mut state = Value::Null;
     let mut previous = None::<String>;
+    let mut sent = Value::Null;
+    let mut saved = Value::Null;
+    let mut sampled = None::<Instant>;
     let stdout = io::stdout();
     let mut out = stdout.lock();
     let start = Instant::now();
@@ -357,7 +369,27 @@ pub fn watch(base: &Path, id: &str) -> Result<(), String> {
             {
                 break;
             }
+            if live {
+                saved = work::snapshot(&state);
+                sampled = None;
+            }
             last = Some(rev);
+        }
+        if live && sampled.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+            sampled = Some(Instant::now());
+            let mut visible = saved.clone();
+            if let Some(rows) = work::live(path.parent().ok_or("Missing job")?, &state) {
+                visible["pages"] = rows;
+                visible["proofs"] = json!([]);
+                visible["writing"] = true.into();
+            }
+            if sent != visible {
+                let frame = json!({"workspace":visible});
+                if writeln!(out, "{frame}").and_then(|_| out.flush()).is_err() {
+                    break;
+                }
+                sent = visible;
+            }
         }
         let next = current(base, &state);
         let now = Instant::now();
@@ -409,6 +441,62 @@ mod tests {
             }
             assert_eq!(samples, ["완", "완료"]);
             assert_eq!(raw, d.done.unwrap());
+        }
+    }
+    #[test]
+    fn work_units_from_three_cli_streams() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/streams.json")).unwrap();
+        for case in cases {
+            let mut decoder = Decoder {
+                thread: "t".into(),
+                turn: "u".into(),
+                ..Default::default()
+            };
+            let mut raw = String::new();
+            let mut emitted = false;
+            for mut e in case["events"].as_array().unwrap().clone() {
+                for path in [
+                    "/params/delta",
+                    "/step_update/text_delta",
+                    "/event/delta/text",
+                ] {
+                    if let Some(v) = e.pointer_mut(path) {
+                        if v.as_str().is_some_and(|t| t.ends_with('완')) {
+                            *v = json!(
+                                r#"{"files":{"document.json":{"slides":[{"title":"Page 1","notes":"hidden"},{"title":"unfinished"#
+                            );
+                        }
+                    }
+                }
+                if let Some((delta, reset)) = decoder.feed(case["provider"].as_str().unwrap(), &e) {
+                    if reset {
+                        raw.clear()
+                    }
+                    raw.push_str(delta);
+                    if raw.ends_with("unfinished") {
+                        let root = std::env::temp_dir()
+                            .join(format!("lr-unit-{}", crate::nonce().unwrap()));
+                        fs::create_dir(&root).unwrap();
+                        let mut s = json!({"kind":"document","attempt_id":"one","info":{"stages":[{"stage":"codex-implement","status":"running","work_tag":"phase-2"}]}});
+                        let mut p = Preview::new(&root, "phase-2", &s).unwrap();
+                        p.append(&raw, false);
+                        let data = work::live(&root, &s).unwrap();
+                        assert_eq!(data.as_array().unwrap().len(), 1);
+                        assert_eq!(data[0]["name"], "Page 1");
+                        assert!(!data.to_string().contains("hidden"));
+                        s["attempt_id"] = json!("two");
+                        assert!(work::live(&root, &s).is_none());
+                        s["info"]["stages"][0]["stage"] = json!("independent-recheck");
+                        assert!(Preview::new(&root, "phase-2", &s).is_none());
+                        drop(p);
+                        fs::remove_dir(root).unwrap();
+                        emitted = true;
+                        break;
+                    }
+                }
+            }
+            assert!(emitted, "{}", case["provider"]);
         }
     }
     #[test]

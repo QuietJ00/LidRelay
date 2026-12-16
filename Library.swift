@@ -1119,7 +1119,19 @@ struct StudioView: View {
                         .enabled)
                 }
             }
-            if let events = t.events, !events.isEmpty {
+            if active && c?.id == model.current?.id {
+                Button {
+                    if preview.visible && preview.current.liveRun == t.id { preview.hide() }
+                    else { preview.workspace(t.id) }
+                } label: {
+                    HStack(spacing:7) {
+                        Image(systemName:"waveform.path.ecg")
+                        Text(tr(c?.phase ?? "작업 현황")).lineLimit(1)
+                        if let provider = c?.provider { Text(provider).foregroundStyle(.secondary) }
+                        Image(systemName:preview.visible && preview.current.liveRun == t.id ? "chevron.down":"chevron.right").font(.caption)
+                    }.frame(minHeight:22).contentShape(Rectangle())
+                }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).help("작업 현황")
+            } else if let events = t.events, !events.isEmpty {
                 ActivityList(
                     events: events,
                     current: c?.isActive == true
@@ -1144,7 +1156,7 @@ struct StudioView: View {
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
             if running {
-                LiveAnswer(turn: t, board: preview, deferWebView: deferWebView).id(t.id)
+                LiveAnswer(turn: t, board: preview, model:model, deferWebView: deferWebView).id(t.id)
             } else if !t.answer.isEmpty {
                 AnswerBody(text: t.answer, board: preview, deferWebView: deferWebView).equatable()
                 if t.approval == nil {
@@ -1437,6 +1449,7 @@ struct StudioView: View {
                 toggleSide()
             }
             .onChange(of: model.selected) { _, id in
+                preview.feed.clear()
                 preview.closeResults()
                 if let id, let j = model.jobs.first(where: { $0.thread == id }) {
                     folded.remove(j.pinned ? "pin" : j.folder.isEmpty ? "recent" : "project")
