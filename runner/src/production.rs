@@ -179,12 +179,28 @@ pub fn regressed(s: &Value, file_count: usize) -> bool {
     let lost_files = prior["entries"]
         .as_array()
         .is_some_and(|old| file_count < old.len());
-    (lost_files || lost_visual || rank(&old) > rank(info)) && after >= before
+    let now = json!({"review_fixes":info["review_fixes"],"visual_review":info["visual_review"]});
+    let superset = after > before
+        && before > 0
+        && prior["fixes"].as_array().is_some_and(|items| {
+            items.iter().all(|issue| {
+                info["review_fixes"]
+                    .as_array()
+                    .is_some_and(|v| v.contains(issue))
+            })
+        });
+    superset || ((lost_files || lost_visual || rank(&old) > rank(&now)) && after >= before)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn extra_platform_pass_does_not_erase_new_defects() {
+        let s = json!({"checked_draft":{"visual_review":{"state":"checked"},"fixes":["a"]},
+        "info":{"visual_review":{"state":"checked"},"review_fixes":["a","b"],"platform_checks":[{"status":"passed"}]}});
+        assert!(regressed(&s, 1));
+    }
     #[test]
     fn compare_repairs_without_accepting_broken_work() {
         let s = json!({"checked_draft":{"visual_review":{"state":"checked"},"fixes":["a"]},"info":{"visual_review":{"state":"unavailable"},"review_fixes":["b"]}});

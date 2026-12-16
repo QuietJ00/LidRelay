@@ -187,6 +187,14 @@ def pptx(path):
                 line += token
         if line.strip():
             lines.append(line.rstrip())
+        # Balance two-line headings at word boundaries instead of stranding a final word.
+        if bold and size >= 26 and len(lines)==2 and len(text)<=100:
+            best = float('inf')
+            for gap in re.finditer(r'\s+',text):
+                left,right=text[:gap.start()],text[gap.end():]
+                a,b=face.getlength(left),face.getlength(right)
+                if min(a,b)>0 and max(a,b)<=limit and abs(a-b)<best:
+                    best,lines=abs(a-b),[left,right]
         return lines
 
     def typeset(text, width, height, pt, bold=False):
