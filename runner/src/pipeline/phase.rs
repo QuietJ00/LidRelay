@@ -259,13 +259,21 @@ fn incomplete(base: &Path, s: &mut Value) -> Result<()> {
 
 pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str) -> Result<()> {
     let refs = workspace::manifest(s, job)?;
+    let mut exclude = if ix == 2 { exclusions(s) } else { Vec::new() };
+    // Solo must never switch providers or let the author certify its own work.
+    if ix == 2
+        && s["model_policy"]["solo"]["provider"]
+            .as_str()
+            .is_some_and(|key| exclude.iter().any(|author| author == key))
+    {
+        return incomplete(base, s);
+    }
     if ix == 2 {
         platform::review_samples(base, job, s)?;
         if !s["pending"].is_null() {
             return Ok(());
         }
     }
-    let mut exclude = if ix == 2 { exclusions(s) } else { Vec::new() };
     let mut images = document::reference_images(job, &refs)?;
     let ref_count = images.len();
     if ix > 0 {
@@ -464,6 +472,24 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solo_author_continues_to_signoff_without_self_review() {
+        let base = temp_dir(&std::env::temp_dir().canonicalize().unwrap(), "solo-review").unwrap();
+        let id = "dev-20261217-120000-123abc";
+        let job = base.join("runs").join(id);
+        fs::create_dir_all(&job).unwrap();
+        for provider in PROVIDERS {
+            let mut state = json!({"kind":"document","info":{"run_id":id,"status":"running"},
+                "model_policy":{"solo":{"provider":provider}},"next":2,"original":{},
+                "files":{"document.json":"draft"},"history":[{"actual":provider,"changed_paths":["document.json"]}]});
+            run(&base, &job, &mut state, 2, "antigravity-review-refine").unwrap();
+            assert_eq!(state["next"], 3);
+            assert_eq!(state["info"]["independent_review"], false);
+            assert_eq!(state["files"]["document.json"], "draft");
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn optional_review_quota_does_not_pause_the_next_phase() {
