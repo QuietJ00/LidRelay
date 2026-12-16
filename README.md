@@ -5,6 +5,8 @@
 
 ## English
 
+**10.0.1** · Fixes manual and automatic CLI updates. Upgrade the worker on the execution Mac, then retry any failed update in Settings → Developer tools.
+
 **10.0.0** · Local passage search, team token budgets, document checks, research discovery, selection edits, isolated candidate checks, side chat, capture, dictation and ratings. [Usage and limits](docs/roadmap.md)
 
 **9.0.0** · Edit selected changes and preview HTML offline. Use `/research` with public URLs to cross-check sources. Search project files, compare scoped parallel proposals, select files to undo and let the planner assign image review. [Usage and limits](docs/roadmap.md).
@@ -60,6 +62,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**10.0.1** · CLI 수동·자동 업데이트 오류를 수정했습니다. 작업을 실행하는 Mac에서 실행기를 먼저 업데이트한 뒤, 이전에 실패한 항목은 설정 → 개발 환경에서 업데이트를 다시 누르세요.
 
 **10.0.0** · 자료 검색, 협업 토큰 예산, 문서 검사, 웹 검색, 선택 편집, 수정안 격리 검사, 별도 질문, 캡처·받아쓰기와 답변 평가를 통합했습니다. [사용법과 범위](docs/roadmap.md)
 
