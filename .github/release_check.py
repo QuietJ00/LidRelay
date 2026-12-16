@@ -27,8 +27,8 @@ def review(body, sha):
             errors.append(f"{field} needs exactly one checked entry.")
             continue
         value = " ".join(entries[0][1].casefold().split())
-        if (len(re.findall(r"\w", value)) < 12 or value in seen
-                or re.search(r"(?<![a-z])(todo|tbd|pending|fixme|lorem ipsum|추후 작성|검토 예정|미작성)(?![a-z])", value)):
+        if (len(re.findall(r"\w", value)) < 12 or value in seen or value.startswith("pending review")
+                or re.search(r"(?<![a-z])(todo|tbd|fixme|lorem ipsum|추후 작성|검토 예정|미작성)(?![a-z])", value)):
             errors.append(f"Provide specific evidence for {field}.")
         seen.add(value)
     return errors
@@ -68,6 +68,8 @@ def self_test():
     body = re.sub(r"<!--.*?-->", "", template, flags=re.S).replace("Review SHA:", "Review SHA: " + sha)
     for i, field in enumerate(FIELDS):
         body = body.replace(f"- [ ] {field}:", f"- [x] {field}: 검토 항목 {i}의 실패 경로와 복구 확인")
+    if review(body.replace("검토 항목 0의 실패 경로와 복구 확인", "Tested pending sends after offline restart"), sha):
+        raise SystemExit("Valid recovery evidence rejected")
     if review(body.replace("\n", "\r\n"), sha) or not review(template, sha):
         raise SystemExit("PR template is out of sync with review rules")
     for invalid in (None, body.replace(sha, "b" * 40), body + "\nReview SHA: " + sha,
