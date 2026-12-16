@@ -117,14 +117,23 @@ final class Store:ObservableObject {
     var problem:String? {errors["jobs"] ?? errors["usage"]}
     #if !LOCAL_ONLY
     @Published private(set) var authenticating = false
-    @MainActor func authenticateSSH(issue: String? = nil, finished: @escaping @MainActor () -> Void = {}) {
-        guard !authenticating, (issue ?? problem) == Endpoint.authIssue, let host = Endpoint.host else { return }
+    @MainActor static func authenticationAlert(_ host: String, defaults: UserDefaults = .standard) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = String(format: tr("‘%@’에 SSH로 연결할까요?"), host)
-        alert.informativeText = tr("터미널에서 키 암호를 입력하세요. 새로 등록되는 키는 SSH 에이전트에 1시간 동안 유지됩니다.")
+        alert.informativeText = tr("터미널에서 키 암호를 입력하세요. 저장하지 않으면 1시간만 유지됩니다.")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = tr("이 Mac의 키체인에 저장")
+        alert.suppressionButton?.state = (Endpoint.remembers(host, defaults: defaults) ?? true) ? .on : .off
         alert.addButton(withTitle: tr("터미널 열기"))
         alert.addButton(withTitle: tr("취소"))
+        return alert
+    }
+
+    @MainActor func authenticateSSH(issue: String? = nil, finished: @escaping @MainActor () -> Void = {}) {
+        guard !authenticating, (issue ?? problem) == Endpoint.authIssue, let host = Endpoint.host else { return }
+        let alert = Self.authenticationAlert(host)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let remember = alert.suppressionButton?.state == .on
         authenticating = true
         Task {
             defer {
@@ -134,10 +143,16 @@ final class Store:ObservableObject {
                 finished()
                 if busy.contains("usage") { pendingUsage.formUnion(enabled) } else { refresh("usage") }
             }
-            do { try await Endpoint.authenticate(host) }
+            do { try await Endpoint.authenticate(host, remember: remember) }
             catch {
                 let failure = NSAlert()
-                failure.messageText = tr("터미널을 열지 못했습니다.")
+                switch error {
+                case Endpoint.AuthenticationError.failed:
+                    failure.messageText = tr("SSH 인증을 확인하지 못했습니다. 터미널에서 결과를 확인하세요.")
+                case Endpoint.AuthenticationError.timedOut:
+                    failure.messageText = tr("SSH 인증 시간이 지났습니다. 다시 시도하세요.")
+                default: failure.messageText = tr("터미널을 열지 못했습니다.")
+                }
                 failure.addButton(withTitle: tr("확인"))
                 failure.runModal()
             }

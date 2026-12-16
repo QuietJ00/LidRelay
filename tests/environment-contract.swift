@@ -174,13 +174,56 @@ func isolatedDraftRoot() throws -> URL {
     precondition(Endpoint.issue(1, "Permission denied") != Endpoint.authIssue)
     precondition(Endpoint.issue(255, "No route to host") == "연결 안 됨 · SSH 연결 확인")
     for alias in ["-V", "name;echo", "name\n", "name other", "$(date)", "user@host"] {
-        precondition(Endpoint.authenticationScript(for: alias) == nil)
+        for remember in [true, false] {
+            precondition(Endpoint.authenticationScript(for: alias, remember: remember) == nil)
+        }
     }
-    let script = Endpoint.authenticationScript(for: "test-host")!
-    for argument in ["StrictHostKeyChecking=yes", "ForwardAgent=no", "ClearAllForwardings=yes",
-                     "PreferredAuthentications=publickey", "AddKeysToAgent=1h", "-- test-host true"] {
-        precondition(script.contains(argument))
+    let suite = "SSH.fixture." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let initial = Endpoint.connectionArguments("test-host", defaults: defaults)
+    precondition(!initial.joined().contains("UseKeychain") && initial.contains("-oBatchMode=yes"))
+    for remember in [true, false] {
+        let script = Endpoint.authenticationScript(for: "test-host", remember: remember)!
+        let commands = script.split(separator: "\n").filter { $0.hasPrefix("/usr/bin/ssh ") }
+        precondition(commands.count == (remember ? 2 : 1))
+        precondition(commands[0].contains("-oBatchMode=no"))
+        for line in commands {
+            for argument in ["StrictHostKeyChecking=yes", "ForwardAgent=no", "ClearAllForwardings=yes",
+                             "PreferredAuthentications=publickey", "ControlPath=none", "-- test-host true"] {
+                precondition(line.contains(argument))
+            }
+            if remember {
+                precondition(line.contains("UseKeychain=yes") && line.contains("IdentityAgent=none"))
+                precondition(line.contains("AddKeysToAgent=no") && !line.contains("1h"))
+            } else {
+                precondition(line.contains("UseKeychain=no") && line.contains("AddKeysToAgent=1h"))
+            }
+        }
+        if remember { precondition(commands[1].contains("-oBatchMode=yes")) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let ok = file.appendingPathExtension("ok"), done = file.appendingPathExtension("done")
+        defer { try? FileManager.default.removeItem(at: ok); try? FileManager.default.removeItem(at: done) }
+        let before = Endpoint.remembers("test-host", defaults: defaults)
+        let waiting = try Endpoint.finishAuthentication(file, alias: "test-host", remember: remember, defaults: defaults)
+        precondition(!waiting)
+        try Data().write(to: done)
+        do {
+            _ = try Endpoint.finishAuthentication(file, alias: "test-host", remember: remember, defaults: defaults)
+            fatalError("Failed authentication must not change preferences")
+        } catch Endpoint.AuthenticationError.failed {}
+        precondition(Endpoint.remembers("test-host", defaults: defaults) == before)
+        try Data().write(to: ok)
+        let success = try Endpoint.finishAuthentication(file, alias: "test-host", remember: remember, defaults: defaults)
+        precondition(success)
+        let reopened = UserDefaults(suiteName: suite)!
+        precondition(Endpoint.remembers("other", defaults: reopened) == nil)
+        let args = Endpoint.connectionArguments("test-host", defaults: reopened)
+        precondition(args.contains(remember ? "-oUseKeychain=yes" : "-oUseKeychain=no"))
+        precondition(args.contains("-oBatchMode=yes") && args.contains("-oStrictHostKeyChecking=yes"))
+        precondition(args.suffix(2) == ["--", "test-host"])
     }
+    print("PASS SSH Keychain, temporary access, failed authentication and host isolation")
     #endif
     let fixtureRoot = try isolatedDraftRoot()
     defer { try? FileManager.default.removeItem(at: fixtureRoot) }

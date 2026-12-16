@@ -57,6 +57,12 @@ open "$HOME/Applications/LidRelay.app"
 
 The remote runner lives in `~/.local/share/lidrelay`. Results go to `~/LidRelay-Results` on the execution Mac. Confirm a job ID before closing your laptop. Reconnect to refresh results.
 
+### SSH reconnection
+
+When authentication is needed, select **Authenticate in Terminal**. **Save passphrase in Keychain** is selected by default. Enter the passphrase in Terminal. Apple's SSH client uses the configured private key file and verifies a fresh connection with the agent disabled. The app remembers only the choice for that host alias. It does not edit SSH configuration or store passphrases. The login keychain must be unlocked. A changed key or a locked keychain can require authentication again.
+
+Clear the checkbox to use the SSH agent for one hour instead. This does not remove an existing Keychain entry. For hardware tokens and agent-only accounts, use your normal agent. Existing SSH settings apply until a successful choice. A host key warning requires separate fingerprint verification.
+
 ## First task
 
 Right-click the menu bar icon, choose **프로젝트 열기** (Open projects) and press ⌘N. Paste or drop a file, choose Balance and **수동** (Manual), then try “Summarize these notes in a Markdown table with a decision, owner and deadline for each item.” Click a result name to preview it or the download button to save a copy.
