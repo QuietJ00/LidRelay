@@ -498,8 +498,52 @@ fn fs_read_string(path: &Path) -> Reply<String> {
     Ok(result)
 }
 
-pub(super) fn published_info(base: &Path, id: &str) -> Vec<Value> {
-    published(base, id)
+// Only trusted render outputs, never the agent workspace, attachments or arbitrary paths.
+fn available(base: &Path, id: &str, s: &Value) -> Reply<Vec<Published>> {
+    if truth(&s["finished"]) {
+        return published(base, id);
+    }
+    if s["kind"] != "document" || s["finished"] != false {
+        return Ok(vec![]);
+    }
+    let candidate = if s["verified_once"] == true && s["info"]["check_state"] == "passed" {
+        s
+    } else if s["last_pass"].is_object() {
+        &s["last_pass"]
+    } else {
+        &s["best_checked"]
+    };
+    let info = &candidate["info"];
+    if !string(&info["verification"]).starts_with("passed:") {
+        return Ok(vec![]);
+    }
+    let root = job(base, id)?.join(crate::pipeline::working_folder(s, candidate)?);
+    let mut outputs = Vec::new();
+    for ext in array(&s["document_formats"]).iter().map(string) {
+        let key = format!("document.{ext}");
+        let digest = string(&info["artifacts"][&key]);
+        if !hex(digest, 64) {
+            continue;
+        }
+        let Ok(file) = regular(&root.join(&key)) else {
+            continue;
+        };
+        let meta = file.metadata().map_err(io_error)?;
+        let bytes = meta.len();
+        if bytes == 0 || bytes > crate::output::artifact_limit(s) as u64 || meta.nlink() != 1 {
+            continue;
+        }
+        let name = format!("Draft-{}-{}.{ext}", &id[20..], &digest[..8]);
+        outputs.push(Published {
+            file,
+            info: json!({"key":key,"name":name,"bytes":bytes,"sha":digest,"working":true}),
+        });
+    }
+    Ok(outputs)
+}
+
+pub(super) fn available_info(base: &Path, id: &str, s: &Value) -> Vec<Value> {
+    available(base, id, s)
         .unwrap_or_default()
         .into_iter()
         .map(|entry| entry.info)
@@ -508,14 +552,12 @@ pub(super) fn published_info(base: &Path, id: &str) -> Vec<Value> {
 
 pub(super) fn download(base: &Path, req: &Value, output: &mut dyn Write) -> Reply<()> {
     let id = string(&req["id"]);
-    if !truth(&state::snapshot(base, id)?["finished"]) {
-        return Err("Run is unfinished".into());
-    }
+    let s = state::snapshot(base, id)?;
     let index = req["index"]
         .as_u64()
         .and_then(|n| usize::try_from(n).ok())
         .ok_or("Invalid download index")?;
-    let item = published(base, id)?
+    let item = available(base, id, &s)?
         .into_iter()
         .nth(index)
         .ok_or("Unknown download")?;
@@ -523,6 +565,18 @@ pub(super) fn download(base: &Path, req: &Value, output: &mut dyn Write) -> Repl
     if item.info["sha"] != req["sha"] || size > 512 * 1024 * 1024 {
         return Err("Invalid download".into());
     }
-    io::copy(&mut item.file.take(size), output).map_err(io_error)?;
+    if item.info["working"] == true {
+        let mut bytes = Vec::new();
+        item.file
+            .take(size)
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
+        if bytes.len() as u64 != size || sha(&bytes) != item.info["sha"] {
+            return Err("Output changed".into());
+        }
+        output.write_all(&bytes).map_err(io_error)?;
+    } else {
+        io::copy(&mut item.file.take(size), output).map_err(io_error)?;
+    }
     Ok(())
 }

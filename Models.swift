@@ -11,6 +11,7 @@ struct RunStage: Decodable {
     let name: String, cycle: Int, provider: String, model: String, status: String, duration: String, retries: Int
 }
 struct PublishedFile: Equatable, Decodable {
+    var working: Bool? = nil
     var baseSHA: String? = nil
     var key: String? = nil
     let name: String

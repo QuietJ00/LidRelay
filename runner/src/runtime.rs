@@ -151,6 +151,7 @@ pub fn ask(
         return Err("단계 오류".into());
     }
     let stream = attached(s, phase, stage);
+    let brief = crate::production::brief(s, phase);
     if phase <= 1
         && s["model_policy"]["solo"].is_null()
         && s["mission"].is_null()
@@ -201,7 +202,7 @@ pub fn ask(
                 continue;
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
-            let mut request = format!("{prompt}\n{instructions}\n{skills}");
+            let mut request = format!("{brief}\n{prompt}\n{instructions}\n{skills}");
             let images = if !images.is_empty()
                 && key != "CODEX"
                 && s["model_policy"]["solo"].is_null()
@@ -223,6 +224,9 @@ pub fn ask(
             };
             if stream && stage == "도구 선택" {
                 request.push_str("\nFor answer or finish write tool first, then summary, then remaining fields. No wrapper, JSON only.")
+            }
+            if last == "invalid_json" {
+                request.push_str("\nA previous attempt could not be parsed. Return one complete JSON object only. No commentary, unescaped quotes, trailing commas or markdown fences. Preserve required content and encode line breaks in strings as \\n.");
             }
             if request.len() > 240000 {
                 return Err("요청이 너무 큽니다.".into());
@@ -348,7 +352,13 @@ fn start_state(s: &mut Value, keep_quota: bool) -> Result<(), String> {
         s["resets"] = json!({});
     }
     let i = &mut s["info"];
+    if i["agent_summary"] == "작업을 중지했습니다." {
+        i.as_object_mut()
+            .ok_or("상태 정보 오류")?
+            .remove("agent_summary");
+    }
     i["status"] = "running".into();
+    crate::production::reset_selection(i);
     let obj = i.as_object_mut().ok_or("상태 정보 오류")?;
     for k in ["error", "wake_at", "finished_utc"] {
         obj.remove(k);

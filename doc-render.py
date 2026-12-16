@@ -8,8 +8,14 @@ from unicodedata import east_asian_width
 root=Path(__file__).resolve().parent
 d=json.loads(Path('input.json').read_text(encoding='utf8'))
 formats=sys.argv[1:]
-navy='192F45'
-teal='006C68'
+palettes = {
+    'amber':  ('13181F', '895100', 'FFE4AA', 'FFC554'),
+    'forest': ('103B32', '087353', 'E6F1E7', 'BDEBD0'),
+    'marine': ('102D48', '16579F', 'E8F2FC', 'A9D7FE'),
+    'plum':   ('3C203D', '873C62', 'F7EBF1', 'F7CBDF'),
+    'ink':    ('121E28', '96401E', 'F5EEE5', 'FFAF75'),
+}
+navy, teal, tint, highlight = palettes.get(str(d.get('theme')), palettes['marine'])
 font='Apple SD Gothic Neo'
 def check(ok,msg):
     if not ok: raise ValueError(msg)
@@ -26,6 +32,7 @@ import importlib.util
 spec=importlib.util.spec_from_file_location("document_figures",root/"document_figures.py")
 figures=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(figures)
+figures.INK,figures.ACCENT,figures.WASH = "#"+navy,"#"+teal,"#"+tint
 assets={}
 def asset(s):
     if not s.get("visual"): return None
@@ -84,15 +91,15 @@ def pdf(path):
     def page(c,doc):
         c.setStrokeColor(colors.HexColor('#'+teal));c.setLineWidth(1.3);c.line(55,802,540,802)
         c.setFont('Regular',9);c.setFillColor(colors.HexColor('#'+teal));c.drawRightString(540,32,'%02d'%doc.page)
-    items=[para(title,23,True)]
-    if sub: items.append(para(sub,12,False,teal))
+    items=[para(title,23,True,keep=True)]
+    if sub: items.append(para(sub,12,False,teal,keep=True))
     for section,(h,p,b,t) in zip(d["sections"],sections()):
         items.append(para(h,16,True,navy,8,15,True))
         items.extend(para(v) for v in p)
         items.extend(para('•  '+v,11,False,navy,4) for v in b)
         if t:
             rows=[[para(c,9,i==0,'FFFFFF' if i==0 else navy,0) for c in row] for i,row in enumerate(t)]
-            items.extend([LongTable(rows,colWidths=[(doc.width-13)/len(t[0])]*len(t[0]),repeatRows=1,splitInRow=1,style=TableStyle([('BACKGROUND',(0,0),(-1,0),'#'+navy),('ROWBACKGROUNDS',(0,1),(-1,-1),['#F1F6F7','#FFFFFF']),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)])),Spacer(1,9)])
+            items.extend([LongTable(rows,colWidths=[(doc.width-13)/len(t[0])]*len(t[0]),repeatRows=1,splitInRow=1,style=TableStyle([('BACKGROUND',(0,0),(-1,0),'#'+navy),('ROWBACKGROUNDS',(0,1),(-1,-1),['#'+tint,'#FFFFFF']),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)])),Spacer(1,9)])
         img=asset(section)
         if img:
             from reportlab.platypus import Image
@@ -108,6 +115,10 @@ def docx(path):
     for k,size,color in [('Normal',11,navy),('Title',26,navy),('Heading 1',16,teal)]:
         style=doc.styles[k];style.font.name=font;style.font.size=Pt(size);style.font.color.rgb=RGBColor.from_string(color)
         style.element.rPr.rFonts.set(qn('w:eastAsia'),font)
+    doc.styles['Normal'].paragraph_format.space_after=Pt(8)
+    doc.styles['Normal'].paragraph_format.line_spacing=1.22
+    doc.styles['Normal'].paragraph_format.widow_control=True
+    doc.styles['Heading 1'].paragraph_format.keep_with_next=True
     doc.add_heading(title,0)
     if sub: doc.add_paragraph(sub)
     for section,(h,p,b,t) in zip(d["sections"],sections()):
@@ -115,9 +126,20 @@ def docx(path):
         for v in p: doc.add_paragraph(v)
         for v in b: doc.add_paragraph(v,'List Bullet')
         if t:
-            table=doc.add_table(rows=0,cols=len(t[0]));table.style='Light Shading Accent 1'
-            for row in t:
-                for cell,v in zip(table.add_row().cells,row): cell.text=v
+            table=doc.add_table(rows=0,cols=len(t[0]));table.style='Table Grid'
+            from docx.oxml import OxmlElement
+            for index,row in enumerate(t):
+                tr=table.add_row()
+                if index==0:
+                    tr._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+                for cell,v in zip(tr.cells,row):
+                    cell.text=v
+                    shade=OxmlElement('w:shd')
+                    shade.set(qn('w:fill'),navy if index==0 else tint if index%2 else 'FFFFFF')
+                    cell._tc.get_or_add_tcPr().append(shade)
+                    for run in cell.paragraphs[0].runs:
+                        run.bold=index==0
+                        run.font.color.rgb=RGBColor.from_string('FFFFFF' if index==0 else navy)
         img=asset(section)
         if img:
             w,h=fit(img,425,330)
@@ -129,39 +151,256 @@ def docx(path):
     check(loaded.paragraphs[0].text==title,'DOCX readback failed')
 def pptx(path):
     from pptx import Presentation
-    from pptx.util import Inches,Pt
+    from pptx.util import Pt
     from pptx.dml.color import RGBColor
-    from pptx.enum.text import MSO_AUTO_SIZE
-    doc=Presentation();doc.slide_width=Inches(13.333);doc.slide_height=Inches(7.5)
-    slides=seq(d.get('slides'),80)
+    from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN, MSO_ANCHOR
+    from pptx.oxml.xmlchemy import OxmlElement
+    from functools import lru_cache
+
+    # Model output is data only. Never evaluate styling instructions or resource paths.
+    ink, accent, wash, light = navy, teal, tint, highlight
+    doc = Presentation()
+    doc.slide_width, doc.slide_height = Pt(960), Pt(540)
+    slides = seq(d.get('slides'),80)
+    doc.core_properties.title = string(d['title'])[:255]
+
+    @lru_cache(maxsize=64)
+    def metrics(size):
+        return figures.ImageFont.truetype('/System/Library/Fonts/AppleSDGothicNeo.ttc', size)
+
+    def wrap_lines(text, width, size, bold):
+        # Make word boundaries deterministic across PowerPoint/Keynote font substitution.
+        face = metrics(size)
+        limit = width * (.89 if bold else .92)
+        lines, line = [], ''
+        for token in re.findall(r'\S+\s*', text):
+            if line and face.getlength((line + token).rstrip()) > limit:
+                lines.append(line.rstrip())
+                line = ''
+            if face.getlength(token.rstrip()) > limit:
+                for c in token:
+                    if line and face.getlength((line+c).rstrip()) > limit:
+                        lines.append(line.rstrip())
+                        line = ''
+                    line += c
+            else:
+                line += token
+        if line.strip():
+            lines.append(line.rstrip())
+        # Balance two-line headings at word boundaries instead of stranding a final word.
+        if bold and size >= 26 and len(lines)==2 and len(text)<=100:
+            best = float('inf')
+            for gap in re.finditer(r'\s+',text):
+                left,right=text[:gap.start()],text[gap.end():]
+                a,b=face.getlength(left),face.getlength(right)
+                if min(a,b)>0 and max(a,b)<=limit and abs(a-b)<best:
+                    best,lines=abs(a-b),[left,right]
+        return lines
+
+    def typeset(text, width, height, pt, bold=False):
+        for size in range(pt, 13, -1):
+            lines = wrap_lines(text, width, size, bold)
+            if len(lines) * size * 1.28 <= height:
+                return lines, size
+        raise ValueError('Shorten slide text or move detail to speaker notes')
+
+    def box(x,y,w,h,text,pt,color,bold=False,right=False):
+        lines,size = typeset(text,w,h,pt,bold)
+        f = slide.shapes.add_textbox(*map(Pt,(x,y,w,h))).text_frame
+        f.word_wrap = False
+        f.auto_size = MSO_AUTO_SIZE.NONE
+        f.margin_left = f.margin_right = f.margin_top = f.margin_bottom = 0
+        f.text = '\v'.join(lines)
+        p = f.paragraphs[0]
+        p.alignment = PP_ALIGN.RIGHT if right else PP_ALIGN.LEFT
+        p.space_before = p.space_after = Pt(0)
+        p.line_spacing = Pt(size*1.25)
+        p.font.name, p.font.size, p.font.bold = font, Pt(size), bold
+        p.font.color.rgb = RGBColor.from_string(color)
+        ea = OxmlElement('a:ea')
+        ea.set('typeface',font)
+        p.font._element.append(ea)
+
+    def stack(lines,x,y,w,h,pt,color,emphasis=None):
+        if not lines: return
+        gap = min(23, h*.05)
+        # Reserve more lines for longer points, keeping body text consistent.
+        for size in range(pt,13,-1):
+            heights = [math.ceil(len(wrap_lines(v,w,size,j==emphasis))*size*1.28)
+                       for j,v in enumerate(lines)]
+            room = (h - sum(heights)) / max(1, len(lines)-1)
+            if room >= (5 if size<=16 else gap) or (len(lines)==1 and room>=0):
+                gap = min(room,gap)
+                break
+        else:
+            raise ValueError('Shorten the slide or move details to speaker notes')
+        for j,(v,height) in enumerate(zip(lines,heights)):
+            box(x,y,w,height,v,size,accent if j==emphasis else color,j==emphasis)
+            y += height + gap
+
+    def rule(x,y,w,color):
+        from pptx.enum.shapes import MSO_SHAPE
+        line=slide.shapes.add_shape(MSO_SHAPE.RECTANGLE,Pt(x),Pt(y),Pt(w),Pt(1.4))
+        line.fill.solid()
+        line.fill.fore_color.rgb=RGBColor.from_string(color)
+        line.line.fill.background()
+        line.shadow.inherit=False
+
+    def matrix(rows):
+        rows = seq(rows,5)
+        cols = len(seq(rows[0],4))
+        check(2<=cols and len(rows)>=2 and all(isinstance(r,list) and len(r)==cols for r in rows),
+              'Expected a rectangular comparison table')
+        h = 325//len(rows)
+        table = slide.shapes.add_table(len(rows),cols,Pt(54),Pt(147),Pt(493),Pt(h*len(rows))).table
+        for r,row in enumerate(rows):
+            for c,value in enumerate(row):
+                cell = table.cell(r,c)
+                v = string(str(value)) if isinstance(value,(float,int)) else string(value)
+                check(len(v)<=18 and '\n' not in v,'Keep table cells to 18 characters')
+                content,size = typeset(v,493/cols-18,h-9,18,not r or not c)
+                cell.margin_top = cell.margin_bottom = Pt(3)
+                cell.margin_left = cell.margin_right = Pt(5)
+                cell.vertical_anchor=MSO_ANCHOR.MIDDLE
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = RGBColor.from_string(ink if not r else light if s.get('focus')==[r+1,c+1] else wash if not c else 'F4F6F6')
+                cell.text_frame.word_wrap = False
+                cell.text_frame.text = '\v'.join(content)
+                paragraph = cell.text_frame.paragraphs[0]
+                paragraph.alignment = PP_ALIGN.CENTER
+                paragraph.font.name,paragraph.font.size,paragraph.font.bold = font,Pt(size),not r or not c
+                paragraph.font.color.rgb = RGBColor.from_string('FFFFFF' if not r else ink)
+                east = OxmlElement('a:ea')
+                east.set('typeface',font)
+                paragraph.font._element.append(east)
+
+    case_run=0
     for i,s in enumerate(slides,1):
-        slide=doc.slides.add_slide(doc.slide_layouts[6])
-        dark=i==1
-        slide.background.fill.solid();slide.background.fill.fore_color.rgb=RGBColor.from_string(navy if dark else 'F7FAFA')
-        def box(x,y,w,h,v,pt,color,bold=False):
-            f=slide.shapes.add_textbox(*[Inches(z) for z in (x,y,w,h)]).text_frame
-            f.word_wrap=True;f.auto_size=MSO_AUTO_SIZE.NONE
-            f.margin_left=f.margin_right=f.margin_top=f.margin_bottom=0
-            f.text=v
-            for p in f.paragraphs:
-                p.font.name=font;p.font.size=Pt(pt);p.font.bold=bold;p.font.color.rgb=RGBColor.from_string(color)
-        fg='FFFFFF' if dark else navy;accent='86DAD1' if dark else teal
-        heading=string(s['title']);lines=[string(v) for v in seq(s['bullets'],5)]
+        slide = doc.slides.add_slide(doc.slide_layouts[6])
+        heading = string(s['title'])
+        reserved=s.get('layout')=='reserved' and not s.get('visual') and not s.get('table') and not s.get('bullets')
+        lines = [heading] if reserved else [string(v) for v in seq(s['bullets'],5)]
         check(len(heading)<=40 and '\n' not in heading,'Slide title exceeds 40 characters')
-        box(.8,.48,10,.4,' / '.join(['%02d'%i,'%02d'%len(slides)]),15,accent,True)
-        box(.78,1,11.8,1.35,heading,32 if units(heading)<48 else 26,fg,True)
-        img=asset(s)
-        if img:
-            w,h=fit(img,6.38,4.36)
-            slide.shapes.add_picture(img[0],Inches(9.38-w/2),Inches(4.63-h/2),Inches(w),Inches(h))
-        for j,v in enumerate(lines):
-            if img: check(units(v)<=40,"Shorten slide text beside figure to 40 Latin or 20 Korean characters")
-            check(len(v)<=60 and '\n' not in v,'Slide item exceeds 60 characters')
-            y=2.55+j*.92
-            box(.8,y,.6,.5,'%02d'%(j+1),16,accent,True)
-            box(1.52,y-.04,4.25 if img else 10.98,.9,v,17 if img or units(v)>=66 else 21,fg)
+        check(all(len(v)<=60 and '\n' not in v for v in lines),'Slide item exceeds 60 characters')
+        img = asset(s)
+        layout = s.get('layout')
+        cover = i == 1 and not s.get('table') and not reserved
+        check(not (img and s.get('table')), 'Separate the image and table into two slides')
+        compare = not img and not cover and not s.get('table') and layout=='compare' and len(lines) in (2,4)
+        case=bool(not cover and img and s['visual']['kind']=='image' and s.get('caption') and len(lines)==3)
+        # Keep qualifications and decisions visible even when the requested layout falls back.
+        for field,dedicated,limit in [('caption',case,90),('takeaway',compare,60)]:
+            if s.get(field):
+                value=string(s[field])
+                check(len(value)<=limit and '\n' not in value, 'Shorten '+field)
+                if not dedicated and value not in lines:
+                    check(not (reserved or compare or case) and len(lines)<5,
+                          'Move '+field+' into the visible slide items or split the slide')
+                    lines.append(value)
+        statement = not cover and not img and len(lines)==1
+        section = not img and not cover and not compare and not statement and (
+            layout=='editorial' or (layout not in ('body','steps') and units(lines[0])<=50))
+        case_run=case_run+1 if case else 0
+        dark=cover or compare
+        bg = 'FFFFFF' if s.get('table') else ink if dark else wash if statement else 'FCFBF8'
+        if s.get('table'): dark=False
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = RGBColor.from_string(bg)
+        kicker=s.get('kicker')
+        author = s.get("byline") if cover else None
+        if cover and not author and len(lines)>1:
+            author=next((v for v in lines if len(v)<=48 and re.search(r'(학과|학부|전공|학번)\s*[:·]?\s*\d{6,12}\b',v)),None)
+        if author:
+            author=string(author)
+            check(len(author)<=48 and '\n' not in author,'Shorten byline')
+            if author in lines: lines.remove(author)
+            box(477,22,429,42,author,15,'FFFFFF',True,True)
+        if kicker and not reserved:
+            kicker=string(kicker)
+            check(len(kicker)<=36 and '\n' not in kicker,'Shorten slide kicker')
+            box(54,24,410 if author else 835,26,kicker,15,light if dark else accent,True)
+        if s.get('notes'):
+            notes = string(s['notes'])
+            check(len(notes)<=4000,'Slide notes exceed 4000 characters')
+            slide.notes_slide.notes_text_frame.text = notes
+        if s.get('source'):
+            source = string(s['source'])
+            check(len(source)<=80 and '\n' not in source,'Shorten source credit')
+            credit=re.sub(r'(?<!\S)@R\d+\s+(?=\S)|\s*·\s*V\d+(?=\s|$)', '',source)
+            if source!=credit:
+                tf=slide.notes_slide.notes_text_frame
+                tf.text=(tf.text+'\n\n'+source).strip()
+            box(54,485,765,44,credit,14,light if dark else accent)
+        if reserved:
+            box(54,54,852,160,heading,34,light if dark else ink,True)
+        elif s.get('table'):
+            box(54,54,852,89,heading,32,ink,True)
+            matrix(s['table'])
+            stack(lines,578,150,328,325,20,ink,0)
+        elif img and s['visual']['kind']=='image':
+            if cover:
+                box(54,86,401,196,heading,42,'FFFFFF',True)
+                rule(54,294,78,light)
+                stack(lines,54,318,398,162,19,light)
+                w,h=fit(img,444,410)
+                slide.shapes.add_picture(img[0],Pt(684-w/2),Pt(273-h/2),Pt(w),Pt(h))
+            elif case:
+                box(54,53,852,82,heading,32,ink,True)
+                caption=string(s['caption'])
+                # Keep the reading order in the XML. Mirror consecutive cases as spreads.
+                mirror=s.get('image_side')=='right' or (s.get('image_side')!='left' and case_run%2==0)
+                photo_x,copy_x=(489,54) if mirror else (54,504)
+                w,h=fit(img,417,244)
+                slide.shapes.add_picture(img[0],Pt(photo_x+(417-w)/2),Pt(138+(244-h)/2),Pt(w),Pt(h))
+                box(photo_x,392,417,86,caption,17,ink,True)
+                labels=s.get('labels')
+                if not isinstance(labels,list) or len(labels)!=3: labels=['01','02','03']
+                for j,(label,line) in enumerate(zip(labels,lines)):
+                    y=137+j*115
+                    rule(copy_x,y,401,accent if j==2 else 'AAB1B5')
+                    box(copy_x,y+7,401,23,string(str(label)),15,accent,True)
+                    box(copy_x,y+32,401,80,line,19,ink,j==2)
+            else:
+                box(54,54,852,84,heading,32,ink,True)
+                w,h=fit(img,428,325)
+                slide.shapes.add_picture(img[0],Pt(268-w/2),Pt(145),Pt(w),Pt(h))
+                stack(lines,516,145,391,330,21,ink,len(lines)-1)
+        elif img:
+            # Keep source images uncropped, even when their aspect ratio is unusual.
+            box(54,54,852,84,heading,32,'FFFFFF' if cover else ink,True)
+            w,h = fit(img,480,328)
+            slide.shapes.add_picture(img[0],Pt(666-w/2),Pt(309-h/2),Pt(w),Pt(h))
+            stack(lines,54,150,338,325,21,'FFFFFF' if cover else ink)
+        elif cover:
+            box(56,73,848,206,heading,51,'FFFFFF',True)
+            stack(lines,58,294,844,181 if s.get('source') else 215,20,light)
+        elif statement:
+            box(56,106,848,149,heading,42,ink,True)
+            box(58,287,820,177,lines[0],30,accent)
+        elif compare:
+            box(54,54,852,104,heading,35,'FFFFFF',True)
+            stride = len(lines)//2
+            for n,x in enumerate((54,506)):
+                group = lines[n*stride:(n+1)*stride]
+                rule(x,164,397,light)
+                box(x,180,397,85,group[0],27,light,True)
+                if stride==2:
+                    box(x,266,397,134,group[1],22,'FFFFFF')
+            if s.get('takeaway'):
+                box(54,405,852,75,string(s['takeaway']),21,light,True)
+        elif section and sum(units(v) for v in lines[1:])<=360:
+            box(54,56,346,222,heading,35,ink,True)
+            box(55,301,345,161,lines[0],20,accent,True)
+            stack(lines[1:],445,62,459,412,21,ink)
+        else:
+            box(54,54,852,96,heading,35,ink,True)
+            numbered = layout=='steps'
+            content = [f'{n}.  {v}' for n,v in enumerate(lines,1)] if numbered else lines
+            stack(content,56,165,848,312,23,ink,None if numbered else 0)
+        if not cover:
+            box(824,502,82,21,f'{i:02d} / {len(slides):02d}',14,light if dark else accent,True,True)
     doc.save(path)
-    loaded=Presentation(path)
+    loaded = Presentation(path)
     check(all(not s.get("visual") or any(x.shape_type==13 for x in slide.shapes) for s,slide in zip(slides,loaded.slides)),"Missing slide figure")
     check(len(loaded.slides)==len(slides),'PPTX readback failed')
 def xlsx(path):
@@ -184,12 +423,18 @@ def xlsx(path):
                     if not re.fullmatch(r'=(SUM|AVERAGE|MIN|MAX|COUNT)\([A-Z]{1,2}[1-9]\d{0,3}:[A-Z]{1,2}[1-9]\d{0,3}\)',v,re.I): c.data_type='s'
                 if i==1:
                     c.font=Font(name=font,bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor=navy)
-                elif i%2==0: c.fill=PatternFill('solid',fgColor='EBF4F3')
+                elif i%2==0: c.fill=PatternFill('solid',fgColor=tint)
                 c.alignment=Alignment(vertical='center',wrap_text=True)
                 widths[j]=max(widths.get(j,14),min(52,units(v)+5))
             ws.row_dimensions[i].height=24*max(1,max(math.ceil(units(v)/47) for v in row))
         for j,w in widths.items(): ws.column_dimensions[get_column_letter(j)].width=w
         ws.auto_filter.ref=ws.dimensions
+        ws.print_title_rows='1:1'
+        ws.sheet_view.showGridLines=False
+        ws.sheet_properties.pageSetUpPr.fitToPage=True
+        ws.page_setup.fitToWidth=1
+        ws.page_setup.fitToHeight=0
+        ws.page_setup.orientation='landscape' if sum(widths.values())>100 else 'portrait'
         img=asset(s)
         if img:
             from openpyxl.drawing.image import Image

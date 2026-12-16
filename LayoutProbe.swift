@@ -24,6 +24,9 @@ if CommandLine.arguments.last == "pdf" {
             guard let page = doc.page(at: i) else { errors.append("page \(i+1) missing"); return }
             let bounds = page.bounds(for: .cropBox).insetBy(dx: -2, dy: -2)
             let text = page.string ?? ""
+            if text.contains("\u{FFFD}\u{FFFD}") || text.contains("\u{0000}\u{0000}") {
+                errors.append("page \(i+1) unreadable characters")
+            }
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 errors.append("page \(i+1) empty text")
             }

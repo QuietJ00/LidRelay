@@ -132,11 +132,25 @@ fn classify(text: &str) -> String {
 }
 
 fn decode(text: &str) -> Result<Value, String> {
-    let trimmed = text.trim();
-    let raw = trimmed
-        .strip_prefix("```json")
-        .and_then(|v| v.strip_suffix("```"))
-        .unwrap_or(trimmed);
+    let trimmed = text.trim().trim_start_matches('\u{feff}').trim();
+    // Only unwrap a complete envelope. Never extract tool requests from prose.
+    let fence = "```";
+    let raw = if let Some(inner) = trimmed
+        .strip_prefix(fence)
+        .and_then(|v| v.strip_suffix(fence))
+    {
+        let inner = inner.trim_start();
+        if inner
+            .get(..4)
+            .is_some_and(|v| v.eq_ignore_ascii_case("json"))
+        {
+            &inner[4..]
+        } else {
+            inner
+        }
+    } else {
+        trimmed
+    };
     serde_json::from_str::<Value>(raw)
         .ok()
         .filter(Value::is_object)
@@ -382,6 +396,19 @@ impl Request<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn exact_structured_response_only() {
+        let fence = "```";
+        for label in ["json", "JSON", "", "Json"] {
+            let body = format!("\u{feff}{fence}{label}\r\n{{\"summary\":\"ok\"}}\r\n{fence}");
+            assert_eq!(super::decode(&body).unwrap()["summary"], "ok");
+            assert!(super::decode(&format!("example: {body}")).is_err());
+            assert!(super::decode(&format!("{body}{body}")).is_err());
+        }
+        for malformed in ["[]", "{\"tool\":", "{}{}", "text {}", "{} tail"] {
+            assert!(super::decode(malformed).is_err());
+        }
+    }
     #[test]
     fn exhausted_session_is_not_a_generic_cli_failure() {
         assert_eq!(classify("You've hit your limit · resets 9:30pm"), "quota");

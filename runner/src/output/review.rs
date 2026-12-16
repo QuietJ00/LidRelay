@@ -605,15 +605,6 @@ pub(super) fn retry(s: &mut Value, summary: &str, files: &Files) -> bool {
     false
 }
 
-pub(super) fn regressed(s: &Value) -> bool {
-    let old: BTreeSet<_> = strings(&s["checked_draft"]["fixes"]).collect();
-    let now: BTreeSet<_> = strings(&s["info"]["review_fixes"]).collect();
-    (s["checked_draft"]["visual_review"]["state"] == "checked"
-        && s["info"]["visual_review"]["state"] == "revise"
-        && now.len() >= old.len())
-        || (!old.is_empty() && old.is_subset(&now) && old != now)
-}
-
 pub(super) fn coverage(s: &mut Value, summary: &str) -> Result<()> {
     if !truth(&s["refs_digest"])
         || truth(&s["coverage_retry"])

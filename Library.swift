@@ -1185,6 +1185,15 @@ struct StudioView: View {
                     Task { await model.refresh() }
                 }.id(request.nonce)
             }
+            // Keep Resume out of the old Stop hit area when a status refresh arrives.
+            if let c, c.id == model.current?.id, !c.finished, c.resumable == true,
+               let attempt = c.attemptID, t.approval == nil {
+                Button {
+                    model.mutate("resumeRun", thread: c.id, name: attempt)
+                } label: {
+                    Label("이어서 실행", systemImage: "play.fill")
+                }.controlSize(.small).disabled(model.sending)
+            }
             if t.approval == nil, let check = t.check {
                 Text(check).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)

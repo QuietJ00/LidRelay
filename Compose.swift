@@ -362,7 +362,7 @@ struct ComposeView: View {
                             ? "여기에 파일을 놓으세요"
                             : model.selected == nil
                                 ? "작업 내용을 입력하거나 파일을 놓으세요"
-                                : (model.current?.finished == true ? "이어서 요청할 내용을 입력하세요" : "진행 중인 작업에 추가로 요청하세요")
+                                : model.current?.stopped == true ? "새 작업 초안" : (model.current?.finished == true ? "이어서 요청할 내용을 입력하세요" : "진행 중인 작업에 추가로 요청하세요")
                     )
                     .foregroundStyle(.secondary).padding(.leading, 17).padding(.top, 16)
                     .allowsHitTesting(false)
@@ -440,20 +440,17 @@ struct ComposeView: View {
                         }
                 }
                 if let job = model.current, let attempt = job.attemptID,
-                   !job.finished, !sending,
-                   (job.stopped || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty)),
-                   job.resumable == true || ["running", "waiting_reset"].contains(job.status) {
-                    let resume = job.resumable == true
+                   !job.finished, !sending, ["running", "waiting_reset"].contains(job.status),
+                   text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty {
                     Button {
-                        model.mutate(resume ? "resumeRun" : "stopRun", thread: job.id, name: attempt)
+                        model.mutate("stopRun", thread: job.id, name: attempt)
                     } label: {
-                        Image(systemName: resume ? "play.fill" : "stop.fill")
+                        Image(systemName: "stop.fill")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(Color(nsColor: .windowBackgroundColor))
                             .frame(width: 30, height: 30).background(Color.primary, in: Circle())
-                    }.buttonStyle(.plain).help(resume ? "이어서 실행" : "작업 중지")
-                        .accessibilityLabel(resume ? "이어서 실행" : "작업 중지")
-                } else {
+                    }.buttonStyle(.plain).help("작업 중지").accessibilityLabel("작업 중지")
+                } else if model.current?.stopped != true {
                 Button(action: submit) {
                     ZStack {
                         Circle().fill(Color.primary.opacity(canSend ? 1 : 0.11))

@@ -424,7 +424,7 @@ fn finalize(
             }
         }
         review::Verdict::Rejected => {
-            let regression = review::regressed(s);
+            let regression = crate::production::regressed(s, files.len());
             let retry = review::retry(s, &summary, files);
             if !files.is_empty() && !regression {
                 remember(base, s, job, files)?;

@@ -128,7 +128,7 @@ struct ResultFiles: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("결과물").font(.system(size: 12, weight: .semibold))
+                Text(files.first?.working == true ? "진행본" : "결과물").font(.system(size: 12, weight: .semibold))
                 if files.count > 1 { Text("\(files.count)").monospacedDigit().foregroundStyle(.secondary) }
                 Spacer()
                 if busy {
