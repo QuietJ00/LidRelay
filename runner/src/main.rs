@@ -171,7 +171,12 @@ fn save(base: &Path, s: &Value) -> Result<(), String> {
 fn menu(base: &Path, args: &[String]) -> Result<(), String> {
     let mode = args.first().map(String::as_str).unwrap_or("");
     match mode {
-        "stream" => stream::watch(base, args.get(1).ok_or("ID required")?),
+        "stream" => stream::watch(
+            base,
+            args.get(1).ok_or("ID required")?,
+            args.get(2).is_some_and(|a| a == "live"),
+        ),
+        "proof" if args.len() == 3 => pipeline::proof(base, &args[1], &args[2]),
         "plan" => plan::run(base),
         "models" | "capabilities" | "usage" | "toolchain" => settings::run(base, args),
         "session" | "jobs" | "screen" | "recording" | "baseline" | "detail" | "action"

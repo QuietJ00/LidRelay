@@ -469,6 +469,8 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
         .collect();
     let snapshot = &*s;
     let results = thread::scope(|scope| {
+        // Publish completion order separately, but merge findings in assignment order.
+        let (tx, rx) = std::sync::mpsc::channel();
         let jobs: Vec<_> = tasks
             .iter()
             .zip(&scopes)
@@ -478,9 +480,23 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
                 } else {
                     &[]
                 };
-                scope.spawn(move || specialist(base, snapshot, phase, task, data, visuals))
+                let tx = tx.clone();
+                scope.spawn(move || {
+                    let result = specialist(base, snapshot, phase, task, data, visuals);
+                    if let Ok((_, attempt)) = &result {
+                        let _ = tx.send((task.key, attempt["status"].clone()));
+                    }
+                    result
+                })
             })
             .collect();
+        drop(tx);
+        let mut progress = snapshot.clone();
+        for (key, status) in rx.into_iter().take(tasks.len().saturating_sub(1)) {
+            check(base, snapshot)?;
+            progress["collaboration"]["reported"][key] = status;
+            save(base, &progress)?;
+        }
         jobs.into_iter()
             .map(|job| {
                 job.join()
@@ -550,6 +566,7 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
             let team = &mut s["collaboration"];
             team["loads"][key] = json!(load);
             team["specs"][key] = chosen;
+            team["retrying"] = json!(key);
             team["attempts"] = json!(attempts);
             team["notes"] = json!(notes);
             save(base, s)?;

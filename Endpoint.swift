@@ -142,7 +142,7 @@ enum Endpoint {
     #endif
 
     static func prepare(_ process: Process, mode: String) -> String? {
-        let valid = #"\A(session|jobs|upgrade (json|zip)|plan|models|toolchain|capabilities|projects|action|submit|download|usage( (CLAUDE|CODEX|ANTIGRAVITY)(,(CLAUDE|CODEX|ANTIGRAVITY))*)?|(?:screen|baseline) dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6} (?:[0-9]|1[01])|(?:recording|detail|stream) dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6})\z"#
+        let valid = #"\A(session|jobs|upgrade (json|zip)|plan|models|toolchain|capabilities|projects|action|submit|download|usage( (CLAUDE|CODEX|ANTIGRAVITY)(,(CLAUDE|CODEX|ANTIGRAVITY))*)?|(?:screen|baseline) dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6} (?:[0-9]|1[01])|proof dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6} [a-f0-9]{64}|stream dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6} live|(?:recording|detail|stream) dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6})\z"#
         guard mode.range(of: valid, options: .regularExpression) != nil else { return "잘못된 작업 요청" }
         #if LOCAL_ONLY
         let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/lidrelay-local")

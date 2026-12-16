@@ -1,0 +1,199 @@
+import SwiftUI
+import CryptoKit
+import ImageIO
+
+struct WorkFrame: Decodable, Equatable {
+    struct Page: Decodable, Equatable {
+        let key, name, body: String
+    }
+    let attempt: String
+    let cycle: Int
+    let pages: [Page]
+    let proofs: [String]
+    let writing: Bool?
+    var present: Bool { !pages.isEmpty || !proofs.isEmpty }
+}
+
+// Ephemeral. A partial draft is never a file, a revision target or an answer.
+@MainActor final class WorkFeed: ObservableObject {
+    @Published private(set) var latest: WorkFrame?
+    @Published private(set) var previous: WorkFrame?
+    private(set) var run = ""
+    private var attempt: String?
+    private var offered = false
+    func clear() {
+        latest = nil
+        previous = nil
+        run = ""
+        attempt = nil
+        offered = false
+    }
+    func receive(_ frame: WorkFrame, run id: String) -> Bool {
+        if run != id { clear(); run = id }
+        if attempt != frame.attempt { latest = nil; previous = nil; attempt = frame.attempt }
+        guard frame.present else {
+            latest = nil
+            return false
+        }
+        if let old = latest, old.writing != true, old.pages != frame.pages {
+            previous = old
+        }
+        if latest != frame { latest = frame }
+        defer { offered = true }
+        return !offered
+    }
+}
+
+private struct WorkProof: View {
+    let run, sha: String
+    @PanelState private var image: NSImage?
+    @PanelState private var failed = false
+    @PanelState private var retry = 0
+    var body: some View {
+        SwiftUI.Group {
+            if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                    .accessibilityLabel("검사 화면")
+            } else if failed {
+                Button("다시 불러오기") { retry += 1 }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }.frame(maxWidth: .infinity, minHeight: 92)
+        .task(id: sha + "-\(retry)") {
+            image = nil
+            failed = false
+            let data = await Task.detached { fetch("proof \(run) \(sha)").0 }.value
+            guard !Task.isCancelled else { return }
+            guard let data, data.count <= 3_000_000,
+                  SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha,
+                  let source = CGImageSourceCreateWithData(data as CFData,nil),
+                  let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways:true,
+                    kCGImageSourceThumbnailMaxPixelSize:2400
+                  ] as CFDictionary) else { failed = true; return }
+            image = NSImage(cgImage: bitmap, size: .zero)
+        }
+    }
+}
+
+struct WorkPanel: View {
+    let run: String
+    @ObservedObject var model: Studio
+    @ObservedObject var feed: WorkFeed
+    let board: PreviewBoard
+    @PanelState private var pageKey: String?
+    @PanelState private var imageIndex = 0
+    @PanelState private var showProof = true
+    @PanelState private var comparing = false
+    @PanelState private var history = false
+
+    private func row(_ item: RunEvent, running: Bool) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            if running && item.state == "running" {
+                ProgressView().controlSize(.small).frame(width: 16, height: 17)
+            } else {
+                Image(systemName: item.state == "running" ? "minus" : item.symbol)
+                    .foregroundStyle(.secondary).frame(width: 16, height: 17)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(tr(item.title)).fontWeight(.medium)
+                    Spacer()
+                    if let date = item.timestamp { Text(date,style:.time).font(.caption).foregroundStyle(.secondary) }
+                }
+                if !item.detail.isEmpty {
+                    Text(verbatim:item.displayDetail).lineLimit(history ? nil : 2)
+                        .font(.callout).foregroundStyle(.secondary).help(item.displayDetail)
+                }
+            }
+        }
+    }
+    private func content(_ page: WorkFrame.Page) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: page.name).font(.headline)
+            if !page.body.isEmpty { Text(verbatim: page.body).lineSpacing(4) }
+        }.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth:.infinity,alignment:.leading)
+    }
+    @ViewBuilder private func draft(_ f: WorkFrame) -> some View {
+        let pictures = !f.proofs.isEmpty && (showProof || f.pages.isEmpty) && pageKey == nil
+        let page = pageKey.flatMap { k in f.pages.firstIndex { $0.key == k } } ?? max(0,f.pages.count-1)
+        let count = pictures ? f.proofs.count : f.pages.count
+        let index = pictures ? min(imageIndex,count-1) : page
+        HStack(spacing: 8) {
+            if !f.proofs.isEmpty && !f.pages.isEmpty {
+                Button {
+                    pageKey = nil
+                    showProof = !pictures
+                } label: {
+                    Image(systemName: pictures ? "text.alignleft" : "photo")
+                }.help(pictures ? "내용 보기" : "검사 화면")
+            }
+            Text(pictures ? "검사 화면" : f.writing == true ? "작성 중" : "진행본")
+                .fontWeight(.medium)
+            Spacer()
+            if count > 1 {
+                Button {
+                    if pictures { imageIndex = index-1 } else { pageKey = f.pages[index-1].key }
+                } label: { Image(systemName:"chevron.left") }.disabled(index == 0).accessibilityLabel("이전 화면")
+                Text("\(index+1) / \(count)").monospacedDigit().foregroundStyle(.secondary)
+                Button {
+                    if pictures { imageIndex = index+1 } else { pageKey = f.pages[index+1].key }
+                } label: { Image(systemName:"chevron.right") }.disabled(index+1 >= count).accessibilityLabel("다음 화면")
+            }
+            if pageKey != nil {
+                Button { pageKey = nil } label: { Image(systemName:"arrow.down.to.line") }.help("최신 내용 따라가기")
+            }
+        }.frame(minHeight:24)
+        if pictures, f.proofs.indices.contains(index) {
+            WorkProof(run:run,sha:f.proofs[index]).id(f.proofs[index])
+        } else if f.pages.indices.contains(page) {
+            let item = f.pages[page]
+            if let old = feed.previous?.pages.first(where: { $0.key == item.key }), old != item {
+                DisclosureGroup("이전 내용", isExpanded:$comparing) {
+                    content(old).foregroundStyle(.secondary).padding(.vertical,8)
+                }
+            }
+            content(item)
+        }
+    }
+    var body: some View {
+        let job = model.byID[run]
+        let turn = model.turns.first { $0.id == run }
+        let events = turn?.events ?? []
+        let running = job?.status == "running" && job?.finished == false && turn?.approval == nil
+        let distributing = events.contains { $0.title == "작업 분배" && $0.state == "running" }
+        let visible = history ? events : events.filter {
+            running && ($0.state == "running" || (distributing && ["Claude","Codex","Antigravity"].contains($0.title)))
+        }
+        let title = [job?.phase,job?.label].compactMap { $0 }.first { !$0.isEmpty } ?? "작업 과정"
+        ScrollView {
+            VStack(alignment:.leading,spacing:14) {
+                Button { history.toggle() } label: {
+                    HStack {
+                        Text(tr(title)).font(.headline)
+                        Spacer()
+                        Text("\(events.count)").monospacedDigit().foregroundStyle(.secondary)
+                        Image(systemName:history ? "chevron.up":"chevron.down").font(.caption)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(events.isEmpty)
+                ForEach(visible.indices,id:\.self) { i in row(visible[i],running:running) }
+                if !history && visible.isEmpty, let last = events.last { row(last,running:false) }
+                if let t = turn, !t.files.isEmpty {
+                    Divider()
+                    ForEach(t.files.indices,id:\.self) { i in
+                        Button { board.openVersion(run,i,turns:model.turns) } label: {
+                            Label(t.files[i].name,systemImage:"doc").lineLimit(1).truncationMode(.middle)
+                        }.foregroundStyle(Color.accentColor)
+                    }
+                }
+                if running, feed.run == run, let f = feed.latest, f.present,
+                   job?.attemptID == nil || job?.attemptID == f.attempt {
+                    Divider()
+                    draft(f)
+                }
+            }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+        }
+    }
+}

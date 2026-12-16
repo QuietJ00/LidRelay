@@ -89,6 +89,31 @@ extension View {
         }
         store.errors = [:]
         #endif
+        let board = PreviewBoard()
+        let run = model.current!.id
+        let snap = WorkFrame(attempt:"one",cycle:1,pages:[.init(key:"slides-1",name:"First",body:"A")],proofs:[],writing:nil)
+        precondition(board.feed.receive(snap,run:run))
+        let next = WorkFrame(attempt:"one",cycle:2,pages:[.init(key:"slides-1",name:"Second",body:"B"),
+            .init(key:"slides-2",name:"Research and evidence",body:"Source review\nExample of a long line in a narrow window with natural wrapping.")],proofs:[],writing:true)
+        precondition(!board.feed.receive(next,run:run) && board.feed.previous == snap)
+        board.workspace(run)
+        board.workspace(run)
+        precondition(board.tabs.count==1 && board.current.liveRun==run)
+        let original = model.turns
+        let jobs = model.jobs
+        model.jobs = [Conversation(id:run,thread:run,folder:"",title:"Example",status:"running",
+            label:"",profile:"deep",pinned:false,archived:false,finished:false,time:1)]
+        model.turns = [Turn(events:[RunEvent(title:"구현",detail:"Codex",state:"running",time:"")],id:run,request:"",answer:"",attachments:[],files:[])]
+        for w in [340,620] {
+            let panel = WorkPanel(run:run,model:model,feed:board.feed,board:board).frame(width:CGFloat(w),height:450)
+            _ = render("workspace-\(w)",panel,width:CGFloat(w),height:450,keys:[])
+        }
+        let empty = WorkFrame(attempt:"two",cycle:1,pages:[],proofs:[],writing:nil)
+        precondition(!board.feed.receive(empty,run:run) && board.feed.latest == nil && board.feed.previous == nil)
+        model.jobs = jobs
+        model.turns = original
+        board.closeResults()
+        precondition(!board.visible)
         for width in [360, 680] {
             let input = ComposeView(store: store, model: model, draft: model.draft).frame(width: CGFloat(width))
             let row = render("stopped-\(width)", input, width: CGFloat(width), height: 360, keys: ["stopped", "move"])

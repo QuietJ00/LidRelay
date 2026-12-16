@@ -5,11 +5,13 @@ import SwiftUI
 struct LiveAnswer: View {
     let turn: Turn
     let board: PreviewBoard
+    let model: Studio
     let deferWebView: Bool
     @PanelState private var text: String?
     @Environment(\.scenePhase) private var phase
 
     private struct Frame: Decodable {
+        let workspace: WorkFrame?
         let append: String?
         let replace: String?
     }
@@ -34,7 +36,7 @@ struct LiveAnswer: View {
 
     @MainActor private func follow() async {
         let process = Process()
-        guard Endpoint.prepare(process, mode: "stream \(turn.id)") == nil else { return }
+        guard Endpoint.prepare(process, mode: "stream \(turn.id) live") == nil else { return }
         let output = Pipe()
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -46,6 +48,14 @@ struct LiveAnswer: View {
                 for try await line in output.fileHandleForReading.bytes.lines {
                     guard !Task.isCancelled, line.utf8.count <= 400_000 else { return }
                     let frame = try JSONDecoder().decode(Frame.self, from: Data(line.utf8))
+                    if let work = frame.workspace, model.current?.id == turn.id,
+                       model.current?.status == "running",
+                       model.current?.attemptID == nil || model.current?.attemptID == work.attempt {
+                        if board.feed.receive(work,run:turn.id), !board.visible,
+                           !board.tabs.contains(where: { $0.liveRun == turn.id }) {
+                            board.workspace(turn.id)
+                        }
+                    }
                     if let replacement = frame.replace {
                         text = replacement
                     } else if let delta = frame.append, let count = text?.utf8.count {

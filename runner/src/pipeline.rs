@@ -12,6 +12,7 @@ mod document;
 pub(crate) use document::working_folder;
 mod phase;
 mod platform;
+pub(crate) use platform::proof;
 mod process;
 mod verify;
 mod web;
