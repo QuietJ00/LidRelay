@@ -132,15 +132,28 @@ extension View {
         for (draft, blocked) in [(false, false), (true, false), (true, true)] {
             let alert = Studio.trashAlert(title: task.title, hasDraft: draft, blocker: blocked ? "Conflict" : nil)
             alert.layout()
+            let content = alert.window.contentView!
+            content.layoutSubtreeIfNeeded()
             let buttons = alert.buttons
             precondition(buttons.count == (draft ? 3 : 2) && buttons[0].title == tr("취소"))
             precondition(buttons[0].keyEquivalent == "\r" && buttons.last!.hasDestructiveAction)
             precondition(buttons[1].isEnabled == !blocked)
-            for (i, button) in buttons.enumerated() {
-                precondition(!button.title.isEmpty && button.fittingSize.width <= button.frame.width + 2, button.title)
-                for other in buttons.prefix(i) {
-                    precondition(button.convert(button.bounds, to: nil).intersection(other.convert(other.bounds, to: nil)).isEmpty)
+            // AppKit frames include shadows and focus rings. Measure the layout
+            // rectangles in a common space even when buttons have different parents.
+            var placed = [(String, CGRect)]()
+            for button in buttons {
+                precondition(button.window === alert.window && !button.isHiddenOrHasHiddenAncestor)
+                let frame = button.alignmentRect(forFrame: button.frame)
+                let rect = content.convert(frame, from: button.superview)
+                let description = "\(button.title) frame=\(button.frame) alignment=\(rect)"
+                print(description)
+                precondition(!rect.isEmpty && content.bounds.insetBy(dx: -1, dy: -1).contains(rect), description)
+                precondition(!button.title.isEmpty && button.fittingSize.width <= button.frame.width + 2, description)
+                for (title, other) in placed {
+                    let overlap = rect.intersection(other)
+                    precondition(overlap.isEmpty, "\(description) overlaps \(title) \(other) by \(overlap)")
                 }
+                placed.append((button.title, rect))
             }
         }
     }
