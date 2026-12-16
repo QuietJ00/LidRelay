@@ -150,3 +150,118 @@ private func checkPartialRestore() throws {
     try ApplyChanges.restore(dir, remaining)
     precondition(!manager.fileExists(atPath: second.path))
 }
+
+#if ENVIRONMENT_CONTRACT
+@MainActor func checkTrashContract() async throws {
+    #if !LOCAL_ONLY
+    precondition(Endpoint.issue(255, "Permission denied (publickey).") == Endpoint.authIssue)
+    precondition(Endpoint.issue(255, "Host key verification failed. Permission denied") == Endpoint.hostKeyIssue)
+    precondition(Endpoint.issue(1, "Permission denied") != Endpoint.authIssue)
+    precondition(Endpoint.issue(255, "No route to host") == "연결 안 됨 · SSH 연결 확인")
+    for alias in ["-V", "name;echo", "name\n", "name other", "$(date)", "user@host"] {
+        precondition(Endpoint.authenticationScript(for: alias) == nil)
+    }
+    let script = Endpoint.authenticationScript(for: "test-host")!
+    for argument in ["StrictHostKeyChecking=yes", "ForwardAgent=no", "ClearAllForwardings=yes",
+                     "PreferredAuthentications=publickey", "AddKeysToAgent=1h", "-- test-host true"] {
+        precondition(script.contains(argument))
+    }
+    #endif
+    let studio = Studio()
+    defer { try? FileManager.default.removeItem(at: DraftShelf.root) }
+    let attachment = DraftShelf.root.appendingPathComponent("original.pdf")
+    try Data("original".utf8).write(to: attachment)
+    let source = Studio.Draft(key: "stopped", profile: "deep")
+    studio.drafts[source.key] = source
+    source.text = "unsent"
+    source.files = [attachment]
+    source.parent = "previous"
+    source.pending = "not-sent"
+    var ok = try await studio.trashThread(source.key, folder: "project", choice: .discard) { fatalError() }
+    precondition(!ok)
+    source.pending = nil
+    ok = try await studio.trashThread(source.key, folder: "project", choice: .discard) { false }
+    precondition(!ok && studio.drafts[source.key] === source && DraftShelf.records().first?.text == "unsent")
+    let key = "new-project"
+    let occupied = Studio.Draft(key: key)
+    studio.drafts[key] = occupied
+    occupied.text = "other"
+    ok = try await studio.trashThread(source.key, folder: "project", choice: .move) { fatalError() }
+    precondition(!ok && occupied.text == "other")
+    occupied.clear()
+    ok = try await studio.trashThread(source.key, folder: "project", choice: .discard) {
+        source.text = "new edit"
+        return true
+    }
+    precondition(!ok && studio.drafts[source.key]?.text == "new edit")
+    ok = try await studio.trashThread(source.key, folder: "project", choice: .move) { true }
+    precondition(ok && studio.drafts[source.key] == nil && !source.save() && !occupied.save())
+    let moved = studio.drafts[key]!
+    precondition(moved.text == "new edit" && moved.profile == "deep" && moved.files == [attachment])
+    precondition(moved.stamps == source.stamps && moved.parent == nil && moved.pending == nil)
+    let saved = DraftShelf.records()
+    precondition(saved.count == 1 && saved.first?.key == key && saved.first?.files == [attachment])
+    let discard = Studio.Draft(key: "discard")
+    studio.drafts[discard.key] = discard
+    discard.files = [attachment]
+    ok = try await studio.trashThread(discard.key, folder: "project", choice: .discard) { true }
+    precondition(ok && studio.drafts[discard.key] == nil && DraftShelf.records().count == 1)
+    let contents = try Data(contentsOf: attachment)
+    precondition(contents == Data("original".utf8))
+    ok = try await studio.trashThread("no-draft", folder: "", choice: .plain) { true }
+    precondition(ok)
+    print("PASS trash, draft move/discard, pending sends, conflicts and original files")
+
+    let stopped = Conversation(id: "job", thread: "thread", folder: "other", title: "Test",
+        status: "interrupted", label: "", profile: "deep", pinned: false, archived: false, finished: false, time: 1)
+    studio.jobs = [stopped]
+    studio.sending = true
+    studio.open(stopped, refreshNow: false)
+    precondition(studio.selected == nil)
+    studio.showReceipt(stopped.id, refreshNow: false)
+    precondition(studio.current == stopped && studio.sending)
+    studio.sending = false
+    studio.error = "action failed"
+    studio.didSync("offline")
+    studio.didSync()
+    precondition(studio.error == "action failed" && studio.syncError.isEmpty)
+    let held = studio.draft
+    held.text = "move me"
+    held.files = [attachment]
+    held.pending = "pending"
+    held.waitFor = "files"
+    let outcome = await studio.deliver(held, probe: false)
+    precondition(outcome == nil && !held.problem.isEmpty && held.pending != nil)
+    studio.moveStoppedDraft()
+    precondition(studio.selected == stopped.thread)
+    held.cancelPending()
+    studio.moveStoppedDraft()
+    precondition(studio.selected == nil && studio.draftKey == "new-other" && studio.draft.text == "move me")
+    precondition(studio.draft.files == [attachment] && studio.jobs == [stopped])
+    studio.changeFolder("project")
+    precondition(studio.draftKey == "new-other" && studio.drafts[key] === moved)
+
+    studio.changeFolder("free")
+    precondition(studio.draftKey == "new-free" && studio.draft.text == "move me" && studio.draft.files == [attachment])
+    precondition(studio.drafts["new-other"] == nil)
+    do {
+        try DraftShelf.insert(studio.draft.record)
+        preconditionFailure("Existing draft overwritten")
+    } catch {}
+    let older = PublishedFile(name: "a.pdf", bytes: 8, sha: "first")
+    let newer = PublishedFile(name: "a.pdf", bytes: 8, sha: "second")
+    let savedFile = FileDownloads.Saved(older, attachment)
+    precondition(savedFile.current(older) == attachment && savedFile.current(newer) == nil)
+    let upload = try Submission.read([attachment])[0]
+    try Data("replaced".utf8).write(to: attachment, options: .atomic)
+    precondition(savedFile.current(older) == nil)
+    do {
+        try upload.stream(FileHandle.nullDevice)
+        preconditionFailure("Accepted a replaced attachment")
+    } catch is Submission.Issue {}
+    let available = SoloChoice.choices("CLAUDE", rows: ["model-a": ["high"]])
+    precondition(SoloCatalog.fallback(available) == available.first && !available.isEmpty)
+    precondition(SoloCatalog.fallback([]) == nil)
+    print("PASS receipt navigation, stopped draft, sync, download freshness, attachment identity and Solo fallback")
+}
+#endif

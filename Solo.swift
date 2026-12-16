@@ -54,7 +54,9 @@ struct SoloChoice: Codable, Equatable {
     @Published private(set) var reading = false
     @Published private(set) var failed = false
     private var fetched = Date.distantPast
-    var providers: [String] { SoloChoice.keys.filter { reply?.installed.contains($0) == true } }
+    var providers: [String] {
+        SoloChoice.keys.filter { reply?.installed.contains($0) == true && models[$0]?.isEmpty == false }
+    }
     var known: Bool { reply != nil }
     var models: [String:[String:[String]]] { reply?.catalog ?? [:] }
     func displayName(_ provider: String, _ family: String) -> String {
@@ -91,9 +93,15 @@ struct SoloChoice: Codable, Equatable {
     func initial(_ provider: String? = nil) -> SoloChoice? {
         let last = UserDefaults.standard.string(forKey:key + ".last")
         guard let id = provider ?? providers.first(where: { $0 == last }) ?? providers.first else { return nil }
+        guard providers.contains(id) else { return nil }
         if let saved = savedChoice(key + "." + id), supports(saved) { return saved }
-        let options = choices(id)
-        if id == "CLAUDE" { return options.first { $0.model == "sonnet" && $0.effort == "medium" } }
+        return Self.fallback(choices(id))
+    }
+
+    static func fallback(_ options: [SoloChoice]) -> SoloChoice? {
+        if let preferred = options.first(where: {
+            $0.provider == "CLAUDE" && $0.model == "sonnet" && $0.effort == "medium"
+        }) { return preferred }
         return options.last(where: { $0.effort == "medium" }) ?? options.last
     }
 

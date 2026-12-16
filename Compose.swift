@@ -6,6 +6,7 @@ struct Submission: Encodable {
         let name: String
         let url: URL
         let bytes: Int
+        let stamp: String
         enum CodingKeys: String, CodingKey { case name, bytes }
         func stream(_ pipe: FileHandle, didWrite: (Int) -> Void = { _ in }) throws {
             let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
@@ -13,7 +14,8 @@ struct Submission: Encodable {
             let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             defer { try? file.close() }
             var statInfo = stat()
-            guard fstat(fd, &statInfo) == 0, statInfo.st_mode & S_IFMT == S_IFREG, statInfo.st_size == bytes else {
+            guard fstat(fd, &statInfo) == 0, statInfo.st_mode & S_IFMT == S_IFREG, statInfo.st_size == bytes,
+                  DraftShelf.stamp(statInfo) == stamp else {
                 throw Issue(detail: "첨부가 변경됐습니다.")
             }
             var count = bytes
@@ -84,9 +86,9 @@ struct Submission: Encodable {
         return try JSONDecoder().decode(Receipt.self, from: data)
     }
 
-    static func read(_ urls: [URL]) throws -> [Attachment] {
+    static func read(_ urls: [URL], stamps: [String]? = nil) throws -> [Attachment] {
         var remaining = 512 * 1024 * 1024
-        return try urls.map { url in
+        return try urls.enumerated().map { index, url in
             let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard info.isRegularFile == true, info.isSymbolicLink != true else {
                 throw Issue(detail: "일반 파일을 선택하세요.  " + url.lastPathComponent)
@@ -96,7 +98,11 @@ struct Submission: Encodable {
             }
             remaining -= size
             guard remaining >= 0 else { throw Issue(detail: "첨부 용량을 확인하세요.") }
-            return Attachment(name: url.lastPathComponent, url: url, bytes: size)
+            let stamp = DraftShelf.stamp(url)
+            guard !stamp.isEmpty, stamps == nil || (stamps?.count == urls.count && stamps?[index] == stamp) else {
+                throw Issue(detail: "첨부가 변경됐습니다.")
+            }
+            return Attachment(name: url.lastPathComponent, url: url, bytes: size, stamp: stamp)
         }
     }
     struct Issue: LocalizedError {
@@ -185,7 +191,8 @@ struct ComposeView: View {
             Task {
                 do {
                     let source = try await Task.detached(priority:.userInitiated) { try SourceFolder(folder) }.value
-                    guard owner === draft, model.selected == nil, !sending, draft.pending == nil else { return }
+                    guard owner === model.draft, model.selected == nil, !sending, !model.sending,
+                          draft.pending == nil, draft.forkID == nil else { message = ""; return }
                     let alert = NSAlert()
                     alert.messageText = "\(folder.lastPathComponent) · 소스 \(source.names.count)개 첨부"
                     alert.informativeText = "아래 파일의 현재 사본을 사용합니다. 전송 전에 민감한 자료가 없는지 확인하세요. 숨김 파일과 빌드 결과 등은 제외됩니다."
@@ -199,7 +206,9 @@ struct ComposeView: View {
                     alert.addButton(withTitle:"첨부")
                     alert.addButton(withTitle:"취소")
                     message = ""
-                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    guard alert.runModal() == .alertFirstButtonReturn, owner === model.draft,
+                          model.selected == nil, !model.sending, draft.pending == nil, draft.forkID == nil,
+                          !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else { return }
                     let url = DraftShelf.root.appendingPathComponent("소스-\(UUID().uuidString.prefix(8)).mp-source.txt")
                     try source.payload.write(to:url,options:.withoutOverwriting)
                     attach([url])
@@ -292,7 +301,7 @@ struct ComposeView: View {
     }
 
     private var canSend: Bool {
-        (draft.reference == nil || !queuing) && !sending && !model.sending && draft.invalid.isEmpty
+        model.current?.stopped != true && (draft.reference == nil || !queuing) && !sending && !model.sending && draft.invalid.isEmpty
             && draft.pending == nil
             && requestBytes <= (queuing && files.isEmpty ? 12000 : 30000)
             && (model.selected == nil || model.current != nil)
@@ -389,7 +398,7 @@ struct ComposeView: View {
             }
             if !files.isEmpty { attachments }
             HStack(spacing: 10) {
-                if queuing && files.isEmpty {
+                if queuing && files.isEmpty && (model.current?.stopped != true || !model.queue.isEmpty) {
                     Button(action: choose) { Image(systemName: "paperclip") }.buttonStyle(.plain).help("완료 후 첨부")
                     QueueBar(model: model, immediate: $immediate)
                 } else {
@@ -414,7 +423,7 @@ struct ComposeView: View {
                     PermissionPicker(mode:$draft.permission,compact:inputWidth < 390)
                         .disabled(draft.pending != nil)
                 }
-                if !queuing || !files.isEmpty { Spacer(minLength: 4) }
+                if !queuing || !files.isEmpty || (model.current?.stopped == true && model.queue.isEmpty) { Spacer(minLength: 4) }
                 if sending {
                     Text(files.isEmpty || progress == 100 ? "접수 중" : "전송 중 \(progress)%")
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -431,8 +440,9 @@ struct ComposeView: View {
                         }
                 }
                 if let job = model.current, let attempt = job.attemptID,
-                   !job.finished, !sending, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   files.isEmpty, job.resumable == true || ["running", "waiting_reset"].contains(job.status) {
+                   !job.finished, !sending,
+                   (job.stopped || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty)),
+                   job.resumable == true || ["running", "waiting_reset"].contains(job.status) {
                     let resume = job.resumable == true
                     Button {
                         model.mutate(resume ? "resumeRun" : "stopRun", thread: job.id, name: attempt)
@@ -486,6 +496,13 @@ struct ComposeView: View {
                     Spacer()
                     Button("대기 취소") { draft.cancelPending() }.help("이 기기의 재시도만 취소합니다. 이미 접수된 작업은 계속됩니다.")
                 }.font(.caption).padding(.top, 6).disabled(model.sending)
+            } else if model.current?.stopped == true && draft.hasContent {
+                HStack {
+                    Text("중단된 작업입니다.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("초안을 새 작업으로 이동") { model.moveStoppedDraft() }
+                        .disabled(model.sending)
+                }.font(.caption).padding(.top, 6)
             } else if queuing && !files.isEmpty {
                 Text("보내면 현재 작업 완료 후 이 Mac에서 전송합니다.").font(.caption).foregroundStyle(.secondary)
             } else if queuing && requestBytes > 12000 {

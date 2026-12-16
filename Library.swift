@@ -108,6 +108,7 @@ struct Conversation: Equatable, Codable, Identifiable {
     var outputs: [String]? = nil
     var phase: String? = nil, provider: String? = nil
     var isActive: Bool { ConversationState.active(status, finished: finished) }
+    var stopped: Bool { !finished && (status == "failed" || status == "interrupted") }
     var job: Job {
         Job(
             id: id, name: title, status: status, label: label, phase: finished ? "종료" : label, cycle: 1, max: 1,
@@ -148,6 +149,7 @@ struct EvidenceExcerpt: Decodable {
     let nextLine: Int?
 }
 struct LibraryReply: Decodable {
+    var ok: Bool?
     var jobsPatch: RowPatch<Conversation>?
     var turnsPatch: RowPatch<Turn>?
     var extract: EvidenceExcerpt?
@@ -222,6 +224,10 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     @Published var selected: String?
     @Published var folder = ""
     @Published var error = ""
+    @Published private(set) var syncError = ""
+    func didSync(_ issue: String = "") {
+        if syncError != issue { syncError = issue }
+    }
     @Published var loading = false
     @Published var sending = false
     @Published var archived = false
@@ -276,36 +282,42 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     func changeFolder(_ target: String) {
         guard !sending, folder != target else { return }
         let old = draftKey
-        if let input = drafts[old], input.hasContent {
+        if let input = drafts[old], input.hasContent || input.pending != nil {
             let destination = "new-" + target
             guard input.pending == nil else {
                 error = "전송 대기를 취소한 뒤 이동하세요."
                 return
             }
-            guard drafts[destination]?.hasContent != true else {
+            guard newTaskAvailable(target) else {
                 error = "목적지에 작성 중인 초안이 있습니다. 사이드바에서 열어 주세요."
                 return
             }
             guard input.save() else { return }
-            drafts[destination]?.save()
-            input.key = destination
-            guard input.save() else {
-                input.key = old
-                return
-            }
-            do { try FileManager.default.removeItem(at: DraftShelf.path(old)) } catch {
-                try? FileManager.default.removeItem(at: DraftShelf.path(destination))
-                input.key = old
+            var record = input.record
+            record.key = destination
+            do {
+                try DraftShelf.insert(record)
+                drafts[destination]?.retire()
+                let moved = Draft(key: destination, record: record)
+                moved.onFirstSave = { [weak self] in self?.saveNavigation() }
+                moved.checkFiles()
+                drafts[destination] = moved
+                try FileManager.default.removeItem(at: DraftShelf.path(old))
+                input.retire()
+                drafts.removeValue(forKey: old)
+            } catch {
                 self.error = "초안을 이동하지 못했습니다."
                 return
             }
-            drafts[destination] = drafts.removeValue(forKey: old)
         }
         fresh(target)
         saveNavigation()
     }
     func open(_ j: Conversation, refreshNow: Bool = true) {
         guard !sending else { return }
+        select(j, refreshNow: refreshNow)
+    }
+    private func select(_ j: Conversation, refreshNow: Bool) {
         cancelSelection()
         if selected != j.thread { turns = cached[j.thread] ?? [] }
         selected = j.thread
@@ -364,15 +376,10 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
                 saveNavigation()
             }
             guard timelineTicket == identity else { return }
-            if !error.isEmpty { error = "" }
+            didSync()
             if show == nil && !sending { Task { await self.drain() } }
             if let show {
-                if let j = byID[show] {
-                    search = ""
-                    open(j)
-                } else {
-                    error = "접수된 작업을 목록에서 찾지 못했습니다. 새로고침해 주세요."
-                }
+                showReceipt(show)
                 return
             }
             if let waiting = reply.queue, waiting != queue { queue = waiting }
@@ -393,7 +400,17 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
             } else if selected != nil || (!folder.isEmpty && !folders.contains(where: { $0.id == folder })) {
                 fresh()
             }
-        } catch { if ticket == mine && timelineTicket == identity { self.error = error.localizedDescription } }
+        } catch { if ticket == mine && timelineTicket == identity { didSync(error.localizedDescription) } }
+    }
+    // A receipt arrives while manual navigation is still locked by the sender.
+    func showReceipt(_ id: String, refreshNow: Bool = true) {
+        guard let job = byID[id] else {
+            error = "접수된 작업을 목록에서 찾지 못했습니다. 새로고침해 주세요."
+            return
+        }
+        search = ""
+        select(job, refreshNow: refreshNow)
+        saveNavigation()
     }
     func poll() async {
         if inFlight { pendingPoll = true; return }
@@ -454,19 +471,75 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
             } catch { self.error = error.localizedDescription }
         }
     }
-    func changeTrash(_ thread: String, head: String? = nil, store: Store) {
+    static func trashAlert(title: String, hasDraft: Bool, blocker: String?) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = tr("이 작업을 삭제할까요?")
+        alert.informativeText = String(format: tr("‘%@’ 대화와 결과물은 휴지통으로 이동합니다."), String(title.prefix(70)))
+        alert.addButton(withTitle: tr("취소")).keyEquivalent = "\r"
+        if hasDraft {
+            alert.informativeText += "\n" + tr("삭제한 초안은 복구할 수 없습니다. 원본 파일은 유지됩니다.")
+            if let blocker { alert.informativeText += "\n" + tr(blocker) }
+            alert.addButton(withTitle: tr("초안을 새 작업으로 옮기고 삭제")).isEnabled = blocker == nil
+            alert.addButton(withTitle: tr("초안과 함께 삭제")).hasDestructiveAction = true
+        } else {
+            alert.addButton(withTitle: tr("삭제")).hasDestructiveAction = true
+        }
+        return alert
+    }
+    private func trashNotice(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = tr(message)
+        alert.addButton(withTitle: tr("확인"))
+        alert.runModal()
+    }
+    func confirmTrash(_ c: Conversation, store: Store) {
         guard !sending else { return }
-        if head != nil, drafts[thread]?.pending != nil || drafts[thread]?.hasContent == true {
-            error = "작성 중인 초안이나 대기 중인 전송을 먼저 정리하세요."
+        let input = drafts[c.thread]
+        guard input?.pending == nil else {
+            trashNotice("전송 대기를 취소한 뒤 삭제하세요.")
             return
         }
+        let hasDraft = input?.hasContent == true
+        let blocker = input.flatMap { moveBlocker($0, folder: c.folder) }
+        let response = Self.trashAlert(title: c.title, hasDraft: hasDraft, blocker: blocker).runModal()
+        let choice: TrashChoice
+        switch response {
+        case .alertSecondButtonReturn: choice = hasDraft ? .move : .plain
+        case .alertThirdButtonReturn where hasDraft: choice = .discard
+        default: return
+        }
+        changeTrash(c.thread, head: c.id, folder: c.folder, choice: choice, store: store)
+    }
+    func changeTrash(_ thread: String, head: String? = nil, folder target: String = "",
+                     choice: TrashChoice = .plain, store: Store) {
+        guard !sending else { return }
+        sending = true
         Task {
+            var accepted = false
             do {
-                _ = try await libraryCall(["action": head == nil ? "untrash" : "trash", "thread": thread, "head": head ?? ""])
-                if head != nil && selected == thread { fresh() }
-                store.refreshAfterChange()
-                await refresh()
-            } catch { self.error = error.localizedDescription }
+                if let head {
+                    let applied = try await trashThread(thread, folder: target, choice: choice) {
+                        let reply = try await libraryCall(["action":"trash", "thread":thread, "head":head])
+                        accepted = reply.ok == true
+                        return accepted
+                    }
+                    sending = false
+                    if !applied { trashNotice(accepted ? "초안이 남아 있습니다. 휴지통에서 대화를 복원하세요." : "삭제를 확인하지 못했습니다. 목록을 새로고침하세요.") }
+                    if applied {
+                        if choice == .move { fresh(target) }
+                        else if selected == thread { fresh() }
+                        saveNavigation()
+                    }
+                } else {
+                    _ = try await libraryCall(["action":"untrash", "thread":thread])
+                    sending = false
+                }
+            } catch {
+                sending = false
+                trashNotice(accepted ? "초안이 남아 있습니다. 휴지통에서 대화를 복원하세요." : error.localizedDescription)
+            }
+            store.refreshAfterChange()
+            await refresh()
         }
     }
     func mutate(_ action: String, folder key: String = "", thread: String = "", name: String = "") {
@@ -683,8 +756,7 @@ struct StudioView: View {
     }
     private func derive(_ c: Conversation, branch: Bool, regenerate: Bool = false) {
         guard !model.sending else { return }
-        let old = model.drafts["new-" + c.folder]
-        guard old?.hasContent != true, old?.pending == nil else {
+        guard model.newTaskAvailable(c.folder) else {
             model.error = "이 프로젝트의 기존 새 작업 초안을 먼저 저장하거나 비워 주세요."
             return
         }
@@ -703,8 +775,14 @@ struct StudioView: View {
             Task {
                 do {
                     let reply = try await libraryCall(["action":"timeline","thread":c.thread])
-                    guard let turn = reply.turns?.first(where: { $0.id == c.id }), !model.sending,
-                          model.drafts["new-" + c.folder]?.hasContent != true else { return }
+                    guard let turn = reply.turns?.first(where: { $0.id == c.id }) else {
+                        model.error = "원래 요청을 찾지 못했습니다."
+                        return
+                    }
+                    guard !model.sending, model.newTaskAvailable(c.folder) else {
+                        model.error = "새 작업의 초안이나 전송 상태를 확인하세요."
+                        return
+                    }
                     model.fresh(c.folder)
                     let draft = model.draft
                     draft.clear()
@@ -732,12 +810,7 @@ struct StudioView: View {
         Button("요청 복제") { derive(c, branch: false) }
         Divider()
         Button(role: .destructive) {
-            let alert = NSAlert()
-            alert.messageText = tr("이 작업을 삭제할까요?")
-            alert.informativeText = "‘" + String(c.title.prefix(70)) + "’ 대화와 결과물을 휴지통으로 옮깁니다. 보관함 옆 휴지통에서 복원할 수 있습니다."
-            alert.addButton(withTitle: tr("취소"))
-            alert.addButton(withTitle: tr("삭제")).hasDestructiveAction = true
-            if alert.runModal() == .alertSecondButtonReturn { model.changeTrash(c.thread, head: c.id, store: store) }
+            model.confirmTrash(c, store: store)
         } label: { Text("삭제").foregroundStyle(.red) }.disabled(model.sending || !ConversationState.canTrash(c.status, finished: c.finished))
     }
     private func row(_ c: Conversation, _ nested: Bool = false) -> some View {
@@ -1207,11 +1280,30 @@ struct StudioView: View {
     private var bodyPane: some View {
         VStack(spacing: 0) {
             toolbar.disabled(model.sending)
-            if !model.error.isEmpty {
+            if !model.syncError.isEmpty {
                 HStack {
-                    Label(model.error, systemImage: "exclamationmark.circle")
+                    Label(tr(model.syncError), systemImage: "exclamationmark.circle")
                     Spacer()
-                    Button("다시 시도") { Task { await model.refresh() } }
+                    #if !LOCAL_ONLY
+                    if model.syncError == Endpoint.authIssue {
+                        Button(store.authenticating ? "인증 대기 중" : "터미널에서 인증") {
+                            store.authenticateSSH(issue: model.syncError) {
+                                Task { await model.refresh() }
+                            }
+                        }.disabled(store.authenticating)
+                    } else {
+                        Button("다시 시도") { Task { await model.refresh() } }.disabled(model.loading)
+                    }
+                    #else
+                    Button("다시 시도") { Task { await model.refresh() } }.disabled(model.loading)
+                    #endif
+                }.padding(.horizontal, 22).font(.callout).foregroundStyle(.orange)
+            } else if !model.error.isEmpty {
+                HStack {
+                    Label(tr(model.error), systemImage: "exclamationmark.circle")
+                    Spacer()
+                    Button { model.error = "" } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).accessibilityLabel("닫기")
                 }.padding(.horizontal, 22).font(.callout).foregroundStyle(.orange)
             }
             if model.skipped > 0 {

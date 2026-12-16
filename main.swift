@@ -311,7 +311,11 @@ if CommandLine.arguments.dropFirst().first == "--check-artifact" {
 }
 if CommandLine.arguments.dropFirst().first == "--check-environment" {
     try checkEnvironmentContract()
-    exit(0)
+    Task { @MainActor in
+        do { try await checkTrashContract(); exit(0) }
+        catch { print(error); exit(1) }
+    }
+    dispatchMain()
 }
 #endif
 let app = NSApplication.shared

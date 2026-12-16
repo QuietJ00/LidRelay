@@ -160,6 +160,19 @@ class RegressionRun:
             assert proc.returncode == expected, (out, err, self.snapshot()['info'])
             return out
 
+    def settled(self, predicate):
+        # Install recovery writes an intermediate checkpoint without worker_pid.
+        # Wait for the worker's final checkpoint before reusing this fixture.
+        if not predicate(self.snapshot()):
+            return False
+        with (self.job / 'run.lock').open('a+') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            state = self.snapshot()
+            return 'worker_pid' not in state and predicate(state)
+
     def ui_resume(self, attempt):
         out = self.command('menu', 'projects', data=json.dumps({
             'action': 'resumeRun', 'thread': self.ident, 'name': attempt,
@@ -189,7 +202,7 @@ def test_stale_install(binary, home):
     run.command('resume', run.ident, '--attempt', 'b' * 32)
     assert run.snapshot() == state
     run.ui_resume(token)
-    wait(lambda: run.snapshot().get('pending') and 'worker_pid' not in run.snapshot())
+    wait(lambda: run.settled(lambda s: s.get('pending')))
     recovered = run.snapshot()
     assert recovered['attempt_id'] != token
     assert recovered['info']['status'] == 'awaiting_action'
@@ -205,7 +218,7 @@ def test_stale_install(binary, home):
     early['info']['status'] = 'running'
     run.write(early)
     run.ui_resume(token)
-    wait(lambda: run.snapshot().get('pending') and 'worker_pid' not in run.snapshot())
+    wait(lambda: run.settled(lambda s: s.get('pending')))
     assert run.snapshot()['pending']['action']['packages'] == ['formula:fixture']
     assert not run.snapshot().get('authorized') and not run.calls()
 
@@ -215,7 +228,7 @@ def test_stale_install(binary, home):
     state['info']['status'] = 'running'
     run.write(state)
     run.ui_resume(token)
-    wait(lambda: run.snapshot()['finished'] and 'worker_pid' not in run.snapshot())
+    wait(lambda: run.settled(lambda s: s['finished']))
     assert run.snapshot()['info']['status'] == 'needs_user' and not run.calls()
     print('PASS stale worker, install reapproval, dispatch replay fence')
 
@@ -248,7 +261,7 @@ def test_cached_quota(binary, home):
     assert run.snapshot()['info']['status'] == 'waiting_reset'
     run.ui_resume(sleeping['attempt_id'])
     wait(lambda: run.snapshot()['attempt_id'] != sleeping['attempt_id'])
-    wait(lambda: run.snapshot()['finished'] and 'worker_pid' not in run.snapshot())
+    wait(lambda: run.settled(lambda s: s['finished']))
     done = run.snapshot()
     assert done['info']['wait_deadline'] == sleeping['info']['wait_deadline']
     assert done['info']['auto_wakes'] == 1 and 'wake_at' not in done['info']

@@ -155,7 +155,11 @@ struct Panel: View {
                         Text(tr(problem)).font(.system(size: 12, weight: .medium)).lineLimit(2).fixedSize(horizontal:false,vertical:true).help(tr(problem))
                         Spacer(minLength: 4)
                         #if !LOCAL_ONLY
-                        if s.sshDisconnected {
+                        if problem == Endpoint.authIssue {
+                            Button(s.authenticating ? "인증 대기 중" : "터미널에서 인증") {
+                                DispatchQueue.main.async { s.authenticateSSH() }
+                            }.buttonStyle(.bordered).controlSize(.small).disabled(s.authenticating)
+                        } else if s.sshDisconnected && problem != Endpoint.hostKeyIssue {
                             Button("다시 연결") { s.all() }
                                 .buttonStyle(.bordered).controlSize(.small).disabled(!s.busy.isEmpty)
                         } else {

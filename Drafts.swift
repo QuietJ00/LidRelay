@@ -3,7 +3,9 @@ import SwiftUI
 
 enum DraftShelf {
     static let root: URL = {
-        #if RENDER_TESTS
+        #if ENVIRONMENT_CONTRACT
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        #elseif RENDER_TESTS
             let url = URL(
                 fileURLWithPath: ProcessInfo.processInfo.environment["LIDRELAY_TEST_ROOT"] ?? NSTemporaryDirectory()
                     + UUID().uuidString)
@@ -22,6 +24,9 @@ enum DraftShelf {
     static func stamp(_ url: URL) -> String {
         var value = stat()
         guard url.isFileURL, lstat(url.path, &value) == 0, (value.st_mode & S_IFMT) == S_IFREG else { return "" }
+        return stamp(value)
+    }
+    static func stamp(_ value: stat) -> String {
         return
             "\(value.st_dev):\(value.st_ino):\(value.st_size):\(value.st_mtimespec.tv_sec):\(value.st_mtimespec.tv_nsec)"
     }
@@ -32,6 +37,12 @@ enum DraftShelf {
         var permission: PermissionMode? = nil
         var reference: RevisionRef?
         var pending: String?, parent: String?, folder: String?, waitFor: String?
+    }
+    static func insert(_ record: Record) throws {
+        let stage = root.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: stage) }
+        try JSONEncoder().encode(record).write(to: stage, options: .withoutOverwriting)
+        try FileManager.default.linkItem(at: stage, to: path(record.key))
     }
     static func records() -> [Record] {
         let paths = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
@@ -102,13 +113,26 @@ extension Studio {
                 pasted.restore(files)
             }
         }
+        var record: DraftShelf.Record {
+            DraftShelf.Record(
+                key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
+                cursor: cursor, options: options, forkID: forkID, solo: solo, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
+                waitFor: waitFor)
+        }
+        private var retired = false
+        func retire() {
+            retired = true
+            work?.cancel()
+        }
         func schedule() {
+            guard !retired else { return }
             work?.cancel()
             let item = DispatchWorkItem { [weak self] in self?.save() }
             work = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
         }
         @discardableResult func save() -> Bool {
+            guard !retired else { return false }
             work?.cancel()
             let url = DraftShelf.path(key)
             do {
@@ -117,10 +141,6 @@ extension Studio {
                         try FileManager.default.removeItem(at: url)
                     }
                 } else {
-                    let record = DraftShelf.Record(
-                        key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
-                        cursor: cursor, options: options, forkID: forkID, solo: solo, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
-                        waitFor: waitFor)
                     let fresh = !FileManager.default.fileExists(atPath: url.path)
                     try JSONEncoder().encode(record).write(to: url, options: .atomic)
                     if fresh { onFirstSave?() }
@@ -188,7 +208,12 @@ extension Studio {
                     fields["action"] = "enqueueSolo"
                     fields["solo"] = String(decoding:try JSONEncoder().encode(solo), as:UTF8.self)
                 }
-                _ = try await libraryCall(fields)
+                let reply = try await libraryCall(fields)
+                guard item.pending == key else { return nil }
+                guard reply.ok == true else {
+                    item.problem = tr("요청 접수를 확인하지 못했습니다.")
+                    return nil
+                }
                 item.clear()
                 return ""
             } catch {
@@ -197,16 +222,27 @@ extension Studio {
             }
         }
         if item.waitFor == "files" {
-            guard let job = latest.first(where: { $0.thread == item.key }), job.finished else { return nil }
+            guard let job = latest.first(where: { $0.thread == item.key }) else {
+                item.problem = tr("이전 작업과 프로젝트를 확인하세요.")
+                return nil
+            }
+            if job.stopped {
+                item.problem = tr("이전 작업이 중단됐습니다. 작업을 재개하거나 전송 대기를 취소하세요.")
+                return nil
+            }
+            guard job.finished else { return nil }
             do {
                 let check = try await libraryCall([
                     "action": "sync", "thread": item.key, "revision": revisionForQueue,
                     "stamp": stampForQueue(item.key),
                 ])
                 guard item.pending == key, check.queue?.isEmpty == true else { return nil }
-            } catch { return nil }
+            } catch {
+                item.problem = tr(error.localizedDescription)
+                return nil
+            }
             guard job.folder == (item.folder ?? ""),
-                !["failed", "interrupted", "needs_user", "awaiting_action"].contains(job.status)
+                !["failed", "interrupted", "needs_user", "awaiting_action", "agent_denied"].contains(job.status)
             else {
                 item.problem = "이전 작업과 프로젝트를 확인하세요."
                 return nil
@@ -236,7 +272,7 @@ extension Studio {
             try item.validate()
             let submission = Submission(
                 text: item.text, profile: item.profile, format: item.solo == nil ? "auto" : "solo", autoResume: item.resume,
-                files: try Submission.read(item.files), preview: false, folderID: item.folder, parentID: item.parent,
+                files: try Submission.read(item.files, stamps: item.stamps), preview: false, folderID: item.folder, parentID: item.parent,
                 requestID: key, reference: item.reference, permission: item.permission, options: item.options)
             let result = try await Task.detached { try submission.send(progress: progress) }.value
             if let id = result.id {
@@ -282,5 +318,81 @@ extension Studio {
         } else if saved.selected == nil {
             folder = saved.folder
         }
+    }
+}
+
+extension Studio {
+    enum TrashChoice { case plain, move, discard }
+    func newTaskAvailable(_ folder: String) -> Bool {
+        let key = "new-" + folder
+        return drafts[key]?.hasContent != true && drafts[key]?.pending == nil &&
+            !FileManager.default.fileExists(atPath: DraftShelf.path(key).path)
+    }
+    func moveBlocker(_ source: Draft, folder: String) -> String? {
+        if source.reference != nil || source.forkID != nil {
+            return "원래 작업에 연결된 초안은 이동할 수 없습니다."
+        }
+        if !newTaskAvailable(folder) {
+            return "이 프로젝트의 새 작업에 이미 초안이 있어 이동할 수 없습니다."
+        }
+        return nil
+    }
+
+    // Never remove a draft on a failed or ambiguous reply, or after intervening edits.
+    func trashThread(_ thread: String, folder: String, choice: TrashChoice,
+                     confirm: () async throws -> Bool) async throws -> Bool {
+        let source = drafts[thread]
+        guard source?.pending == nil, (source?.hasContent == true) == (choice != .plain) else { return false }
+        if choice == .move, let source, moveBlocker(source, folder: folder) != nil { return false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let snapshot = try encoder.encode(source?.record)
+        if let source, source.hasContent, !source.save() { return false }
+        guard try await confirm() else { return false }
+        if choice == .plain { return drafts[thread]?.pending == nil && drafts[thread]?.hasContent != true }
+        guard let source, source === drafts[thread], source.pending == nil,
+              try encoder.encode(source.record) == snapshot else { return false }
+
+        return try finishDraft(source, thread: thread, folder: folder, choice: choice)
+    }
+
+    func moveStoppedDraft() {
+        guard !sending, let job = current, job.stopped, let source = drafts[job.thread],
+              source.hasContent, source.pending == nil else { return }
+        if let reason = moveBlocker(source, folder: job.folder) {
+            error = reason
+            return
+        }
+        do {
+            guard source.save(),
+                  try finishDraft(source, thread: job.thread, folder: job.folder, choice: .move)
+            else { error = "초안을 이동하지 못했습니다."; return }
+            fresh(job.folder)
+            saveNavigation()
+        } catch { self.error = "초안을 이동하지 못했습니다." }
+    }
+
+    private func finishDraft(_ source: Draft, thread: String, folder: String, choice: TrashChoice) throws -> Bool {
+        let fm = FileManager.default
+        let old = DraftShelf.path(thread)
+        if choice == .move {
+            guard moveBlocker(source, folder: folder) == nil else { return false }
+            var record = source.record
+            record.key = "new-" + folder
+            record.parent = nil
+            record.waitFor = nil
+            record.folder = nil
+            try DraftShelf.insert(record)
+            drafts[record.key]?.retire()
+            let moved = Draft(key: record.key, record: record)
+            moved.onFirstSave = { [weak self] in self?.saveNavigation() }
+            moved.checkFiles()
+            drafts[record.key] = moved
+        }
+        try fm.removeItem(at: old)
+        source.retire()
+        drafts.removeValue(forKey: thread)
+        if choice == .discard { source.pasted.prune([]) }
+        return true
     }
 }

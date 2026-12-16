@@ -72,7 +72,23 @@ enum ResultTransfer {
 final class FileDownloads: ObservableObject {
     static let shared = FileDownloads()
     @Published var active = Set<String>()
-    @Published var saved: [String: URL] = [:]
+    struct Saved {
+        let file: PublishedFile
+        let url: URL
+        let stamp: String
+        init(_ file: PublishedFile, _ url: URL) {
+            self.file = file
+            self.url = url
+            stamp = DraftShelf.stamp(url)
+        }
+        func current(_ candidate: PublishedFile) -> URL? {
+            file == candidate && !stamp.isEmpty && stamp == DraftShelf.stamp(url) ? url : nil
+        }
+    }
+    @Published private var saved: [String: Saved] = [:]
+    func current(_ run: String, _ index: Int, _ file: PublishedFile) -> URL? {
+        saved[run + "-" + String(index)]?.current(file)
+    }
     @Published var errors: [String: String] = [:]
 
     func start(_ indices: [Int], files: [PublishedFile], runID: String) {
@@ -85,13 +101,12 @@ final class FileDownloads: ObservableObject {
                     for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                 for index in indices {
                     let key = runID + "-" + String(index)
-                    if indices.count > 1, let url = saved[key], FileManager.default.fileExists(atPath: url.path) {
-                        continue
-                    }
                     let file = files[index]
-                    saved[key] = try await Task.detached(priority: .userInitiated) {
+                    if indices.count > 1, saved[key]?.current(file) != nil { continue }
+                    let url = try await Task.detached(priority: .userInitiated) {
                         try ResultTransfer.download(file, runID: runID, index: index, destination: folder)
                     }.value
+                    saved[key] = Saved(file, url)
                 }
             } catch { errors[runID] = error.localizedDescription }
         }
@@ -107,8 +122,7 @@ struct ResultFiles: View {
     private var busy: Bool { transfer.active.contains(runID) }
 
     private var savedFiles: [URL] {
-        files.indices.compactMap { transfer.saved[runID + "-" + String($0)] }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        files.indices.compactMap { transfer.current(runID, $0, files[$0]) }
     }
 
     var body: some View {
@@ -143,9 +157,7 @@ struct ResultFiles: View {
 
     private func fileRow(_ index: Int) -> some View {
         let file = files[index]
-        let url = transfer.saved[runID + "-" + String(index)].flatMap {
-            FileManager.default.fileExists(atPath: $0.path) ? $0 : nil
-        }
+        let url = transfer.current(runID, index, file)
         let ext = (file.name as NSString).pathExtension.lowercased()
         let symbol: String
         switch ext {
