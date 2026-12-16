@@ -328,6 +328,7 @@ pub(super) fn record(s: &mut Value) {
     remove(s, "last_pass");
 }
 pub(super) fn selected(s: &mut Value) -> Value {
+    crate::production::reset_selection(&mut s["info"]);
     let i = &s["info"];
     let best = &s["best_checked"];
     let use_best = crate::production::prefer_saved(i, best);
@@ -421,6 +422,17 @@ mod tests {
         let result = selected(&mut s);
         assert_eq!(result["files"]["main.py"], "first");
         assert_eq!(s["info"]["retained_cycle"], 1);
+        // Republish after recovery, in both directions.
+        s["info"]["cycle"] = json!(3);
+        s["info"]["approved"] = json!(true);
+        s["info"]["check_state"] = json!("passed");
+        s["files"]["main.py"] = json!("fixed");
+        assert_eq!(selected(&mut s)["files"]["main.py"], "fixed");
+        assert!(s["info"]["retained_cycle"].is_null());
+        assert!(s["info"]["comparison"].is_null());
+        assert_eq!(s["info"]["published_best"], false);
+        s["info"]["check_state"] = json!("failed");
+        assert_eq!(selected(&mut s)["files"]["main.py"], "first");
     }
 }
 

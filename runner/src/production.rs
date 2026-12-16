@@ -146,6 +146,16 @@ fn score(i: &Value, legacy: bool) -> [i64; 5] {
     ]
 }
 
+/// Publication is immutable for readers, but a resumed writer must compare fresh evidence.
+pub fn reset_selection(info: &mut Value) {
+    if let Some(obj) = info.as_object_mut() {
+        obj.remove("published_best");
+        if obj.remove("retained_cycle").is_some() {
+            obj.remove("comparison");
+        }
+    }
+}
+
 pub fn prefer_saved(info: &Value, best: &Value) -> bool {
     let prior = &best["info"];
     // The bytes already published must determine the timeline and continuation.

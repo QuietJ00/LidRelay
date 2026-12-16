@@ -358,6 +358,7 @@ fn start_state(s: &mut Value, keep_quota: bool) -> Result<(), String> {
             .remove("agent_summary");
     }
     i["status"] = "running".into();
+    crate::production::reset_selection(i);
     let obj = i.as_object_mut().ok_or("상태 정보 오류")?;
     for k in ["error", "wake_at", "finished_utc"] {
         obj.remove(k);

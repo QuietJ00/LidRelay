@@ -299,7 +299,7 @@ def pptx(path):
         kicker=s.get('kicker')
         author = s.get("byline") if cover else None
         if cover and not author and len(lines)>1:
-            author=next((v for v in lines if re.search(r'(학과|학부|전공|학번)\s*[:·]?\s*\d{6,12}\b',v)),None)
+            author=next((v for v in lines if len(v)<=48 and re.search(r'(학과|학부|전공|학번)\s*[:·]?\s*\d{6,12}\b',v)),None)
         if author:
             author=string(author)
             check(len(author)<=48 and '\n' not in author,'Shorten byline')
