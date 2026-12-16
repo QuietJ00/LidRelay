@@ -62,8 +62,8 @@ with tempfile.TemporaryDirectory() as tmp:
     photo = dict(kind='image',id='V1')
     deck = dict(title='계획안',theme='amber',slides=[
         dict(title='무엇을 먼저 확인할까?',kicker='포럼',byline='연구팀',bullets=['운영 계획'],visual=photo),
-        dict(title='현장에서 확인한 점',bullets=['사실','쟁점','해석'],visual=photo,source='자료 1',notes='발표 메모'),
-        dict(title='운영 방식 비교',bullets=['현장 담당자를 두는 방안을 선택한다.'],
+        dict(title='현장에서 확인한 점',bullets=['사실','쟁점'],caption='연출 사진',visual=photo,source='자료 1',notes='발표 메모'),
+        dict(title='운영 방식 비교',takeaway='내부 운영을 권고한다',bullets=['현장 담당자를 두는 방안을 선택한다.'],
              table=[['기준','A','B'],['담당','내부','외부'],['인원',1,2]]),
         dict(title='두 가지 방안의 현장 운영 비용과 위기 발생 시 대응 시간을 비교한다',layout='compare',bullets=['내부','직접 운영','외부','위탁 운영']),
         dict(title='실행 순서',layout='steps',bullets=['시작','종료']),
@@ -84,6 +84,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(headline)==2 and abs(len(headline[0])-len(headline[1]))<=6,headline
     assert ' '.join(headline)==deck['slides'][3]['title']
     assert any(x.has_text_frame and x.text=='연구팀' and x.left.pt>450 and x.top.pt<40 for x in slides[0].shapes)
+    assert any(x.has_text_frame and x.text=='연출 사진' for x in slides[1].shapes)
+    assert any(x.has_text_frame and x.text=='내부 운영을 권고한다' for x in slides[2].shapes)
     assert slides[1].notes_slide.notes_text_frame.text=='발표 메모'
     assert next(x.left for x in slides[6].shapes if x.shape_type==13)<next(x.left for x in slides[7].shapes if x.shape_type==13)
     assert any(x.has_table and x.table.cell(2,2).text=='2' for x in slides[2].shapes)

@@ -222,6 +222,7 @@ def pptx(path):
         p.font._element.append(ea)
 
     def stack(lines,x,y,w,h,pt,color,emphasis=None):
+        if not lines: return
         gap = min(23, h*.05)
         # Reserve more lines for longer points, keeping body text consistent.
         for size in range(pt,13,-1):
@@ -285,11 +286,20 @@ def pptx(path):
         layout = s.get('layout')
         cover = i == 1 and not s.get('table') and not reserved
         check(not (img and s.get('table')), 'Separate the image and table into two slides')
+        compare = not img and not cover and not s.get('table') and layout=='compare' and len(lines) in (2,4)
+        case=bool(not cover and img and s['visual']['kind']=='image' and s.get('caption') and len(lines)==3)
+        # Keep qualifications and decisions visible even when the requested layout falls back.
+        for field,dedicated,limit in [('caption',case,90),('takeaway',compare,60)]:
+            if s.get(field):
+                value=string(s[field])
+                check(len(value)<=limit and '\n' not in value, 'Shorten '+field)
+                if not dedicated and value not in lines:
+                    check(not (reserved or compare or case) and len(lines)<5,
+                          'Move '+field+' into the visible slide items or split the slide')
+                    lines.append(value)
         statement = not cover and not img and len(lines)==1
-        compare = not img and not cover and layout=='compare' and len(lines) in (2,4)
         section = not img and not cover and not compare and not statement and (
             layout=='editorial' or (layout not in ('body','steps') and units(lines[0])<=50))
-        case=bool(not cover and img and s['visual']['kind']=='image' and s.get('caption') and len(lines)==3)
         case_run=case_run+1 if case else 0
         dark=cover or compare
         bg = 'FFFFFF' if s.get('table') else ink if dark else wash if statement else 'FCFBF8'
@@ -303,7 +313,7 @@ def pptx(path):
         if author:
             author=string(author)
             check(len(author)<=48 and '\n' not in author,'Shorten byline')
-            if author in lines and len(lines)>1: lines.remove(author)
+            if author in lines: lines.remove(author)
             box(477,22,429,42,author,15,'FFFFFF',True,True)
         if kicker and not reserved:
             kicker=string(kicker)
@@ -337,7 +347,6 @@ def pptx(path):
             elif case:
                 box(54,53,852,82,heading,32,ink,True)
                 caption=string(s['caption'])
-                check(len(caption)<=90,'Shorten caption')
                 # Keep the reading order in the XML. Mirror consecutive cases as spreads.
                 mirror=s.get('image_side')=='right' or (s.get('image_side')!='left' and case_run%2==0)
                 photo_x,copy_x=(489,54) if mirror else (54,504)
