@@ -279,7 +279,7 @@ def test_publication(binary, home, legacy):
     state = run.seed(
         kind='document', next=4, document_formats=['txt'],
         files={'document.json': draft},
-        rendered={'dir': render, 'digest': hashlib.sha256(draft.encode()).hexdigest()},
+        rendered={'dir': {'Unix': list(render.encode())} if legacy else render, 'digest': hashlib.sha256(draft.encode()).hexdigest()},
     )
     state['info'].update(
         mode='document', verification='passed: fixture',

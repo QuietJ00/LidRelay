@@ -186,7 +186,7 @@ pub(super) fn verify(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     crate::check(base, s)?;
     match result {
         Ok((dir, raw_digest, artifacts, message)) => {
-            s["rendered"] = json!({"dir": dir.file_name(), "digest": raw_digest});
+            s["rendered"] = json!({"dir": folder_name(&dir)?, "digest": raw_digest});
             s["info"]["artifacts"] = json!(artifacts);
             s["info"]["verification"] = json!(message);
         }
@@ -273,6 +273,12 @@ fn render(base: &Path, job: &Path, s: &Value) -> Result<Rendered> {
     ))
 }
 
+pub(super) fn render_folder(s: &Value) -> Result<String> {
+    saved_folder(&s["rendered"]["dir"])
+        .filter(|name| matches_regex(r"\Arender-[a-f0-9]{16}\z", name))
+        .ok_or_else(|| "Invalid render directory".into())
+}
+
 pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut artifacts = BTreeMap::new();
     if s["kind"] != "document"
@@ -282,18 +288,16 @@ pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>
         return Ok(artifacts);
     }
     validate_options(s)?;
-    let dir = str_at(&s["rendered"]["dir"]);
+    let dir = render_folder(s)?;
     let raw = s["files"]["document.json"]
         .as_str()
         .ok_or("Invalid document snapshot")?;
-    if !matches_regex(r"\Arender-[a-f0-9]{16}\z", dir)
-        || digest(raw.as_bytes()) != str_at(&s["rendered"]["digest"])
-    {
+    if digest(raw.as_bytes()) != str_at(&s["rendered"]["digest"]) {
         return Err("Invalid document snapshot".into());
     }
     for ext in list(&s["document_formats"]).iter().map(str_at) {
         let name = format!("document.{ext}");
-        let path = job.join(dir).join(&name);
+        let path = job.join(&dir).join(&name);
         if !checked_path(&path) {
             return Err("Invalid output path".into());
         }
@@ -309,6 +313,51 @@ pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rendered_directory_survives_layout_checkpoint_and_publication() {
+        let base = temp_dir(&std::env::temp_dir().canonicalize().unwrap(), "doc-test").unwrap();
+        let job = temp_dir(&base, "job").unwrap();
+        let bin = base.join("doc-runtime/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let renderer = bin.join("python");
+        write_new(&renderer, b"#!/bin/sh\nprintf 'fixture' > document.txt\n").unwrap();
+        fs::set_permissions(&renderer, fs::Permissions::from_mode(0o700)).unwrap();
+        write_new(&base.join("doc-render.py"), b"").unwrap();
+        let mut state = json!({"kind":"document","info":{},"document_formats":["txt"],
+            "files":{"document.json":"{}"}});
+        verify(&base, &job, &mut state).unwrap();
+        platform::layout(&base, &job, &mut state).unwrap();
+        let mut saved: Value =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        let name = saved["rendered"]["dir"].as_str().unwrap().to_owned();
+        let dir = job.join(&name);
+        assert!(dir.is_dir());
+        assert_eq!(outputs(&job, &saved).unwrap()["document.txt"], b"fixture");
+        let image = b"\x89PNG\r\n\x1a\nsample";
+        write_new(&dir.join("sample.png"), image).unwrap();
+        for field in [json!(name), json!({"Unix":name.as_bytes()})] {
+            saved["rendered"]["dir"] = field.clone();
+            platform::layout(&base, &job, &mut saved).unwrap();
+            assert_eq!(outputs(&job, &saved).unwrap()["document.txt"], b"fixture");
+            saved["visual_samples"] = json!([[field, "sample.png", digest(image)]]);
+            assert_eq!(platform::samples(&job, &saved).len(), 1);
+        }
+        for invalid in [
+            json!("../escape"),
+            json!({"Unix":b"../escape"}),
+            json!({"Unix":[256]}),
+            json!(null),
+        ] {
+            saved["rendered"]["dir"] = invalid;
+            assert!(platform::layout(&base, &job, &mut saved).is_err());
+            assert!(outputs(&job, &saved).is_err());
+        }
+        saved["rendered"]["dir"] = json!(name);
+        fs::write(dir.join("document.txt"), "changed").unwrap();
+        assert!(outputs(&job, &saved).is_err());
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn draft_json_and_slide_counts_follow_the_renderer_contract() {

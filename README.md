@@ -5,7 +5,7 @@
 
 ## English
 
-**10.0.3** · In the remote app, choose **Authenticate in Terminal** and leave **Save passphrase in Keychain** selected to reconnect after a restart. Clear it for one-hour SSH agent access. The local edition never uses SSH.
+**10.0.3** · Fixes document delivery and preview paths, including older saved runs. Update the worker on the execution Mac, then resume any affected run. In the remote app, choose **Authenticate in Terminal** and leave **Save passphrase in Keychain** selected to reconnect after a restart. Clear it for one-hour SSH agent access. The local edition never uses SSH.
 
 **10.0.2** · When moving a conversation to Trash, keep its draft as a new task or discard it. If SSH authentication fails, choose **Authenticate in Terminal** in the remote app. LidRelay checks the connection again when Terminal finishes. This update also fixes navigation after sending, stale download indicators and model selection with limited catalogs.
 
@@ -67,7 +67,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**10.0.3** · 원격판에서 **터미널에서 인증**을 누르고 **이 Mac의 키체인에 저장**을 선택하면 재시동 후에도 키체인으로 다시 연결합니다. 선택을 해제하면 SSH 에이전트에 1시간만 등록합니다. 로컬판은 SSH를 사용하지 않습니다.
+**10.0.3** · 문서 생성 후 결과 전달과 미리보기가 중단되는 문제를 수정했습니다. 실행 Mac에서 실행기를 업데이트한 뒤 실패한 작업을 이어서 진행하세요. 원격판에서 **터미널에서 인증**을 누르고 **이 Mac의 키체인에 저장**을 선택하면 재시동 후에도 키체인으로 다시 연결합니다. 선택을 해제하면 SSH 에이전트에 1시간만 등록합니다. 로컬판은 SSH를 사용하지 않습니다.
 
 **10.0.2** · 대화 삭제 시 초안을 새 작업으로 옮기거나 함께 삭제할 수 있습니다. 원격판에서 SSH 인증이 거부되면 **터미널에서 인증**을 누르세요. 인증이 끝나면 연결을 다시 확인합니다. 전송 직후 대화 열기, 최신 파일의 저장 상태 표시, 일부 모델만 지원할 때의 솔로 선택도 수정했습니다.
 
