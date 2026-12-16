@@ -21,6 +21,50 @@ enum Endpoint {
         return value
     }
 
+    static let authIssue = "SSH 인증 필요"
+    static let hostKeyIssue = "SSH 호스트 키 확인 필요"
+
+    static func issue(_ status: Int32, _ message: String) -> String {
+        if message.contains("Host key verification") || message.contains("REMOTE HOST IDENTIFICATION") {
+            return hostKeyIssue
+        }
+        guard status == 255 else { return "원격 Mac 응답 오류" }
+        if message.contains("Permission denied") || message.contains("Authentication failed") ||
+            message.contains("signing failed") || message.contains("Too many authentication failures") {
+            return authIssue
+        }
+        return "연결 안 됨 · SSH 연결 확인"
+    }
+
+    // Terminal owns the TTY and passphrase. Only a completion signal returns to the app.
+    static func authenticationScript(for alias: String) -> String? {
+        guard let alias = validated(alias) else { return nil }
+        return """
+        #!/bin/sh
+        trap '/usr/bin/touch "$0.done"' EXIT
+        /usr/bin/ssh -T -oBatchMode=no -oPreferredAuthentications=publickey -oAddKeysToAgent=1h \
+        -oStrictHostKeyChecking=yes -oForwardAgent=no -oClearAllForwardings=yes \
+        -oControlPath=none -oConnectTimeout=10 -oConnectionAttempts=1 -- \(alias) true
+        """
+    }
+
+    @MainActor static func authenticate(_ alias: String) async throws {
+        guard let script = authenticationScript(for: alias) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("LidRelay-SSH.command")
+        try Data(script.utf8).write(to: file, options: .withoutOverwriting)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        _ = try await NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: .init())
+        for _ in 0..<360 {
+            if fm.fileExists(atPath: file.path + ".done") { return }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
     @MainActor static func configure(initial: Bool = false) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()

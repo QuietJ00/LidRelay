@@ -148,6 +148,7 @@ struct EvidenceExcerpt: Decodable {
     let nextLine: Int?
 }
 struct LibraryReply: Decodable {
+    var ok: Bool?
     var jobsPatch: RowPatch<Conversation>?
     var turnsPatch: RowPatch<Turn>?
     var extract: EvidenceExcerpt?
@@ -454,19 +455,75 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
             } catch { self.error = error.localizedDescription }
         }
     }
-    func changeTrash(_ thread: String, head: String? = nil, store: Store) {
+    static func trashAlert(title: String, hasDraft: Bool, blocker: String?) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = tr("이 작업을 삭제할까요?")
+        alert.informativeText = String(format: tr("‘%@’ 대화와 결과물은 휴지통으로 이동합니다."), String(title.prefix(70)))
+        alert.addButton(withTitle: tr("취소")).keyEquivalent = "\r"
+        if hasDraft {
+            alert.informativeText += "\n" + tr("삭제한 초안은 복구할 수 없습니다. 원본 파일은 유지됩니다.")
+            if let blocker { alert.informativeText += "\n" + tr(blocker) }
+            alert.addButton(withTitle: tr("초안을 새 작업으로 옮기고 삭제")).isEnabled = blocker == nil
+            alert.addButton(withTitle: tr("초안과 함께 삭제")).hasDestructiveAction = true
+        } else {
+            alert.addButton(withTitle: tr("삭제")).hasDestructiveAction = true
+        }
+        return alert
+    }
+    private func trashNotice(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = tr(message)
+        alert.addButton(withTitle: tr("확인"))
+        alert.runModal()
+    }
+    func confirmTrash(_ c: Conversation, store: Store) {
         guard !sending else { return }
-        if head != nil, drafts[thread]?.pending != nil || drafts[thread]?.hasContent == true {
-            error = "작성 중인 초안이나 대기 중인 전송을 먼저 정리하세요."
+        let input = drafts[c.thread]
+        guard input?.pending == nil else {
+            trashNotice("전송 대기를 취소한 뒤 삭제하세요.")
             return
         }
+        let hasDraft = input?.hasContent == true
+        let blocker = input.flatMap { moveBlocker($0, folder: c.folder) }
+        let response = Self.trashAlert(title: c.title, hasDraft: hasDraft, blocker: blocker).runModal()
+        let choice: TrashChoice
+        switch response {
+        case .alertSecondButtonReturn: choice = hasDraft ? .move : .plain
+        case .alertThirdButtonReturn where hasDraft: choice = .discard
+        default: return
+        }
+        changeTrash(c.thread, head: c.id, folder: c.folder, choice: choice, store: store)
+    }
+    func changeTrash(_ thread: String, head: String? = nil, folder target: String = "",
+                     choice: TrashChoice = .plain, store: Store) {
+        guard !sending else { return }
+        sending = true
         Task {
+            var accepted = false
             do {
-                _ = try await libraryCall(["action": head == nil ? "untrash" : "trash", "thread": thread, "head": head ?? ""])
-                if head != nil && selected == thread { fresh() }
-                store.refreshAfterChange()
-                await refresh()
-            } catch { self.error = error.localizedDescription }
+                if let head {
+                    let applied = try await trashThread(thread, folder: target, choice: choice) {
+                        let reply = try await libraryCall(["action":"trash", "thread":thread, "head":head])
+                        accepted = reply.ok == true
+                        return accepted
+                    }
+                    sending = false
+                    if !applied { trashNotice(accepted ? "초안이 남아 있습니다. 휴지통에서 대화를 복원하세요." : "삭제를 확인하지 못했습니다. 목록을 새로고침하세요.") }
+                    if applied {
+                        if choice == .move { fresh(target) }
+                        else if selected == thread { fresh() }
+                        saveNavigation()
+                    }
+                } else {
+                    _ = try await libraryCall(["action":"untrash", "thread":thread])
+                    sending = false
+                }
+            } catch {
+                sending = false
+                trashNotice(accepted ? "초안이 남아 있습니다. 휴지통에서 대화를 복원하세요." : error.localizedDescription)
+            }
+            store.refreshAfterChange()
+            await refresh()
         }
     }
     func mutate(_ action: String, folder key: String = "", thread: String = "", name: String = "") {
@@ -732,12 +789,7 @@ struct StudioView: View {
         Button("요청 복제") { derive(c, branch: false) }
         Divider()
         Button(role: .destructive) {
-            let alert = NSAlert()
-            alert.messageText = tr("이 작업을 삭제할까요?")
-            alert.informativeText = "‘" + String(c.title.prefix(70)) + "’ 대화와 결과물을 휴지통으로 옮깁니다. 보관함 옆 휴지통에서 복원할 수 있습니다."
-            alert.addButton(withTitle: tr("취소"))
-            alert.addButton(withTitle: tr("삭제")).hasDestructiveAction = true
-            if alert.runModal() == .alertSecondButtonReturn { model.changeTrash(c.thread, head: c.id, store: store) }
+            model.confirmTrash(c, store: store)
         } label: { Text("삭제").foregroundStyle(.red) }.disabled(model.sending || !ConversationState.canTrash(c.status, finished: c.finished))
     }
     private func row(_ c: Conversation, _ nested: Bool = false) -> some View {

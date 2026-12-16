@@ -91,9 +91,7 @@ func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((Fil
     return (nil, "로컬 실행기 응답 오류")
     #else
     let error = String(decoding: streams.diagnostics, as: UTF8.self)
-    if p.terminationStatus == 255 && error.contains("Permission denied") {return(nil,"SSH 키 잠금 해제 필요")}
-    if error.contains("Host key verification") || error.contains("REMOTE HOST IDENTIFICATION") {return(nil,"SSH 호스트 키 확인 필요")}
-    return(nil,p.terminationStatus==255 ? "연결 안 됨 · SSH 연결 확인" : "원격 Mac 응답 오류")
+    return (nil, Endpoint.issue(p.terminationStatus, error))
     #endif
 }
 final class Store:ObservableObject {
@@ -112,6 +110,33 @@ final class Store:ObservableObject {
     var update:()->Void={}
     var count:Int {jobs.filter{$0.active}.count}
     var problem:String? {errors["jobs"] ?? errors["usage"]}
+    #if !LOCAL_ONLY
+    @Published private(set) var authenticating = false
+    @MainActor func authenticateSSH() {
+        guard !authenticating, problem == Endpoint.authIssue, let host = Endpoint.host else { return }
+        let alert = NSAlert()
+        alert.messageText = String(format: tr("‘%@’에 SSH로 연결할까요?"), host)
+        alert.informativeText = tr("터미널에서 키 암호를 입력하세요. 새로 등록되는 키는 SSH 에이전트에 1시간 동안 유지됩니다.")
+        alert.addButton(withTitle: tr("터미널 열기"))
+        alert.addButton(withTitle: tr("취소"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        authenticating = true
+        Task {
+            defer {
+                authenticating = false
+                refreshAfterChange()
+                if busy.contains("usage") { pendingUsage.formUnion(enabled) } else { refresh("usage") }
+            }
+            do { try await Endpoint.authenticate(host) }
+            catch {
+                let failure = NSAlert()
+                failure.messageText = tr("터미널을 열지 못했습니다.")
+                failure.addButton(withTitle: tr("확인"))
+                failure.runModal()
+            }
+        }
+    }
+    #endif
     var sshDisconnected:Bool {
         #if LOCAL_ONLY
         return false

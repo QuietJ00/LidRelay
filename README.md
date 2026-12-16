@@ -5,6 +5,8 @@
 
 ## English
 
+**10.0.2** · When moving a conversation to Trash, keep its draft as a new task or discard it. If SSH authentication fails, choose **Authenticate in Terminal** in the remote app. LidRelay checks the connection again when Terminal finishes.
+
 **10.0.1** · Fixes manual and automatic CLI updates. Upgrade the worker on the execution Mac, then retry any failed update in Settings → Developer tools.
 
 **10.0.0** · Local passage search, team token budgets, document checks, research discovery, selection edits, isolated candidate checks, side chat, capture, dictation and ratings. [Usage and limits](docs/roadmap.md)
@@ -62,6 +64,8 @@ The interface is currently in Korean. The [English guide](docs/english.md) cover
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**10.0.2** · 대화 삭제 시 초안을 새 작업으로 옮기거나 함께 삭제할 수 있습니다. 원격판에서 SSH 인증이 거부되면 **터미널에서 인증**을 누르세요. 인증이 끝나면 연결을 다시 확인합니다.
 
 **10.0.1** · CLI 수동·자동 업데이트 오류를 수정했습니다. 작업을 실행하는 Mac에서 실행기를 먼저 업데이트한 뒤, 이전에 실패한 항목은 설정 → 개발 환경에서 업데이트를 다시 누르세요.
 

@@ -3,7 +3,9 @@ import SwiftUI
 
 enum DraftShelf {
     static let root: URL = {
-        #if RENDER_TESTS
+        #if ENVIRONMENT_CONTRACT
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        #elseif RENDER_TESTS
             let url = URL(
                 fileURLWithPath: ProcessInfo.processInfo.environment["LIDRELAY_TEST_ROOT"] ?? NSTemporaryDirectory()
                     + UUID().uuidString)
@@ -102,13 +104,26 @@ extension Studio {
                 pasted.restore(files)
             }
         }
+        var record: DraftShelf.Record {
+            DraftShelf.Record(
+                key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
+                cursor: cursor, options: options, forkID: forkID, solo: solo, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
+                waitFor: waitFor)
+        }
+        private var retired = false
+        func retire() {
+            retired = true
+            work?.cancel()
+        }
         func schedule() {
+            guard !retired else { return }
             work?.cancel()
             let item = DispatchWorkItem { [weak self] in self?.save() }
             work = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
         }
         @discardableResult func save() -> Bool {
+            guard !retired else { return false }
             work?.cancel()
             let url = DraftShelf.path(key)
             do {
@@ -117,10 +132,6 @@ extension Studio {
                         try FileManager.default.removeItem(at: url)
                     }
                 } else {
-                    let record = DraftShelf.Record(
-                        key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
-                        cursor: cursor, options: options, forkID: forkID, solo: solo, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
-                        waitFor: waitFor)
                     let fresh = !FileManager.default.fileExists(atPath: url.path)
                     try JSONEncoder().encode(record).write(to: url, options: .atomic)
                     if fresh { onFirstSave?() }
@@ -282,5 +293,62 @@ extension Studio {
         } else if saved.selected == nil {
             folder = saved.folder
         }
+    }
+}
+
+extension Studio {
+    enum TrashChoice { case plain, move, discard }
+    func moveBlocker(_ source: Draft, folder: String) -> String? {
+        if source.reference != nil || source.forkID != nil {
+            return "원래 작업에 연결된 초안은 이동할 수 없습니다."
+        }
+        let key = "new-" + folder
+        if drafts[key]?.hasContent == true || drafts[key]?.pending != nil ||
+            FileManager.default.fileExists(atPath: DraftShelf.path(key).path) {
+            return "이 프로젝트의 새 작업에 이미 초안이 있어 이동할 수 없습니다."
+        }
+        return nil
+    }
+
+    // Never remove a draft on a failed or ambiguous reply, or after intervening edits.
+    func trashThread(_ thread: String, folder: String, choice: TrashChoice,
+                     confirm: () async throws -> Bool) async throws -> Bool {
+        let source = drafts[thread]
+        guard source?.pending == nil, (source?.hasContent == true) == (choice != .plain) else { return false }
+        if choice == .move, let source, moveBlocker(source, folder: folder) != nil { return false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let snapshot = try encoder.encode(source?.record)
+        if let source, source.hasContent, !source.save() { return false }
+        guard try await confirm() else { return false }
+        if choice == .plain { return drafts[thread]?.pending == nil && drafts[thread]?.hasContent != true }
+        guard let source, source === drafts[thread], source.pending == nil,
+              try encoder.encode(source.record) == snapshot else { return false }
+
+        let fm = FileManager.default
+        let old = DraftShelf.path(thread)
+        if choice == .move {
+            guard moveBlocker(source, folder: folder) == nil else { return false }
+            var record = source.record
+            record.key = "new-" + folder
+            record.parent = nil
+            record.waitFor = nil
+            record.folder = nil
+            let target = DraftShelf.path(record.key)
+            let stage = DraftShelf.root.appendingPathComponent(UUID().uuidString)
+            defer { try? fm.removeItem(at: stage) }
+            try encoder.encode(record).write(to: stage, options: .withoutOverwriting)
+            try fm.linkItem(at: stage, to: target)
+            drafts[record.key]?.retire()
+            let moved = Draft(key: record.key, record: record)
+            moved.onFirstSave = { [weak self] in self?.saveNavigation() }
+            moved.checkFiles()
+            drafts[record.key] = moved
+        }
+        try fm.removeItem(at: old)
+        source.retire()
+        drafts.removeValue(forKey: thread)
+        if choice == .discard { source.pasted.prune([]) }
+        return true
     }
 }
