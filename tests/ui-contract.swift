@@ -109,11 +109,12 @@ extension View {
         URL(fileURLWithPath: $0).appendingPathComponent(edition).appendingPathComponent(language)
     }
     if let directory { try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    let fixtureRoot = try! isolatedDraftRoot()
     let suite = "LidRelay.Fixture." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer {
         defaults.removePersistentDomain(forName: suite)
-        try? FileManager.default.removeItem(at: DraftShelf.root)
+        try? FileManager.default.removeItem(at: fixtureRoot)
     }
     let store = Store(defaults: defaults, fetchMode: { _ in fatalError("Unexpected live request") })
     let studio = Studio()

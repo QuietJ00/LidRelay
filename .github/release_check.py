@@ -13,7 +13,7 @@ REPO = "QuietJ00/LidRelay"
 
 def review(body, sha):
     # Never interpret PR text as code or include it in Actions log commands.
-    body = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
+    body = re.sub(r"<!--.*?(?:-->|\Z)", "", body or "", flags=re.S)
     lines = [line.strip() for line in body.splitlines()]
     errors = []
     if (not re.fullmatch(r"[a-f0-9]{40}", sha)
@@ -72,7 +72,7 @@ def self_test():
         raise SystemExit("PR template is out of sync with review rules")
     for invalid in (None, body.replace(sha, "b" * 40), body + "\nReview SHA: " + sha,
                     body.replace("[x]", "[ ]", 1), body.replace("검토 항목 0", "TODO"),
-                    body.replace("검토 항목 0", "검토 항목 1"), "<!--" + body + "-->",
+                    body.replace("검토 항목 0", "검토 항목 1"), "<!--" + body + "-->", "<!--" + body,
                     body + "\n- [x] Layout: another entry"):
         if not review(invalid, sha):
             raise SystemExit("Invalid review evidence was accepted")
