@@ -127,6 +127,9 @@ struct Panel: View {
                 }.keyboardShortcut("r", modifiers: .command)
                     .disabled(s.busy.contains("usage") || s.enabled.isEmpty)
                     .help("사용량 새로고침 (⌘R)").accessibilityLabel(Text("사용량 새로고침"))
+                    #if ENVIRONMENT_CONTRACT
+                    .measureControl("refresh")
+                    #endif
                 Menu {
                     Button("설정…") {
                         (NSApp.delegate as? AppDelegate)?.popover.performClose(nil)
@@ -145,6 +148,9 @@ struct Panel: View {
                     Image(systemName: "gearshape").font(.system(size: 13)).frame(width: 22, height: 22)
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("설정")
                     .accessibilityLabel(Text("설정")).padding(.trailing, -4)
+                    #if ENVIRONMENT_CONTRACT
+                    .measureControl("settings")
+                    #endif
             }.foregroundStyle(.primary)
             if let problem = s.problem {
                 VStack(alignment: .leading, spacing: 3) {
@@ -159,9 +165,15 @@ struct Panel: View {
                             Button(s.authenticating ? "인증 대기 중" : "터미널에서 인증") {
                                 DispatchQueue.main.async { s.authenticateSSH() }
                             }.buttonStyle(.bordered).controlSize(.small).disabled(s.authenticating)
+                            #if ENVIRONMENT_CONTRACT
+                            .measureControl("auth")
+                            #endif
                         } else if s.sshDisconnected && problem != Endpoint.hostKeyIssue {
                             Button("다시 연결") { s.all() }
                                 .buttonStyle(.bordered).controlSize(.small).disabled(!s.busy.isEmpty)
+                                #if ENVIRONMENT_CONTRACT
+                                .measureControl("retry")
+                                #endif
                         } else {
                             Button("연결 설정") { DispatchQueue.main.async { Endpoint.configure() } }
                                 .buttonStyle(.bordered).controlSize(.small)
@@ -183,7 +195,13 @@ struct Panel: View {
                                 s.errors["usage"] != nil ? Color.orange : Color.secondary)
                             Spacer(minLength: 0)
                             Text("잔여").fixedSize().accessibilityHidden(true)
+                                #if ENVIRONMENT_CONTRACT
+                                .measureControl("remaining")
+                                #endif
                             Text("초기화").frame(width: Col.reset, alignment: .trailing).accessibilityHidden(true)
+                                #if ENVIRONMENT_CONTRACT
+                                .measureControl("reset")
+                                #endif
                         }.font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
                         if usageGroups.isEmpty {
                             Text("사용량 조회 대기 중").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -221,6 +239,9 @@ struct Panel: View {
                         .contentShape(Rectangle())
                 }.foregroundStyle(.primary).accessibilityLabel(Text("새 작업"))
                     .help("새 작업 (⌘N)").keyboardShortcut("n")
+                    #if ENVIRONMENT_CONTRACT
+                    .measureControl("new")
+                    #endif
             }.font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().frame(height: 24)
             if s.skipped > 0 { Text("읽을 수 없는 작업 \(s.skipped)건").font(.system(size: 11)).foregroundStyle(.orange) }
             if ordered.isEmpty {

@@ -81,10 +81,19 @@ private struct UsageLine:View {
                         .frame(width:min(geo.size.width,max(p>0 ? 2:0,geo.size.width*CGFloat(p)/100)))
                 }
             }.frame(height:compact ? 3 : 4)
+            #if ENVIRONMENT_CONTRACT
+            .measureControl("gauge-" + name)
+            #endif
             Text(remaining).fontWeight(.medium).foregroundStyle(low ? Color.red : Color.primary).lineLimit(1)
                 .frame(width:Col.value,alignment:.trailing)
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("value-" + name)
+                #endif
             Text(reset).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85).truncationMode(.tail)
                 .frame(width:Col.reset,alignment:.trailing)
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("time-" + name)
+                #endif
         }
         .font(.system(size:compact ? 11.5 : 12)).monospacedDigit().frame(height:compact ? 15 : 16)
         .help(detail+(untilLabel(row.reset).map{" · "+$0} ?? ""))

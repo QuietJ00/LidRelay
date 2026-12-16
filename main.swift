@@ -300,6 +300,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 #if ENVIRONMENT_CONTRACT
+if CommandLine.arguments.dropFirst().first == "--check-layout" {
+    let testApp = NSApplication.shared
+    testApp.setActivationPolicy(.accessory)
+    MainActor.assumeIsolated { checkLayout() }
+    exit(0)
+}
 if CommandLine.arguments.dropFirst().first == "--check-artifact" {
     let testApp = NSApplication.shared
     testApp.setActivationPolicy(.accessory)
@@ -312,7 +318,7 @@ if CommandLine.arguments.dropFirst().first == "--check-artifact" {
 if CommandLine.arguments.dropFirst().first == "--check-environment" {
     try checkEnvironmentContract()
     Task { @MainActor in
-        do { try await checkTrashContract(); exit(0) }
+        do { try await checkDashboard(); try await checkTrashContract(); exit(0) }
         catch { print(error); exit(1) }
     }
     dispatchMain()

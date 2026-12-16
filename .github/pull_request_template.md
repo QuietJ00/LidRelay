@@ -1,14 +1,28 @@
 ## Change
 
-What changed, and what should reviewers check?
+<!-- Describe the change and what reviewers should focus on. -->
 
-## Verification
+## Release review
 
-- [ ] Tested in the affected editions. List commands and any skipped checks.
-- [ ] Reviewed the diff for credentials, personal data and local configuration.
-- [ ] Audited previous and current UI paths, including obsolete controls, redundant copy and translations. List removals or explain what stays.
-- [ ] Completed the CONTRIBUTING UI review, including layout, failure recovery and client/runner compatibility. Record evidence and remaining gaps.
+<!-- Use the full current PR head SHA. Check each row and write a specific one-line result after the colon.
+Explain unaffected areas with evidence. No secrets, real user screenshots or private paths. See CONTRIBUTING.md. -->
+Review SHA:
+
+<!-- Derive failure scenarios from the change and adjacent flows. Include a case outside the reported symptom. -->
+- [ ] Risks:
+<!-- Tests, assertions and outcomes on both editions. State gaps. -->
+- [ ] Regression:
+<!-- Old and current entry points, duplicate actions, obsolete copy and shortcuts. -->
+- [ ] UI paths:
+<!-- KO/EN, light/dark, widths, alignment, focus, labels and clipping. -->
+- [ ] Layout:
+<!-- Interrupted, offline, retry and stale state. Verify user data survives. -->
+- [ ] Recovery:
+<!-- Previous version, saved state and client/runner compatibility. -->
+- [ ] Compatibility:
+<!-- Personal data, permissions, signatures and secrets. -->
+- [ ] Privacy:
 
 ## Independent review
 
-Record the reviewer, reviewed commit and any fixes before merging. Keep private requests, logs and account details out of this description.
+<!-- A maintainer records the independent review and exact SHA in a comment before merge. -->

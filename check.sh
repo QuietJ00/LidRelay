@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+python3 -I -B .github/release_check.py test
+plutil -lint Resources/{ko,en}.lproj/Localizable.strings
 for file in *.sh Icon/*.sh; do bash -n "$file"; done
 python3 - <<'PY'
 import ast
