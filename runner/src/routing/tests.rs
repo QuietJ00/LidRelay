@@ -532,6 +532,27 @@ fn auto_routes_with_evidence_and_risk() {
         ("Write a function for payment validation", Plan),
         ("병렬로 서버와 UI를 구현", Split),
         ("Compare two functions", Review),
+        ("Have two AIs cross-check the answer using two methods. Return only one Python code block.", Review),
+        ("Have two models cross-check the answer using two methods. Return only one Python code block.", Review),
+        ("두 모델로 두 가지 방법을 교차 검증하고 코드만", Review),
+        (
+            "Use two independent approaches to cross-check the answer. One Python code block.",
+            Direct,
+        ),
+        (
+            "두 가지 방법으로 답을 비교하지 말고 교차검증. 다른 AI에게 물어보고 코드만",
+            Review,
+        ),
+        ("두 가지 방식으로 교차검증하고 코드만", Direct),
+        (
+            "Use two independent approaches with a second AI. One code block.",
+            Review,
+        ),
+        (
+            "Use two independent approaches to payment logic inline",
+            Plan,
+        ),
+        ("Use two independent approaches", Plan),
         (
             "Write a function and cross-check it with a second AI",
             Review,
@@ -577,7 +598,7 @@ fn auto_routes_with_evidence_and_risk() {
 fn automatic_split_and_manual_controls() {
     let dir = Fixture::new();
     let mut s = state();
-    s["task"] = json!("Design two independent approaches");
+    s["task"] = json!("Design two parallel implementations");
     s["automatic"] = json!(true);
     for mode in ["manual", "off"] {
         s["capabilities"]["team"] = json!(mode);
@@ -588,4 +609,45 @@ fn automatic_split_and_manual_controls() {
     prepare(&dir.0, &mut s, &[]).unwrap();
     assert_eq!(s["info"]["dispatch"]["route"], "team");
     assert_eq!(s["collaboration"]["status"], "done");
+}
+
+#[test]
+fn bounded_auto_lead_uses_recent_latency_without_overriding_pins() {
+    let mut s = state();
+    s["task"] = json!("Write a function in Python that returns an integer");
+    s["available_providers"] = json!(["CODEX", "ANTIGRAVITY"]);
+    s["info"]["dispatch"] =
+        json!({"run":"fixture","route":"direct","kind":"code","request":scope::fingerprint(&s)});
+    let samples = |a, b| json!({"samples":(0..3).flat_map(|_| [json!(["gpt-6-astra",4,true,a,100]),json!(["carbon",4,true,b,100])]).collect::<Vec<_>>()});
+    let lead = |s: &Value, a, b| ranked_at(s, 1, &[], &[], &samples(a, b), 101)[0].0;
+    assert_eq!(lead(&s, 90, 6), "ANTIGRAVITY");
+    assert_eq!(lead(&s, 8, 90), "CODEX");
+    s["model_policy"]["providers"][1] = json!("CODEX");
+    assert_eq!(lead(&s, 90, 6), "CODEX");
+}
+
+#[test]
+fn agent_latency_history_reaches_the_next_dispatch() {
+    let dir = Fixture::new();
+    let mut s = state();
+    s["task"] = json!(
+        "Write one Python function to round a number to two decimal places without mutating input"
+    );
+    s["available_providers"] = json!(["CODEX", "ANTIGRAVITY"]);
+    s["info"]["dispatch"] =
+        json!({"run":"fixture","route":"direct","kind":"code","request":scope::fingerprint(&s)});
+    assert_eq!(keys(&dir.0, &s, 1, &[], &[])[0], "CODEX");
+    for _ in 0..3 {
+        for (model, end) in [("gpt-6-astra", "00:02:00"), ("carbon", "00:00:09")] {
+            record(
+                &dir.0,
+                &json!({"model_requested":model,"started_utc":"2026-01-01T00:00:00Z","finished_utc":format!("2026-01-01T{end}Z"),"status":"ok"}),
+                sample_phase(&s, 1),
+            );
+        }
+    }
+    assert_eq!(keys(&dir.0, &s, 1, &[], &[])[0], "ANTIGRAVITY");
+    assert_eq!(sample_phase(&s, 2), 2);
+    s["kind"] = json!("run");
+    assert_eq!(sample_phase(&s, 1), 1);
 }

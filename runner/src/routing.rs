@@ -132,7 +132,23 @@ fn ranked_at(
     });
     let mut ordered = PROVIDERS;
     ordered.sort_by_key(|key| *key != preferred);
-    let stage = if agent_turn { 4 } else { phase };
+    let dispatch = &s["info"]["dispatch"];
+    let bounded = agent_turn
+        && phase == 1
+        && pin.is_none()
+        && images.is_empty()
+        && s["model_policy"]["solo"].is_null()
+        && list(&s["steps"]).is_empty()
+        && dispatch["run"].is_string()
+        && dispatch["run"] == s["info"]["run_id"]
+        && matches!(dispatch["route"].as_str(), Some("direct" | "review"))
+        && dispatch["request"] == scope::fingerprint(s);
+    let load = if bounded {
+        models::workload(s, phase, false)
+    } else {
+        "full"
+    };
+    let stage = sample_phase(s, phase);
     let allowed: Vec<_> = ordered
         .into_iter()
         .filter(|key| {
@@ -196,8 +212,14 @@ fn ranked_at(
         .into_iter()
         .enumerate()
         .filter_map(|(index, key)| {
-            let (model, effort) = models::spec(s, key, phase, "full")?;
-            let mut score = if key == target { 3.0 } else { 0.0 } - index as f64 * 0.25;
+            let (model, effort) = models::spec(s, key, phase, load)?;
+            let mut score = if key == target && bounded {
+                0.8
+            } else if key == target {
+                3.0
+            } else {
+                0.0
+            } - index as f64 * 0.25;
             let mut notes = vec![reason.to_owned()];
             if matches!(stage, 0 | 1 | 4) && pin.is_none() && s["model_policy"]["solo"].is_null() {
                 score += cache::preference(data, s, key, now);
@@ -223,8 +245,11 @@ fn ranked_at(
                 let mut seconds: Vec<_> = samples.iter().map(|(_, secs)| *secs).collect();
                 seconds.sort_unstable();
                 let median = seconds[seconds.len() / 2];
-                let latency =
-                    (median as f64 / 60.0).min(if demanding && !urgent { 0.5 } else { 4.0 });
+                let latency = if bounded {
+                    (median as f64 / 24.0).min(4.0)
+                } else {
+                    (median as f64 / 60.0).min(if demanding && !urgent { 0.5 } else { 4.0 })
+                };
                 score -= (1.0 - rate) * 7.0 + latency * if urgent { 2.0 } else { 1.0 };
                 notes.push(format!(
                     "최근 {}회 성공 {:.0}% · 중앙값 {median}초",
@@ -316,9 +341,38 @@ fn independent(s: &Value, key: &str) -> bool {
     })
 }
 
+pub(crate) fn answer_recovery(s: &Value) -> bool {
+    let dispatch = &s["info"]["dispatch"];
+    let eligible = s["model_policy"]["solo"].is_object()
+        || (dispatch["run"].is_string()
+            && dispatch["run"] == s["info"]["run_id"]
+            && dispatch["request"] == scope::fingerprint(s)
+            && matches!(dispatch["route"].as_str(), Some("direct" | "review")));
+    eligible
+        && matches!(
+            scope::assess(s, false).0,
+            scope::Scope::Direct | scope::Scope::Review
+        )
+}
+
+pub(crate) fn solo_code_review(s: &Value) -> bool {
+    s["model_policy"]["solo"].is_object()
+        && scope::assess(s, false) == (scope::Scope::Review, "code")
+}
+
 fn model_phase(phase: usize) -> usize {
     if phase == 4 {
         1
+    } else {
+        phase
+    }
+}
+
+// Agent answers and code implementation both invoke phase 1, but have
+// different latency profiles. Read and write the same cache bucket.
+pub(crate) fn sample_phase(s: &Value, phase: usize) -> usize {
+    if agent_turn(s, phase) {
+        4
     } else {
         phase
     }

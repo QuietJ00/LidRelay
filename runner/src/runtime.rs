@@ -214,7 +214,7 @@ pub fn ask(
                 && s["info"]["dispatch"]["route"] == "direct"
                 && s["info"]["dispatch"]["run"] == s["info"]["run_id"]
             {
-                request.push_str("\nFor a self-contained answer, solve directly. If this needs independent checks (complex logic, uncertain assumptions, safety or consequences), include the additional top-level JSON field \"needs_review\":true. Preserve the tool schema and all permission requirements.");
+                request.push_str("\nFor a self-contained answer, solve directly. Check the result against a small adversarial example and the exact output contract before answering. When multiple methods are requested, derive them independently and reconcile their results. If code and evidence are both requested, include compact runnable checks for an edge case and a typical input unless disallowed. Keep the response format exact. Do not claim execution. If independent human or AI review would materially help (unresolved disagreement, complex logic, uncertain assumptions, safety or consequences), include the additional top-level JSON field \"needs_review\":true. Preserve the tool schema and all permission requirements.");
             }
             let images = if !images.is_empty()
                 && key != "CODEX"
@@ -351,7 +351,7 @@ pub fn ask(
                     }
                 }
             }
-            routing::record(base, &row, phase);
+            routing::record(base, &row, routing::sample_phase(s, phase));
             s["info"]["stages"][n - 1] = row;
             save(base, s)?;
             if result.is_ok() {
