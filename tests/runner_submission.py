@@ -53,10 +53,12 @@ if mode in ('repeat','repair','format','inline'):
     prompt=' '.join(sys.argv)
     answer='```python\n# 간단한 답변\ndef twice(n):\n    return n*2\n```'
     if 'You are the second AI' in prompt:
+        assert 'Reject false claims that this review was unavailable' in prompt
         bad='n+1' in prompt and 'n*2' not in prompt
         action=dict(review_ok=not bad,checks=['name matches'],remaining=['counterexample twice(3) should yield 6'] if bad else [],advisory=[])
     elif not prior:
         assert 'Independent AI review happens after your answer' in prompt
+        assert 'runner handles independent review after submission' in prompt
         if mode in ('repair','repeat'): answer=answer.replace('n*2','#'+'z'*640+'late_marker\n    return n+1')
         if mode=='format': answer='extra prose\n'+answer
         action={'tool':'answer','summary':answer}

@@ -213,6 +213,15 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{brief}\n{prompt}\n{instructions}\n{skills}");
+            if s["kind"] == "agent"
+                && matches!(phase, 1 | 3)
+                && s["model_policy"]["solo"].is_null()
+                && s["info"]["dispatch"]["route"] == "review"
+                && s["info"]["dispatch"]["run"].is_string()
+                && s["info"]["dispatch"]["run"] == s["info"]["run_id"]
+            {
+                request.push_str("\nThe runner handles independent review after submission. Do not seek a second AI or speculate about reviewer availability, attempts or verdicts in the answer. Give the requested substantive result and your own checks. The runner reports review status separately. Never claim a check you did not perform.");
+            }
             if phase == 1
                 && s["info"]["dispatch"]["route"] == "direct"
                 && s["info"]["dispatch"]["run"] == s["info"]["run_id"]
