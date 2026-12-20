@@ -66,6 +66,10 @@ elif mode=='shell':
 else:
     action={'tool':'answer','summary':'간단한 답변입니다.'}
 msg=json.dumps(action,ensure_ascii=False)
+if mode=='unwrapped':
+    msg='간단한 답변입니다.\n```python\ndef hours(m):\n    return m/60\n```'
+if mode=='controls':
+    msg='{"tool":"answer","summary":"간단한 답변입니다.\nsecond line",}'
 if name=='codex':
     for event in json.loads((root/'events').read_text()):emit(event)
 elif name=='agy':
@@ -107,9 +111,9 @@ def test(home,edition,scenario):
         return json.loads(reply.stdout)
     def menu(route,**fields):
         return send([cli,'menu',route],json.dumps(fields).encode())
-    solo={'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
+    solo={'solo-code':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario=='solo-file' else 'direct' if solo or scenario in ('automatic','inline') else scenario
+    task='shell' if scenario=='solo-file' else 'direct' if solo or scenario in ('automatic','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
     if scenario=='direct':
@@ -117,7 +121,7 @@ def test(home,edition,scenario):
     if scenario=='inline':
         (base/'team-modes.json').write_text(json.dumps({'':'auto'}))
         req.update(text='Write a function in Python. Only one Python code block. Cross-check it with a second AI.')
-    if scenario=='automatic':
+    if scenario in ('automatic','unwrapped','controls'):
         (base/'team-modes.json').write_text(json.dumps({'':'auto'}))
         req.update(text='Write one Python 3 function, converting minutes to hours. Give only the code and no commentary.', profile='deep')
     if solo:
@@ -125,7 +129,15 @@ def test(home,edition,scenario):
         choice=dict(provider=key,model=model,effort='high')
         req.update(format='solo',options=dict(solo=choice),profile='deep')
         events=json.loads(Path('runner/tests/streams.json').read_text())
-        (home/'events').write_text(json.dumps(next(x['events'] for x in events if x['provider']=='CODEX')))
+        stream=next(x['events'] for x in events if x['provider']=='CODEX')
+        if scenario=='solo-code':
+            req['text']='Use two independent approaches to cross-check one Python function. One fenced python code block.'
+            raw='간단한 답변입니다.\n```python\ndef twice(x):\n    return 2*x\n```'
+            for event in stream:
+                if event.get('method')=='item/completed':
+                    event['params']['item']['text']=raw
+            stream=[e for e in stream if e.get('method')!='item/agentMessage/delta']
+        (home/'events').write_text(json.dumps(stream))
         catalog=menu('models',solo=True)
         if scenario=='solo-gemini':
             assert catalog['installed']==[key],catalog
@@ -154,10 +166,12 @@ def test(home,edition,scenario):
     if scenario=='inline':
         assert info['status']=='agent_done' and info.get('independent_review'), (diagnostic(),info.get('dispatch'),info['stages'])
         assert not info.get('changes') and not state.get('mission')
-    if scenario=='automatic':
+    if scenario in ('automatic','unwrapped','controls'):
         assert info['status']=='agent_done' and info.get('review_mode')=='direct', (diagnostic(),info.get('dispatch'),info['stages'])
         assert not info.get('independent_review') and not state.get('comparison_attempted')
         assert len((home/'requests').read_text().splitlines())==1
+        if scenario=='unwrapped': assert 'return m/60' in info['agent_summary']
+        if scenario=='controls': assert 'second line' in info['agent_summary']
     if solo:
         assert info['status']=='agent_done' and info['review_mode']=='solo',diagnostic()
         assert '독립 검토를 완료하지' not in info['agent_summary']
@@ -190,7 +204,9 @@ def test(home,edition,scenario):
             turn=menu('projects',action='timeline',thread=ident)['turns'][-1]
             assert turn.get('rating')==expected
         print('PASS edit, aside and reversible preference',edition,flush=True)
-    if solo and task=='direct':
+    if scenario=='solo-code':
+        assert calls==['codex'] and 'return 2*x' in info['agent_summary'],diagnostic()
+    elif solo and task=='direct':
         row=dict(action='enqueueSolo',thread=ident,parent=ident,request='a'*32,
                  text='짧게 답해줘',profile='deep',mode='after')
         assert menu('projects',**row).get('error')
@@ -213,5 +229,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in ['lidrelay','lidrelay-local']:
-        for mode in ['inline','automatic','direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','unwrapped','controls','inline','automatic','direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

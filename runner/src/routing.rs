@@ -341,6 +341,20 @@ fn independent(s: &Value, key: &str) -> bool {
     })
 }
 
+pub(crate) fn answer_recovery(s: &Value) -> bool {
+    let dispatch = &s["info"]["dispatch"];
+    let eligible = s["model_policy"]["solo"].is_object()
+        || (dispatch["run"].is_string()
+            && dispatch["run"] == s["info"]["run_id"]
+            && dispatch["request"] == scope::fingerprint(s)
+            && matches!(dispatch["route"].as_str(), Some("direct" | "review")));
+    eligible
+        && matches!(
+            scope::assess(s, false).0,
+            scope::Scope::Direct | scope::Scope::Review
+        )
+}
+
 pub(crate) fn solo_code_review(s: &Value) -> bool {
     s["model_policy"]["solo"].is_object()
         && scope::assess(s, false) == (scope::Scope::Review, "code")

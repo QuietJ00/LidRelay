@@ -131,11 +131,11 @@ fn classify(text: &str) -> String {
     }
 }
 
-fn decode(text: &str) -> Result<Value, String> {
+fn envelope(text: &str) -> &str {
     let trimmed = text.trim().trim_start_matches('\u{feff}').trim();
     // Only unwrap a complete envelope. Never extract tool requests from prose.
     let fence = "```";
-    let raw = if let Some(inner) = trimmed
+    if let Some(inner) = trimmed
         .strip_prefix(fence)
         .and_then(|v| v.strip_suffix(fence))
     {
@@ -150,11 +150,91 @@ fn decode(text: &str) -> Result<Value, String> {
         }
     } else {
         trimmed
-    };
-    serde_json::from_str::<Value>(raw)
+    }
+}
+
+fn decode(text: &str) -> Result<Value, String> {
+    serde_json::from_str::<Value>(envelope(text))
         .ok()
         .filter(Value::is_object)
         .ok_or_else(|| "invalid_json".into())
+}
+
+// Recovery can synthesize display text only. Never repair an action, a
+// verdict, a file manifest, or JSON embedded in a surrounding explanation.
+fn response(text: &str, allow_answer: bool) -> Result<Value, String> {
+    let strict = decode(text);
+    if !allow_answer || text.len() > 120_000 {
+        return strict;
+    }
+    if let Ok(v) = &strict {
+        if v.get("tool").is_some() || v.get("summary").is_none() {
+            return strict;
+        }
+    }
+    let raw = envelope(text).trim();
+    // Match the entire answer envelope before escaping raw controls. This
+    // excludes duplicate keys, trailing objects and truncated strings.
+    static ANSWER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?s)^\{\s*(?:"tool"\s*:\s*"answer"\s*,\s*)?"summary"\s*:\s*"((?:[^"\\]|\\.)*)"\s*(?:,\s*"needs_review"\s*:\s*(true|false)\s*)?,?\s*\}$"#).unwrap()
+    });
+    if let Some(c) = ANSWER.captures(raw) {
+        let body = c[1]
+            .replace('\r', "\\r")
+            .replace('\n', "\\n")
+            .replace('\t', "\\t");
+        if let Ok(summary) = serde_json::from_str::<String>(&format!("\"{body}\"")) {
+            if !summary.trim().is_empty() {
+                return Ok(
+                    json!({"tool":"answer","summary":summary,"needs_review":c.get(2).is_some_and(|v| v.as_str()=="true")}),
+                );
+            }
+        }
+    }
+    // Accept a complete Markdown code answer, never a partial JSON envelope.
+    if complete_code_answer(text.trim()) {
+        return Ok(json!({"tool":"answer","summary":text.trim()}));
+    }
+    strict
+}
+
+fn complete_code_answer(markdown: &str) -> bool {
+    if markdown.starts_with(['{', '[', '"'])
+        || markdown.matches("```").count() != 2
+        || markdown.contains(r#""tool""#)
+        || markdown.contains(r#""command""#)
+    {
+        return false;
+    }
+    let Some((before, rest)) = markdown.split_once("```") else {
+        return false;
+    };
+    let Some((block, after)) = rest.split_once("```") else {
+        return false;
+    };
+    let Some((language, code)) = block.split_once('\n') else {
+        return false;
+    };
+    (before.is_empty() || before.ends_with('\n'))
+        && (after.is_empty() || after.starts_with(['\r', '\n']))
+        && matches!(
+            language.trim().to_ascii_lowercase().as_str(),
+            "python"
+                | "py"
+                | "swift"
+                | "rust"
+                | "js"
+                | "javascript"
+                | "ts"
+                | "typescript"
+                | "java"
+                | "go"
+                | "cpp"
+                | "c"
+                | "sql"
+        )
+        && !code.trim().is_empty()
+        && code.ends_with('\n')
 }
 
 pub struct Request<'a> {
@@ -383,18 +463,47 @@ impl Request<'_> {
         if !workspace.complete() {
             return Err("이미지를 모두 읽지 못했습니다.".into());
         }
-        decode(
-            decoder
-                .done
-                .as_deref()
-                .ok_or("최종 답변을 받지 못했습니다.")?,
-        )
+        let text = decoder
+            .done
+            .as_deref()
+            .ok_or("최종 답변을 받지 못했습니다.")?;
+        let answer =
+            tag == "agent-1" && images.is_empty() && crate::routing::answer_recovery(state);
+        response(text, answer)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recover_only_completed_display_answers() {
+        let code = "Two checks agree.\n```python\ndef f():\n    return 4\n```";
+        assert_eq!(response(code, true).unwrap()["summary"], code);
+        assert!(response(code, false).is_err());
+        let raw = "{\"tool\":\"answer\",\"summary\":\"한글\nA\tB\",\"needs_review\":true,}";
+        let v = response(raw, true).unwrap();
+        assert_eq!(v["tool"], "answer");
+        assert_eq!(v["summary"], "한글\nA\tB");
+        assert_eq!(v["needs_review"], true);
+        assert!(response(raw, false).is_err());
+        let missing = r#"{"summary":"no tool key"}"#;
+        assert_eq!(response(missing, true).unwrap()["tool"], "answer");
+        assert!(response(missing, false).unwrap()["tool"].is_null());
+        for bad in [
+            r#"{"tool":"shell","command":"echo 1",}"#,
+            r#"{"summary":"x","tool":"finish",}"#,
+            r#"{"summary":"x","summary":"y",}"#,
+            r#"{"tool":"answer","summary":"cut"#,
+            r#"{"summary":"x"}{}"#,
+            "```python\ncut",
+            "```sh\necho 1\n```",
+            "```python\nx\n```\n```python\ny\n```",
+        ] {
+            assert!(response(bad, true).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn exact_structured_response_only() {
