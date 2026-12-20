@@ -163,6 +163,13 @@ pub fn ask(
             check(base, s)?;
         }
     }
+    // On a fresh turn the dispatch decision is first available here.
+    let inline = if phase == 1 && stage == "도구 선택" && images.is_empty() {
+        crate::agent::inline_prompt(s)
+    } else {
+        None
+    };
+    let prompt = inline.as_deref().unwrap_or(prompt);
     let brief = crate::production::brief(s, phase);
     let instructions = if s["kind"] == "agent" {
         routing::advice(s)

@@ -49,7 +49,12 @@ if mode.startswith('solo') and name!='codex':
     assert sys.argv[sys.argv.index('--model')+1]==('gemini-test-high' if name=='agy' else 'sonnet')
     assert sys.argv[sys.argv.index('--effort')+1]=='high'
 if mode=='solo-file': mode='shell'
-if mode=='permission':
+if mode=='inline' and not prior:
+    assert 'Independent AI review happens after your answer' in ' '.join(sys.argv)
+    action={'tool':'answer','summary':'간단한 답변입니다.'}
+elif mode=='inline':
+    action=dict(review_ok=True,checks=['Checked inline function'],remaining=[],advisory=[])
+elif mode=='permission':
     action={'tool':'github','method':'GET','path':'user','body':{},'summary':'계정 확인'}
 elif mode=='shell' and not prior:
     action={'tool':'shell','command':'printf "id,total\\n1,42\\n" > totals.csv','summary':'합계 계산'}
@@ -103,11 +108,14 @@ def test(home,edition,scenario):
         return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario=='solo-file' else 'direct' if solo or scenario=='automatic' else scenario
+    task='shell' if scenario=='solo-file' else 'direct' if solo or scenario in ('automatic','inline') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
     if scenario=='direct':
         req['options']=dict(goals=[],debate=False,tokenThreshold=25000)
+    if scenario=='inline':
+        (base/'team-modes.json').write_text(json.dumps({'':'auto'}))
+        req.update(text='Write a function in Python. Only one Python code block. Cross-check it with a second AI.')
     if scenario=='automatic':
         (base/'team-modes.json').write_text(json.dumps({'':'auto'}))
         req.update(text='Write one Python 3 function, converting minutes to hours. Give only the code and no commentary.', profile='deep')
@@ -142,6 +150,9 @@ def test(home,edition,scenario):
     info=state['info']
     def diagnostic():
         return (info.get('status'),info.get('error'),info.get('agent_summary','')[:200],state.get('steps',[])[:2])
+    if scenario=='inline':
+        assert info['status']=='agent_done' and info.get('independent_review'), (diagnostic(),info.get('dispatch'),info['stages'])
+        assert not info.get('changes') and not state.get('mission')
     if scenario=='automatic':
         assert info['status']=='agent_done' and info.get('review_mode')=='direct', (diagnostic(),info.get('dispatch'),info['stages'])
         assert not info.get('independent_review') and not state.get('comparison_attempted')
@@ -201,5 +212,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in ['lidrelay','lidrelay-local']:
-        for mode in ['automatic','direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['inline','automatic','direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

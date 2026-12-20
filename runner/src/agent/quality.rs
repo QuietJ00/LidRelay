@@ -210,7 +210,7 @@ fn task_checks(s: &Value) -> String {
 }
 
 // The second reader is a pipeline stage, not a request for shell execution.
-fn inline_review(s: &Value) -> bool {
+pub(crate) fn inline_review(s: &Value) -> bool {
     let d = &s["info"]["dispatch"];
     let t = text(&s["task"]);
     d["route"] == "review"
@@ -231,9 +231,7 @@ fn inline_review(s: &Value) -> bool {
 
 // Keep the full planner for tools, continuations, evidence and ambiguous tasks.
 pub(super) fn quick(s: &Value) -> bool {
-    if inline_review(s) {
-        return true;
-    }
+
     let t = text(&s["task"]).trim();
     direct_answer(s) && s["model_policy"]["solo"].is_object()
     && ["parent_run","mission","repair","image_notes","previous_document","browser_image","indexed_refs"].iter().all(|k|!enabled(&s[*k]))

@@ -3,6 +3,11 @@ mod attachments;
 mod common;
 mod mission;
 mod quality;
+pub(crate) use quality::inline_review;
+
+pub(crate) fn inline_prompt(s: &Value) -> Option<String> {
+    inline_review(s).then(|| quality::prompt(s))
+}
 mod routing;
 mod steering;
 
@@ -305,7 +310,7 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
             {
                 s["info"]["dispatch"]["route"] = json!("review");
             }
-            if (quick || visual) && proposal["tool"] != "answer" {
+            if (quick || visual || (paths.is_empty() && inline_review(s))) && proposal["tool"] != "answer" {
                 // Escalate only to the normal planner on the pinned provider.
                 push(
                     &mut s["steps"],
