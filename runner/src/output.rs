@@ -459,11 +459,15 @@ fn finalize(
                         .join(" / ")
                 ));
             }
-            summary.push_str("\n\n독립 검토를 완료하지 못했습니다.");
-            let fixes: Vec<_> = strings(&s["info"]["review_fixes"]).collect();
-            if !fixes.is_empty() {
-                summary.push_str("\n이전 검토 지적 사항은 재확인되지 않았습니다.\n");
-                summary.push_str(&fixes.join("\n"));
+            // For chat the status and prior findings are separate metadata.
+            // Never append diagnostics to a validated user payload.
+            if !direct {
+                summary.push_str("\n\n독립 검토를 완료하지 못했습니다.");
+                let fixes: Vec<_> = strings(&s["info"]["review_fixes"]).collect();
+                if !fixes.is_empty() {
+                    summary.push_str("\n이전 검토 지적 사항은 재확인되지 않았습니다.\n");
+                    summary.push_str(&fixes.join("\n"));
+                }
             }
         }
         review::Verdict::Rejected => {

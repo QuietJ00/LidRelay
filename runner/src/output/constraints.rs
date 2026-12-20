@@ -40,8 +40,7 @@ pub(super) fn violation(task: &str, answer: &str) -> Option<String> {
         .unwrap()
     });
     static KEEP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:^|[.!?] +)keep `([^`\n]{1,100})` (?:unchanged|exactly)[.!]?(?: |$)")
-            .unwrap()
+        Regex::new(r"(?i)(?:^|[.!?] +)keep `([^`\n]{1,100})` (?:unchanged|exactly)\b").unwrap()
     });
     if let Some(c) = MAX.captures(task.trim()) {
         let words = answer.split_whitespace().count();
@@ -108,6 +107,8 @@ fn explicit_formats_only() {
 
 #[test]
 fn preserve_literals_and_validate_only_explicit_limits() {
+    assert!(violation("Keep `A` unchanged. Keep `B` unchanged.", "A").is_some());
+    assert!(violation("Keep `A` unchanged. Keep `B` unchanged.", "A B").is_none());
     assert!(violation("Translate. Keep `Ab-01` unchanged.", "ab-01").is_some());
     assert!(violation("Explain how to keep `x` unchanged.", "OK").is_none());
     assert!(violation("At most 2 words.", "one two three").is_some());
