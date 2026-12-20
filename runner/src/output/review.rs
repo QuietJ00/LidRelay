@@ -554,6 +554,13 @@ fn assess(
                     .take(3)
                     .map(|v| clean(v, 280))
                     .collect::<Vec<_>>());
+                if s["kind"] == "agent" {
+                    crate::routing::record_review(
+                        base,
+                        s,
+                        &json!({"review_ok":ok && fixes.is_empty()}),
+                    );
+                }
                 if ok && fixes.is_empty() {
                     s["info"]["independent_review"] =
                         json!(report.is_null() || report["state"] == "checked");

@@ -182,6 +182,9 @@ pub fn ask(
         "선택한 AI를 사용할 수 없습니다. 실행 Mac의 로그인과 한도를 확인하세요."
     }
     .to_owned();
+    if s["credit_blocked"].is_object() {
+        last = provider::CREDIT_REQUIRED.into();
+    }
     loop {
         let routes = routing::routes(base, s, phase, images, exclude);
         let mut exhausted = Vec::new();
@@ -308,7 +311,7 @@ pub fn ask(
                 base, s, &mut row, phase, key, &request, images, &tag, 600, valid,
             );
             if let Ok(v) = &result {
-                if phase == 2 {
+                if phase == 2 && s["kind"] != "agent" {
                     routing::record_review(base, s, v)
                 }
             }
@@ -338,6 +341,9 @@ pub fn ask(
                     s["answer_provider"] = key.into();
                 }
                 Err(err) => {
+                    if err == provider::CREDIT_REQUIRED {
+                        s["credit_blocked"][key] = row["model_requested"].clone();
+                    }
                     last = err.clone();
                     row["status"] = "failed".into();
                     row["error"] = err.clone().into();
@@ -366,6 +372,9 @@ pub fn ask(
 }
 
 fn start_state(s: &mut Value, keep_quota: bool) -> Result<(), String> {
+    if let Some(map) = s.as_object_mut() {
+        map.remove("credit_blocked");
+    }
     s["attempt_id"] = nonce()?.into();
     s["worker_pid"] = std::process::id().into();
     if !keep_quota {

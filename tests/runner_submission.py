@@ -49,12 +49,24 @@ if mode.startswith('solo') and name!='codex':
     assert sys.argv[sys.argv.index('--model')+1]==('gemini-test-high' if name=='agy' else 'sonnet')
     assert sys.argv[sys.argv.index('--effort')+1]=='high'
 if mode=='solo-file': mode='shell'
-if mode=='inline' and not prior:
-    assert 'Independent AI review happens after your answer' in ' '.join(sys.argv)
-    action={'tool':'answer','summary':'간단한 답변입니다.'}
-elif mode=='inline':
-    assert 'You are the second AI' in ' '.join(sys.argv)
-    action=dict(review_ok=True,checks=['Checked inline function'],remaining=[],advisory=[])
+if mode in ('repeat','repair','format','inline'):
+    prompt=' '.join(sys.argv)
+    answer='```python\n# 간단한 답변\ndef twice(n):\n    return n*2\n```'
+    if 'You are the second AI' in prompt:
+        bad='n+1' in prompt and 'n*2' not in prompt
+        action=dict(review_ok=not bad,checks=['name matches'],remaining=['counterexample twice(3) should yield 6'] if bad else [],advisory=[])
+    elif not prior:
+        assert 'Independent AI review happens after your answer' in prompt
+        if mode in ('repair','repeat'): answer=answer.replace('n*2','#'+'z'*640+'late_marker\n    return n+1')
+        if mode=='format': answer='extra prose\n'+answer
+        action={'tool':'answer','summary':answer}
+    else:
+        if mode in ('repair','repeat'):
+            assert 'late_marker' in prompt and 'counterexample twice(3)' in prompt and 'name matches' in prompt
+        if mode=='repeat' and len(prior)==2:
+            answer=answer.replace('n*2','#'+'z'*640+'late_marker\n    return n+1')
+        if mode=='format': assert 'nonempty fenced' in prompt
+        action={'tool':'answer','summary':answer}
 elif mode=='permission':
     action={'tool':'github','method':'GET','path':'user','body':{},'summary':'계정 확인'}
 elif mode=='shell' and not prior:
@@ -113,14 +125,14 @@ def test(home,edition,scenario):
         return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-code':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario=='solo-file' else 'direct' if solo or scenario in ('automatic','inline','unwrapped','controls') else scenario
+    task='shell' if scenario=='solo-file' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
     if scenario=='direct':
         req['options']=dict(goals=[],debate=False,tokenThreshold=25000)
-    if scenario=='inline':
+    if scenario in ('repeat','repair','format','inline'):
         (base/'team-modes.json').write_text(json.dumps({'':'auto'}))
-        req.update(text='Write a function in Python. Only one Python code block. Cross-check it with a second AI.')
+        req.update(text='Write a function twice(n) in Python to double n. Only one Python code block. Cross-check it with a second AI.')
     if scenario in ('automatic','unwrapped','controls'):
         (base/'team-modes.json').write_text(json.dumps({'':'auto'}))
         req.update(text='Write one Python 3 function, converting minutes to hours. Give only the code and no commentary.', profile='deep')
@@ -163,9 +175,14 @@ def test(home,edition,scenario):
     info=state['info']
     def diagnostic():
         return (info.get('status'),info.get('error'),info.get('agent_summary','')[:200],state.get('steps',[])[:2])
-    if scenario=='inline':
+    if scenario in ('repeat','repair','format','inline'):
         assert info['status']=='agent_done' and info.get('independent_review'), (diagnostic(),info.get('dispatch'),info['stages'])
         assert not info.get('changes') and not state.get('mission')
+        calls=(home/'requests').read_text().splitlines()
+        assert len(calls)==dict(inline=2,format=3,repair=4,repeat=5)[scenario], (calls,diagnostic())
+        assert 'n*2' in info['agent_summary'] and 'extra prose' not in info['agent_summary']
+        assert calls[-2]!=calls[-1]
+        if scenario=='repeat': assert state['repeat_count']==1
     if scenario in ('automatic','unwrapped','controls'):
         assert info['status']=='agent_done' and info.get('review_mode')=='direct', (diagnostic(),info.get('dispatch'),info['stages'])
         assert not info.get('independent_review') and not state.get('comparison_attempted')
@@ -229,5 +246,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','unwrapped','controls','inline','automatic','direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

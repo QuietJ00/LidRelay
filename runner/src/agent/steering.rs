@@ -146,6 +146,9 @@ impl Steering {
             }
             for key in [
                 "answer_candidate",
+                "format_issue",
+                "format_failures",
+                "repeat_count",
                 "attempted_answer",
                 "comparison_attempted",
                 "coverage_retry",

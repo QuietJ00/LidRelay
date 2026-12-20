@@ -423,3 +423,13 @@ fn mixed_deliverables_share_terminal_creation_verb() {
         true
     );
 }
+
+#[test]
+fn bounded_code_stays_inline_without_promising_a_reviewer() {
+    let mut s = json!({"kind":"agent","automatic":true,"task":"Write a Python function intersect(a,b) for sorted streams of intervals. Only one Python code block.","model_policy":{"solo":{"provider":"ANTIGRAVITY"}}});
+    assert!(quality::inline_review(&s));
+    s["model_policy"] = json!({});
+    s["info"] = json!({"run_id":"abc","dispatch":{"route":"direct","run":"abc","kind":"code","request":crate::routing::fingerprint(&s)}});
+    assert!(quality::inline_review(&s));
+    assert!(!quality::prompt(&s).contains("Independent AI review happens"));
+}

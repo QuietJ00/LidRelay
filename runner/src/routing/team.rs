@@ -400,7 +400,7 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
                 .into_iter()
                 .rev()
                 .unzip();
-            let reviews: Vec<_> = cache::reviews(&data, model, now)
+            let reviews: Vec<_> = cache::reviews(&data, s, model, now)
                 .into_iter()
                 .rev()
                 .collect();

@@ -237,6 +237,7 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
             }
             let research = crate::research::requested(request(s));
             let quick = !research && quality::quick(s);
+            let revision = quality::revising(s);
             let mut prompt = quality::prompt(s);
             if (s["deliverables"]["interactive"] == true
                 || list(&s["deliverables"]["formats"])
@@ -326,7 +327,18 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                 && batch
                     .iter()
                     .all(|v| list(&s["observed_visuals"]).contains(&v["id"]));
-            install_requests(s, &proposal);
+            if revision {
+                if proposal["tool"] != "answer"
+                    || proposal
+                        .get("files")
+                        .is_some_and(|f| !f.as_array().is_some_and(Vec::is_empty))
+                {
+                    terminal_error = Some("답변 수정 중 요청하지 않은 동작을 차단했습니다.".into());
+                    break;
+                }
+            } else {
+                install_requests(s, &proposal);
+            }
             proposal
         };
         crate::check(base, s)?;
@@ -495,6 +507,15 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                 step["tool"] = json!("invalid");
                 step["error"] = json!("Return one valid JSON action using a supported tool.");
             }
+        }
+        if tool == "answer"
+            && (s["format_failures"].as_u64().unwrap_or_default() >= 2
+                && s["format_issue"].is_string()
+                || matches!(s["info"]["review_stop"].as_str(), Some("limit" | "budget"))
+                    && quality::revising(s)
+                || s["repeat_count"].as_u64().unwrap_or_default() >= 2)
+        {
+            return Err(text(&step["error"]).to_owned());
         }
         if record(base, s, &tool, step)? {
             return repeated_failure(

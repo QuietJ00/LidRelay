@@ -132,7 +132,11 @@ pub fn record_review(base: &Path, s: &Value, review: &Value) {
         .and_then(|r| r["model_requested"].as_str())
         .filter(|m| models::valid_model(m))
     {
-        let _ = update(base, "reviews", json!([model, ok, Utc::now().timestamp()]));
+        let _ = update(
+            base,
+            "reviews",
+            json!([model, ok, Utc::now().timestamp(), category(s)]),
+        );
     }
 }
 
@@ -163,19 +167,31 @@ pub(super) fn samples(
         .collect()
 }
 
-pub(super) fn reviews(data: &Value, model: &str, now: i64) -> Vec<bool> {
+pub(super) fn reviews(data: &Value, s: &Value, model: &str, now: i64) -> Vec<bool> {
+    let kind = category(s);
     list(&data["reviews"])
         .iter()
         .rev()
         .filter_map(|r| {
             let recorded = r[2].as_i64()?;
-            (r[0] == model && recorded > now - WEEK && recorded <= now).then_some(r[1].as_bool()?)
+            (r[0] == model && r[3] == kind && recorded > now - WEEK && recorded <= now)
+                .then_some(r[1].as_bool()?)
         })
         .take(12)
         .collect()
 }
 
 fn category(s: &Value) -> &'static str {
+    if let Some(kind) = s["info"]["dispatch"]["kind"].as_str() {
+        match kind {
+            "code" => return "code",
+            "document" => return "document",
+            "research" => return "research",
+            "analysis" => return "analysis",
+            "text" if s["source_index"].is_null() => return "chat",
+            _ => {}
+        }
+    }
     if crate::research::requested(models::task(s)) {
         "research"
     } else if s["kind"] == "document" {
@@ -258,4 +274,16 @@ fn scoped_and_expiring_preferences() {
     assert!(preference(&data, &s, "CLAUDE", now) > 0.);
     assert_eq!(preference(&data, &s, "CODEX", now), 0.);
     assert_eq!(preference(&data, &s, "CLAUDE", now + 5 * WEEK), 0.);
+}
+
+#[test]
+fn review_history_never_crosses_domains_or_uses_unscoped_samples() {
+    let now = 9 * WEEK;
+    let data = json!({"reviews":[["m",true,now,"code"],["m",false,now,"document"],["m",false,now],["m",false,now-2*WEEK,"code"],["m",false,now+1,"code"]]});
+    let s = json!({"kind":"agent","info":{"dispatch":{"kind":"code"}}});
+    assert_eq!(reviews(&data, &s, "m", now), vec![true]);
+    assert_eq!(
+        reviews(&data, &json!({"kind":"document"}), "m", now),
+        vec![false]
+    );
 }

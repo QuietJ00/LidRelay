@@ -651,3 +651,19 @@ fn agent_latency_history_reaches_the_next_dispatch() {
     s["kind"] = json!("run");
     assert_eq!(sample_phase(&s, 1), 1);
 }
+
+#[test]
+fn credit_error_only_excludes_the_specific_model() {
+    let dir = Fixture::new();
+    let mut s = state();
+    let route = routes(&dir.0, &s, 1, &[], &[]).ready.remove(0);
+    s["credit_blocked"][route.key] = json!(route.model);
+    let remaining = routes(&dir.0, &s, 1, &[], &[]);
+    assert!(!remaining.ready.is_empty() && remaining.ready.iter().all(|r| r.key != route.key));
+    assert!(remaining.exhausted.is_empty());
+    s["credit_blocked"][route.key] = json!("different-model");
+    assert!(routes(&dir.0, &s, 1, &[], &[])
+        .ready
+        .iter()
+        .any(|r| r.key == route.key));
+}

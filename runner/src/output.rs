@@ -1,5 +1,6 @@
 //! Validation, read-only review, and publication of run outputs.
 mod archive;
+mod constraints;
 mod deliverables;
 pub use deliverables::requirements;
 mod fs;
@@ -399,9 +400,35 @@ pub(crate) fn answer_with_evidence(
         return Err("A direct answer cannot replace requested actions or files. Use finish with evidence or a suitable handoff.".into());
     }
     id(s)?;
-    let summary = review::choose(base, s, summary(summary_text)?);
-    s["answer_candidate"] = json!(summary);
+    let raw = summary(summary_text)?;
     let files = Files::new();
+    let scoped = !visual
+        && s["steering"].as_array().is_none_or(Vec::is_empty)
+        && s["mission"].is_null()
+        && s["steps"]
+            .as_array()
+            .is_none_or(|steps| steps.iter().all(|x| x["tool"] == "answer"));
+    let summary = if scoped && (s["format_issue"].is_string() || !s["rejected_versions"].is_null())
+    {
+        raw
+    } else {
+        review::choose(base, s, raw)
+    };
+    s["answer_candidate"] = json!(summary);
+    if scoped {
+        if let Some(issue) = constraints::violation(request(s), &summary) {
+            let count = s["format_failures"].as_u64().unwrap_or_default() + 1;
+            s["format_failures"] = json!(count);
+            s["format_issue"] = json!(issue);
+            return Err(issue);
+        }
+        remove(s, "format_issue");
+        if review::previously_rejected(s, &summary, &files) {
+            s["repeat_count"] = json!(s["repeat_count"].as_u64().unwrap_or_default() + 1);
+            s["info"]["review_stop"] = json!("unchanged");
+            return Err("The previous answer failed the same check. Resolve the counterexample before resubmitting.".into());
+        }
+    }
     let verdict = review::audit(base, s, &summary, &files, &inspect::Inspection::default());
     finalize(base, s, Path::new(""), summary, &files, verdict, true)
 }
