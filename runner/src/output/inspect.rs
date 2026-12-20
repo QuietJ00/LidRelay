@@ -19,8 +19,8 @@ pub(super) struct Sample {
     pub id: String,
     pub file: String,
     pub page: Option<usize>,
-    digest: String,
-    path: PathBuf,
+    pub(super) digest: String,
+    pub(super) path: PathBuf,
 }
 
 impl Inspection {
@@ -44,7 +44,7 @@ impl Inspection {
         }
         if self.stage.is_none() {
             self.stage = Some(
-                fs::Stage::new(job, "verify-output-")
+                fs::Stage::new(job, "layout-review-")
                     .map_err(|e| format!("화면 표본 준비 실패: {e}"))?,
             );
         }
@@ -754,6 +754,30 @@ pub(super) fn outputs(
         let content = text(bytes).map_err(|err| format!("{name}: {err}"))?;
         if content.trim().is_empty() {
             return Err(format!("{name}: 결과 파일이 비어 있습니다."));
+        }
+        if ext(name) == "html"
+            && s["artifact"]["name"] == *name
+            && s["artifact"]["sha"] == sha(bytes)
+            && s["artifact"]["run"] == s["info"]["run_id"]
+        {
+            evidence.push(format!(
+                "{} offline browser (untrusted): {}",
+                name, s["artifact"]["report"]
+            ));
+        }
+        if ext(name) == "html" && s["kind"] == "agent" && s["model_policy"]["solo"].is_null() {
+            for (i, image) in crate::pipeline::artifact_images(job, s, name, bytes)
+                .iter()
+                .enumerate()
+            {
+                inspected.add_sample(
+                    job,
+                    format!("file{}.html.view{}", inspected.samples.len() + 1, i + 1),
+                    name,
+                    None,
+                    image,
+                )?;
+            }
         }
         if ext(name) == "html" && s["deliverables"]["interactive"] == true {
             evidence.push(format!(

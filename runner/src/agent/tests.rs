@@ -329,3 +329,53 @@ fn quick_solo_only_and_lossless_repetition() {
     assert_eq!(prompt.matches(&"가".repeat(1500)).count(), 1);
     assert_eq!(run["steps"][0], run["steps"][1]);
 }
+
+#[test]
+fn agent_drafts_track_success_failure_and_deletion() {
+    let f = Fixture::new();
+    let mut s = f.state("test");
+    let work = f.job.join("work");
+    let names = vec![
+        "a.md".to_string(),
+        "token.txt".to_string(),
+        "b.pdf".to_string(),
+        "nested.txt".to_string(),
+    ];
+    for name in names.iter().take(3) {
+        fs::write(work.join(name), "예시").unwrap();
+    }
+    std::os::unix::fs::symlink(work.join("a.md"), work.join("nested.txt")).unwrap();
+    refresh_artifacts(&f.base, &mut s, &work, &names, true).unwrap();
+    assert_eq!(list(&s["draft_files"]).len(), 2);
+    assert_eq!(s["draft_files"][0]["body"], "예시");
+    assert_eq!(s["draft_files"][1]["body"], "6 B");
+    fs::remove_file(work.join("b.pdf")).unwrap();
+    refresh_artifacts(&f.base, &mut s, &work, &names[..1], false).unwrap();
+    assert!(list(&s["draft_files"]).is_empty());
+}
+
+#[test]
+fn standalone_preview_matches_exact_run_file_and_revision() {
+    let f = Fixture::new();
+    let mut s = f.state("html");
+    let source = b"<h1>Example</h1>";
+    let png = b"\x89PNG\r\n\x1a\nbody";
+    let dir = f.job.join("layout-test");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("screen.png"), png).unwrap();
+    s["visual_samples"] = json!([["layout-test", "screen.png", sha(png)]]);
+    s["artifact"] =
+        json!({"run":ID,"name":"report.html","sha":sha(source),"images":s["visual_samples"]});
+    let matches =
+        |s: &Value, name, content| crate::pipeline::artifact_images(&f.job, s, name, content).len();
+    assert_eq!(matches(&s, "report.html", source), 1);
+    assert_eq!(matches(&s, "report.html", b"changed"), 0);
+    assert_eq!(matches(&s, "other.html", source), 0);
+    s["artifact"]["run"] = json!("prior");
+    assert_eq!(matches(&s, "report.html", source), 0);
+    s["artifact"]["run"] = json!(ID);
+    fs::write(dir.join("screen.png"), b"changed").unwrap();
+    assert_eq!(matches(&s, "report.html", source), 0);
+    crate::pipeline::render_artifact(&f.base, &mut s, "other.html", "test", None).unwrap();
+    assert!(s["render_count"].is_null());
+}

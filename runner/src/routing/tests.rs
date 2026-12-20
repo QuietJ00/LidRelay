@@ -432,3 +432,16 @@ fn chosen_reader_and_explicit_lead_are_respected() {
     assert_eq!(s["collaboration"]["attempts"].as_array().unwrap().len(), 1);
     assert_eq!(keys(&dir.0, &s, 4, &images, &[])[0], "CLAUDE");
 }
+
+#[test]
+fn only_current_team_tests_reach_review() {
+    let mut s = state();
+    s["collaboration"] = json!({"run":s["info"]["run_id"],"status":"done","notes":[["CODEX","q","private draft","verify 0.45"],["CLAUDE","old","legacy"]]});
+    let b = crate::production::brief(&mut s, 2);
+    assert!(b.contains("verify 0.45") && !b.contains("private draft"));
+    s["model_policy"]["solo"] = json!({"provider":"CLAUDE"});
+    assert!(challenges(&s).is_empty());
+    s["model_policy"]["solo"] = Value::Null;
+    s["collaboration"]["run"] = json!("other");
+    assert!(challenges(&s).is_empty());
+}

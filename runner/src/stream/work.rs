@@ -165,7 +165,19 @@ pub(super) fn producing(tag: &str, s: &Value) -> bool {
 
 pub(super) fn snapshot(s: &Value) -> Value {
     let mut rows = vec![];
-    if s["kind"] == "document" {
+    if s["kind"] == "agent" && s["draft_run"].is_string() && s["draft_run"] == s["info"]["run_id"] {
+        for p in s["draft_files"].as_array().into_iter().flatten().take(16) {
+            let key = text(&p["name"], 180);
+            if !key.is_empty()
+                && !key.contains("..")
+                && !key
+                    .split('/')
+                    .any(|part| part.is_empty() || part.starts_with('.'))
+            {
+                rows.push(json!({"key":key,"name":key,"body":text(&p["body"],360),"revision":p["revision"].as_u64()}));
+            }
+        }
+    } else if s["kind"] == "document" {
         if let Some(raw) = s["files"]["document.json"]
             .as_str()
             .filter(|r| r.len() <= 2_000_000)
@@ -246,6 +258,17 @@ pub(super) fn live(job: &Path, s: &Value) -> Option<Value> {
         return None;
     }
     Some(v["pages"].clone())
+}
+
+#[test]
+fn isolated_agent_frames_exclude_other_runs_and_hidden_files() {
+    let mut s = json!({"kind":"agent","info":{"run_id":"current"},"draft_run":"other","draft_files":[{"name":"a.md","body":"actual text","revision":2},{"name":".hidden","body":"omit"}]});
+    assert_eq!(snapshot(&s)["pages"], json!([]));
+    s["draft_run"] = json!("current");
+    assert_eq!(
+        snapshot(&s)["pages"],
+        json!([{"key":"a.md","name":"a.md","body":"actual text","revision":2}])
+    );
 }
 
 #[cfg(test)]

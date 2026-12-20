@@ -364,6 +364,16 @@ fn finish_candidate(base: &Path, s: &mut Value, action: &Value, mut summary: Str
         s["unchanged_retry"] = json!(true);
         return Err("결과 파일이 변경되지 않았습니다. 수정 내용을 반영해 다시 생성하세요.".into());
     }
+    // A command may have written the final file and then failed its test.
+    // Inspect the bytes selected for delivery, never stale previews.
+    if s["kind"] == "agent" {
+        if let Some((name, bytes)) = files.iter().find(|(name, _)| ext(name) == "html") {
+            if let Ok(source) = std::str::from_utf8(bytes) {
+                let _ = crate::pipeline::render_artifact(base, s, name, source, None);
+                crate::check(base, s)?;
+            }
+        }
+    }
     let inspection = inspect::outputs(&job, s, &list, &files)?;
     if files.is_empty() {
         summary = review::choose(base, s, summary);

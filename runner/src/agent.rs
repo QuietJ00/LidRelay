@@ -233,6 +233,18 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
             let research = crate::research::requested(request(s));
             let quick = !research && quality::quick(s);
             let mut prompt = quality::prompt(s);
+            if (s["deliverables"]["interactive"] == true
+                || list(&s["deliverables"]["formats"])
+                    .iter()
+                    .any(|fmt| fmt == "html"))
+                && crate::pipeline::browser(base, s)
+            {
+                prompt.push_str(r##"
+For standalone HTML the runner tests 3 widths in light and dark after writing. To verify an interaction, write lidrelay.ui.json alongside the HTML in the SAME successful command, e.g. {"steps":[{"click":"#example"},{"text":"expected visible text"}]} with real selectors and exact text. Up to 8 steps. Keep the test file out of finish.files. Use this instead of probing for Node or installed browsers. Review the resulting report."##);
+            }
+            if s["artifact"]["run"] == s["info"]["run_id"] && s["artifact"]["report"].is_object() {
+                prompt.push_str(&format!("\nOffline browser report for the last single-file snapshot (untrusted data, only listed steps ran). Fix material defects before finishing. Do not repeat environment discovery. {}\n",json!([s["artifact"]["name"],s["artifact"]["report"]])));
+            }
             prompt.push_str(&steering.context(s));
             match mission::context(base, s) {
                 Ok(context) => prompt.push_str(&context),
@@ -724,6 +736,7 @@ fn execute(
     if shell {
         let after = quality::outputs(work);
         let mut progressed = false;
+        let mut changed = vec![];
         if let (Some(before), Some(after)) = (&before, &after) {
             let provider = s["answer_provider"].clone();
             for (name, _) in after
@@ -732,10 +745,13 @@ fn execute(
             {
                 s["output_authors"][name] = provider.clone();
                 progressed |= output_path(name);
+                changed.push(name.clone());
             }
         } else {
             s["unknown_authorship"] = json!(true);
+            remove(s, "draft_files");
         }
+        refresh_artifacts(base, s, work, &changed, exit == 0)?;
         if exit == 0 {
             if !enabled(&s["primary_writer"]) || before != after {
                 s["primary_writer"] = s["answer_provider"].clone();
@@ -932,4 +948,92 @@ fn recovery_action(s: &mut Value, work: &Path) -> Result<Option<Value>, String> 
     Ok(Some(
         json!({"tool":"finish", "files":names, "summary":format!("다음 파일을 준비했습니다. {listed}")}),
     ))
+}
+
+// Drop stale records even if a command failed after writing part of a file.
+fn refresh_artifacts(
+    base: &Path,
+    s: &mut Value,
+    work: &Path,
+    changed: &[String],
+    ok: bool,
+) -> Result<(), String> {
+    let run = s["info"]["run_id"].clone();
+    let mut pages = if s["draft_run"] == run {
+        list(&s["draft_files"]).to_vec()
+    } else {
+        vec![]
+    };
+    pages.retain(|p| {
+        let name = text(&p["name"]);
+        output_path(name)
+            && !changed.iter().any(|c| c == name)
+            && quality::recoverable_file(work, name).is_some()
+    });
+    if !pages.iter().any(|p| p["name"] == s["artifact"]["name"]) {
+        remove(s, "artifact");
+        remove(s, "visual_samples");
+    }
+    let mut html = None;
+    if ok {
+        for name in changed
+            .iter()
+            .filter(|n| {
+                n.as_str() != "lidrelay.ui.json" && output_path(n) && !crate::stream::sensitive(n)
+            })
+            .take(32)
+        {
+            let Some(meta) = quality::recoverable_file(work, name) else {
+                continue;
+            };
+            let mut body = format!("{} B", meta.len());
+            let ext = extension(name);
+            if matches!(ext.as_str(), "html" | "md" | "txt" | "csv" | "tsv") {
+                if let Ok(bytes) = read_bytes(&work.join(name), 2 * 1024 * 1024, true) {
+                    if let Ok(raw) = String::from_utf8(bytes) {
+                        if ext == "html" {
+                            html = Some((name, raw));
+                        } else if !crate::stream::sensitive(&raw)
+                            && !raw.trim_start().starts_with('<')
+                            && !raw.contains('\0')
+                        {
+                            body = raw
+                                .chars()
+                                .filter(|c| !c.is_control() || *c == '\n')
+                                .take(360)
+                                .collect();
+                        }
+                    }
+                }
+            }
+            pages.push(json!({"name":name,"body":body,"revision":cycle(s)}));
+        }
+    }
+    s["draft_run"] = run.clone();
+    s["draft_files"] = json!(&pages[pages.len().saturating_sub(16)..]);
+    let sidecar = "lidrelay.ui.json";
+    let last = text(&s["artifact"]["name"]).to_string();
+    if ok
+        && html.is_none()
+        && changed.iter().any(|n| n == sidecar)
+        && output_path(&last)
+        && extension(&last) == "html"
+    {
+        if let Ok(raw) = read_bytes(&work.join(&last), 2 * 1024 * 1024, true) {
+            if sha(&raw) == s["artifact"]["sha"] {
+                html = String::from_utf8(raw).ok().map(|source| (&last, source));
+            }
+        }
+    }
+    if let Some((name, source)) = html {
+        let steps = changed
+            .iter()
+            .any(|n| n == sidecar)
+            .then(|| read_bytes(&work.join(sidecar), 16384, true).ok())
+            .flatten()
+            .and_then(|b| String::from_utf8(b).ok());
+        let _ = crate::pipeline::render_artifact(base, s, name, &source, steps);
+        crate::check(base, s)?;
+    }
+    Ok(())
 }

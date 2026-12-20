@@ -12,7 +12,7 @@ mod document;
 pub(crate) use document::working_folder;
 mod phase;
 mod platform;
-pub(crate) use platform::proof;
+pub(crate) use platform::{artifact_images, browser, proof, render_artifact};
 mod process;
 mod verify;
 mod web;
