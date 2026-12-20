@@ -12,6 +12,7 @@ def proof(doc, live=False):
     """Reconstruct only generated Office shapes. No links, macros or arbitrary files."""
     from io import BytesIO
     from PIL import Image, ImageDraw
+    from pptx.oxml.ns import qn
     width,height=768,432
     scale=width/doc.slide_width
     count=len(doc.slides)
@@ -53,7 +54,11 @@ def proof(doc, live=False):
                         left=x
                         for cell,col in zip(row.cells,table.columns):
                             cw,ch=col.width*scale,row.height*scale
-                            draw.rectangle((left,y,left+cw,y+ch),color(cell.fill),'white')
+                            # Generated cells use the same solid RGB stroke on all four edges.
+                            edge=cell._tc.find('/'.join(qn('a:'+tag) for tag in ('tcPr','lnL','solidFill','srgbClr')))
+                            rgb=edge.get('val','') if edge is not None else ''
+                            stroke='#'+rgb if len(rgb)==6 and all(c in '0123456789abcdefABCDEF' for c in rgb) else 'white'
+                            draw.rectangle((left,y,left+cw,y+ch),color(cell.fill),stroke)
                             text(cell.text_frame,left,y,cw,ch,True)
                             left+=cw
                         y+=row.height*scale

@@ -31,6 +31,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert cells
         for cell in cells:
             assert [edge.tag.split('}')[-1] for edge in cell[:4]]==['lnL','lnR','lnT','lnB']
+    run('layout_check.py','pptx','new')
+    with Image.open(folder/'proof-1-2.png') as sheet:
+        # The body grid must survive downscaling and palette quantization.
+        colors=sheet.convert('RGB').getcolors(256)
+        assert any(n>200 and max(abs(a-b) for a,b in zip(rgb,(211,218,223)))<=4 for n,rgb in colors)
     assert "125" in PdfReader(folder/'document.pdf').pages[0].extract_text()
     assert Document(folder/'document.docx').tables[0].cell(2,1).text=='125'
     assert load_workbook(folder/'document.xlsx').active['B4'].data_type=='s'
