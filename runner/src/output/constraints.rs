@@ -35,7 +35,7 @@ pub(super) fn normalize(task: &str, answer: String) -> String {
 pub(super) fn violation(task: &str, answer: &str) -> Option<String> {
     static MAX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)(?:^|[.!?] +)(?:at most |maximum |no more than )([1-9][0-9]{0,3}) words[.!]?$",
+            r"(?i)(?:^|[.!?] +)(at most |maximum |no more than |exactly )([1-9][0-9]{0,3}) words[.!]?$",
         )
         .unwrap()
     });
@@ -44,10 +44,14 @@ pub(super) fn violation(task: &str, answer: &str) -> Option<String> {
     });
     if let Some(c) = MAX.captures(task.trim()) {
         let words = answer.split_whitespace().count();
-        if words > c[1].parse::<usize>().unwrap() {
+        let limit = c[2].parse::<usize>().unwrap();
+        if c[1].eq_ignore_ascii_case("exactly ") && words != limit {
+            return Some(format!("The answer has {words} whitespace-separated words. Revise to exactly {limit} words and recount before sending. Preserve all required facts."));
+        }
+        if words > limit {
             return Some(format!(
                 "Shorten from {words} words to at most {} without dropping facts.",
-                &c[1]
+                &c[2]
             ));
         }
     }
@@ -111,6 +115,8 @@ fn preserve_literals_and_validate_only_explicit_limits() {
     assert!(violation("Keep `A` unchanged. Keep `B` unchanged.", "A B").is_none());
     assert!(violation("Translate. Keep `Ab-01` unchanged.", "ab-01").is_some());
     assert!(violation("Explain how to keep `x` unchanged.", "OK").is_none());
+    assert!(violation("Write a blurb. Exactly 3 words.", "One two").is_some());
+    assert!(violation("Exactly 3 words.", "One two three").is_none());
     assert!(violation("At most 2 words.", "one two three").is_some());
     assert!(violation("Quote: at most 2 words.", "one two three").is_none());
     for (a, b) in [

@@ -70,6 +70,25 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
     if split {
         return (Split, kind);
     }
+    let translation = size <= 320
+        && text.split_once(':').is_some_and(|(instruction, source)| {
+            (instruction.starts_with("translate into ") || instruction.ends_with("로 번역"))
+                && !source.trim().is_empty()
+                && !text.contains('\n')
+                && !has(&[
+                    "취소해",
+                    "주문해",
+                    "주문하",
+                    "실행",
+                    "해줘",
+                    "해주세요",
+                    "send ",
+                    "place an order",
+                    "then cancel",
+                    "로그인",
+                    "/",
+                ])
+        });
     if visual
         || s["kind"] != "agent"
         || s["automatic"] != true
@@ -95,6 +114,7 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         ]
         .iter()
         .any(|k| nonempty(&s[k]))
+        || (has(&["주문"]) && !translation)
         || has_inputs(s)
         || (has(&["검증"]) && !has(&["교차검증", "교차 검증"]))
         || size == 0
@@ -118,7 +138,6 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
             "요금",
             "비밀번호",
             "신용",
-            "주문",
             "배치 작업",
             "서로 다른 파일",
             "schema",
@@ -377,7 +396,8 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
                     "공지문",
                 ])));
     let simple_text = size <= 320
-        && (models::routine(s)
+        && (translation
+            || models::routine(s)
             || has(&[
                 "안녕",
                 "hello",
