@@ -532,6 +532,9 @@ fn auto_routes_with_evidence_and_risk() {
         ("Write a function for payment validation", Plan),
         ("병렬로 서버와 UI를 구현", Split),
         ("Compare two functions", Review),
+        ("Have two AIs cross-check the answer using two methods. Return only one Python code block.", Review),
+        ("Have two models cross-check the answer using two methods. Return only one Python code block.", Review),
+        ("두 모델로 두 가지 방법을 교차 검증하고 코드만", Review),
         (
             "Use two independent approaches to cross-check the answer. One Python code block.",
             Direct,
