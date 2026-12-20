@@ -522,7 +522,7 @@ fn assess(
         "context_limit"
     } else {
         let role = if s["answer_provider"].is_string() && files.is_empty() {
-            "You are the second AI. Perform the requested independent cross-check yourself now and record concrete reasoning or counterexamples in checks. For code, try a minimal counterexample before approving. Keep checks brief and specific. The runner records this review separately after your verdict, so the author need not supply a prior review transcript. Still enforce every requested output, test and evidence requirement. Never claim execution without proof."
+            "You are the second AI. Perform the requested independent cross-check yourself now and record concrete reasoning or counterexamples in checks. For code, try a minimal counterexample before approving. Keep checks brief and specific. Reject false claims that this review was unavailable or already completed in the user-facing result. Do not mistake quoted source material for a workflow claim. The runner records this review separately after your verdict, so the author need not supply a prior review transcript. Still enforce every requested output, test and evidence requirement. Never claim execution without proof."
         } else {
             ""
         };
@@ -554,6 +554,13 @@ fn assess(
                     .take(3)
                     .map(|v| clean(v, 280))
                     .collect::<Vec<_>>());
+                if s["kind"] == "agent" {
+                    crate::routing::record_review(
+                        base,
+                        s,
+                        &json!({"review_ok":ok && fixes.is_empty()}),
+                    );
+                }
                 if ok && fixes.is_empty() {
                     s["info"]["independent_review"] =
                         json!(report.is_null() || report["state"] == "checked");

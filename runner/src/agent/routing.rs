@@ -180,6 +180,10 @@ pub(super) fn requirements(task: &str) -> Result<Value, String> {
         return Ok(json!({}));
     }
     let mut formats = formats(&text, true);
+    if crate::output::inline_json(task) {
+        formats.retain(|fmt| *fmt != "json");
+    }
+
     if formats.is_empty() && re!(r"(?:사진|이미지|그림)(?:을|를)?\s*(?:한\s*장\s*)?(?:만들|생성|뽑|그려)|\b(?:generate|create|draw)\s+(?:an?\s+)?(?:photo|image|picture)\b").is_match(&text) {
         formats.push("image");
     }

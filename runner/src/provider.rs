@@ -99,8 +99,12 @@ fn write_codex(
     Ok(())
 }
 
+pub(crate) const CREDIT_REQUIRED: &str = "선택한 모델에 별도 사용 크레딧이 필요합니다.";
 fn classify(text: &str) -> String {
     let m = text.to_lowercase();
+    if m.contains("requires usage credits") {
+        return CREDIT_REQUIRED.into();
+    }
     if [
         "quota",
         "usage limit",
@@ -522,6 +526,10 @@ mod tests {
     fn exhausted_session_is_not_a_generic_cli_failure() {
         assert_eq!(classify("You've hit your limit · resets 9:30pm"), "quota");
         assert_eq!(classify("Session limit reached"), "quota");
+        assert_eq!(
+            classify("Fable 5.2 requires usage credits."),
+            CREDIT_REQUIRED
+        );
         assert_eq!(classify("Weekly limit reached"), "quota");
         assert_eq!(classify("Output token limit exceeded"), "AI 실행 실패");
         assert_eq!(classify("Authentication required"), "로그인이 필요합니다.");

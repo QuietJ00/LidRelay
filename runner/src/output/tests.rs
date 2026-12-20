@@ -525,3 +525,24 @@ fn missing_page_and_file_requests_cannot_bypass_review() {
     s["deliverables"] = json!({"formats":["pdf"]});
     assert!(!can_answer(&s, true));
 }
+
+#[test]
+fn unavailable_review_keeps_machine_readable_answers_intact() {
+    for (task, body) in [
+        ("Ask a second AI. Return only JSON.", r#"{"id":1}"#),
+        ("Only one Python code block.", "```python\nx=1\n```"),
+    ] {
+        let f = Fixture::new();
+        let mut s = state();
+        s["steps"] = json!([]);
+        s["automatic"] = json!(true);
+        s["task"] = json!(task);
+        reply(
+            "CODEX",
+            json!({"review_ok":true,"remaining":[],"checks":[]}),
+        );
+        answer(&f.0, &mut s, body).unwrap();
+        assert_eq!(s["info"]["status"], "review_incomplete");
+        assert_eq!(s["info"]["agent_summary"], body);
+    }
+}

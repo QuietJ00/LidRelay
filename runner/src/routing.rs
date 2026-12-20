@@ -45,6 +45,9 @@ pub fn routes(
         .into_iter()
         .filter_map(|(key, note)| {
             let (model, effort) = models::spec(s, key, phase, load)?;
+            if s["credit_blocked"][key] == model {
+                return None;
+            }
             Some(Route {
                 key,
                 model: model.into(),
@@ -224,11 +227,13 @@ fn ranked_at(
             if matches!(stage, 0 | 1 | 4) && pin.is_none() && s["model_policy"]["solo"].is_null() {
                 score += cache::preference(data, s, key, now);
             }
-            let reviews = cache::reviews(data, model, now);
+            let reviews = cache::reviews(data, s, model, now);
             if matches!(stage, 0 | 1 | 4) && reviews.len() >= 2 {
                 let fraction =
                     reviews.iter().filter(|&&ok| ok).count() as f64 / reviews.len() as f64;
-                score += (fraction - 0.5) * if demanding { 8.0 } else { 4.0 };
+                score += (fraction - 0.5)
+                    * (reviews.len() as f64 / (reviews.len() + 3) as f64)
+                    * if demanding { 8.0 } else { 4.0 };
                 notes.push(format!(
                     "검토 통과 {:.0}% ({}건)",
                     fraction * 100.0,
@@ -263,6 +268,15 @@ fn ranked_at(
                 }
                 notes.push(format!("잔여 {:.1}%", left));
             }
+            if agent_turn
+                && repair
+                && s["info"]["review_stop"] == "unchanged"
+                && s["answer_provider"] == key
+                && pin.is_none()
+            {
+                score -= 16.0;
+                notes.push("동일 답변 재제출".into());
+            }
             let priority = if visual_first && key == "CODEX" {
                 notes[0] = "이미지 입력".into();
                 4
@@ -272,7 +286,11 @@ fn ranked_at(
             } else if agent_turn && Some(key) == writer && images.is_empty() && !repair {
                 notes[0] = "수정 연속성".into();
                 2
-            } else if phase_index < 2 && Some(key) == lead && !(repair && Some(key) == writer) {
+            } else if phase_index < 2
+                && s["info"]["review_stop"] != "unchanged"
+                && Some(key) == lead
+                && !(repair && Some(key) == writer)
+            {
                 notes[0] = "협업 담당".into();
                 1
             } else if agent_turn && repair && lead.is_some() && Some(key) == writer {
@@ -357,7 +375,10 @@ pub(crate) fn answer_recovery(s: &Value) -> bool {
 
 pub(crate) fn solo_code_review(s: &Value) -> bool {
     s["model_policy"]["solo"].is_object()
-        && scope::assess(s, false) == (scope::Scope::Review, "code")
+        && matches!(
+            scope::assess(s, false),
+            (scope::Scope::Review | scope::Scope::Direct, "code")
+        )
 }
 
 fn model_phase(phase: usize) -> usize {

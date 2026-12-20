@@ -70,6 +70,25 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
     if split {
         return (Split, kind);
     }
+    let translation = size <= 320
+        && text.split_once(':').is_some_and(|(instruction, source)| {
+            (instruction.starts_with("translate into ") || instruction.ends_with("로 번역"))
+                && !source.trim().is_empty()
+                && !text.contains('\n')
+                && !has(&[
+                    "취소해",
+                    "주문해",
+                    "주문하",
+                    "실행",
+                    "해줘",
+                    "해주세요",
+                    "send ",
+                    "place an order",
+                    "then cancel",
+                    "로그인",
+                    "/",
+                ])
+        });
     if visual
         || s["kind"] != "agent"
         || s["automatic"] != true
@@ -95,6 +114,7 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         ]
         .iter()
         .any(|k| nonempty(&s[k]))
+        || (has(&["주문"]) && !translation)
         || has_inputs(s)
         || (has(&["검증"]) && !has(&["교차검증", "교차 검증"]))
         || size == 0
@@ -118,7 +138,6 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
             "요금",
             "비밀번호",
             "신용",
-            "주문",
             "배치 작업",
             "서로 다른 파일",
             "schema",
@@ -318,8 +337,67 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         && (has(&["함수 두 개", "함수 2개", "두 함수"])
             || (tokens.contains(&"functions")
                 && (tokens.contains(&"two") || tokens.contains(&"2"))));
+    // Compact, in-message transformations only. Explicit second readers,
+    // tools and external evidence have already been handled above.
+    let bounded = size <= 720
+        && matches!(kind, "text" | "analysis")
+        && !has(&[
+            "file",
+            "browse",
+            "attachment",
+            "url",
+            "execute",
+            "command",
+            "upload",
+            "download",
+            "source code",
+            "run ",
+            "test ",
+            "use a tool",
+            "첨부",
+            "도구",
+            "명령",
+            "실행",
+            "문서",
+            "웹",
+            "파일",
+            "저장",
+            "검토",
+            "추가 요청",
+            "payment",
+            "password",
+            "prescription",
+            "bank",
+            "credit card",
+            "account number",
+            "health",
+            "lawyer",
+            "privacy",
+        ])
+        && ((crate::output::json_only(&text)
+            && text.chars().filter(char::is_ascii_digit).count() >= 3
+            && has(&[
+                "extract",
+                "rows ",
+                "data:",
+                "values:",
+                "in chat",
+                "계산",
+                "추출",
+                "데이터",
+            ]))
+            || (has(&["in chat", "채팅으로"])
+                && has(&[
+                    "short notice",
+                    "short customer notice",
+                    "draft a short",
+                    "write a short",
+                    "안내문",
+                    "공지문",
+                ])));
     let simple_text = size <= 320
-        && (models::routine(s)
+        && (translation
+            || models::routine(s)
             || has(&[
                 "안녕",
                 "hello",
@@ -386,7 +464,8 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         "비교",
         "복잡한",
         "complex system",
-    ]) && (inline_methods
+    ]) && (bounded
+        || inline_methods
         || (kind == "code" && (one_function || inline_pair))
         || (kind == "text" && simple_text))
     {

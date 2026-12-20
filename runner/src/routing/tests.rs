@@ -560,6 +560,13 @@ fn auto_routes_with_evidence_and_risk() {
         ("Write a function. Cross check it.", Review),
         ("함수 하나 작성하고 다른 AI로 재확인해", Plan),
         ("한 문장으로 번역해", Direct),
+        ("Translate into English: 주문 취소는 발송 전까지만 가능하다.",Direct),
+        ("Translate into English: 주문 취소해줘",Plan),
+        ("주문 내용을 한 문장으로 설명해 줘",Plan),
+        ("Rows A,1,5 B,2,9. Calculate totals. Return only JSON.", Direct),
+        ("Rows A,1,5 B,2,9. Ask a second AI. Return only JSON.", Review),
+        ("Verify rows A,1,5 B,2,9. Return only JSON.", Plan),
+        ("Write a short notice in chat. Mention access.",Direct),
         ("Write a function with independent review", Plan),
         ("PPT 자료 제작", Plan),
         (
@@ -650,4 +657,20 @@ fn agent_latency_history_reaches_the_next_dispatch() {
     assert_eq!(sample_phase(&s, 2), 2);
     s["kind"] = json!("run");
     assert_eq!(sample_phase(&s, 1), 1);
+}
+
+#[test]
+fn credit_error_only_excludes_the_specific_model() {
+    let dir = Fixture::new();
+    let mut s = state();
+    let route = routes(&dir.0, &s, 1, &[], &[]).ready.remove(0);
+    s["credit_blocked"][route.key] = json!(route.model);
+    let remaining = routes(&dir.0, &s, 1, &[], &[]);
+    assert!(!remaining.ready.is_empty() && remaining.ready.iter().all(|r| r.key != route.key));
+    assert!(remaining.exhausted.is_empty());
+    s["credit_blocked"][route.key] = json!("different-model");
+    assert!(routes(&dir.0, &s, 1, &[], &[])
+        .ready
+        .iter()
+        .any(|r| r.key == route.key));
 }

@@ -5,7 +5,7 @@
 
 ## English
 
-**15.1.0 automatic routing** · Two methods can be checked in one answer. Explicit second-reader requests retain review. Recoverable formatting errors in direct answers are handled locally. Select Auto for work distribution. Self-contained replies can use one provider. Bounded work can keep final review without a planning call. Larger requests use a planner to assign complementary roles within the profile and available providers. Use /team to request collaboration where enabled. Eco keeps its helper limit. Solo stays pinned. Update the client and worker together.
+**15.2.0 automatic routing** · For short, self-contained calculations and transformations, Auto can reconcile results in one response. The runner checks explicit output constraints and uses prior checks and counterexamples to target repairs. Explicit second-reader requests retain review. Recoverable formatting errors in direct answers are handled locally. Select Auto for work distribution. Self-contained replies can use one provider. Bounded work can keep final review without a planning call. Larger requests use a planner to assign complementary roles within the profile and available providers. Use /team to request collaboration where enabled. Eco keeps its helper limit. Solo stays pinned. Update the client and worker together.
 
 **14.0.0 production and review** · A timed-out visual assignment can be reassigned once with its images to an eligible collaborator. This may use additional quota. Changed, successfully checked outputs with new independent findings can receive one final correction and recheck beyond the normal staged profile. Repeated issues, explicit mission limits and unresolved decisions still stop the run. Review the delivered file and author any sections reserved for you.
 
@@ -75,7 +75,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**15.1.0 자동 분배** · 두 가지 풀이는 한 AI가 대조할 수 있습니다. 다른 AI의 검토를 요청하면 검토를 유지합니다. 복구 가능한 답변 형식 오류는 추가 호출 없이 처리합니다. 작업 분배를 자동으로 설정하면 간단한 답변은 AI 하나가 맡습니다. 범위가 명확한 작업은 바로 작성하고 검토합니다. 복합 작업은 계획 단계에서 사용 가능한 AI와 프로필에 맞춰 역할을 나눕니다. 협업을 지정하려면 허용된 환경에서 /team을 사용하세요. Eco의 추가 분석 한도와 솔로 설정은 유지됩니다. 앱과 실행 Mac의 실행기를 함께 업데이트하세요.
+**15.2.0 자동 분배** · 짧은 계산이나 자료 변환은 한 번의 응답에서 대조할 수 있습니다. 실행기는 명시된 출력 조건을 검사하고, 수정할 때 이전 검사 결과와 반례를 전달합니다. 다른 AI의 검토를 요청하면 검토를 유지합니다. 복구 가능한 답변 형식 오류는 추가 호출 없이 처리합니다. 작업 분배를 자동으로 설정하면 간단한 답변은 AI 하나가 맡습니다. 범위가 명확한 작업은 바로 작성하고 검토합니다. 복합 작업은 계획 단계에서 사용 가능한 AI와 프로필에 맞춰 역할을 나눕니다. 협업을 지정하려면 허용된 환경에서 /team을 사용하세요. Eco의 추가 분석 한도와 솔로 설정은 유지됩니다. 앱과 실행 Mac의 실행기를 함께 업데이트하세요.
 
 **14.0.0 제작 및 검토** · 이미지 분석 시간이 초과되면 참여 가능한 AI에 이미지를 포함해 한 번 더 맡길 수 있습니다. 이때 사용량이 추가로 듭니다. 수정한 결과물이 실행 검사를 통과한 뒤 독립 검토에서 새 문제가 발견되면 단계별 작업의 기본 한도에 한해 한 번 더 수정하고 검증합니다. 같은 문제가 반복되거나 지정한 목표 한도에 도달하거나 사용자 결정이 필요한 경우에는 멈춥니다. 결과 파일을 확인하고 직접 쓰기로 한 부분을 작성하세요.
 

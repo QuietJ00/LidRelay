@@ -182,6 +182,9 @@ pub fn ask(
         "선택한 AI를 사용할 수 없습니다. 실행 Mac의 로그인과 한도를 확인하세요."
     }
     .to_owned();
+    if s["credit_blocked"].is_object() {
+        last = provider::CREDIT_REQUIRED.into();
+    }
     loop {
         let routes = routing::routes(base, s, phase, images, exclude);
         let mut exhausted = Vec::new();
@@ -210,10 +213,25 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{brief}\n{prompt}\n{instructions}\n{skills}");
+            if s["kind"] == "agent"
+                && matches!(phase, 1 | 3)
+                && s["model_policy"]["solo"].is_null()
+                && s["info"]["dispatch"]["route"] == "review"
+                && s["info"]["dispatch"]["run"].is_string()
+                && s["info"]["dispatch"]["run"] == s["info"]["run_id"]
+            {
+                request.push_str("\nThe runner handles independent review after submission. Do not seek a second AI or speculate about reviewer availability, attempts or verdicts in the answer. Give the requested substantive result and your own checks. The runner reports review status separately. Never claim a check you did not perform.");
+            }
             if phase == 1
                 && s["info"]["dispatch"]["route"] == "direct"
                 && s["info"]["dispatch"]["run"] == s["info"]["run_id"]
             {
+                let task = s["task"].as_str().unwrap_or_default();
+                if crate::output::json_only(task) {
+                    request.push_str("\nFor structured data, trace records in required order, track exclusions and ties, then reconcile totals independently from accepted inputs. For rates recompute numerators and denominators before rounding. Preserve identifiers, types and exact keys. Put the JSON result as an escaped string in summary. If checks disagree, set needs_review true in the outer envelope.");
+                } else if s["info"]["dispatch"]["kind"] == "text" {
+                    request.push_str("\nCompare the draft with the source clause by clause. Preserve exceptions, negations, dates, exact identifiers and uncertainty. Remove invented claims. Respect length, language and audience. Output only the requested content.");
+                }
                 request.push_str("\nFor a self-contained answer, solve directly. Check the result against a small adversarial example and the exact output contract before answering. When multiple methods are requested, derive them independently and reconcile their results. If code and evidence are both requested, include compact runnable checks for an edge case and a typical input unless disallowed. Keep the response format exact. Do not claim execution. If independent human or AI review would materially help (unresolved disagreement, complex logic, uncertain assumptions, safety or consequences), include the additional top-level JSON field \"needs_review\":true. Preserve the tool schema and all permission requirements.");
             }
             let images = if !images.is_empty()
@@ -308,7 +326,7 @@ pub fn ask(
                 base, s, &mut row, phase, key, &request, images, &tag, 600, valid,
             );
             if let Ok(v) = &result {
-                if phase == 2 {
+                if phase == 2 && s["kind"] != "agent" {
                     routing::record_review(base, s, v)
                 }
             }
@@ -338,6 +356,9 @@ pub fn ask(
                     s["answer_provider"] = key.into();
                 }
                 Err(err) => {
+                    if err == provider::CREDIT_REQUIRED {
+                        s["credit_blocked"][key] = row["model_requested"].clone();
+                    }
                     last = err.clone();
                     row["status"] = "failed".into();
                     row["error"] = err.clone().into();
@@ -366,6 +387,9 @@ pub fn ask(
 }
 
 fn start_state(s: &mut Value, keep_quota: bool) -> Result<(), String> {
+    if let Some(map) = s.as_object_mut() {
+        map.remove("credit_blocked");
+    }
     s["attempt_id"] = nonce()?.into();
     s["worker_pid"] = std::process::id().into();
     if !keep_quota {
