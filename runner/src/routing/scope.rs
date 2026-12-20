@@ -192,6 +192,46 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
+    // Check requests for another reader before accepting a short answer.
+    let compact = tokens.concat();
+    if [
+        "crosscheck",
+        "secondai",
+        "secondopinion",
+        "secondreader",
+        "secondmodel",
+        "anotherai",
+        "anothermodel",
+        "othermodel",
+        "independentcheck",
+        "doublecheck",
+        "factcheck",
+        "peercheck",
+        "peerreview",
+        "independentlycheck",
+        "checkit",
+        "검수",
+        "교차확인",
+        "교차점검",
+        "재확인",
+        "다른ai",
+        "다른모델",
+        "재검",
+        "더블체크",
+        "두번째ai",
+        "별도확인",
+        "다시확인",
+        "독립확인",
+        "테스트해",
+        "검산",
+        "점검해",
+        "독립적으로확인",
+    ]
+    .iter()
+    .any(|phrase| compact.contains(phrase))
+    {
+        return (Review, kind);
+    }
     let one_function = has(&["함수 하나", "함수 한 개", "함수 1개", "snippet"])
         || tokens.iter().enumerate().any(|(index, word)| {
             *word == "function"

@@ -55,11 +55,13 @@ struct DetailBody: View {
                 Divider()
                 section(d.approvedAt != nil ? "승인 전 기록" : d.label=="사람 검토 필요" ? "검토가 필요한 이유" : "상태 안내", d.reason)
             }
-            if !d.verification.isEmpty || !d.review.isEmpty {
+            let direct = d.review == "자동 · 단일 응답"
+            if !d.verification.isEmpty || direct || (d.agent != true && !d.review.isEmpty) {
                 Divider()
                 VStack(alignment: .leading, spacing: 7) {
                     if !d.verification.isEmpty { row("검증 결과", verificationText) }
-                    if d.agent != true && !d.review.isEmpty { row("독립 검토", d.review) }
+                    if direct { row(tr("작업 분배"), tr(d.review)) }
+                    else if d.agent != true && !d.review.isEmpty { row("독립 검토", d.review) }
                 }
             }
             if let report = d.mission { Divider(); MissionSummary(report: report) }

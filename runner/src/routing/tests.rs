@@ -513,6 +513,12 @@ fn auto_routes_with_evidence_and_risk() {
         ("Write a function for payment validation", Plan),
         ("병렬로 서버와 UI를 구현", Split),
         ("Compare two functions", Review),
+        (
+            "Write a function and cross-check it with a second AI",
+            Review,
+        ),
+        ("Write a function. Cross check it.", Review),
+        ("함수 하나 작성하고 다른 AI로 재확인해", Plan),
         ("한 문장으로 번역해", Direct),
         ("Write a function with independent review", Plan),
         ("PPT 자료 제작", Plan),
