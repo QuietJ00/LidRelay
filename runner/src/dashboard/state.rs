@@ -159,6 +159,17 @@ pub(super) fn phase(s: &Value, library: bool) -> Option<&str> {
     if truth(&s["finished"]) {
         return (!library).then_some("종료");
     }
+    if s["collaboration"]["run"].is_string()
+        && s["collaboration"]["run"] == s["info"]["run_id"]
+        && matches!(
+            s["collaboration"]["status"].as_str(),
+            Some("planning" | "analyzing")
+        )
+        && s["info"]["status"] == "running"
+        && !truth(&s["pending"])
+    {
+        return Some("작업 분배");
+    }
     if s["kind"] == "agent" {
         return Some(if s["pending"]["action"]["tool"] == "homebrew" {
             "설치 승인 대기"

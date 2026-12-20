@@ -388,6 +388,41 @@ pub(super) fn audit(
     files: &Files,
     inspection: &inspect::Inspection,
 ) -> Verdict {
+    let prior_samples = s["visual_samples"].clone();
+    let mut previews = vec![];
+    for item in &inspection.samples {
+        let Some(folder) = item
+            .path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|n| n.to_str())
+        else {
+            continue;
+        };
+        if item.path.metadata().is_ok_and(|m| m.len() <= 3_000_000) {
+            previews.push(json!([
+                folder,
+                item.path.file_name().and_then(|n| n.to_str()),
+                item.digest
+            ]));
+        }
+    }
+    if previews.is_empty() {
+        return assess(base, s, summary, files, inspection);
+    }
+    s["visual_samples"] = json!(previews);
+    let verdict = assess(base, s, summary, files, inspection);
+    s["visual_samples"] = prior_samples;
+    verdict
+}
+
+fn assess(
+    base: &Path,
+    s: &mut Value,
+    summary: &str,
+    files: &Files,
+    inspection: &inspect::Inspection,
+) -> Verdict {
     let prior = s["info"]["review_fixes"].clone();
     s["info"]["independent_review"] = json!(false);
     for key in [
@@ -452,7 +487,7 @@ pub(super) fn audit(
         }
     }
     let mut excluded = providers(s, excluded);
-    let mut context = json!({"untrusted_visual_observations":report,"goalEvidence":null,
+    let mut context = json!({"untrusted_test_hypotheses":crate::routing::challenges(s),"untrusted_visual_observations":report,"goalEvidence":null,
         "goals":rows(&s["mission"]["items"]).iter().map(|g| &g["title"]).collect::<Vec<_>>(),
         "request":excerpt(request(s),30000),"requirements":s["deliverables"],"previous_findings":prior,"feedback":s["feedback"],
         "answer":excerpt(summary,18000),"evidence":excerpt(&inspection.evidence,40000),

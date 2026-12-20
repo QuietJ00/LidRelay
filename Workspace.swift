@@ -5,6 +5,7 @@ import ImageIO
 struct WorkFrame: Decodable, Equatable {
     struct Page: Decodable, Equatable {
         let key, name, body: String
+        var revision: Int? = nil
     }
     let attempt: String
     let cycle: Int
@@ -33,6 +34,7 @@ struct WorkFrame: Decodable, Equatable {
         if attempt != frame.attempt { latest = nil; previous = nil; attempt = frame.attempt }
         guard frame.present else {
             latest = nil
+            previous = nil
             return false
         }
         if let old = latest, old.writing != true, old.pages != frame.pages {
@@ -117,8 +119,9 @@ struct WorkPanel: View {
             .frame(maxWidth:.infinity,alignment:.leading)
     }
     @ViewBuilder private func draft(_ f: WorkFrame) -> some View {
-        let pictures = !f.proofs.isEmpty && (showProof || f.pages.isEmpty) && pageKey == nil
-        let page = pageKey.flatMap { k in f.pages.firstIndex { $0.key == k } } ?? max(0,f.pages.count-1)
+        let pinned = f.pages.firstIndex { $0.key == pageKey }
+        let pictures = !f.proofs.isEmpty && (showProof || f.pages.isEmpty) && pinned == nil
+        let page = pinned ?? max(0,f.pages.count-1)
         let count = pictures ? f.proofs.count : f.pages.count
         let index = pictures ? min(imageIndex,count-1) : page
         HStack(spacing: 8) {
@@ -128,6 +131,7 @@ struct WorkPanel: View {
                     showProof = !pictures
                 } label: {
                     Image(systemName: pictures ? "text.alignleft" : "photo")
+                        .accessibilityLabel(pictures ? "내용 보기" : "검사 화면")
                 }.help(pictures ? "내용 보기" : "검사 화면")
             }
             Text(pictures ? "검사 화면" : f.writing == true ? "작성 중" : "진행본")
@@ -142,15 +146,16 @@ struct WorkPanel: View {
                     if pictures { imageIndex = index+1 } else { pageKey = f.pages[index+1].key }
                 } label: { Image(systemName:"chevron.right") }.disabled(index+1 >= count).accessibilityLabel("다음 화면")
             }
-            if pageKey != nil {
+            if pinned != nil {
                 Button { pageKey = nil } label: { Image(systemName:"arrow.down.to.line") }.help("최신 내용 따라가기")
             }
         }.frame(minHeight:24)
         if pictures, f.proofs.indices.contains(index) {
-            WorkProof(run:run,sha:f.proofs[index]).id(f.proofs[index])
+            WorkProof(run:run,sha:f.proofs[index]).id(run + f.proofs[index])
         } else if f.pages.indices.contains(page) {
             let item = f.pages[page]
-            if let old = feed.previous?.pages.first(where: { $0.key == item.key }), old != item {
+            if let old = feed.previous?.pages.first(where: { $0.key == item.key }),
+               old.body != item.body || old.name != item.name {
                 DisclosureGroup("이전 내용", isExpanded:$comparing) {
                     content(old).foregroundStyle(.secondary).padding(.vertical,8)
                 }
@@ -164,9 +169,12 @@ struct WorkPanel: View {
         let events = turn?.events ?? []
         let running = job?.status == "running" && job?.finished == false && turn?.approval == nil
         let distributing = events.contains { $0.title == "작업 분배" && $0.state == "running" }
-        let visible = history ? events : events.filter {
+        let active = events.filter {
             running && ($0.state == "running" || (distributing && ["Claude","Codex","Antigravity"].contains($0.title)))
         }
+        let visible = history ? events : active
+        let showingDraft = running && feed.run == run && feed.latest?.present == true &&
+            (job?.attemptID == nil || job?.attemptID == feed.latest?.attempt)
         let title = [job?.phase,job?.label].compactMap { $0 }.first { !$0.isEmpty } ?? "작업 과정"
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
@@ -178,6 +186,10 @@ struct WorkPanel: View {
                         Image(systemName:history ? "chevron.up":"chevron.down").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(events.isEmpty)
+                if showingDraft && !history, let frame = feed.latest {
+                    draft(frame)
+                    Divider()
+                }
                 ForEach(visible.indices,id:\.self) { i in row(visible[i],running:running) }
                 if !history && visible.isEmpty, let last = events.last { row(last,running:false) }
                 if let t = turn, !t.files.isEmpty {
@@ -188,8 +200,7 @@ struct WorkPanel: View {
                         }.foregroundStyle(Color.accentColor)
                     }
                 }
-                if running, feed.run == run, let f = feed.latest, f.present,
-                   job?.attemptID == nil || job?.attemptID == f.attempt {
+                if history && showingDraft, let f = feed.latest {
                     Divider()
                     draft(f)
                 }

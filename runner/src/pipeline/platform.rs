@@ -104,7 +104,7 @@ fn detect(files: &Files) -> Vec<(&'static str, &'static str, &'static str)> {
     .collect()
 }
 
-fn browser(base: &Path, s: &Value) -> bool {
+pub(crate) fn browser(base: &Path, s: &Value) -> bool {
     let settings = read_file(&base.join("capabilities.json"), 524_288)
         .ok()
         .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
@@ -166,7 +166,7 @@ fn probe(
             json!({"entry":entry,"files":filtered,"steps":steps}),
             70,
         )
-    } else if trusted_worker {
+    } else if trusted_worker && ready != "browser-runtime" {
         (
             Command::new(worker),
             json!({"platform": key, "files": files}),
@@ -689,9 +689,123 @@ pub(super) fn review_samples(base: &Path, job: &Path, s: &mut Value) -> Result<(
     Ok(())
 }
 
+fn normalize_steps(raw: &str) -> Option<String> {
+    let mut data: Value = serde_json::from_str(raw).ok()?;
+    let steps = data["steps"].as_array_mut()?;
+    if steps.len() > 8 {
+        return None;
+    }
+    for step in steps.iter_mut() {
+        if step["action"] == "click" && step.as_object()?.len() == 2 {
+            *step = json!({"click":step["selector"]});
+        }
+        if !valid_step(step) {
+            return None;
+        }
+    }
+    Some(json!({"steps":steps}).to_string())
+}
+
+// Only the dedicated, opted-in offline browser may open an agent artifact.
+pub(crate) fn render_artifact(
+    base: &Path,
+    s: &mut Value,
+    name: &str,
+    source: &str,
+    steps: Option<String>,
+) -> Result<()> {
+    let hash = digest(source.as_bytes());
+    if s["render_count"].as_u64().unwrap_or(0) >= 3
+        || source.len() > 2 * 1024 * 1024
+        || crate::stream::sensitive(source)
+        || (s["artifact"]["run"] == s["info"]["run_id"]
+            && s["artifact"]["sha"] == hash
+            && s["artifact"]["name"] == name
+            && steps.is_none())
+    {
+        return Ok(());
+    }
+    let id = str_at(&s["info"]["run_id"]);
+    if !crate::valid_id(id) || !browser(base, s) {
+        return Ok(());
+    }
+    let job = base.join("runs").join(id);
+    s["render_count"] = json!(s["render_count"].as_u64().unwrap_or(0) + 1);
+    crate::save(base, s)?;
+    let dir = temp_dir(&job, "layout")?;
+    let folder = folder_name(&dir)?;
+    let mut files = Files::from([("index.html".into(), source.to_string())]);
+    let mut skipped = false;
+    if let Some(config) = steps {
+        if let Some(valid) = normalize_steps(&config) {
+            files.insert("lidrelay.ui.json".into(), valid);
+        } else {
+            skipped = true;
+        }
+    }
+    let data = probe(
+        base,
+        s,
+        &dir,
+        &files,
+        "web",
+        "browser-runtime",
+        Some("index.html"),
+    )?;
+    let mut rows = Vec::new();
+    for name in list(&data["images"])
+        .iter()
+        .take(6)
+        .filter_map(Value::as_str)
+    {
+        if matches_regex(r"\A[a-zA-Z0-9_-]{1,80}\.png\z", name) {
+            if let Ok(bytes) = media(&dir.join(name), 3_000_000, PNG) {
+                rows.push(json!([folder, name, digest(&bytes)]));
+            }
+        }
+    }
+    let report = json!({"invalid_step_plan":skipped,"status":data["status"],"summary":data["note"],"errors":data["errors"],"warnings":data["warnings"]});
+    s["artifact"] =
+        json!({"name":name,"run":s["info"]["run_id"],"sha":hash,"report":report,"images":rows});
+    s["visual_samples"] = json!(rows);
+    Ok(())
+}
+
+pub(crate) fn artifact_images(job: &Path, s: &Value, name: &str, source: &[u8]) -> Vec<Vec<u8>> {
+    let a = &s["artifact"];
+    if a["run"] != s["info"]["run_id"]
+        || a["name"] != name
+        || a["sha"] != digest(source)
+        || a["images"] != s["visual_samples"]
+    {
+        return vec![];
+    }
+    let mut paths = samples(job, s);
+    if paths.len() > 2 {
+        let last = paths.pop().unwrap();
+        paths.truncate(1);
+        paths.push(last);
+    }
+    paths
+        .iter()
+        .filter_map(|p| media(Path::new(p), 3_000_000, PNG).ok())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn validate_generated_step_plan() {
+        assert_eq!(normalize_steps(r##"{"entry":"index.html","steps":[{"action":"click","selector":"#show"},{"text":"10%"}]}"##).unwrap(),r##"{"steps":[{"click":"#show"},{"text":"10%"}]}"##);
+        for raw in [
+            r#"{"steps":[{"eval":"bad"}]}"#,
+            r#"{"steps":[{"action":"click","selector":null}]}"#,
+            r#"{"steps":[{"click":"x","extra":true}]}"#,
+        ] {
+            assert!(normalize_steps(raw).is_none())
+        }
+    }
     #[test]
     fn mixed_job_reserves_a_sample_for_each_format() {
         let names = [

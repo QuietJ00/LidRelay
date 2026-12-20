@@ -353,7 +353,10 @@ fn events(s: &Value) -> Vec<Value> {
             if let Some(retry) = team["retrying"].as_str() {
                 rows.push(event(
                     provider(retry),
-                    clean(&team["specs"][retry][0], 80),
+                    joined([
+                        clean(&team["specs"][retry][0], 80),
+                        clean(&team["assigned"][retry], 140),
+                    ]),
                     "running",
                     "",
                 ));
@@ -365,7 +368,10 @@ fn events(s: &Value) -> Vec<Value> {
                     let state = team["reported"][key].as_str().unwrap_or("running");
                     rows.push(event(
                         provider(key),
-                        clean(&team["specs"][key][0], 80),
+                        joined([
+                            clean(&team["specs"][key][0], 80),
+                            clean(&team["assigned"][key], 140),
+                        ]),
                         state,
                         "",
                     ));

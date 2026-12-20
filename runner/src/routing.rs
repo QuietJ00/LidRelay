@@ -339,6 +339,20 @@ fn nonempty(value: &Value) -> bool {
         || value.as_array().is_some_and(|v| !v.is_empty())
 }
 
+pub(crate) fn challenges(s: &Value) -> Vec<String> {
+    current_team(s)
+        .filter(|t| {
+            matches!(t["status"].as_str(), Some("done" | "partial"))
+                && s["model_policy"]["solo"].is_null()
+                && s["mission"].is_null()
+        })
+        .into_iter()
+        .flat_map(|t| list(&t["notes"]))
+        .filter_map(|r| r[3].as_str())
+        .take(2)
+        .map(|v| v.chars().take(360).collect())
+        .collect()
+}
 fn current_team(s: &Value) -> Option<&Value> {
     let run = s["info"]["run_id"].as_str()?;
     s.get("collaboration").filter(|t| t["run"] == run)
