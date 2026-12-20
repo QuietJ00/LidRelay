@@ -478,7 +478,9 @@ fn store(
     } else {
         "files"
     });
-    let solo = !partial && info["review_mode"] == "solo" && info["independent_review"].is_null();
+    let solo = !partial
+        && matches!(info["review_mode"].as_str(), Some("solo" | "direct"))
+        && info["independent_review"].is_null();
     info["status"] = json!(if info["independent_review"] == true || solo {
         "agent_done"
     } else {

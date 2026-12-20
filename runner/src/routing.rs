@@ -3,6 +3,8 @@ use std::path::Path;
 
 mod cache;
 mod models;
+mod scope;
+pub(crate) use scope::direct_answer;
 mod team;
 mod workspace;
 

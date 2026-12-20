@@ -1,0 +1,328 @@
+// Local first-pass triage. Only a narrowly scoped direct answer can omit a
+// second reader. Never infer permission to run tools from an assessment.
+use super::{flag, models, nonempty};
+use serde_json::Value;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    Direct,
+    Review,
+    Plan,
+    Split,
+}
+
+// The desktop packet includes a manifest digest even for an empty
+// upload. Only accept the explicit empty intake shape; unknown evidence fails closed.
+fn has_inputs(s: &Value) -> bool {
+    let refs = &s["info"]["references"];
+    if refs.is_null() && s["refs_digest"].is_null() {
+        return nonempty(&s["turn_files"]);
+    }
+    s["turn_files"].as_array().is_none_or(|a| !a.is_empty())
+        || refs["ids"].as_array().is_none_or(|a| !a.is_empty())
+        || refs["visuals"].as_array().is_none_or(|a| !a.is_empty())
+        || refs["omitted"] != 0
+}
+
+pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
+    use Scope::*;
+    let text = models::task(s).trim().to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    let size = text.chars().count();
+    let code = has(&[
+        "function",
+        "함수",
+        "snippet",
+        "python",
+        "파이썬",
+        "코드",
+        "javascript",
+        "swift",
+        "rust",
+        "sql",
+    ]);
+    let kind = if s["kind"] == "document"
+        || has(&["ppt", "slides", "보고서", "presentation", "슬라이드"])
+    {
+        "document"
+    } else if crate::research::requested(&text) || has(&["research", "조사", "출처", "인용"])
+    {
+        "research"
+    } else if code || nonempty(&s["source_index"]) {
+        "code"
+    } else if has(&["dataset", "analysis", "분석", "통계", "csv"]) {
+        "analysis"
+    } else {
+        "text"
+    };
+    let split = has(&[
+        "independent approaches",
+        "parallel implementations",
+        "separate workstreams",
+        "cross-check sources",
+        "병렬로",
+        "교차 검증",
+        "분업",
+        "협업해",
+    ]);
+    if split {
+        return (Split, kind);
+    }
+    if visual
+        || s["kind"] != "agent"
+        || s["automatic"] != true
+        || [
+            "parent_run",
+            "base_artifact",
+            "mission",
+            "source_index",
+            "repair",
+            "failure_evidence",
+            "feedback",
+            "comparison_authors",
+        ]
+        .iter()
+        .any(|k| flag(&s[k]))
+        || [
+            "files",
+            "deliverables",
+            "previous_outputs",
+            "visual_samples",
+            "steps",
+            "history",
+        ]
+        .iter()
+        .any(|k| nonempty(&s[k]))
+        || has_inputs(s)
+        || size == 0
+        || size > 1200
+        || matches!(kind, "document" | "research")
+        || has(&[
+            "/team",
+            "/research",
+            "https:",
+            "http:",
+            "review",
+            "verify",
+            "audit",
+            "independent check",
+            "look up",
+            "search the web",
+            "최신",
+            "검색",
+            "확인해",
+            "실시간",
+            "요금",
+            "비밀번호",
+            "신용",
+            "주문",
+            "배치 작업",
+            "서로 다른 파일",
+            "schema",
+            "network",
+            "send email",
+            "race condition",
+            "parallelism",
+            "parallelize",
+            "parallel processing",
+            "approved",
+            "competing implementations",
+            "alternative answers",
+            "alternative drafts",
+            "대안 작성",
+            "복수 시안",
+            "여러 시안",
+            "검토",
+            "검증",
+            "감사",
+            "security",
+            "authentic",
+            "password",
+            "secret",
+            "credential",
+            "encrypt",
+            "payment",
+            "transaction",
+            "production",
+            "deploy",
+            "migrat",
+            "delete",
+            "database",
+            "concurren",
+            "thread safe",
+            "distributed",
+            "multi-file",
+            "repository",
+            "architecture",
+            "refactor",
+            "debug",
+            "보안",
+            "배포",
+            "결제",
+            "인증",
+            "삭제",
+            "암호",
+            "마이그레이션",
+            "설계",
+            "디버그",
+            "동시성",
+            "의료",
+            "법률",
+            "투자",
+            "medical",
+            "legal",
+            "financial",
+            "diagnos",
+            "dosage",
+            "취약",
+            "실행해",
+            "파일로",
+            "저장해",
+            "install",
+            "설치",
+            "prove",
+            "증명",
+            "최적화",
+        ])
+    {
+        return (Plan, kind);
+    }
+    // Tokens allow punctuation and a language/version between the quantity and function.
+    let tokens: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let one_function = has(&["함수 하나", "함수 한 개", "함수 1개", "snippet"])
+        || tokens.iter().enumerate().any(|(index, word)| {
+            *word == "function"
+                && tokens[index.saturating_sub(5)..index]
+                    .iter()
+                    .any(|w| matches!(*w, "a" | "an" | "one" | "single" | "1"))
+        })
+        || (code && size <= 220 && (has(&["함수"]) || tokens.contains(&"function")));
+    // Independent functions need not have separate authors. A single inline
+    // deliverable with no external dependencies may still fit one answer.
+    let inline_pair = size <= 720
+        && has(&["code block", "snippet", "코드 블록", "코드블록", "코드만"])
+        && (has(&["함수 두 개", "함수 2개", "두 함수"])
+            || (tokens.contains(&"functions")
+                && (tokens.contains(&"two") || tokens.contains(&"2"))));
+    let simple_text = size <= 320
+        && (models::routine(s)
+            || has(&[
+                "안녕",
+                "hello",
+                "간단히 설명",
+                "한 줄로",
+                "한 문장",
+                "짧게",
+                "요약해",
+                "문장 다듬",
+                "바꿔 써",
+                "what is ",
+                "explain briefly",
+                "rephrase",
+                "summarize in",
+                "translate ",
+            ]));
+    if !has(&[
+        "several functions",
+        "multiple functions",
+        "여러 함수",
+        "테스트도",
+        "and tests",
+        "test suite",
+        "tests for",
+        "테스트 코드",
+        "api server",
+        "parser generator",
+        "interpreter",
+        "compiler",
+        "서버",
+        "분산",
+        "lock-free",
+        "recursive descent",
+        "최단 경로",
+        "스레드",
+        "다중",
+        "integrate",
+        "integration",
+        "데이터베이스",
+        "로그인",
+        "인프라",
+        "플랫폼",
+        "oauth",
+        "token signing",
+        "firewall",
+        "의약",
+        "진단",
+        "약물",
+        "처방",
+        "대출",
+        "보험",
+        "세금",
+        "contract",
+        "주식",
+        "투약",
+        "docker",
+        "kubernetes",
+        "/plan",
+        "/goal",
+        "/debate",
+        "and test",
+        "and implement",
+        "compare",
+        "비교",
+        "복잡한",
+        "complex system",
+    ]) && ((kind == "code" && (one_function || inline_pair)) || (kind == "text" && simple_text))
+    {
+        return (Direct, kind);
+    }
+    if (code || kind == "text")
+        && size <= 420
+        && has(&[
+            "코드",
+            "구현",
+            "implement",
+            "write a",
+            "설명",
+            "explain",
+            "비교",
+            "compare",
+            "정리해",
+            "초안",
+        ])
+    {
+        return (Review, kind);
+    }
+    (Plan, kind)
+}
+
+pub(super) fn fingerprint(s: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(models::task(s).as_bytes()))
+}
+
+// Bind the decision to this run and original turn. A steer, tool, attachment,
+// revision, or failed attempt invalidates it even after a checkpoint restore.
+pub(crate) fn direct_answer(s: &Value) -> bool {
+    let d = &s["info"]["dispatch"];
+    d["route"] == "direct"
+        && d["run"].is_string()
+        && d["run"] == s["info"]["run_id"]
+        && d["request"] == fingerprint(s)
+        && s["collaboration"].is_null()
+        && s["promoted_run"] != d["run"]
+        && !flag(&s["mission"])
+        && !flag(&s["repair"])
+        && !flag(&s["failure_evidence"])
+        && !has_inputs(s)
+        && s["info"]["cycle"] == 1
+        && super::list(&s["info"]["stages"]).len() == 1
+        && s["info"]["stages"][0]["status"] == "ok"
+        && super::list(&s["steps"])
+            .iter()
+            .all(|step| step["tool"] == "answer")
+        && !nonempty(&s["info"]["review_fixes"])
+}

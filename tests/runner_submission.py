@@ -91,6 +91,7 @@ def test(home,edition,scenario):
     cli=base/'lidrelay-runner'
     shutil.copy2(sys.argv[1],cli)
     models=json.loads(Path('models.example.json').read_text())
+    models['deep']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
     models['economy']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
     (base/'models.json').write_text(json.dumps(models))
     env={'HOME':str(home),'LANG':'en_US.UTF-8','PATH':'/usr/bin:/bin'}
@@ -102,11 +103,14 @@ def test(home,edition,scenario):
         return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario=='solo-file' else 'direct' if solo else scenario
+    task='shell' if scenario=='solo-file' else 'direct' if solo or scenario=='automatic' else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
     if scenario=='direct':
         req['options']=dict(goals=[],debate=False,tokenThreshold=25000)
+    if scenario=='automatic':
+        (base/'team-modes.json').write_text(json.dumps({'':'auto'}))
+        req.update(text='Write one Python 3 function, converting minutes to hours. Give only the code and no commentary.', profile='deep')
     if solo:
         key,model,tool=solo
         choice=dict(provider=key,model=model,effort='high')
@@ -138,6 +142,10 @@ def test(home,edition,scenario):
     info=state['info']
     def diagnostic():
         return (info.get('status'),info.get('error'),info.get('agent_summary','')[:200],state.get('steps',[])[:2])
+    if scenario=='automatic':
+        assert info['status']=='agent_done' and info.get('review_mode')=='direct', (diagnostic(),info.get('dispatch'),info['stages'])
+        assert not info.get('independent_review') and not state.get('comparison_attempted')
+        assert len((home/'requests').read_text().splitlines())==1
     if solo:
         assert info['status']=='agent_done' and info['review_mode']=='solo',diagnostic()
         assert '독립 검토를 완료하지' not in info['agent_summary']
@@ -193,5 +201,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in ['lidrelay','lidrelay-local']:
-        for mode in ['direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['automatic','direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

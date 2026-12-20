@@ -203,6 +203,12 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{brief}\n{prompt}\n{instructions}\n{skills}");
+            if phase == 1
+                && s["info"]["dispatch"]["route"] == "direct"
+                && s["info"]["dispatch"]["run"] == s["info"]["run_id"]
+            {
+                request.push_str("\nFor a self-contained answer, solve directly. If this needs independent checks (complex logic, uncertain assumptions, safety or consequences), include the additional top-level JSON field \"needs_review\":true. Preserve the tool schema and all permission requirements.");
+            }
             let images = if !images.is_empty()
                 && key != "CODEX"
                 && s["model_policy"]["solo"].is_null()

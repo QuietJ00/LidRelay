@@ -300,6 +300,11 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                     break;
                 }
             };
+            if s["info"]["dispatch"]["route"] == "direct"
+                && (proposal["needs_review"] == true || proposal["tool"] != "answer")
+            {
+                s["info"]["dispatch"]["route"] = json!("review");
+            }
             if (quick || visual) && proposal["tool"] != "answer" {
                 // Escalate only to the normal planner on the pinned provider.
                 push(

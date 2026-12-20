@@ -371,6 +371,7 @@ fn optional_team_and_budget() {
     prepare(&dir.0, &mut s, &[]).unwrap();
     assert!(s["collaboration"].is_null());
     s["capabilities"]["team"] = json!("auto");
+    s["automatic"] = json!(true);
     s["task"] = json!("spelling");
     prepare(&dir.0, &mut s, &[]).unwrap();
     assert!(s["collaboration"].is_null());
@@ -469,4 +470,97 @@ fn only_current_team_tests_reach_review() {
     s["model_policy"]["solo"] = Value::Null;
     s["collaboration"]["run"] = json!("other");
     assert!(challenges(&s).is_empty());
+}
+
+#[test]
+fn automatic_scope_is_bound_to_the_initial_answer() {
+    for profile in ["economy", "balanced", "deep"] {
+        let dir = Fixture::new();
+        let mut s = state();
+        s["profile"] = json!(profile);
+        s["automatic"] = json!(true);
+        s["capabilities"]["team"] = json!("auto");
+        s["task"] = json!("두 문자열을 합치는 파이썬 함수 하나 작성해 줘");
+        prepare(&dir.0, &mut s, &[]).unwrap();
+        assert!(s["collaboration"].is_null());
+        assert_eq!(models::workload(&s, 1, false), "normal");
+        s["info"]["stages"] = json!([{"status":"ok"}]);
+        assert!(direct_answer(&s));
+        for (key, value) in [
+            ("turn_text", json!("another task")),
+            ("steps", json!([{"tool":"shell"}])),
+            ("refs_digest", json!("x")),
+            ("mission", json!({})),
+            ("repair", json!(true)),
+            ("promoted_run", json!("fixture")),
+        ] {
+            let mut next = s.clone();
+            next[key] = value;
+            assert!(!direct_answer(&next));
+        }
+        s["info"]["run_id"] = json!("different");
+        assert!(!direct_answer(&s));
+    }
+}
+
+#[test]
+fn auto_routes_with_evidence_and_risk() {
+    use scope::Scope::*;
+    let mut s = state();
+    s["automatic"] = json!(true);
+    for (task, route) in [
+        ("함수 하나로 로그인 인증 구현", Plan),
+        ("Write a function for payment validation", Plan),
+        ("병렬로 서버와 UI를 구현", Split),
+        ("Compare two functions", Review),
+        ("한 문장으로 번역해", Direct),
+        ("Write a function with independent review", Plan),
+        ("PPT 자료 제작", Plan),
+        (
+            "Write two independent Python functions in a code block to add and subtract.",
+            Direct,
+        ),
+        ("서로 독립적인 함수 두 개를 코드만 보여줘", Direct),
+        ("Write a function and verify it independently", Plan),
+        (
+            &format!(
+                "Write one JavaScript ES6 function, {}",
+                "bounded input. ".repeat(35)
+            ),
+            Direct,
+        ),
+    ] {
+        s["task"] = json!(task);
+        assert_eq!(scope::assess(&s, false).0, route, "{task}");
+    }
+    s["task"] = json!("Write a function");
+    assert_eq!(scope::assess(&s, true).0, Plan);
+    for field in [
+        "deliverables",
+        "files",
+        "parent_run",
+        "refs_digest",
+        "source_index",
+    ] {
+        let mut with_input = s.clone();
+        with_input[field] = json!({"item":1});
+        assert_eq!(scope::assess(&with_input, false).0, Plan);
+    }
+}
+
+#[test]
+fn automatic_split_and_manual_controls() {
+    let dir = Fixture::new();
+    let mut s = state();
+    s["task"] = json!("Design two independent approaches");
+    s["automatic"] = json!(true);
+    for mode in ["manual", "off"] {
+        s["capabilities"]["team"] = json!(mode);
+        prepare(&dir.0, &mut s, &[]).unwrap();
+        assert!(s["collaboration"].is_null() && s["info"]["dispatch"].is_null());
+    }
+    s["capabilities"]["team"] = json!("auto");
+    prepare(&dir.0, &mut s, &[]).unwrap();
+    assert_eq!(s["info"]["dispatch"]["route"], "team");
+    assert_eq!(s["collaboration"]["status"], "done");
 }
