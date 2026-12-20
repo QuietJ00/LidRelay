@@ -213,12 +213,12 @@ fn task_checks(s: &Value) -> String {
 pub(crate) fn inline_review(s: &Value) -> bool {
     let d = &s["info"]["dispatch"];
     let t = text(&s["task"]);
-    d["route"] == "review"
+    (crate::routing::solo_code_review(s) || (d["route"] == "review"
         && d["kind"] == "code"
         && d["request"] == crate::routing::fingerprint(s)
-        && s["turn_text"].as_str().is_none_or(|turn| turn == t)
         && d["run"].is_string()
-        && d["run"] == s["info"]["run_id"]
+        && d["run"] == s["info"]["run_id"]))
+        && s["turn_text"].as_str().is_none_or(|turn| turn == t)
         && direct_answer(s)
         && list(&s["steps"]).is_empty()
         && list(&s["info"]["review_fixes"]).is_empty()
@@ -261,8 +261,13 @@ fn repeated_results(steps: &[Value]) -> Vec<Value> {
 
 pub(super) fn prompt(s: &Value) -> String {
     if inline_review(s) {
+        let review = if s["model_policy"]["solo"].is_object() {
+            "Solo mode. No second AI is available. Check edge cases yourself. If another AI was requested, note that limitation in a short code comment. Do not seek another model."
+        } else {
+            "Independent AI review happens after your answer."
+        };
         return format!(
-            r#"Answer inline with exactly one JSON object {{"tool":"answer","summary":"the requested fenced code block"}}. Independent AI review happens after your answer. Do not claim review, run commands, or create files. If external actions are essential return {{"tool":"blocked","summary":"requires tools"}}. Request: {}"#,
+            r#"Answer inline with exactly one JSON object {{"tool":"answer","summary":"the requested fenced code block"}}. {review} Do not claim review, run commands, or create files. If external actions are essential return {{"tool":"blocked","summary":"requires tools"}}. Request: {}"#,
             s["task"]
         );
     }

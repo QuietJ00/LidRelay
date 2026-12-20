@@ -301,6 +301,15 @@ fn recovery_checks_candidate_digests_and_filenames() {
 }
 
 #[test]
+fn solo_second_reader_request_stays_inline() {
+    let mut s = json!({"kind":"agent","automatic":true,"model_policy":{"solo":{"provider":"CODEX"}},"task":"Write a function in Python. Only one Python code block. Cross-check it with a second AI."});
+    assert!(quality::inline_review(&s));
+    assert!(quality::prompt(&s).contains("No second AI"));
+    s["source_index"] = json!({"code.py":true});
+    assert!(!quality::inline_review(&s));
+}
+
+#[test]
 fn inline_second_reader_is_not_a_file_task() {
     let mut s = json!({"automatic":true,"task":"Write a function in Python. Only one Python code block. Cross-check it with a second AI.","info":{"run_id":"x","dispatch":{"route":"review","run":"x","kind":"code","request":"hash"}}});
     s["info"]["dispatch"]["request"] = json!(crate::routing::fingerprint(&s));

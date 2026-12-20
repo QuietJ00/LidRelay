@@ -56,12 +56,14 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         "text"
     };
     let split = has(&[
-        "independent approaches",
+        "independent agents",
+        "different ais",
+        "서로 다른 ai",
         "parallel implementations",
         "separate workstreams",
         "cross-check sources",
         "병렬로",
-        "교차 검증",
+        "두 ai",
         "분업",
         "협업해",
     ]);
@@ -94,6 +96,7 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         .iter()
         .any(|k| nonempty(&s[k]))
         || has_inputs(s)
+        || (has(&["검증"]) && !has(&["교차검증", "교차 검증"]))
         || size == 0
         || size > 1200
         || matches!(kind, "document" | "research")
@@ -133,7 +136,6 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
             "복수 시안",
             "여러 시안",
             "검토",
-            "검증",
             "감사",
             "security",
             "authentic",
@@ -194,8 +196,54 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         .collect();
     // Check requests for another reader before accepting a short answer.
     let compact = tokens.concat();
+    // Two methods on a bounded example need not imply two authors.
+    let methods = [
+        "independentapproaches",
+        "twomethods",
+        "twoapproaches",
+        "독립적인두방법",
+        "두가지방법",
+        "두가지방식",
+        "두풀이",
+    ]
+    .iter()
+    .any(|w| compact.contains(w));
+    let inline_methods = methods
+        && size <= 800
+        && has(&[
+            "code block",
+            "코드 블록",
+            "코드만",
+            "no files",
+            "답변만",
+            "in your reply",
+            "inline",
+        ])
+        && !has(&[
+            "reviewer",
+            "agent",
+            "claude",
+            "gemini",
+            "codex",
+            "gpt",
+            "검토자",
+            "에이전트",
+            "run tests",
+            "test suite",
+            "실행",
+            "두 명",
+            "전문가",
+        ]);
     if [
-        "crosscheck",
+        "secondprovider",
+        "differentai",
+        "differentmodel",
+        "separateai",
+        "separatemodel",
+        "다른인공지능",
+        "다른제공자",
+        "별도ai",
+        "독립된ai",
         "secondai",
         "secondopinion",
         "secondreader",
@@ -231,6 +279,12 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
     .any(|phrase| compact.contains(phrase))
     {
         return (Review, kind);
+    }
+    if !inline_methods && (compact.contains("crosscheck") || compact.contains("교차검증")) {
+        return (Review, kind);
+    }
+    if methods && !inline_methods {
+        return (Plan, kind);
     }
     let one_function = has(&["함수 하나", "함수 한 개", "함수 1개", "snippet"])
         || tokens.iter().enumerate().any(|(index, word)| {
@@ -315,7 +369,9 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         "비교",
         "복잡한",
         "complex system",
-    ]) && ((kind == "code" && (one_function || inline_pair)) || (kind == "text" && simple_text))
+    ]) && (inline_methods
+        || (kind == "code" && (one_function || inline_pair))
+        || (kind == "text" && simple_text))
     {
         return (Direct, kind);
     }

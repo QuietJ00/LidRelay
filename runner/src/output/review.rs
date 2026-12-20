@@ -522,7 +522,7 @@ fn assess(
         "context_limit"
     } else {
         let role = if s["answer_provider"].is_string() && files.is_empty() {
-            "You are the second AI. Perform the requested independent cross-check yourself now and record concrete reasoning or counterexamples in checks. The runner records this review separately after your verdict, so the author need not supply a prior review transcript. Still enforce every requested output, test and evidence requirement. Never claim execution without proof."
+            "You are the second AI. Perform the requested independent cross-check yourself now and record concrete reasoning or counterexamples in checks. For code, try a minimal counterexample before approving. Keep checks brief and specific. The runner records this review separately after your verdict, so the author need not supply a prior review transcript. Still enforce every requested output, test and evidence requirement. Never claim execution without proof."
         } else {
             ""
         };
