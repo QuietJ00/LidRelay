@@ -521,7 +521,12 @@ fn assess(
     } else if payload.len() > 188_000 {
         "context_limit"
     } else {
-        let prompt = format!("{STANDARD}\n{}\nCheck quantities, previous findings, and requested outcomes against actual results. Cite concrete evidence in checks. Reject material defects with a location and testable fix in remaining. Do not infer absence from a truncated sample or certify unseen checks. The client supplies downloads. For each goal return goalEvidence with an exact quote of 8 to 180 characters from file excerpts, mechanical evidence or successful external response samples. Never use the candidate answer or shell output as goal evidence. External write claims need a matching successful operation. Use the user's language. Return JSON only with review_ok (boolean), checks (evidence strings), remaining (blockers, empty on approval), advisory (suggestions), and goalEvidence when goals are provided.\n{payload}", guidance(s));
+        let role = if s["answer_provider"].is_string() && files.is_empty() {
+            "You are the second AI. Perform the requested independent cross-check yourself now and record concrete reasoning or counterexamples in checks. The runner records this review separately after your verdict, so the author need not supply a prior review transcript. Still enforce every requested output, test and evidence requirement. Never claim execution without proof."
+        } else {
+            ""
+        };
+        let prompt = format!("{STANDARD}\n{role}\n{}\nCheck quantities, previous findings, and requested outcomes against actual results. Cite concrete evidence in checks. Reject material defects with a location and testable fix in remaining. Do not infer absence from a truncated sample or certify unseen checks. The client supplies downloads. For each goal return goalEvidence with an exact quote of 8 to 180 characters from file excerpts, mechanical evidence or successful external response samples. Never use the candidate answer or shell output as goal evidence. External write claims need a matching successful operation. Use the user's language. Return JSON only with review_ok (boolean), checks (evidence strings), remaining (blockers, empty on approval), advisory (suggestions), and goalEvidence when goals are provided.\n{payload}", guidance(s));
         let paths = inspection.paths();
         for _ in 0..3 {
             if ["CODEX", "CLAUDE", "ANTIGRAVITY"]

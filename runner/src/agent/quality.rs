@@ -231,7 +231,6 @@ pub(crate) fn inline_review(s: &Value) -> bool {
 
 // Keep the full planner for tools, continuations, evidence and ambiguous tasks.
 pub(super) fn quick(s: &Value) -> bool {
-
     let t = text(&s["task"]).trim();
     direct_answer(s) && s["model_policy"]["solo"].is_object()
     && ["parent_run","mission","repair","image_notes","previous_document","browser_image","indexed_refs"].iter().all(|k|!enabled(&s[*k]))

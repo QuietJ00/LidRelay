@@ -310,7 +310,9 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
             {
                 s["info"]["dispatch"]["route"] = json!("review");
             }
-            if (quick || visual || (paths.is_empty() && inline_review(s))) && proposal["tool"] != "answer" {
+            if (quick || visual || (paths.is_empty() && inline_review(s)))
+                && proposal["tool"] != "answer"
+            {
                 // Escalate only to the normal planner on the pinned provider.
                 push(
                     &mut s["steps"],

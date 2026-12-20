@@ -53,6 +53,7 @@ if mode=='inline' and not prior:
     assert 'Independent AI review happens after your answer' in ' '.join(sys.argv)
     action={'tool':'answer','summary':'간단한 답변입니다.'}
 elif mode=='inline':
+    assert 'You are the second AI' in ' '.join(sys.argv)
     action=dict(review_ok=True,checks=['Checked inline function'],remaining=[],advisory=[])
 elif mode=='permission':
     action={'tool':'github','method':'GET','path':'user','body':{},'summary':'계정 확인'}
