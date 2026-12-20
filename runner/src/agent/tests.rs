@@ -379,3 +379,20 @@ fn standalone_preview_matches_exact_run_file_and_revision() {
     crate::pipeline::render_artifact(&f.base, &mut s, "other.html", "test", None).unwrap();
     assert!(s["render_count"].is_null());
 }
+
+#[test]
+fn mixed_deliverables_share_terminal_creation_verb() {
+    let request="한글 보고서 report.md, 합계 행 포함 data.csv, 결과 버튼을 누르면 정답을 보여주는 인라인 index.html을 만들어 줘.";
+    let req = routing::requirements(request).unwrap();
+    assert_eq!(req["count"], 3);
+    assert_eq!(req["formats"], json!(["md", "csv", "html"]));
+    assert_eq!(
+        routing::requirements("첨부 자료 a.csv, b.csv를 분석해 보고서 report.md를 만들어 줘")
+            .unwrap()["formats"],
+        json!(["md"])
+    );
+    assert_eq!(
+        routing::requirements("인터랙티브 HTML을 만들어 줘").unwrap()["interactive"],
+        true
+    );
+}

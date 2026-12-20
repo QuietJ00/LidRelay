@@ -128,6 +128,20 @@ fn formats(text: &str, include_media: bool) -> Vec<&'static str> {
             strict: media || word == "word" || word.starts_with("텍스트"), role: tag,
         });
     }
+    // A Korean list can put the creation verb only after the last named file.
+    // Do not carry it across an input verb or into an earlier sentence.
+    for i in (1..mentions.len()).rev() {
+        let left = &mentions[i - 1];
+        let right = &mentions[i];
+        let gap = &text[left.end..right.start];
+        if left.role==Role::Ambiguous && right.role==Role::Output
+            && text[..left.start].ends_with('.')
+            && re!(r"\A\s*(?:,|및|와|과)\s*[^,.;!?\n]{0,80}[\p{L}\p{N}_-]+\.\z").is_match(gap)
+            && !re!(r"첨부|참조|참고|입력|원본|읽|분석|대조|비교|제외|검토|변환|기반|사용|에서|(?:from|input|read|using|based|compare|except)\b").is_match(gap)
+            && !re!(r"(?:첨부|참조|참고|입력|원본|읽|분석|검토|기반|변환|사용)[^.,!?;\n]{0,48}\z").is_match(&text[..left.start]){
+            mentions[i-1].role=Role::Output;
+        }
+    }
     let mut groups = mentions.as_mut_slice();
     while !groups.is_empty() {
         let len = groups.windows(2).take_while(|pair| {
@@ -171,7 +185,7 @@ pub(super) fn requirements(task: &str) -> Result<Value, String> {
     }
     let interactive = (formats.is_empty() || formats.contains(&"html"))
         && !re!(r"만들지|제작하지|생성하지|do not (?:create|make)|without (?:an? )?interactive").is_match(&text)
-        && re!(r"(?:인터랙티브|상호작용|조작할 수 있|조절할 수 있|대화형|interactive).{0,42}(?:대시보드|그래프|차트|시뮬레|퀴즈|계산기|모형|프로토타입|dashboard|chart|graph|simulation|quiz|calculator|prototype)").is_match(&text);
+        && re!(r"(?:인터랙티브|상호작용|조작할 수 있|조절할 수 있|대화형|interactive).{0,42}(?:html|대시보드|그래프|차트|시뮬레|퀴즈|계산기|모형|프로토타입|dashboard|chart|graph|simulation|quiz|calculator|prototype)").is_match(&text);
     if interactive && formats.is_empty() {
         formats.push("html");
     }
