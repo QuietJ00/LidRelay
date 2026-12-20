@@ -107,6 +107,7 @@ fn partial(raw: &str, base: &Value) -> Option<Value> {
 fn pages(doc: &Value) -> Vec<Value> {
     let mut pages = Vec::new();
     let mut remaining = 36000;
+    let mut previous = String::new();
     for (group, key) in [
         ("slides", "title"),
         ("sections", "heading"),
@@ -164,9 +165,10 @@ fn pages(doc: &Value) -> Vec<Value> {
             let fingerprint = format!(
                 "{:x}",
                 <sha2::Sha256 as sha2::Digest>::digest(
-                    json!([doc["theme"], doc["title"], visible]).to_string()
+                    json!([doc["theme"], doc["title"], previous, visible]).to_string()
                 )
             );
+            previous.clone_from(&fingerprint);
             let row = json!({"fingerprint":fingerprint,"name":title,"body":sample,"key":format!("{group}-{}",i+1)});
             let size = row.to_string().len();
             if size > remaining {
@@ -365,7 +367,10 @@ pub(super) fn snapshot(s: &Value) -> Value {
                     && !code.contains('\0')
                 {
                     for line in code.lines().skip(start).take((new - common).min(5)) {
-                        if !line.chars().any(|c| c.is_control() && c != '\t') {
+                        if !line.chars().any(|c| {
+                            (c.is_control() && c != '\t')
+                                || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                        }) {
                             summary.push('\n');
                             summary.extend(line.chars().take(100));
                         }

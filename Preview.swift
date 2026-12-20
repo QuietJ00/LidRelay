@@ -199,14 +199,21 @@ import WebKit
         do { try await loadOffline() } catch { failed(error) }
     }
 
-    func read(_ url: URL) {
+    func read(_ url: URL, published: Bool = false) {
         title = url.lastPathComponent
         loading = true
         worker = Task {
             do {
-                if url.pathExtension.lowercased() == "pptx" {
-                    let cache = try CompareCache()
-                    let pdf = try? await Task.detached(priority:.userInitiated) { try cache.pages(url) }.value
+                if published, url.pathExtension.lowercased() == "pptx",
+                   let cache = try? CompareCache() {
+                    guard url.isFileURL,
+                          try url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true,
+                          try url.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true
+                    else { throw CocoaError(.fileReadUnsupportedScheme) }
+                    let conversion = Task.detached(priority:.userInitiated) { try cache.pages(url) }
+                    let pdf = try? await withTaskCancellationHandler {
+                        try await conversion.value
+                    } onCancel: { conversion.cancel() }
                     guard !closed else { return }
                     slidesCache = cache
                     displayPDF = pdf
@@ -342,7 +349,7 @@ import WebKit
                     return
                 }
                 t.base = dir
-                t.read(u)
+                t.read(u, published: true)
             } catch {
                 try? FileManager.default.removeItem(at: dir)
                 t.failed(error)

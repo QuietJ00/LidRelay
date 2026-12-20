@@ -45,13 +45,14 @@ struct WorkFrame: Decodable, Equatable {
         if attempt != frame.attempt { latest = nil; previous = nil; attempt = frame.attempt }
         if latest?.attempt != frame.attempt || latest?.cycle != frame.cycle { slides.removeAll() }
         if frame.writing == true, let page = frame.pages.last {
-            if slides.count >= 24, let first = frame.pages.first(where: { slides[$0.key] != nil }) { slides[first.key] = nil }
+            if frame.slide != nil, slides[page.key] == nil, slides.count >= 24,
+               let first = frame.pages.first(where: { slides[$0.key] != nil })?.key ?? slides.keys.first {
+                slides[first] = nil
+            }
             slides[page.key] = frame.slide.map { (page,$0) }
         }
-        // The worker retires its partial stream just before committing the draft.
-        if !frame.present, let old = latest, old.cycle == frame.cycle, old.writing == true,
-           old.slide != nil { return false }
         guard frame.present else {
+            slides.removeAll()
             latest = nil
             previous = nil
             return false
@@ -183,9 +184,7 @@ struct WorkPanel: View {
             if let picture = feed.image(for: item) {
                 Image(nsImage: picture).resizable().scaledToFit()
                     .accessibilityLabel(Text(verbatim: item.name + " " + item.body))
-                if !item.key.hasPrefix("slides-") {
-                    DisclosureGroup("내용 보기") { content(item) }
-                }
+                DisclosureGroup("내용 보기") { content(item) }
             } else { content(item) }
         }
     }

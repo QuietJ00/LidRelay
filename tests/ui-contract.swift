@@ -122,6 +122,22 @@ extension View {
             changed.fingerprint = "B"
             precondition(board.feed.latestImageIndex(in:[changed])==nil)
         }
+        var preview = next
+        let canvas = NSImage(size:NSSize(width:320,height:180), flipped:false) { rect in
+            NSColor.systemIndigo.setFill()
+            rect.fill()
+            return true
+        }
+        preview.slide = canvas.tiffRepresentation
+        _ = board.feed.receive(preview,run:run)
+        precondition(board.feed.image(for:preview.pages[1]) != nil)
+        for w in [340,620] {
+            let panel = WorkPanel(run:run,model:model,feed:board.feed,board:board).frame(width:CGFloat(w),height:450)
+            _ = render("proof-\(w)",panel,width:CGFloat(w),height:450,keys:[])
+        }
+        let retired = WorkFrame(attempt:"one",cycle:2,pages:[],proofs:[],writing:nil)
+        _ = board.feed.receive(retired,run:run)
+        precondition(board.feed.latest == nil && board.feed.latestImageIndex(in:next.pages) == nil)
         let empty = WorkFrame(attempt:"two",cycle:1,pages:[],proofs:[],writing:nil)
         precondition(!board.feed.receive(empty,run:run) && board.feed.latest == nil && board.feed.previous == nil)
         model.jobs = jobs

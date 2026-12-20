@@ -437,6 +437,8 @@ fn chosen_reader_and_explicit_lead_are_respected() {
 fn only_current_team_tests_reach_review() {
     let mut s = state();
     s["collaboration"] = json!({"run":s["info"]["run_id"],"status":"done","notes":[["CODEX","q","private draft","verify 0.45"],["CLAUDE","old","legacy"]]});
+    assert!(!advice(&s).contains("verify 0.45"));
+    assert!(!crate::production::brief(&mut s, 1).contains("verify 0.45"));
     let b = crate::production::brief(&mut s, 2);
     assert!(b.contains("verify 0.45") && !b.contains("private draft"));
     s["model_policy"]["solo"] = json!({"provider":"CLAUDE"});

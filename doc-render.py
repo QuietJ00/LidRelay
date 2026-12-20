@@ -139,7 +139,8 @@ def docx(path):
                 tr=table.add_row()
                 if index==0:
                     tr._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
-                for cell,v in zip(tr.cells,row):
+                for cell,v,col in zip(tr.cells,row,table.columns):
+                    cell.width=col.width
                     cell.text=v
                     shade=OxmlElement('w:shd')
                     shade.set(qn('w:fill'),navy if index==0 else tint if index%2 else 'FFFFFF')
@@ -265,7 +266,7 @@ def pptx(path):
                 cell = table.cell(r,c)
                 v = string(str(value)) if isinstance(value,(float,int)) else string(value)
                 check(len(v)<=18 and '\n' not in v,'Keep table cells to 18 characters')
-                for edge in ('L','R','T','B'):
+                for edge in ('B','T','R','L'):
                     border=OxmlElement('a:ln'+edge)
                     border.set('w','12700')
                     fill=OxmlElement('a:solidFill')
@@ -385,7 +386,7 @@ def pptx(path):
             # Keep source images uncropped, even when their aspect ratio is unusual.
             box(54,54,852,84,heading,32,'FFFFFF' if cover else ink,True)
             # A wide process diagram needs a horizontal reading path.
-            if img[1]>=2*img[2] and len(lines)<=2 and max(map(units,lines))<=62:
+            if img[1]>=2*img[2] and lines and len(lines)<=2 and max(map(units,lines))<=62:
                 w,h=fit(img,836,220)
                 slide.shapes.add_picture(img[0],Pt(480-w/2),Pt(254-h/2),Pt(w),Pt(h))
                 stack(lines,62,374,836,106,20,'FFFFFF' if cover else ink)
