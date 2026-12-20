@@ -538,7 +538,9 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
         s["collaboration"]["visual_provider"] = json!(reader);
         s["collaboration"]["visual_evidence"] =
             json!(!missing.iter().any(|&(i, _)| tasks[i].key == reader));
-        missing.retain(|&(i, _)| tasks[i].key != reader);
+        // Retain timed-out visual work for the single fallback. Never count a text-only answer.
+        missing
+            .retain(|&(i, failure)| tasks[i].key != reader || matches!(failure, Failure::Timeout));
     }
     let timeout = missing
         .iter()
@@ -587,7 +589,19 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
                 question: failed.question.clone(),
                 assignment: None,
             };
-            let (result, mut attempt) = specialist(base, s, phase, &task, &scopes[i], &[])?;
+            let retry_visual = Some(failed.key) == visual;
+            let (result, mut attempt) = specialist(
+                base,
+                s,
+                phase,
+                &task,
+                &scopes[i],
+                if retry_visual { images } else { &[] },
+            )?;
+            if retry_visual && result.is_ok() {
+                s["collaboration"]["visual_provider"] = json!(key);
+                s["collaboration"]["visual_evidence"] = json!(true);
+            }
             check(base, s)?;
             crate::meter::helper(s, &attempt);
             attempt["retry_for"] = json!(failed.key);

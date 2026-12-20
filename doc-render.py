@@ -68,6 +68,7 @@ def textfile(path,md):
         if section.get("visual"):
             vis=section["visual"]
             parts.append(str(vis.get("title",vis.get("id","")))+" "+", ".join(str(x) for x in vis.get("labels",[])))
+            if section.get('caption'): parts.append(string(section['caption']))
             if vis.get("rows"): parts.extend(' | '.join(row) for row in vis['rows'])
             if vis.get("widths"): parts.append(' / '.join(map(str,vis['widths'])))
             if vis.get("values"): parts.append(" / ".join(map(str,vis["values"])))
@@ -108,7 +109,11 @@ def pdf(path):
         img=asset(section)
         if img:
             from reportlab.platypus import Image
-            items.extend([Image(img[0],*fit(img,doc.width-16,342)),Spacer(1,12)])
+            items.append(Image(img[0],*fit(img,doc.width-16,314)))
+            if section.get('caption'):
+                items[-1].keepWithNext=True
+                items.append(para(string(section['caption']),10,True,teal))
+            items.append(Spacer(1,12))
     doc.build(items,onFirstPage=page,onLaterPages=page)
     r=PdfReader(path)
     check(len(r.pages)>0 and all(p.extract_text().strip() or p.get('/Resources',{}).get('/XObject') for p in r.pages),'PDF readback failed')
@@ -153,6 +158,9 @@ def docx(path):
             w,h=fit(img,425,330)
             doc.add_picture(img[0],width=Pt(w),height=Pt(h))
             doc.paragraphs[-1].alignment=1
+            if section.get('caption'):
+                doc.paragraphs[-1].paragraph_format.keep_with_next=True
+                doc.add_paragraph(string(section['caption']),'Caption')
     doc.save(path)
     loaded=Document(path)
     check(len(loaded.inline_shapes)==sum(bool(x.get("visual")) for x in d["sections"]),"Missing Word figure")
@@ -291,6 +299,10 @@ def pptx(path):
                 east.set('typeface',font)
                 paragraph.font._element.append(east)
 
+    def spread(labels,lines):
+        # Only commit to a three-column spread if every column fits at presentation size.
+        return all(len(wrap_lines(label,268,16,True))<=1 and
+                   len(wrap_lines(line,268,18,False))<=4 for label,line in zip(labels,lines))
     case_run=0
     for i,s in enumerate(slides,1):
         slide = doc.slides.add_slide(doc.slide_layouts[6])
@@ -318,7 +330,11 @@ def pptx(path):
         section = not img and not cover and not compare and not statement and (
             layout=='editorial' or (layout not in ('body','steps') and units(lines[0])<=50))
         case_run=case_run+1 if case else 0
-        dark=cover or compare
+        labels=s.get("labels")
+        if not isinstance(labels,list) or len(labels)!=3:labels=['01','02','03']
+        labels=[string(str(v)) for v in labels] if case else []
+        panorama=case and case_run%3==2 and img[1]>=1.35*img[2] and spread(labels,lines)
+        dark=cover or compare or panorama
         bg = 'FFFFFF' if s.get('table') else ink if dark else wash if statement else 'FCFBF8'
         if s.get('table'): dark=False
         slide.background.fill.solid()
@@ -356,11 +372,22 @@ def pptx(path):
             stack(lines,578,150,328,325,20,ink,0)
         elif img and s['visual']['kind']=='image':
             if cover:
-                box(54,86,401,196,heading,42,'FFFFFF',True)
+                box(54,84,369,196,heading,43,'FFFFFF',True)
                 rule(54,294,78,light)
-                stack(lines,54,318,398,162,19,light)
-                w,h=fit(img,444,410)
-                slide.shapes.add_picture(img[0],Pt(684-w/2),Pt(273-h/2),Pt(w),Pt(h))
+                stack(lines,54,316,366,162,20,light)
+                # Preserve the full reference. Let wide images reach the outer trim.
+                w,h=fit(img,511,398)
+                slide.shapes.add_picture(img[0],Pt(960-w),Pt(273-h/2),Pt(w),Pt(h))
+            elif panorama:
+                w,h=fit(img,420,213)
+                slide.shapes.add_picture(img[0],Pt(696-w/2),Pt(169-h/2),Pt(w),Pt(h))
+                box(54,61,404,126,heading,32,'FFFFFF',True)
+                box(54,194,404,92,string(s['caption']),17,light)
+                for j,(label,line) in enumerate(zip(labels,lines)):
+                    x=54+j*292
+                    rule(x,311,268,light)
+                    box(x,324,268,25,label,16,light,True)
+                    box(x,355,268,122,line,18,'FFFFFF')
             elif case:
                 box(54,53,852,82,heading,32,ink,True)
                 caption=string(s['caption'])
@@ -370,8 +397,6 @@ def pptx(path):
                 w,h=fit(img,417,244)
                 slide.shapes.add_picture(img[0],Pt(photo_x+(417-w)/2),Pt(138+(244-h)/2),Pt(w),Pt(h))
                 box(photo_x,392,417,86,caption,17,ink,True)
-                labels=s.get('labels')
-                if not isinstance(labels,list) or len(labels)!=3: labels=['01','02','03']
                 for j,(label,line) in enumerate(zip(labels,lines)):
                     y=137+j*115
                     rule(copy_x,y,401,accent if j==2 else 'AAB1B5')
@@ -411,6 +436,13 @@ def pptx(path):
                     box(x,266,397,134,group[1],22,'FFFFFF')
             if s.get('takeaway'):
                 box(54,405,852,75,string(s['takeaway']),21,light,True)
+        elif layout=="steps" and 2<=len(lines)<=4 and all(len(wrap_lines(v,353,20,False))<=4 for v in lines):
+            box(54,54,852,90,heading,34,ink,True)
+            for j,v in enumerate(lines):
+                x,y=54+438*(j%2),158+165*(j//2)
+                rule(x,y,410,accent)
+                box(x,y+15,50,52,f'{j+1:02d}',24,accent,True)
+                box(x+56,y+16,353,132,v,20,ink)
         elif section and sum(units(v) for v in lines[1:])<=360:
             box(54,56,346,222,heading,35,ink,True)
             box(55,301,345,161,lines[0],20,accent,True)
@@ -449,8 +481,10 @@ def xlsx(path):
                 elif i%2==0: c.fill=PatternFill('solid',fgColor=tint)
                 c.alignment=Alignment(vertical='center',wrap_text=True)
                 widths[j]=max(widths.get(j,14),min(52,units(v)+5))
-            ws.row_dimensions[i].height=min(409,24*max(sum(max(1,math.ceil(units(line)/(widths[j]-4))) for line in str(v).split('\n')) for j,v in enumerate(row,1)))
         for j,w in widths.items(): ws.column_dimensions[get_column_letter(j)].width=w
+        # A later long cell can widen the whole column. Measure against final widths.
+        for i,row in enumerate(rows,1):
+            ws.row_dimensions[i].height=min(409,24*max(sum(max(1,math.ceil(units(line)/(widths[j]-4))) for line in str(v).split('\n')) for j,v in enumerate(row,1)))
         ws.auto_filter.ref=ws.dimensions
         ws.print_title_rows='1:1'
         ws.sheet_view.showGridLines=False

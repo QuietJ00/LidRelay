@@ -1,6 +1,45 @@
 //! A shared brief and selection rule for all interactive and staged producers.
 use serde_json::{json, Value};
 
+pub fn revision_delta(previous: &Value, current: &Value) -> Value {
+    let mut changes = Vec::new();
+    if let (Some(a), Some(b)) = (previous.as_object(), current.as_object()) {
+        let paths = a
+            .keys()
+            .chain(b.keys())
+            .collect::<std::collections::BTreeSet<_>>();
+        for key in paths {
+            if a.get(key) == b.get(key) {
+                continue;
+            }
+            if key == "document.json" {
+                let parse = |v: &Value| {
+                    v.as_str()
+                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                };
+                if let (Some(old), Some(new)) = (parse(&previous[key]), parse(&current[key])) {
+                    for group in ["slides", "sections", "sheets"] {
+                        let len = |v: &Value| v[group].as_array().map_or(0, Vec::len);
+                        for n in 0..len(&old).max(len(&new)).min(2000) {
+                            if old[group][n] != new[group][n] {
+                                changes.push(json!([group, n + 1]));
+                            }
+                        }
+                    }
+                }
+            }
+            changes.push(json!(if !a.contains_key(key) {
+                "added file"
+            } else if !b.contains_key(key) {
+                "removed file"
+            } else {
+                "modified file"
+            }));
+        }
+    }
+    json!({"total":changes.len(),"sample":changes.iter().take(40).collect::<Vec<_>>()})
+}
+
 pub fn brief(s: &mut Value, phase: usize) -> String {
     let formats = s["document_formats"]
         .as_array()
@@ -32,6 +71,10 @@ pub fn brief(s: &mut Value, phase: usize) -> String {
         _=>"Compare the result with requested scope and prior accepted work. Report only evidenced outcomes."
     };
     let mut brief=format!("Quality standard within the assigned role and output schema. {role} {} Respect the latest correction, user-reserved work and approval boundaries. Do not invent sources, personal experience, files or checks. Do not narrate these instructions.",rules.join(" "));
+    brief.push_str(" Work backwards from a concrete use of the delivered result. Compare two plausible structures against the same user criteria and build the strongest. Keep internal job titles and revision metadata out of deliverables. Treat any user-reserved space as intentional. Check the actual consumer view, including secondary surfaces such as charts, captions, export paths and empty states. Report a defect only with an observable location, consequence and minimum correction. Distinguish missing evidence from failure.");
+    if s["info"]["repair_reserve"].is_number() {
+        brief.push_str(" Last correction: change only the failed acceptance condition and its dependencies. Recheck every changed field in its final context. Do not redesign the rest.");
+    }
     if phase <= 1 {
         brief.push_str(" Decide what the user must be able to do with the finished work. Resolve the hardest example end to end before expanding it. Trace each requested outcome to a concrete part of the result and an observable check. Integrate only verified contributions in one voice. For revisions preserve already correct parts and check dependent outputs for drift.");
         let doc = s["files"]["document.json"]
@@ -117,8 +160,40 @@ pub fn inspect_document(doc: &Value) -> Value {
                     }
                 }
             }
+            if let Some(previous) = idx.checked_sub(1).and_then(|n| doc[group].get(n)) {
+                if group == "slides"
+                    && idx >= 2
+                    && [previous, &doc[group][idx - 2]].iter().all(|v| {
+                        v["layout"] == item["layout"]
+                            && v["visual"]["kind"] == item["visual"]["kind"]
+                            && v["table"].is_array() == item["table"].is_array()
+                    })
+                {
+                    flags.push("third similar composition: vary scale or explain why parallel comparison needs it");
+                }
+            }
+            if group == "sheets" {
+                if let Some(rows) = item["rows"].as_array() {
+                    let width = rows.first().and_then(Value::as_array).map_or(0, Vec::len);
+                    if width == 0
+                        || rows
+                            .iter()
+                            .any(|r| r.as_array().is_none_or(|cells| cells.len() != width))
+                    {
+                        flags.push("verify irregular ranges, missing units and shifted values");
+                    }
+                }
+            }
             let labels = item["visual"]["labels"].as_array();
             if let Some(labels) = labels {
+                let mut names = std::collections::BTreeSet::new();
+                if labels
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|v| v.trim().is_empty() || !names.insert(normalize(v)))
+                {
+                    flags.push("verify blank or repeated figure labels against original values");
+                }
                 if labels
                     .iter()
                     .filter_map(Value::as_str)
@@ -352,4 +427,15 @@ mod tests {
         now["check_state"] = "failed".into();
         assert!(prefer_saved(&now, &prior));
     }
+}
+
+#[test]
+fn cross_format_revision_evidence() {
+    let before =
+        json!({"document.json":r#"{"slides":[{},{}],"sections":[{}],"sheets":[{}]}"#,"a":"1"});
+    let after = json!({"document.json":r#"{"slides":[{},{"title":"new"}],"sections":[],"sheets":[{"rows":[[]]}]}"#,"a":"2"});
+    let delta = revision_delta(&before, &after);
+    assert_eq!(delta["total"], 5);
+    assert_eq!(delta["sample"][1], json!(["slides", 2]));
+    assert_eq!(revision_delta(&before, &before)["total"], 0);
 }
