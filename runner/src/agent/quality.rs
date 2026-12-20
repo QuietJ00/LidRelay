@@ -209,8 +209,31 @@ fn task_checks(s: &Value) -> String {
     relevant.join("\n")
 }
 
+// The second reader is a pipeline stage, not a request for shell execution.
+fn inline_review(s: &Value) -> bool {
+    let d = &s["info"]["dispatch"];
+    let t = text(&s["task"]);
+    d["route"] == "review"
+        && d["kind"] == "code"
+        && d["request"] == crate::routing::fingerprint(s)
+        && s["turn_text"].as_str().is_none_or(|turn| turn == t)
+        && d["run"].is_string()
+        && d["run"] == s["info"]["run_id"]
+        && direct_answer(s)
+        && list(&s["steps"]).is_empty()
+        && list(&s["info"]["review_fixes"]).is_empty()
+        && !enabled(&s["repair"])
+        && !enabled(&s["mission"])
+        && !crate::research::requested(t)
+        && re!(r"(?i)only (?:one |a )?(?:\w+ )?code block|code block only|코드\s*블록(?:으로)?(?:\s*하나)?만").is_match(t)
+        && !re!(r"(?i)\b(run|execute|save|install|files?|repository|benchmark)\b|실행|저장|파일|설치").is_match(t)
+}
+
 // Keep the full planner for tools, continuations, evidence and ambiguous tasks.
 pub(super) fn quick(s: &Value) -> bool {
+    if inline_review(s) {
+        return true;
+    }
     let t = text(&s["task"]).trim();
     direct_answer(s) && s["model_policy"]["solo"].is_object()
     && ["parent_run","mission","repair","image_notes","previous_document","browser_image","indexed_refs"].iter().all(|k|!enabled(&s[*k]))
@@ -240,6 +263,12 @@ fn repeated_results(steps: &[Value]) -> Vec<Value> {
 }
 
 pub(super) fn prompt(s: &Value) -> String {
+    if inline_review(s) {
+        return format!(
+            r#"Answer inline with exactly one JSON object {{"tool":"answer","summary":"the requested fenced code block"}}. Independent AI review happens after your answer. Do not claim review, run commands, or create files. If external actions are essential return {{"tool":"blocked","summary":"requires tools"}}. Request: {}"#,
+            s["task"]
+        );
+    }
     if quick(s) {
         return format!(
             r#"Respond in the user's language with only JSON {{"tool":"answer","summary":"direct answer"}}. No native tools, external actions, or invented results. If tools or verification are needed return {{"tool":"blocked","summary":"requires tools"}}. Do not expose credentials. Request: {}"#,

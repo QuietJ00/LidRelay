@@ -339,7 +339,7 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
     (Plan, kind)
 }
 
-pub(super) fn fingerprint(s: &Value) -> String {
+pub(crate) fn fingerprint(s: &Value) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(models::task(s).as_bytes()))
 }

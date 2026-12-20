@@ -82,7 +82,26 @@ pub(crate) fn invoke(
             Ok(json!({"tool":"shell"}))
         };
     }
-    assert_eq!(&checkpoint, s);
+    // A sibling may already have published its result while we were starting.
+    let mut observed = checkpoint;
+    if observed["collaboration"]["status"] == "analyzing"
+        && s["collaboration"].get("reported").is_none()
+    {
+        if let Some(reported) = observed["collaboration"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reported")
+        {
+            let entries = reported.as_object().unwrap();
+            assert!(!entries.is_empty());
+            for (key, status) in entries {
+                assert_ne!(key, provider);
+                assert!(s["collaboration"]["assigned"].get(key).is_some());
+                assert!(status.is_string());
+            }
+        }
+    }
+    assert_eq!(&observed, s);
     if s["fixture_case"] == "visual_timeout" && !prompt.starts_with("You allocate") {
         if provider == "ANTIGRAVITY" {
             return Err("timeout".into());

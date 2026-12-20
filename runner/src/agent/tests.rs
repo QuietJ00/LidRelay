@@ -301,6 +301,24 @@ fn recovery_checks_candidate_digests_and_filenames() {
 }
 
 #[test]
+fn inline_second_reader_is_not_a_file_task() {
+    let mut s = json!({"automatic":true,"task":"Write a function in Python. Only one Python code block. Cross-check it with a second AI.","info":{"run_id":"x","dispatch":{"route":"review","run":"x","kind":"code","request":"hash"}}});
+    s["info"]["dispatch"]["request"] = json!(crate::routing::fingerprint(&s));
+    assert!(quality::quick(&s));
+    assert!(quality::prompt(&s).contains("Independent AI review"));
+    s["task"] = json!("함수 하나 코드 블록으로만 작성하고 다른 AI로 재확인");
+    assert!(!quality::quick(&s));
+    s["info"]["dispatch"]["request"] = json!(crate::routing::fingerprint(&s));
+    assert!(quality::quick(&s));
+    s["steps"] = json!([{"tool":"steer"}]);
+    assert!(!quality::quick(&s));
+    s["steps"] = json!([]);
+    s["task"] = json!("Run the tests and return a code block only.");
+    s["info"]["dispatch"]["request"] = json!(crate::routing::fingerprint(&s));
+    assert!(!quality::quick(&s));
+}
+
+#[test]
 fn quick_solo_only_and_lossless_repetition() {
     let s = json!({"automatic":true,"task":"안녕","model_policy":{"solo":{"provider":"CODEX"}}});
     assert!(quality::quick(&s));
