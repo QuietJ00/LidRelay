@@ -560,6 +560,10 @@ fn auto_routes_with_evidence_and_risk() {
         ("Write a function. Cross check it.", Review),
         ("함수 하나 작성하고 다른 AI로 재확인해", Plan),
         ("한 문장으로 번역해", Direct),
+        ("Rows A,1,5 B,2,9. Calculate totals. Return only JSON.", Direct),
+        ("Rows A,1,5 B,2,9. Ask a second AI. Return only JSON.", Review),
+        ("Verify rows A,1,5 B,2,9. Return only JSON.", Plan),
+        ("Write a short notice in chat. Mention access.",Direct),
         ("Write a function with independent review", Plan),
         ("PPT 자료 제작", Plan),
         (

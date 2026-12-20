@@ -1,6 +1,7 @@
 //! Validation, read-only review, and publication of run outputs.
 mod archive;
 mod constraints;
+pub(crate) use constraints::{inline_json, json_only};
 mod deliverables;
 pub use deliverables::requirements;
 mod fs;
@@ -413,6 +414,11 @@ pub(crate) fn answer_with_evidence(
         raw
     } else {
         review::choose(base, s, raw)
+    };
+    let summary = if scoped {
+        constraints::normalize(request(s), summary)
+    } else {
+        summary
     };
     s["answer_candidate"] = json!(summary);
     if scoped {

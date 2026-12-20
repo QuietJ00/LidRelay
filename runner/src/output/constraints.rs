@@ -2,15 +2,68 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub(super) fn violation(task: &str, answer: &str) -> Option<String> {
+pub(crate) fn json_only(task: &str) -> bool {
     static JSON: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?im)(?:^|[.!?] +)(?:(?:return|output|respond with) only (?:valid |raw )?json|json only|json(?:으로)?만 (?:반환|출력|답변)(?:해줘|하세요)?)[.!]?[ \t]*$").unwrap()
     });
+    JSON.is_match(task)
+}
+
+pub(crate) fn inline_json(task: &str) -> bool {
+    static FILE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:files?|save|export|download|attachment|write to|upload|generate|create|convert|deliverables?)\b|\.json\b|파일|저장|첨부|다운로드|생성|내보내|변환").unwrap()
+    });
+    json_only(task) && !FILE.is_match(task)
+}
+
+pub(super) fn normalize(task: &str, answer: String) -> String {
+    if json_only(task) {
+        let t = answer.trim();
+        if let Some((head, body)) = t.split_once('\n') {
+            if matches!(head.trim().to_ascii_lowercase().as_str(), "```json" | "```") {
+                if let Some(data) = body.trim_end().strip_suffix("```") {
+                    if serde_json::from_str::<serde_json::Value>(data).is_ok() {
+                        return data.trim().to_owned();
+                    }
+                }
+            }
+        }
+    }
+    answer
+}
+
+pub(super) fn violation(task: &str, answer: &str) -> Option<String> {
+    static MAX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:^|[.!?] +)(?:at most |maximum |no more than )([1-9][0-9]{0,3}) words[.!]?$",
+        )
+        .unwrap()
+    });
+    static KEEP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^|[.!?] +)keep `([^`\n]{1,100})` (?:unchanged|exactly)[.!]?(?: |$)")
+            .unwrap()
+    });
+    if let Some(c) = MAX.captures(task.trim()) {
+        let words = answer.split_whitespace().count();
+        if words > c[1].parse::<usize>().unwrap() {
+            return Some(format!(
+                "Shorten from {words} words to at most {} without dropping facts.",
+                &c[1]
+            ));
+        }
+    }
+    for c in KEEP.captures_iter(task) {
+        if !answer.contains(&c[1]) {
+            return Some(
+                "A literal marked for exact preservation is missing. Check the request.".into(),
+            );
+        }
+    }
     static CODE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?im)(?:^|[.!?] +)(?:(?:return |output )?only one (?:[a-z0-9+#]+ )?code block|(?:파이썬 |python )?코드 ?블록 하나만)[.!]?(?:[ \t]*$|\. )").unwrap()
     });
     let t = answer.trim();
-    if JSON.is_match(task) {
+    if json_only(task) {
         if let Err(e) = serde_json::from_str::<serde_json::Value>(t) {
             return Some(format!("Return exactly one valid JSON value inside summary without prose or Markdown. Parser: {e}"));
         }
@@ -51,4 +104,20 @@ fn explicit_formats_only() {
         assert!(violation("Only one Python code block. Cross-check it.", bad).is_some());
     }
     assert!(violation("코드 블록 하나만", "~~~python\nx\n~~~").is_none());
+}
+
+#[test]
+fn preserve_literals_and_validate_only_explicit_limits() {
+    assert!(violation("Translate. Keep `Ab-01` unchanged.", "ab-01").is_some());
+    assert!(violation("Explain how to keep `x` unchanged.", "OK").is_none());
+    assert!(violation("At most 2 words.", "one two three").is_some());
+    assert!(violation("Quote: at most 2 words.", "one two three").is_none());
+    for (a, b) in [
+        ("```json\n[1]\n```", "[1]"),
+        ("```\n[]\n```more", "```\n[]\n```more"),
+        ("```json\n[bad]\n```", "```json\n[bad]\n```"),
+    ] {
+        assert_eq!(normalize("Return only JSON.", a.to_owned()), b);
+        assert_eq!(normalize("Use Markdown", a.to_owned()), a);
+    }
 }

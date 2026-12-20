@@ -112,6 +112,10 @@ pub fn requirements(text: &str) -> Result<Value> {
             pending.push(format);
         }
     }
+
+    if crate::output::inline_json(turn) {
+        formats.retain(|fmt| *fmt != "json");
+    }
     if formats.is_empty()
         && WANT_IMAGE.is_match(turn)
         && !re(r"만들지|생성하지|그리지|(?i)do not|don't").is_match(turn)

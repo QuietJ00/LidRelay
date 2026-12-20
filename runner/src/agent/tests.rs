@@ -433,3 +433,21 @@ fn bounded_code_stays_inline_without_promising_a_reviewer() {
     assert!(quality::inline_review(&s));
     assert!(!quality::prompt(&s).contains("Independent AI review happens"));
 }
+
+#[test]
+fn structured_chat_and_file_intent_agree_across_entry_points() {
+    for infer in [routing::requirements, crate::output::requirements] {
+        assert_eq!(
+            infer("Return a JSON object with the selected records. Return only JSON.").unwrap(),
+            json!({})
+        );
+        assert_eq!(
+            infer("Save a JSON file. Return only JSON.").unwrap()["formats"],
+            json!(["json"])
+        );
+        assert_eq!(
+            infer("Create a PDF. Return only JSON.").unwrap()["formats"],
+            json!(["pdf"])
+        );
+    }
+}

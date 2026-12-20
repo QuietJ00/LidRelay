@@ -217,6 +217,12 @@ pub fn ask(
                 && s["info"]["dispatch"]["route"] == "direct"
                 && s["info"]["dispatch"]["run"] == s["info"]["run_id"]
             {
+                let task = s["task"].as_str().unwrap_or_default();
+                if crate::output::json_only(task) {
+                    request.push_str("\nFor structured data, trace records in required order, track exclusions and ties, then reconcile totals independently from accepted inputs. For rates recompute numerators and denominators before rounding. Preserve identifiers, types and exact keys. Put the JSON result as an escaped string in summary. If checks disagree, set needs_review true in the outer envelope.");
+                } else if s["info"]["dispatch"]["kind"] == "text" {
+                    request.push_str("\nCompare the draft with the source clause by clause. Preserve exceptions, negations, dates, exact identifiers and uncertainty. Remove invented claims. Respect length, language and audience. Output only the requested content.");
+                }
                 request.push_str("\nFor a self-contained answer, solve directly. Check the result against a small adversarial example and the exact output contract before answering. When multiple methods are requested, derive them independently and reconcile their results. If code and evidence are both requested, include compact runnable checks for an edge case and a typical input unless disallowed. Keep the response format exact. Do not claim execution. If independent human or AI review would materially help (unresolved disagreement, complex logic, uncertain assumptions, safety or consequences), include the additional top-level JSON field \"needs_review\":true. Preserve the tool schema and all permission requirements.");
             }
             let images = if !images.is_empty()

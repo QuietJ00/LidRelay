@@ -318,6 +318,64 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         && (has(&["함수 두 개", "함수 2개", "두 함수"])
             || (tokens.contains(&"functions")
                 && (tokens.contains(&"two") || tokens.contains(&"2"))));
+    // Compact, in-message transformations only. Explicit second readers,
+    // tools and external evidence have already been handled above.
+    let bounded = size <= 720
+        && matches!(kind, "text" | "analysis")
+        && !has(&[
+            "file",
+            "browse",
+            "attachment",
+            "url",
+            "execute",
+            "command",
+            "upload",
+            "download",
+            "source code",
+            "run ",
+            "test ",
+            "use a tool",
+            "첨부",
+            "도구",
+            "명령",
+            "실행",
+            "문서",
+            "웹",
+            "파일",
+            "저장",
+            "검토",
+            "추가 요청",
+            "payment",
+            "password",
+            "prescription",
+            "bank",
+            "credit card",
+            "account number",
+            "health",
+            "lawyer",
+            "privacy",
+        ])
+        && ((crate::output::json_only(&text)
+            && text.chars().filter(char::is_ascii_digit).count() >= 3
+            && has(&[
+                "extract",
+                "rows ",
+                "data:",
+                "values:",
+                "in chat",
+                "계산",
+                "추출",
+                "데이터",
+            ]))
+            || (has(&["in chat", "채팅으로"])
+                && has(&[
+                    "short notice",
+                    "short customer notice",
+                    "draft a short",
+                    "write a short",
+                    "안내문",
+                    "공지문",
+                ])));
     let simple_text = size <= 320
         && (models::routine(s)
             || has(&[
@@ -386,7 +444,8 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         "비교",
         "복잡한",
         "complex system",
-    ]) && (inline_methods
+    ]) && (bounded
+        || inline_methods
         || (kind == "code" && (one_function || inline_pair))
         || (kind == "text" && simple_text))
     {
