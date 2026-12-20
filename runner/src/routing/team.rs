@@ -1,3 +1,4 @@
+use super::scope::{self, Scope};
 #[cfg(test)]
 use super::tests::{check, invoke, save};
 use super::{cache, current_team, flag, list, models, ranked, workspace};
@@ -22,6 +23,11 @@ evidence and counterexamples. Only the lead can access live sources.
 Choose load separately for the lead and each specialist: light for mechanical
 lookups or formatting, normal for bounded analysis, full for complex work,
 uncertainty, sensitive actions, verification or synthesis across sources.
+Use task_kind to decide what can actually be split. For code, keep one owner
+for small functions. Split distinct modules, interface checks or complex invariants.
+For analysis, separate calculation from validation of assumptions. For text,
+reserve additional work for distinct source or audience requirements. A separate
+final review is already available. Do not duplicate that review in pre-analysis.
 Select the best available lead for the requested outcome, respecting required_lead.
 Give the lead ownership of the final structure and voice. For substantial artifacts,
 split by failure risk: derive a concrete reference example or causal chain from
@@ -325,6 +331,7 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
     let limit = match s["profile"].as_str() {
         Some("balanced") => 1,
         Some("deep") => 2,
+        Some("economy") => 0,
         _ => return Ok(()),
     };
     let agent = s["kind"] == "agent";
@@ -340,7 +347,19 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
     let explicit = models::task(s)
         .split_whitespace()
         .any(|s| s.eq_ignore_ascii_case("/team"));
+    let (scope, kind) = scope::assess(s, !images.is_empty());
     match mode(base, s).as_deref() {
+        Ok("auto") if !explicit && matches!(scope, Scope::Direct | Scope::Review) => {
+            let route = if scope == Scope::Direct {
+                "direct"
+            } else {
+                "review"
+            };
+            let decision =
+                json!({"run":run,"route":route,"kind":kind,"request":scope::fingerprint(s)});
+            s["info"]["dispatch"] = decision;
+            return save(base, s);
+        }
         Ok("auto") => {}
         Ok("manual") if explicit => {}
         Err(()) => {
@@ -349,11 +368,7 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
         }
         _ => return Ok(()),
     }
-    if !explicit
-        && !crate::research::requested(models::task(s))
-        && images.is_empty()
-        && models::routine(s)
-    {
+    if limit == 0 || (!agent && !explicit && images.is_empty() && models::routine(s)) {
         return Ok(());
     }
     let data = cache::read(base);
@@ -401,8 +416,9 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
     s["collaboration"] = json!({"run": run, "planner": planner, "status": "planning", "notes": []});
     save(base, s)?;
     check(base, s)?;
-    let payload = json!({"visual_count": images.len(), "available": available,
-        "capacity": capacity, "required_lead": fixed, "explicit_team": explicit, "evidence": evidence});
+    let require_team = explicit || scope == Scope::Split;
+    let payload = json!({"task_kind":kind,"visual_count": images.len(), "available": available,
+        "capacity": capacity, "required_lead": fixed, "explicit_team": require_team, "evidence": evidence});
     let mut usage = json!({});
     let response = ask(
         base,
@@ -450,7 +466,7 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
                     .then_some("CODEX")
             })
     };
-    let tasks = tasks(&plan, &eligible, capacity, explicit, visual);
+    let tasks = tasks(&plan, &eligible, capacity, require_team, visual);
     let assigned: Map<String, Value> = tasks
         .iter()
         .map(|t| (t.key.into(), json!(t.question)))
@@ -464,6 +480,7 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
         .iter()
         .map(|t| (t.key.into(), json!(models::spec(s, t.key, phase, t.load))))
         .collect();
+    s["info"]["dispatch"] = json!({"run":s["info"]["run_id"],"kind":kind,"route":if tasks.is_empty() {"review"}else{"team"}});
     let team = &mut s["collaboration"];
     team["lead"] = json!(lead);
     if images.is_empty() && matches!(plan["load"].as_str(), Some("light" | "normal" | "full")) {

@@ -141,6 +141,18 @@ pub(super) fn workload(s: &Value, phase: usize, visual: bool) -> &str {
             return step["next_load"].as_str().unwrap_or("full");
         }
     }
+    let decision = &s["info"]["dispatch"];
+    if decision["run"].is_string()
+        && decision["run"] == s["info"]["run_id"]
+        && decision["route"] == "direct"
+        && decision["request"] == super::scope::fingerprint(s)
+    {
+        return if decision["kind"] == "code" {
+            "normal"
+        } else {
+            "light"
+        };
+    }
     if routine(s) {
         return "light";
     }

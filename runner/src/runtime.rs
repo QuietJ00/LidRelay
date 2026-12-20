@@ -163,6 +163,13 @@ pub fn ask(
             check(base, s)?;
         }
     }
+    // On a fresh turn the dispatch decision is first available here.
+    let inline = if phase == 1 && stage == "도구 선택" && images.is_empty() {
+        crate::agent::inline_prompt(s)
+    } else {
+        None
+    };
+    let prompt = inline.as_deref().unwrap_or(prompt);
     let brief = crate::production::brief(s, phase);
     let instructions = if s["kind"] == "agent" {
         routing::advice(s)
@@ -203,6 +210,12 @@ pub fn ask(
             }
             let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{brief}\n{prompt}\n{instructions}\n{skills}");
+            if phase == 1
+                && s["info"]["dispatch"]["route"] == "direct"
+                && s["info"]["dispatch"]["run"] == s["info"]["run_id"]
+            {
+                request.push_str("\nFor a self-contained answer, solve directly. If this needs independent checks (complex logic, uncertain assumptions, safety or consequences), include the additional top-level JSON field \"needs_review\":true. Preserve the tool schema and all permission requirements.");
+            }
             let images = if !images.is_empty()
                 && key != "CODEX"
                 && s["model_policy"]["solo"].is_null()
