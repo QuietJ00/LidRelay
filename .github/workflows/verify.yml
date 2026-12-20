@@ -95,6 +95,7 @@ jobs:
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/attachment_notes.py
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/figures.py
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/layout_full.py
+          "$RUNNER_TEMP/worker/bin/python" -I -B tests/live_formats.py
           # The production profile permits metadata on HOME, not RUNNER_TEMP.
           probe="$(mktemp -d "$HOME/.lidrelay-ci.XXXXXX")"
           trap 'rm -rf -- "$probe"' EXIT

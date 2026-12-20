@@ -23,6 +23,10 @@ Choose load separately for the lead and each specialist: light for mechanical
 lookups or formatting, normal for bounded analysis, full for complex work,
 uncertainty, sensitive actions, verification or synthesis across sources.
 Select the best available lead for the requested outcome, respecting required_lead.
+Give the lead ownership of the final structure and voice. For substantial artifacts,
+split by failure risk: derive a concrete reference example or causal chain from
+the sources, then independently challenge its weakest assumption or design a
+usable representation of that evidence. Avoid parallel generic outlines.
 Consider skill fit, evidence, quota and recent reliability. Use no specialists for a
 single straightforward task. For independent dimensions, assign distinct concrete
 questions to produce complementary parts of one deliverable. Name the concrete component

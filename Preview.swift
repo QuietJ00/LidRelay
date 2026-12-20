@@ -10,6 +10,8 @@ import WebKit
     @Published var issue = ""
     @Published var loading = false
     @Published var local: URL?
+    private var slidesCache: CompareCache?
+    @Published var displayPDF: URL?
     @Published var excerpt: EvidenceExcerpt?
     var evidenceRun: String?
     func loadEvidence(_ run: String, id: String, line: String) {
@@ -53,6 +55,8 @@ import WebKit
             forName: "localFrame", contentWorld: .defaultClient)
         browser = nil
         // Clear the URL first so closing a text tab cannot fall through to Quick Look.
+        displayPDF = nil
+        slidesCache = nil
         local = nil
         source = nil
         if let base { try? FileManager.default.removeItem(at: base) }
@@ -200,6 +204,16 @@ import WebKit
         loading = true
         worker = Task {
             do {
+                if url.pathExtension.lowercased() == "pptx" {
+                    let cache = try CompareCache()
+                    let pdf = try? await Task.detached(priority:.userInitiated) { try cache.pages(url) }.value
+                    guard !closed else { return }
+                    slidesCache = cache
+                    displayPDF = pdf
+                    local = url
+                    loading = false
+                    return
+                }
                 let text = try await Task.detached(priority: .userInitiated) { () throws -> String? in
                     guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                         throw CocoaError(.fileReadUnsupportedScheme)
@@ -524,7 +538,7 @@ private struct PreviewContent: View {
             } else if let url = tab.local, tab.imageFile {
                 ReviewImage(url: url, tab: tab)
             } else if let url = tab.local, !tab.closed {
-                LocalDocument(url: url, target: tab.target)
+                LocalDocument(url: tab.displayPDF ?? url, target: tab.target).id(tab.displayPDF ?? url)
             } else {
                 Spacer()
                 VStack(spacing: 14) {

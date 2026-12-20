@@ -6,12 +6,14 @@ struct WorkFrame: Decodable, Equatable {
     struct Page: Decodable, Equatable {
         let key, name, body: String
         var revision: Int? = nil
+        var fingerprint: String? = nil
     }
     let attempt: String
     let cycle: Int
     let pages: [Page]
     let proofs: [String]
     let writing: Bool?
+    var slide: Data? = nil
     var present: Bool { !pages.isEmpty || !proofs.isEmpty }
 }
 
@@ -22,7 +24,16 @@ struct WorkFrame: Decodable, Equatable {
     private(set) var run = ""
     private var attempt: String?
     private var offered = false
+    private var slides: [String: (WorkFrame.Page,Data)] = [:]
+    func latestImageIndex(in pages: [WorkFrame.Page]) -> Int? {
+        pages.lastIndex { slides[$0.key]?.0 == $0 }
+    }
+    func image(for page: WorkFrame.Page) -> NSImage? {
+        guard let (saved,data) = slides[page.key], saved == page else { return nil }
+        return NSImage(data: data)
+    }
     func clear() {
+        slides.removeAll()
         latest = nil
         previous = nil
         run = ""
@@ -32,6 +43,14 @@ struct WorkFrame: Decodable, Equatable {
     func receive(_ frame: WorkFrame, run id: String) -> Bool {
         if run != id { clear(); run = id }
         if attempt != frame.attempt { latest = nil; previous = nil; attempt = frame.attempt }
+        if latest?.attempt != frame.attempt || latest?.cycle != frame.cycle { slides.removeAll() }
+        if frame.writing == true, let page = frame.pages.last {
+            if slides.count >= 24, let first = frame.pages.first(where: { slides[$0.key] != nil }) { slides[first.key] = nil }
+            slides[page.key] = frame.slide.map { (page,$0) }
+        }
+        // The worker retires its partial stream just before committing the draft.
+        if !frame.present, let old = latest, old.cycle == frame.cycle, old.writing == true,
+           old.slide != nil { return false }
         guard frame.present else {
             latest = nil
             previous = nil
@@ -114,14 +133,15 @@ struct WorkPanel: View {
     private func content(_ page: WorkFrame.Page) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: page.name).font(.headline)
-            if !page.body.isEmpty { Text(verbatim: page.body).lineSpacing(4) }
+            if !page.body.isEmpty { Text(verbatim: page.body).font(page.body.first == "L" && page.body.contains(" · +") ? .system(.callout, design: .monospaced) : .body).lineSpacing(4) }
         }.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth:.infinity,alignment:.leading)
     }
     @ViewBuilder private func draft(_ f: WorkFrame) -> some View {
         let pinned = f.pages.firstIndex { $0.key == pageKey }
         let pictures = !f.proofs.isEmpty && (showProof || f.pages.isEmpty) && pinned == nil
-        let page = pinned ?? max(0,f.pages.count-1)
+        let retained = f.writing == true ? nil : feed.latestImageIndex(in:f.pages)
+        let page = pinned ?? retained ?? max(0,f.pages.count-1)
         let count = pictures ? f.proofs.count : f.pages.count
         let index = pictures ? min(imageIndex,count-1) : page
         HStack(spacing: 8) {
@@ -160,7 +180,13 @@ struct WorkPanel: View {
                     content(old).foregroundStyle(.secondary).padding(.vertical,8)
                 }
             }
-            content(item)
+            if let picture = feed.image(for: item) {
+                Image(nsImage: picture).resizable().scaledToFit()
+                    .accessibilityLabel(Text(verbatim: item.name + " " + item.body))
+                if !item.key.hasPrefix("slides-") {
+                    DisclosureGroup("내용 보기") { content(item) }
+                }
+            } else { content(item) }
         }
     }
     var body: some View {

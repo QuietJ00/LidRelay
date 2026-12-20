@@ -48,6 +48,11 @@ def fit(img,w,h):
     return img[1]*factor,img[2]*factor
 title=string(d['title'])
 sub=string(d['subtitle']) if d.get('subtitle') else ''
+def column_widths(rows,total):
+    # Allow more space for prose than IDs, bounding the influence of long outliers.
+    weights=[math.sqrt(max(5,min(64,max(units(v) for v in col)))) for col in zip(*rows)]
+    return [total*(.42/len(weights)+.58*w/sum(weights)) for w in weights]
+
 def sections():
     for s in seq(d.get('sections')):
         h=string(s['heading'])
@@ -99,7 +104,7 @@ def pdf(path):
         items.extend(para('•  '+v,11,False,navy,4) for v in b)
         if t:
             rows=[[para(c,9,i==0,'FFFFFF' if i==0 else navy,0) for c in row] for i,row in enumerate(t)]
-            items.extend([LongTable(rows,colWidths=[(doc.width-13)/len(t[0])]*len(t[0]),repeatRows=1,splitInRow=1,style=TableStyle([('BACKGROUND',(0,0),(-1,0),'#'+navy),('ROWBACKGROUNDS',(0,1),(-1,-1),['#'+tint,'#FFFFFF']),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)])),Spacer(1,9)])
+            items.extend([LongTable(rows,colWidths=column_widths(t,doc.width-13),repeatRows=1,splitInRow=1,style=TableStyle([('BACKGROUND',(0,0),(-1,0),'#'+navy),('ROWBACKGROUNDS',(0,1),(-1,-1),['#'+tint,'#FFFFFF']),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)])),Spacer(1,9)])
         img=asset(section)
         if img:
             from reportlab.platypus import Image
@@ -127,6 +132,8 @@ def docx(path):
         for v in b: doc.add_paragraph(v,'List Bullet')
         if t:
             table=doc.add_table(rows=0,cols=len(t[0]));table.style='Table Grid'
+            table.autofit=False
+            for col,w in zip(table.columns,column_widths(t,425)):col.width=Pt(w)
             from docx.oxml import OxmlElement
             for index,row in enumerate(t):
                 tr=table.add_row()
@@ -188,7 +195,7 @@ def pptx(path):
         if line.strip():
             lines.append(line.rstrip())
         # Balance two-line headings at word boundaries instead of stranding a final word.
-        if bold and size >= 26 and len(lines)==2 and len(text)<=100:
+        if size >= 16 and len(lines)==2 and len(text)<=100 and (bold or len(lines[1])<len(lines[0])*.48):
             best = float('inf')
             for gap in re.finditer(r'\s+',text):
                 left,right=text[:gap.start()],text[gap.end():]
@@ -258,6 +265,15 @@ def pptx(path):
                 cell = table.cell(r,c)
                 v = string(str(value)) if isinstance(value,(float,int)) else string(value)
                 check(len(v)<=18 and '\n' not in v,'Keep table cells to 18 characters')
+                for edge in ('L','R','T','B'):
+                    border=OxmlElement('a:ln'+edge)
+                    border.set('w','12700')
+                    fill=OxmlElement('a:solidFill')
+                    rgb=OxmlElement('a:srgbClr')
+                    rgb.set('val','FFFFFF' if not r else 'D3DADF')
+                    fill.append(rgb)
+                    border.append(fill)
+                    cell._tc.get_or_add_tcPr().insert(0,border)
                 content,size = typeset(v,493/cols-18,h-9,18,not r or not c)
                 cell.margin_top = cell.margin_bottom = Pt(3)
                 cell.margin_left = cell.margin_right = Pt(5)
@@ -368,9 +384,15 @@ def pptx(path):
         elif img:
             # Keep source images uncropped, even when their aspect ratio is unusual.
             box(54,54,852,84,heading,32,'FFFFFF' if cover else ink,True)
-            w,h = fit(img,480,328)
-            slide.shapes.add_picture(img[0],Pt(666-w/2),Pt(309-h/2),Pt(w),Pt(h))
-            stack(lines,54,150,338,325,21,'FFFFFF' if cover else ink)
+            # A wide process diagram needs a horizontal reading path.
+            if img[1]>=2*img[2] and len(lines)<=2 and max(map(units,lines))<=62:
+                w,h=fit(img,836,220)
+                slide.shapes.add_picture(img[0],Pt(480-w/2),Pt(254-h/2),Pt(w),Pt(h))
+                stack(lines,62,374,836,106,20,'FFFFFF' if cover else ink)
+            else:
+                w,h = fit(img,480,318)
+                slide.shapes.add_picture(img[0],Pt(666-w/2),Pt(309-h/2),Pt(w),Pt(h))
+                stack(lines,54,150,338,325,21,'FFFFFF' if cover else ink)
         elif cover:
             box(56,73,848,206,heading,51,'FFFFFF',True)
             stack(lines,58,294,844,181 if s.get('source') else 215,20,light)
@@ -426,7 +448,7 @@ def xlsx(path):
                 elif i%2==0: c.fill=PatternFill('solid',fgColor=tint)
                 c.alignment=Alignment(vertical='center',wrap_text=True)
                 widths[j]=max(widths.get(j,14),min(52,units(v)+5))
-            ws.row_dimensions[i].height=24*max(1,max(math.ceil(units(v)/47) for v in row))
+            ws.row_dimensions[i].height=min(409,24*max(sum(max(1,math.ceil(units(line)/(widths[j]-4))) for line in str(v).split('\n')) for j,v in enumerate(row,1)))
         for j,w in widths.items(): ws.column_dimensions[get_column_letter(j)].width=w
         ws.auto_filter.ref=ws.dimensions
         ws.print_title_rows='1:1'

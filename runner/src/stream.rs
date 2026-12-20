@@ -95,6 +95,7 @@ pub struct Preview {
     path: PathBuf,
     attempt: String,
     work: bool,
+    base_files: Value,
     rendered: Value,
     closing: bool,
     raw: String,
@@ -109,6 +110,11 @@ impl Preview {
         }
         Some(Self {
             work,
+            base_files: if work {
+                s["files"].clone()
+            } else {
+                Value::Null
+            },
             rendered: Value::Null,
             path: job.join(format!("{tag}.{}", if work { "work" } else { "out" })),
             attempt: s["attempt_id"].as_str()?.into(),
@@ -148,7 +154,13 @@ impl Preview {
         self.dirty = false;
         self.last = Some(Instant::now());
         if self.work {
-            work::write(&self.path, &self.attempt, &self.raw, &mut self.rendered);
+            work::write(
+                &self.path,
+                &self.attempt,
+                &self.raw,
+                &self.base_files,
+                &mut self.rendered,
+            );
         } else if let Some(text) = preview(&self.raw, self.closing) {
             let _ = crate::atomic(&self.path, &json!({"attempt":self.attempt,"text":text}));
         }
@@ -347,6 +359,8 @@ pub fn watch(base: &Path, id: &str, live: bool) -> Result<(), String> {
     let mut last = None;
     let mut state = Value::Null;
     let mut previous = None::<String>;
+    let mut last_canvas = Value::Null;
+    let mut slide = Value::Null;
     let mut sent = Value::Null;
     let mut saved = Value::Null;
     let mut sampled = None::<Instant>;
@@ -378,8 +392,24 @@ pub fn watch(base: &Path, id: &str, live: bool) -> Result<(), String> {
         if live && sampled.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             sampled = Some(Instant::now());
             let mut visible = saved.clone();
-            if let Some(rows) = work::live(path.parent().ok_or("Missing job")?, &state) {
-                visible["pages"] = rows;
+            let job = path.parent().ok_or("Missing job")?;
+            if let Some(packet) = work::packet(job, &state) {
+                if last_canvas != packet {
+                    slide = if packet["canvas"].is_object() {
+                        json!(
+                            crate::pipeline::slide_preview(base, job, &state, &packet["canvas"])
+                                .ok()
+                        )
+                    } else {
+                        Value::Null
+                    };
+                    last_canvas = packet.clone();
+                    if work::packet(job, &state).is_none() {
+                        continue;
+                    }
+                }
+                visible["slide"] = slide.clone();
+                visible["pages"] = packet["pages"].clone();
                 visible["proofs"] = json!([]);
                 visible["writing"] = true.into();
             }

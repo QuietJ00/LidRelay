@@ -14,7 +14,16 @@ fn text(v: &Value, n: usize) -> String {
 
 // Close only outer containers following a complete object in an array.
 // The regular JSON decoder then checks the full prefix and its schema path.
-fn partial(raw: &str) -> Option<Value> {
+fn partial(raw: &str, base: &Value) -> Option<Value> {
+    fn document(v: &Value, base: &Value) -> Option<Value> {
+        if v.get("repair").is_some() {
+            return crate::pipeline::patched_slide(base, v);
+        }
+        match &v["files"]["document.json"] {
+            Value::String(s) => serde_json::from_str(s).ok(),
+            d => Some(d.clone()),
+        }
+    }
     let raw = raw
         .trim_start()
         .trim_start_matches("\u{feff}")
@@ -24,11 +33,31 @@ fn partial(raw: &str) -> Option<Value> {
         return None;
     }
     if let Ok(v) = serde_json::from_str::<Value>(raw) {
-        let d = &v["files"]["document.json"];
-        return match d.as_str() {
-            Some(s) => serde_json::from_str(s).ok(),
-            None => Some(d.clone()),
-        };
+        return document(&v, base);
+    }
+    // Some providers serialize document.json as an escaped JSON string.
+    static ENCODED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""document\.json"\s*:\s*""#).unwrap());
+    if let Some(m) = ENCODED.find(raw) {
+        let key = &raw[..m.end() - 1];
+        let probe = serde_json::from_str::<Value>(&format!("{key}null}}}}")).ok()?;
+        if !probe["files"].get("document.json")?.is_null() {
+            return None;
+        }
+        let quoted = &raw[m.end() - 1..];
+        let inner = (0..=6).find_map(|n| {
+            serde_json::from_str::<String>(&format!(
+                "{}\"",
+                quoted.get(..quoted.len().checked_sub(n)?)?
+            ))
+            .ok()
+        })?;
+        let mut prefix = String::from("{\"files\":{\"document.json\":");
+        prefix.push_str(&inner);
+        if !ENCODED.is_match(&prefix) {
+            return partial(&prefix, base);
+        }
+        return None;
     }
     let mut stack = Vec::new();
     let (mut quoted, mut escape) = (false, false);
@@ -53,7 +82,9 @@ fn partial(raw: &str) -> Option<Value> {
                 if stack.pop() != Some(b) {
                     return None;
                 }
-                if b == b'}' && stack.as_slice() == b"}}}]" {
+                if (b == b']' && stack.as_slice() == b"}}}]}]")
+                    || b == b'}' && (stack.as_slice() == b"}}}]" || stack.as_slice() == b"}}]")
+                {
                     end = i + 1;
                     tail.clone_from(&stack)
                 }
@@ -70,7 +101,7 @@ fn partial(raw: &str) -> Option<Value> {
     let mut prefix = raw[..end].to_owned();
     prefix.extend(tail.iter().rev().map(|b| *b as char));
     let v: Value = serde_json::from_str(&prefix).ok()?;
-    Some(v["files"]["document.json"].clone())
+    document(&v, base)
 }
 
 fn pages(doc: &Value) -> Vec<Value> {
@@ -126,7 +157,17 @@ fn pages(doc: &Value) -> Vec<Value> {
             }
             body.retain(|v| !v.is_empty());
             let sample = body.join("\n").chars().take(720).collect::<String>();
-            let row = json!({"name":title,"body":sample,"key":format!("{group}-{}",i+1)});
+            let mut visible = p.clone();
+            if let Some(v) = visible.as_object_mut() {
+                v.remove("notes");
+            }
+            let fingerprint = format!(
+                "{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest(
+                    json!([doc["theme"], doc["title"], visible]).to_string()
+                )
+            );
+            let row = json!({"fingerprint":fingerprint,"name":title,"body":sample,"key":format!("{group}-{}",i+1)});
             let size = row.to_string().len();
             if size > remaining {
                 return pages;
@@ -138,11 +179,80 @@ fn pages(doc: &Value) -> Vec<Value> {
     pages
 }
 
-pub(super) fn write(path: &Path, attempt: &str, raw: &str, rendered: &mut Value) {
-    if let Some(doc) = partial(raw) {
+pub(super) fn write(path: &Path, attempt: &str, raw: &str, base: &Value, rendered: &mut Value) {
+    if let Some(doc) = partial(raw, base) {
         let rows = pages(&doc);
         if !rows.is_empty() {
-            let frame = json!({"attempt":attempt,"pages":rows});
+            let mut frame = json!({"attempt":attempt,"pages":rows});
+            if let Some(group) = ["sections", "sheets"].into_iter().find(|&g| {
+                rows.last()
+                    .is_some_and(|r| r["key"].as_str().unwrap_or("").starts_with(g))
+            }) {
+                if let Some(item) = doc[group].as_array().and_then(|a| a.last()) {
+                    let mut part = item.clone();
+                    if let Some(obj) = part.as_object_mut() {
+                        obj.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "heading"
+                                    | "paragraphs"
+                                    | "bullets"
+                                    | "table"
+                                    | "visual"
+                                    | "rows"
+                                    | "name"
+                            )
+                        });
+                        if let Some(cells) = obj.get_mut("rows").and_then(Value::as_array_mut) {
+                            if cells.len() > 12 {
+                                cells.drain(1..cells.len() - 11);
+                            }
+                        }
+                    }
+                    let canvas = json!({"title":doc["title"].as_str().unwrap_or("Preview"),"theme":doc["theme"],(group):[part]});
+                    let encoded = canvas.to_string();
+                    if encoded.len() < 140000
+                        && !sensitive(&encoded)
+                        && rows.last().is_some_and(|r| {
+                            r["key"] == format!("{group}-{}", doc[group].as_array().unwrap().len())
+                        })
+                    {
+                        frame["canvas"] = canvas;
+                    }
+                }
+            } else if let Some(slides) = doc["slides"]
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= 80 && v.len() == rows.len())
+            {
+                let mut clean = slides.clone();
+                for slide in &mut clean {
+                    if let Some(obj) = slide.as_object_mut() {
+                        obj.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "title"
+                                    | "layout"
+                                    | "image_side"
+                                    | "labels"
+                                    | "visual"
+                                    | "bullets"
+                                    | "table"
+                                    | "focus"
+                                    | "caption"
+                                    | "takeaway"
+                                    | "byline"
+                                    | "kicker"
+                                    | "source"
+                            )
+                        });
+                    }
+                }
+                let canvas = json!({"title":"Preview","theme":doc["theme"],"slides":clean});
+                let encoded = canvas.to_string();
+                if encoded.len() < 140000 && !sensitive(&encoded) {
+                    frame["canvas"] = canvas;
+                }
+            }
             if *rendered != frame && crate::atomic(path, &frame).is_ok() {
                 *rendered = frame;
             }
@@ -159,7 +269,11 @@ pub(super) fn producing(tag: &str, s: &Value) -> bool {
             .as_array()
             .and_then(|a| a.last())
             .is_some_and(|r| {
-                r["stage"] == "codex-implement" && r["status"] == "running" && r["work_tag"] == tag
+                matches!(
+                    r["stage"].as_str(),
+                    Some("claude-plan-code" | "codex-implement")
+                ) && r["status"] == "running"
+                    && r["work_tag"] == tag
             })
 }
 
@@ -218,13 +332,45 @@ pub(super) fn snapshot(s: &Value) -> Value {
                     .take(old.min(new))
                     .take_while(|(a, b)| a == b)
                     .count();
-                let summary = format!(
+                let mut summary = format!(
                     "L{} · +{} / −{} · {} B",
                     start + 1,
                     new - common,
                     old - common,
                     code.len()
                 );
+                // Only show newly authored, plain source lines. Never copy the original context.
+                if new > common
+                    && key.rsplit_once('.').is_some_and(|(_, ext)| {
+                        matches!(
+                            ext,
+                            "rs" | "swift"
+                                | "py"
+                                | "js"
+                                | "ts"
+                                | "tsx"
+                                | "jsx"
+                                | "go"
+                                | "java"
+                                | "css"
+                                | "cpp"
+                                | "c"
+                                | "h"
+                                | "kt"
+                                | "rb"
+                                | "sql"
+                        )
+                    })
+                    && !sensitive(code)
+                    && !code.contains('\0')
+                {
+                    for line in code.lines().skip(start).take((new - common).min(5)) {
+                        if !line.chars().any(|c| c.is_control() && c != '\t') {
+                            summary.push('\n');
+                            summary.extend(line.chars().take(100));
+                        }
+                    }
+                }
                 rows.push(json!({"key":text(&json!(key),160),"name":text(&json!(key),160),"body":summary}));
             }
         }
@@ -242,7 +388,11 @@ pub(super) fn snapshot(s: &Value) -> Value {
     json!({"pages":rows,"proofs":proofs,"cycle":s["info"]["cycle"].as_u64().unwrap_or(1),"attempt":text(&s["attempt_id"],80)})
 }
 
+#[cfg(test)]
 pub(super) fn live(job: &Path, s: &Value) -> Option<Value> {
+    Some(packet(job, s)?["pages"].clone())
+}
+pub(super) fn packet(job: &Path, s: &Value) -> Option<Value> {
     let row = s["info"]["stages"].as_array()?.last()?;
     let tag = row["work_tag"].as_str()?;
     if !producing(tag, s) {
@@ -250,14 +400,14 @@ pub(super) fn live(job: &Path, s: &Value) -> Option<Value> {
     }
     let path = job.join(format!("{tag}.work"));
     let meta = path.symlink_metadata().ok()?;
-    if !meta.is_file() || meta.len() > 48000 {
+    if !meta.is_file() || meta.len() > 185000 {
         return None;
     }
     let v: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     if !s["attempt_id"].is_string() || v["attempt"] != s["attempt_id"] {
         return None;
     }
-    Some(v["pages"].clone())
+    Some(v)
 }
 
 #[test]
@@ -277,12 +427,50 @@ mod tests {
     #[test]
     fn complete_units_only() {
         let raw = r#"{"files":{"document.json":{"slides":[{"title":"한국어 }","notes":"hidden","bullets":["a \"title\""]},{"title":"half"#;
-        let v = pages(&partial(raw).unwrap());
+        let v = pages(&partial(raw, &Value::Null).unwrap());
         assert_eq!(v.len(), 1);
         assert_eq!(v[0]["name"], "한국어 }");
         assert!(!json!(v).to_string().contains("hidden"));
-        assert!(pages(&partial(&raw.replace("files", "review")).unwrap()).is_empty());
+        assert!(pages(&partial(&raw.replace("files", "review"), &Value::Null).unwrap()).is_empty());
         assert!(pages(&json!({"slides":[{"title":"ghp_aaaaaaaaaaaaaaaaaaaaaa"}]})).is_empty());
+    }
+    #[test]
+    fn writing_sheet_before_close() {
+        let raw = r#"{"files":{"document.json":{"sheets":[{"name":"Sales","rows":[["Name","Price"],["A",123],["B","#;
+        assert_eq!(
+            partial(raw, &Value::Null).unwrap()["sheets"][0]["rows"][1][1],
+            123
+        );
+    }
+    #[test]
+    fn encoded_slides() {
+        let doc =
+            json!({"slides":[{"title":"Page one","bullets":["A"]},{"title":"half"}]}).to_string();
+        let raw = json!({"files":{"document.json":doc}}).to_string();
+        let cut = raw.find("half").unwrap();
+        assert_eq!(pages(&partial(&raw[..cut], &Value::Null).unwrap()).len(), 1);
+    }
+    #[test]
+    fn planning_previews_hide_notes_and_reject_review() {
+        let mut state = json!({"kind":"document","info":{"stages":[{"stage":"claude-plan-code","status":"running","work_tag":"phase-1"}]}});
+        assert!(producing("phase-1", &state));
+        let temp = std::env::temp_dir().join(format!("preview-{}", crate::nonce().unwrap()));
+        let raw=json!({"files":{"document.json":{"slides":[{"title":"visible","notes":"private","bullets":["abc"]}]}}}).to_string();
+        let mut packet = Value::Null;
+        write(&temp, "attempt", &raw, &Value::Null, &mut packet);
+        assert_eq!(packet["canvas"]["slides"][0]["title"], "visible");
+        assert!(!packet.to_string().contains("private"));
+        fs::remove_file(temp).unwrap();
+        state["info"]["stages"][0]["stage"] = "antigravity-review-refine".into();
+        assert!(!producing("phase-1", &state));
+    }
+    #[test]
+    fn source_changes_exclude_context_and_secrets() {
+        let s = json!({"kind":"run","files":{"x.rs":"unchanged\nfn new() {}\nend","y.py":"ghp_aaaaaaaaaaaaaaaaa"},"original":{"x.rs":"unchanged\nend"}});
+        let sample = snapshot(&s).to_string();
+        assert!(
+            sample.contains("fn new") && !sample.contains("unchanged") && !sample.contains("ghp_")
+        );
     }
     #[test]
     fn bounded_rows() {

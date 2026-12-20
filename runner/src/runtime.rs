@@ -151,7 +151,6 @@ pub fn ask(
         return Err("단계 오류".into());
     }
     let stream = attached(s, phase, stage);
-    let brief = crate::production::brief(s, phase);
     if phase <= 1
         && s["model_policy"]["solo"].is_null()
         && s["mission"].is_null()
@@ -164,6 +163,7 @@ pub fn ask(
             check(base, s)?;
         }
     }
+    let brief = crate::production::brief(s, phase);
     let instructions = if s["kind"] == "agent" {
         routing::advice(s)
     } else {
@@ -251,7 +251,12 @@ pub fn ask(
             let tag = format!("{prefix}-{n}");
             let mut row = json!({"provider_attempted":key,"stage":stage,"cycle":s["info"]["cycle"],"status":"running","started_utc":now(),"model_requested":model,"effort":effort});
             row["routing"] = note.into();
-            if phase == 1 && s["kind"] == "document" && stage == "codex-implement" {
+            if s["kind"] == "document"
+                && matches!(
+                    (phase, stage),
+                    (0, "claude-plan-code") | (1, "codex-implement")
+                )
+            {
                 row["work_tag"] = tag.clone().into();
             }
             if stream {

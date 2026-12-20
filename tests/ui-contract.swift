@@ -108,6 +108,20 @@ extension View {
             let panel = WorkPanel(run:run,model:model,feed:board.feed,board:board).frame(width:CGFloat(w),height:450)
             _ = render("workspace-\(w)",panel,width:CGFloat(w),height:450,keys:[])
         }
+        var slide = next
+        slide.slide = Data([1,2,3])
+        _ = board.feed.receive(slide,run:run)
+        precondition(board.feed.latestImageIndex(in:next.pages) == 1)
+        precondition(board.feed.latestImageIndex(in:snap.pages) == nil)
+        for key in ["sections-1","sheets-1"] {
+            let unit = WorkFrame.Page(key:key,name:"Example",body:"Text",fingerprint:"A")
+            let frame = WorkFrame(attempt:"one",cycle:2,pages:[unit],proofs:[],writing:true,slide:Data([1]))
+            _ = board.feed.receive(frame,run:run)
+            precondition(board.feed.latestImageIndex(in:[unit])==0)
+            var changed = unit
+            changed.fingerprint = "B"
+            precondition(board.feed.latestImageIndex(in:[changed])==nil)
+        }
         let empty = WorkFrame(attempt:"two",cycle:1,pages:[],proofs:[],writing:nil)
         precondition(!board.feed.receive(empty,run:run) && board.feed.latest == nil && board.feed.previous == nil)
         model.jobs = jobs

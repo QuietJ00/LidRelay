@@ -5,7 +5,7 @@
 
 ## English
 
-**13.0.0 live workspace** · Open the current stage in chat to see active workers, completed draft sections, changed file summaries and available inspection images. Use the arrows to pause following text and compare revisions when available. Send changes through the chat box. Drafts are temporary. The viewer reads the existing stream without calling a model. Specialists can contribute components and proposed tests across tasks. Agent runs show file metadata and selected text excerpts after a successful write. With browser checks enabled, up to three standalone HTML revisions get offline viewport checks. A screenshot does not establish that a control works. Update both the app and worker.
+**13.1.0 live workspace** · Open the current stage in chat to see active workers, completed draft sections, changed file summaries and available inspection images. Use the arrows to pause following text and compare revisions when available. Send changes through the chat box. During composition, new decks show approximate slide images. PDF and Word show the last page of a PDF rendering of the active section. Spreadsheets sample the header and up to eleven recent rows across six columns, without evaluating formulas. Plain text and Markdown use excerpts. Supported source changes show up to five lines after a write. These previews depend on streamed structured content and the worker document runtime. Drafts are temporary. The viewer reads the existing stream without calling a model. Specialists can contribute components and proposed tests across tasks. Agent runs show file metadata and selected text excerpts after a successful write. With browser checks enabled, up to three standalone HTML revisions get offline viewport checks. A screenshot does not establish that a control works. Update both the app and worker.
 
 **11.0.0** · The worker now carries a quality brief through creation, revision and review. Interrupted document jobs expose verified working files. New presentations can combine credited photos, editable tables and speaker notes. Layout previews approximate up to 16 slides and do not replace a review in the target app. Update the worker with the app.
 
@@ -71,7 +71,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**13.0.0 실시간 작업창** · 채팅에서 진행 중인 단계를 누르면 담당 AI와 작성된 문단·슬라이드·시트, 파일 변경 요약, 검사 이미지가 있는 경우 해당 화면을 볼 수 있습니다. 화살표로 이전 항목을 읽거나 변경 전 내용을 비교하고, 수정 요청은 채팅창에 입력하세요. 진행본은 임시 표시되며 미리보기 자체에는 AI 사용량이 들지 않습니다. 여러 AI가 분담한 결과와 검산 방법을 제작과 검토에 활용합니다. 자율 실행에서는 파일을 쓴 뒤 파일 정보와 일부 텍스트를 표시합니다. 브라우저 검사를 켜면 단일 HTML을 최대 세 번 오프라인으로 렌더링합니다. 화면 검사와 버튼 동작 검사는 별개입니다. 앱과 실행기를 함께 업데이트하세요.
+**13.1.0 실시간 작업창** · 채팅에서 진행 중인 단계를 누르면 담당 AI와 작성된 문단·슬라이드·시트, 파일 변경 요약, 검사 이미지가 있는 경우 해당 화면을 볼 수 있습니다. 화살표로 이전 항목을 읽거나 변경 전 내용을 비교하고, 수정 요청은 채팅창에 입력하세요. 새 PPT는 슬라이드 배치를, PDF와 Word는 작성 중인 구간을 PDF로 조판한 마지막 면을 표시합니다. 시트는 첫 6열의 제목과 최근 최대 11행을 수식 계산 없이 표시합니다. 텍스트와 Markdown은 일부 내용을, 지원하는 코드 파일은 저장 후 변경 구간을 최대 5줄까지 표시합니다. 실행기의 문서 환경과 모델의 중간 출력에 따라 표시 시점과 범위가 달라집니다. 진행본은 임시 표시되며 미리보기 자체에는 AI 사용량이 들지 않습니다. 여러 AI가 분담한 결과와 검산 방법을 제작과 검토에 활용합니다. 자율 실행에서는 파일을 쓴 뒤 파일 정보와 일부 텍스트를 표시합니다. 브라우저 검사를 켜면 단일 HTML을 최대 세 번 오프라인으로 렌더링합니다. 화면 검사와 버튼 동작 검사는 별개입니다. 앱과 실행기를 함께 업데이트하세요.
 
 **11.0.0** · 작업 종류별로 작성·수정·검토 기준을 적용하고 중단된 문서 작업에서도 검사한 작업본을 열 수 있습니다. 발표 자료에 출처가 있는 사진, 편집 가능한 표, 발표자 노트를 넣을 수 있습니다. 배치 미리보기는 최대 16장의 근사 화면이므로 최종 표시는 사용하는 앱에서 확인하세요. 실행기도 함께 업데이트하세요.
 
