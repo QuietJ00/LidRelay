@@ -189,6 +189,12 @@ pub(super) fn advance(s: &mut Value, answer: &Value) -> Result<()> {
             canonical(&s["failure_evidence"], 0)
         ]))
     });
+    let reserve = s["mission"].is_null()
+        && mission_limit(s).is_none()
+        && !failed
+        && verification.starts_with("passed:")
+        && !list(&s["info"]["review_fixes"]).is_empty()
+        && s["info"]["repair_reserve"].is_null();
     let i = &mut s["info"];
     let index = i["cycle"].as_u64().ok_or("Invalid cycle")?;
     let prior = list(&i["cycles"]);
@@ -211,7 +217,24 @@ pub(super) fn advance(s: &mut Value, answer: &Value) -> Result<()> {
     } else if prior.iter().any(|p| p["issue_key"] == issue_key) {
         Some("동일한 수정 요청 반복")
     } else if index >= i["max_cycles"].as_u64().unwrap_or(0) {
-        Some("프로필별 반복 한도 도달")
+        // Exactly one additional correction for fresh independent findings on a changed result.
+        if reserve
+            && i["max_cycles"] == index
+            && index > 1
+            && index <= 5
+            && !prior.is_empty()
+            && prior.iter().all(|p| {
+                list(&p["fixes"])
+                    .iter()
+                    .all(|v| !list(&i["review_fixes"]).contains(v))
+            })
+        {
+            i["repair_reserve"] = json!(index);
+            i["max_cycles"] = json!(index + 1);
+            None
+        } else {
+            Some("프로필별 반복 한도 도달")
+        }
     } else {
         None
     };
@@ -229,6 +252,7 @@ pub(super) fn advance(s: &mut Value, answer: &Value) -> Result<()> {
         return Ok(());
     }
     i["cycle"] = json!(index + 1);
+    remove(i, "visual_review");
     for k in [
         "independent_review",
         "review_digest",
@@ -289,6 +313,16 @@ fn snapshot(s: &Value) -> Value {
 }
 
 pub(super) fn remember(s: &mut Value) {
+    remove(s, "revision_delta");
+    if s["prior_verification"].is_string() {
+        if let Some(prev) = ["best_checked", "last_pass"]
+            .iter()
+            .map(|key| &s[*key]["files"])
+            .find(|v| v.is_object())
+        {
+            s["revision_delta"] = crate::production::revision_delta(prev, &s["files"]);
+        }
+    }
     let state = str_at(&s["info"]["verification"]).trim_start();
     let state = ["passed", "failed", "blocked"]
         .into_iter()
@@ -442,4 +476,27 @@ fn token_limit_without_goals_or_after_debate() {
     assert_eq!(mission_limit(&state), Some("작업 토큰 예산 도달"));
     state["mission"] = serde_json::json!({"debate":true,"deadline":0});
     assert_eq!(mission_limit(&state), Some("작업 토큰 예산 도달"));
+}
+
+#[test]
+fn bounded_last_independent_repair() {
+    let mut s = json!({"files":{"f":"new"},"info":{"cycle":2,"max_cycles":2,"cycles":[{"fixes":["old"]}],"review_fixes":["typo"],"verification":"passed: file"}});
+    let a = json!({"action":"revise"});
+    for key in ["old", "typo"] {
+        let mut t = s.clone();
+        if key == "old" {
+            t["info"]["review_fixes"] = json!([key]);
+        } else {
+            t["mission"] = json!({"limit":1,"used":1});
+        }
+        advance(&mut t, &a).unwrap();
+        assert_eq!(t["info"]["cycle"], 2);
+    }
+    advance(&mut s, &a).unwrap();
+    assert_eq!(s["info"]["cycle"], 3);
+    s["info"]["verification"] = json!("passed: file");
+    s["info"]["review_fixes"] = json!(["other"]);
+    s["files"]["f"] = json!("later");
+    advance(&mut s, &a).unwrap();
+    assert_eq!(s["info"]["cycle"], 3);
 }

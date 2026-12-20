@@ -63,6 +63,9 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         "current_file_digest": digest_json(&s["files"]), "validated_test_result": s["info"]["verification"],
         "current_files": if s["kind"] == "run" && !workspace::bounded(&s["files"]) { json!({}) } else { s["files"].clone() },
     });
+    if ix >= 2 && s["revision_delta"].is_object() {
+        data["changes_since_saved_pass"] = s["revision_delta"].clone();
+    }
     if !s["tool_evidence"].is_null() {
         data["untrusted_tool_evidence"] = s["tool_evidence"].clone();
     }

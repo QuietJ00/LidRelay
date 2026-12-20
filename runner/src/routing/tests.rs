@@ -83,6 +83,14 @@ pub(crate) fn invoke(
         };
     }
     assert_eq!(&checkpoint, s);
+    if s["fixture_case"] == "visual_timeout" && !prompt.starts_with("You allocate") {
+        if provider == "ANTIGRAVITY" {
+            return Err("timeout".into());
+        }
+        if s["collaboration"]["retrying"] == provider {
+            assert_eq!(images, &["/fixture.png".to_string()]);
+        }
+    }
     if prompt.starts_with("You allocate") {
         assert_eq!(s["collaboration"]["status"], "planning");
         assert!(images.is_empty());
@@ -295,6 +303,21 @@ fn concurrent_specialists_preserve_files_and_detect_conflicts() {
 }
 
 #[test]
+fn visual_timeout_reassigns_original_images() {
+    let dir = Fixture::new();
+    let mut s = state();
+    s["fixture_case"] = json!("visual_timeout");
+    s["fixture_plan"]["visual_provider"] = json!("ANTIGRAVITY");
+    prepare(&dir.0, &mut s, &["/fixture.png".into()]).unwrap();
+    let c = &s["collaboration"];
+    assert_eq!(c["visual_evidence"], true, "{c}");
+    assert_ne!(c["visual_provider"], "ANTIGRAVITY");
+    assert!(
+        models::Budget::for_call("deep", 0, "normal", "carbon", "medium", 400, 6).initial > 120
+    );
+}
+
+#[test]
 fn visual_validation_and_retry_stay_in_scope() {
     let dir = Fixture::new();
     let images = ["/fixture.png".into()];
@@ -354,8 +377,8 @@ fn optional_team_and_budget() {
     assert_eq!(
         Budget::for_call("deep", 0, "full", "opus", "high", 34_000, 12),
         Budget {
-            initial: 120,
-            maximum: 180
+            initial: 285,
+            maximum: 480
         }
     );
     assert_eq!(

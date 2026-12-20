@@ -45,3 +45,31 @@ with tempfile.TemporaryDirectory() as tmp:
         image.load()
         sample.unlink()
         print('PASS',mode)
+
+    # Test the actual exported bytes, including captions, long labels and fallback layouts.
+    Image.new('RGB',(840,420),'navy').save(folder/'V1.jpg')
+    image={'kind':'image','id':'V1'}
+    data['sections'][0].update(visual=image,caption='Measured demand')
+    data['slides'][0]['visual']=image
+    for i in range(3):
+        data['slides'].append(dict(title=f'Case {i}',bullets=['First','Second','Third'],
+                                   visual=image,caption='Visible caption',labels=['A','B','C']))
+    data['slides'].append(dict(title='Steps',layout='steps',bullets=['One','Two','Three','Four']))
+    (folder/'input.json').write_text(json.dumps(data))
+    run('doc-render.py','md','txt','pptx','pdf','docx')
+    for ext in ('md','txt'):
+        assert 'Measured demand' in (folder/('document.'+ext)).read_text()
+    assert 'Measured demand' in ' '.join(p.text for p in Document(folder/'document.docx').paragraphs)
+    assert 'Measured demand' in ' '.join(p.extract_text() for p in PdfReader(folder/'document.pdf').pages)
+    with ZipFile(folder/'document.pptx') as package:
+        for n in (3,4,5,6):
+            tree=ElementTree.fromstring(package.read(f'ppt/slides/slide{n}.xml'))
+            words=[t.text for t in tree.findall('.//{*}t')]
+            assert ('Four' if n==6 else 'Visible caption') in words
+            if n==4:
+                assert tree.find('.//{*}bg/{*}bgPr/{*}solidFill/{*}srgbClr').get('val')=='103B32'
+            for shape in tree.findall('.//{*}xfrm'):
+                pos,ext=shape.find('{*}off'),shape.find('{*}ext')
+                if pos is None or ext is None:continue
+                for axis,limit in [('x',960),('y',540)]:
+                    assert 0<=int(pos.get(axis))<=int(pos.get(axis))+int(ext.get('c'+axis))<=limit*12700

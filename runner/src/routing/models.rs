@@ -192,7 +192,7 @@ impl Budget {
             initial += 45;
         }
         initial += images.min(12) as u64 * 5;
-        let maximum = if phase == 0 {
+        let maximum = if phase == 0 && images == 0 {
             180
         } else if deep {
             480
