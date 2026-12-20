@@ -8,7 +8,6 @@ struct LiveAnswer: View {
     let model: Studio
     let deferWebView: Bool
     @PanelState private var text: String?
-    @Environment(\.scenePhase) private var phase
 
     private struct Frame: Decodable {
         let workspace: WorkFrame?
@@ -24,8 +23,7 @@ struct LiveAnswer: View {
                 RunningSummary(text: turn.answer)
             }
         }
-        .task(id: phase) {
-            guard phase != .background else { return }
+        .task(id: turn.id) {
             while !Task.isCancelled {
                 await follow()
                 if Task.isCancelled { return }

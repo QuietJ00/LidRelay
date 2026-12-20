@@ -57,7 +57,7 @@ pub(super) fn prompt(s: &Value, ix: usize, data: &mut Value, format: &str) -> St
     };
     let deck = if list(&s["document_formats"]).contains(&json!("pptx")) {
         r#"PPTX: choose one theme at the top level (forest, ink, amber, marine or plum) to match the brief. slides:[{"title":"...","layout":"...","bullets":["..."],"notes":"...","source":"..."}]. Count the cover. Use a short title (≤40 characters), 1–5 unnumbered lines ≤60 characters each. Design the visible slide to stand alone. Give each non-reserved slide a short contextual kicker (field kicker, ≤24 characters, no page numbers). Do not repeat it in title. For illustrated case or scene analysis use layout:"case", visual, caption (≤62 characters, explain the pivotal event using verified source material, not a literal description of a still; distinguish illustrative photos), and exactly three bullets with complete, distinct arguments (each 32–60 Korean characters when possible): explain the causal mechanism, compare to the user's specific problem, then propose a testable action. Optional labels: three parallel short subheads (≤16 characters) for these bullets. Do not invent a scene, observation or attribution. For a matrix use optional focus:[row,column] (one-based including headers) for a key cell. For comparisons give concrete mechanisms, thresholds or examples under each heading and add a concise concluding takeaway field (≤55 characters) for the decision. For multiple illustrated cases, the renderer alternates the photo side unless you set image_side:"left" or "right". Use genuine variation based on role. In a reflective or argumentative talk orient the audience before examples: what happened, why select this case, what makes the comparison useful and where does the analogy break down? Make user-supplied positions explicit in the user's own voice and distinguish them from facts and proposals. Avoid repeated passive headings and internal source labels. A caption should tell a pivotal moment, with illustration provenance in credits rather than repetitive stock disclaimers. Distinguish an illustrative scene from a verified event. No unsupported claims about images. Use substantive sentences rather than repeating the heading. No editorial directions, question numbers or placeholders on visible slides. For a user-reserved slide set layout:"reserved" with a title and bullets:[] only. Keep one idea per slide. Put extra context in optional speaker notes (≤4000 chars) and short verifiable source credits in source (≤80 chars). Avoid duplicating headlines, automatic numbering and filler.
-Compose by purpose: first slide is a cover with minimal metadata. For identification required in the upper right, put the exact verified name and affiliation in byline (≤40 characters). Never duplicate byline in bullets. Keep internal reference IDs in notes, use human-readable credits on screen. Use editorial for a short lead plus supporting evidence, steps only for ordered processes, compare for two sides (exactly four lines: left heading, left explanation, right heading, right explanation), body for one claim or a list. Use a native table via table:[["Axis","A","B"],["X","...","..."],["Y","...","..."]] plus short interpretation for a matrix or data comparison (2–5 rows and 2–4 columns including headers, ≤18 chars/cell, no visual on the same slide). When photographs are requested, use distinct relevant inspected images on the cover and across cases, with short credits and exact source URLs in notes if available. Never treat an illustrative still as evidence of an event it does not depict. Include substantive, ready-to-present notes. Use each scene to develop the argument rather than retell the plot. Avoid scaffolding, coaching instructions and placeholders in the final content. Keep slides reserved by the user editable and free of invented opinions. For case studies, connect a specific observed detail to a consequence and a decision. Keep repeated cases aligned. Carry the opening question into the conclusion: explain what changed, what to do and how to tell if it worked. Preserve the user's own conclusions and any slides explicitly reserved for them. Do not fabricate personal reactions. During revision retain stronger existing material unless a specific correction or requested change justifies replacement. Never substitute invented image IDs or describe a requested image as embedded when absent. Check evidence, missing assets, layout choice, consistency and unresolved placeholders during review."#
+Keep the mechanism linking a cause to its consequence visible. Pair each visual with an interpretation that adds information. Design recurring scenes as a sequence with a change of scale or emphasis where the evidence changes. Compose by purpose: first slide is a cover with minimal metadata. For identification required in the upper right, put the exact verified name and affiliation in byline (≤40 characters). Never duplicate byline in bullets. Keep internal reference IDs in notes, use human-readable credits on screen. Use editorial for a short lead plus supporting evidence, steps only for ordered processes, compare for two sides (exactly four lines: left heading, left explanation, right heading, right explanation), body for one claim or a list. Use a native table via table:[["Axis","A","B"],["X","...","..."],["Y","...","..."]] plus short interpretation for a matrix or data comparison (2–5 rows and 2–4 columns including headers, ≤18 chars/cell, no visual on the same slide). When photographs are requested, use distinct relevant inspected images on the cover and across cases, with short credits and exact source URLs in notes if available. Never treat an illustrative still as evidence of an event it does not depict. Include substantive, ready-to-present notes. Use each scene to develop the argument rather than retell the plot. Avoid scaffolding, coaching instructions and placeholders in the final content. Keep slides reserved by the user editable and free of invented opinions. For case studies, connect a specific observed detail to a consequence and a decision. Keep repeated cases aligned. Carry the opening question into the conclusion: explain what changed, what to do and how to tell if it worked. Preserve the user's own conclusions and any slides explicitly reserved for them. Do not fabricate personal reactions. During revision retain stronger existing material unless a specific correction or requested change justifies replacement. Never substitute invented image IDs or describe a requested image as embedded when absent. Check evidence, missing assets, layout choice, consistency and unresolved placeholders during review."#
     } else {
         ""
     };
@@ -258,6 +258,44 @@ fn stage_visuals(job: &Path, dir: &Path, s: &Value, doc: &Value) -> Result<()> {
     Ok(())
 }
 
+// Isolated display-only render. Never publish or modify the worker checkpoint.
+pub(crate) fn slide_preview(base: &Path, job: &Path, s: &Value, doc: &Value) -> Result<String> {
+    let formats = list(&s["document_formats"]);
+    let has = |ext: &str| formats.contains(&json!(ext));
+    let (format, view) = if doc["sections"].is_array() && (has("pdf") || has("docx")) {
+        ("pdf", "live-page")
+    } else if doc["sheets"].is_array() && has("xlsx") {
+        ("xlsx", "live-grid")
+    } else if doc["slides"].is_array() && s["slide_source"].is_null() && has("pptx") {
+        ("pptx", "live-slide")
+    } else {
+        return Err("Unsupported preview".into());
+    };
+    validate_content(doc)?;
+    let dir = temp_dir(job, "liveppt")?;
+    let result = (|| {
+        stage_visuals(job, &dir, s, doc)?;
+        write_new(
+            &dir.join("input.json"),
+            &serde_json::to_vec(doc).map_err(|_| "invalid preview")?,
+        )?;
+        for (script, arg, tag) in [
+            ("doc-render.py", format, "slides"),
+            ("layout_check.py", view, "sample"),
+        ] {
+            let mut cmd = process::python(base, "doc-runtime", script)?;
+            cmd.arg(arg);
+            if process::capture(cmd, &dir, tag, 8, || crate::check(base, s))?.code != Some(0) {
+                return Err("no preview".into());
+            }
+        }
+        let data = read_file(&dir.join("slide.b64"), 320000)?;
+        String::from_utf8(data).map_err(|_| "invalid preview".into())
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
 fn slide_count(task: &str) -> Option<usize> {
     let re = regex::Regex::new(r"(?i)(?:pptx?|슬라이드|발표\s*자료|파워포인트)(?:를|는|로|총|분량|\s|약|의|[:：]){0,12}([1-9][0-9]?)\s*(?:장|매|슬라이드|페이지)|([1-9][0-9]?)\s*(?:장(?:짜리|의|으로|분량의)?\s*(?:pptx?|슬라이드|발표\s*자료)|[- ]?slides?\b)").unwrap();
     re.captures_iter(task)
@@ -406,6 +444,17 @@ pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_stops_at_the_changed_slide_and_checks_base() {
+        let files = json!({"document.json":json!({"slides":[{"title":"before"},{"title":"two"}]}).to_string()});
+        let mut answer = json!({"files":{},"repair":{"base":digest_json(&files),"items":[{"group":"slides","number":1,"set":{"title":"after"}}]}});
+        let preview = super::super::patched_slide(&files, &answer).unwrap();
+        assert_eq!(preview["slides"], json!([{"title":"after"}]));
+        assert!(files["document.json"].as_str().unwrap().contains("before"));
+        answer["repair"]["base"] = "old".into();
+        assert!(super::super::patched_slide(&files, &answer).is_none());
+    }
+
     #[test]
     fn scoped_repairs_preserve_siblings_and_reject_stale_edits() {
         let doc = json!({"slides":[{"title":"one","notes":"keep"},{"title":"two"}],"sheets":[{"name":"data"}],"sections":[{"heading":"before"}]});

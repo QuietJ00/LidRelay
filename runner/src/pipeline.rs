@@ -9,7 +9,19 @@ use std::sync::LazyLock;
 
 mod cycle;
 mod document;
-pub(crate) use document::working_folder;
+pub(crate) fn patched_slide(files: &Value, answer: &Value) -> Option<Value> {
+    let last = answer["repair"]["items"].as_array()?.last()?;
+    if last["group"] != "slides" {
+        return None;
+    }
+    let revision = document::revision(&json!({"files":files}), answer).ok()?;
+    let mut doc: Value = serde_json::from_str(revision.get("document.json")?).ok()?;
+    doc["slides"]
+        .as_array_mut()?
+        .truncate(last["number"].as_u64()? as usize);
+    Some(doc)
+}
+pub(crate) use document::{slide_preview, working_folder};
 mod phase;
 mod platform;
 pub(crate) use platform::{artifact_images, browser, proof, render_artifact};

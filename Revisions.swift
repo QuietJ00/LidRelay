@@ -154,7 +154,10 @@ final class CompareCache {
         ]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        p.environment = ["HOME": out.path, "TMPDIR": out.path + "/", "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+        let config = out.appendingPathComponent("fonts.conf")
+        let cachePath = out.appendingPathComponent("fontcache").path.replacingOccurrences(of:"&",with:"&amp;").replacingOccurrences(of:"<",with:"&lt;")
+        try "<fontconfig><dir>/System/Library/Fonts</dir><dir>/Library/Fonts</dir><cachedir>\(cachePath)</cachedir></fontconfig>".write(to: config,atomically:true,encoding:.utf8)
+        p.environment = ["FONTCONFIG_FILE":config.path, "HOME": out.path, "TMPDIR": out.path + "/", "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
         try p.run()
         let limit = Date().addingTimeInterval(45)
         while p.isRunning && Date() < limit && !Task.isCancelled { Thread.sleep(forTimeInterval: 0.1) }

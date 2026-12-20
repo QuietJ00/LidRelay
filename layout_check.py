@@ -8,7 +8,7 @@ from functools import lru_cache
 def font(size):
     return ImageFont.truetype('/System/Library/Fonts/AppleSDGothicNeo.ttc',size)
 
-def proof(doc):
+def proof(doc, live=False):
     """Reconstruct only generated Office shapes. No links, macros or arbitrary files."""
     from io import BytesIO
     from PIL import Image, ImageDraw
@@ -16,6 +16,7 @@ def proof(doc):
     scale=width/doc.slide_width
     count=len(doc.slides)
     indices=list(range(count)) if count<=16 else [round(i*(count-1)/15) for i in range(16)]
+    if live: indices=[count-1]
     result=[]
     def color(fill):
         return '#'+str(fill.fore_color.rgb)
@@ -60,6 +61,12 @@ def proof(doc):
                     text(shape.text_frame,x,y,w,h)
                 elif shape.shape_type==1:
                     draw.rectangle((x,y,x+w,y+h),color(shape.fill))
+            if live:
+                from base64 import b64encode
+                buf=BytesIO()
+                page.save(buf,'JPEG',quality=87)
+                Path('slide.b64').write_bytes(b64encode(buf.getvalue()))
+                return
             canvas.paste(page,((n%2)*(width+6),(n//2)*(height+6)))
         path='proof-'+'-'.join(str(i+1) for i in batch)+'.png'
         canvas.quantize(colors=240,method=Image.Quantize.FASTOCTREE).save(path)
@@ -128,4 +135,46 @@ def check(fmt):
             # Optional proofs must not discard the boundary checks.
             pass
     return dict(note=note,errors=errors[:6],images=images)
-print(json.dumps(check(sys.argv[1])))
+def live_sample(mode):
+    from base64 import b64encode
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+    if mode=='live-page':
+        import pypdfium2 as pdfium
+        with pdfium.PdfDocument('document.pdf') as pdf:
+            page=pdf[len(pdf)-1]
+            image=page.render(scale=1.45).to_pil().convert('RGB')
+    else:
+        from openpyxl import load_workbook
+        sheet=load_workbook('document.xlsx',keep_links=False).active
+        cols=min(sheet.max_column,6)
+        widths=[min(308,max(112,int(sheet.column_dimensions[chr(65+i)].width*10))) for i in range(cols)]
+        image=Image.new('RGB',(sum(widths),44*min(12,sheet.max_row)),'white')
+        draw=ImageDraw.Draw(image)
+        face=font(18)
+        for y,row in enumerate(sheet.iter_rows(max_row=12 if sheet.max_row>12 else sheet.max_row,max_col=cols)):
+            x=0
+            for w,c in zip(widths,row):
+                color=c.fill.fgColor
+                if c.fill.patternType=='solid' and color.type=='rgb':
+                    draw.rectangle((x,y*44,x+w-1,y*44+43),fill='#'+color.rgb[-6:])
+                v='' if c.value is None else ' '.join(str(c.value).split())
+                n=min(70,len(v))
+                while n and face.getlength(v[:n]+'…')>w-18:n-=1
+                draw.text((x+9,22+y*44),v[:n]+('…' if n<len(v) else ''),fill='white' if not y else '#16222E',font=face,anchor='lm')
+                x+=w
+    for quality in (83,65,45):
+        buf=BytesIO()
+        image.save(buf,'JPEG',quality=quality)
+        data=b64encode(buf.getvalue())
+        if len(data)<=320000:
+            Path('slide.b64').write_bytes(data)
+            return
+
+if sys.argv[1:] in (['live-page'],['live-grid']):
+    live_sample(sys.argv[1])
+elif sys.argv[1:] == ['live-slide']:
+    from pptx import Presentation
+    proof(Presentation('document.pptx'),live=True)
+else:
+    print(json.dumps(check(sys.argv[1])))
