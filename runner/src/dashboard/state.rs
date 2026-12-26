@@ -20,6 +20,12 @@ pub(super) fn run_ids(base: &Path) -> Reply<Vec<String>> {
 }
 
 pub(super) fn snapshot(base: &Path, id: &str) -> Reply<Value> {
+    read_snapshot(base, id, false)
+}
+pub(super) fn locked_snapshot(base: &Path, id: &str, _held: &fs::File) -> Reply<Value> {
+    read_snapshot(base, id, true)
+}
+fn read_snapshot(base: &Path, id: &str, held: bool) -> Reply<Value> {
     let dir = job(base, id)?;
     let path = dir.join("checkpoint.json");
     let mut state = read_json(&path)?;
@@ -33,7 +39,7 @@ pub(super) fn snapshot(base: &Path, id: &str) -> Reply<Value> {
         if crate::liveness::worker_exited(&state, &path) {
             state["info"]["status"] = json!("interrupted");
         }
-    } else if state["info"]["status"] == "queued" && unstarted(&dir, &path) {
+    } else if state["info"]["status"] == "queued" && unstarted(&dir, &path, held) {
         state["info"]["status"] = json!("interrupted");
         if state["attempt_id"].is_null() {
             // The job never started, so it has no attempt yet. Resuming needs a stable token.
@@ -45,13 +51,13 @@ pub(super) fn snapshot(base: &Path, id: &str) -> Reply<Value> {
 
 /// A worker takes the run lock at once and keeps it. Nobody holding the lock a minute
 /// after submission means that the launch was lost, for example by a restart.
-fn unstarted(dir: &Path, checkpoint: &Path) -> bool {
+fn unstarted(dir: &Path, checkpoint: &Path, held: bool) -> bool {
     let waited = std::fs::metadata(checkpoint)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok());
     waited.is_some_and(|t| t.as_secs() > 60)
-        && lock(&dir.join("run.lock"), true).is_ok_and(|lock| lock.is_some())
+        && (held || lock(&dir.join("run.lock"), true).is_ok_and(|lock| lock.is_some()))
 }
 
 pub(super) fn visual_unconfirmed(info: &Value) -> bool {

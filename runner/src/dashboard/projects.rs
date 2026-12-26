@@ -519,7 +519,8 @@ fn change_trash(base: &Path, req: &Value) -> Reply<Value> {
                     .ok_or("작업이 실행 중입니다.")?,
             );
             if !trashable(
-                &state::snapshot(base, id).map_err(|_| PROJECT_ERROR)?,
+                &state::locked_snapshot(base, id, locks.last().ok_or(PROJECT_ERROR)?)
+                    .map_err(|_| PROJECT_ERROR)?,
                 false,
             ) {
                 return Err("진행 중이거나 승인 대기 중인 작업은 삭제할 수 없습니다.".into());
@@ -563,7 +564,11 @@ fn empty_trash(base: &Path, req: &Value) -> Reply<Value> {
                     .map_err(|_| PROJECT_ERROR)?
                     .ok_or("작업이 실행 중입니다.")?,
             );
-            if !trashable(&state::snapshot(base, id).map_err(|_| PROJECT_ERROR)?, true) {
+            if !trashable(
+                &state::locked_snapshot(base, id, locks.last().ok_or(PROJECT_ERROR)?)
+                    .map_err(|_| PROJECT_ERROR)?,
+                true,
+            ) {
                 return Err("진행 중인 작업은 비울 수 없습니다.".into());
             }
             paths.push(dir);
@@ -618,15 +623,29 @@ fn empty_trash(base: &Path, req: &Value) -> Reply<Value> {
     })();
     if commit.is_err() {
         for (path, dest) in moved.into_iter().rev() {
-            let _ = rename(&dest, path);
+            if rename(&dest, path).is_err() {
+                return commit.map(|_| Value::Null);
+            }
         }
         let _ = remove(&staging.join("journal.json"), false);
         let _ = remove(&staging, true);
         commit?;
     }
     // The catalogue no longer lists these jobs. A leftover folder is removed later.
-    let _ = fs::remove_dir_all(staging);
+    cleanup_staging(&staging, paths.len());
     Ok(json!({"ok":true}))
+}
+
+fn cleanup_staging(staging: &Path, count: usize) {
+    for n in 0..count {
+        if let Err(e) = fs::remove_dir_all(staging.join(n.to_string())) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return;
+            }
+        }
+    }
+    let _ = remove(&staging.join("journal.json"), false);
+    let _ = remove(staging, true);
 }
 
 /// Finish or undo an interrupted "empty trash". Requires the catalogue lock.
@@ -660,7 +679,7 @@ fn recover_trash(base: &Path) {
             kept |= !free || rename(&source, &original).is_err();
         }
         if !kept {
-            let _ = fs::remove_dir_all(&staging);
+            cleanup_staging(&staging, array(&journal).len());
         }
     }
 }

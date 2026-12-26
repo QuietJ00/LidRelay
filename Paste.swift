@@ -214,6 +214,7 @@ struct SourceFolder {
         for case let url as URL in items {
             let name = url.lastPathComponent
             let info = try url.resourceValues(forKeys: keys)
+            guard url.path.hasPrefix(root.path + "/") else { throw CocoaError(.fileReadCorruptFile) }
             let relative = String(url.path.dropFirst(root.path.count+1)).precomposedStringWithCanonicalMapping
             let ext = url.pathExtension.lowercased()
             guard info.isSymbolicLink != true, relative.utf8.count <= 180,
@@ -244,7 +245,7 @@ struct SourceFolder {
             guard size <= 12*1024*1024 else { throw CocoaError(.fileReadTooLarge) }
             let text = String(decoding: bytes, as: UTF8.self)
             guard text.utf8.elementsEqual(bytes), !bytes.contains(0) else { omitted.append(relative); continue }
-            guard text.range(of:#"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?<![A-Za-z0-9])sk-|(?:\\[nrt]|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"#,options:.regularExpression) == nil else { throw CocoaError(.fileReadNoPermission) }
+            guard text.range(of:#"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?<![A-Za-z0-9])sk-|(?:\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"#,options:.regularExpression) == nil else { throw CocoaError(.fileReadNoPermission) }
             sources[relative] = text
         }
         guard !readFailed else { throw CocoaError(.fileReadNoPermission) }

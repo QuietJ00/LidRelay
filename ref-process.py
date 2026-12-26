@@ -23,7 +23,7 @@ bad = re.compile(
     re.I,
 )
 secret = re.compile(
-    r'-----BEGIN [ A-Z]*PRIVATE KEY|(?:(?:(?<![A-Za-z0-9])sk-|(?:\\[nrt]|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w-]{18,}|(?:password|passwd|api[-_]?key|access[-_]?token|client[-_]?secret)["\x27 ]*[:=]\s*["\x27]?[^\s"\x27]{5,}|Bearer\s+[\w.=-]{10,}|://[^/\s:]+:[^/\s]+@|\b\d{6}-[1-4]\d{6}\b',
+    r'-----BEGIN [ A-Z]*PRIVATE KEY|(?:(?:(?<![A-Za-z0-9])sk-|(?:\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w-]{18,}|(?:password|passwd|api[-_]?key|access[-_]?token|client[-_]?secret)["\x27 ]*[:=]\s*["\x27]?[^\s"\x27]{5,}|Bearer\s+[\w.=-]{10,}|://[^/\s:]+:[^/\s]+@|\b\d{6}-[1-4]\d{6}\b',
     re.I,
 )
 

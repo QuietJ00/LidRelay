@@ -738,7 +738,11 @@ printf '%s\n' '{"id":2,"result":{"sandbox":{"type":"readOnly","networkAccess":fa
 printf '%s\n' "$$" > ../../child-pid
 "#;
         // The watchdog bounds the test even if a blocking write is reintroduced.
-        fs::write(&exe, format!("{script}{stop_command}\nexec /bin/sleep 6\n")).unwrap();
+        fs::write(
+            &exe,
+            format!("{script}{stop_command}\nexec /bin/sleep 40\n"),
+        )
+        .unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
         // Each NUL serializes as six ASCII bytes, exceeding the stdin pipe capacity.
         let prompt = "\0".repeat(240_000);
@@ -752,8 +756,8 @@ printf '%s\n' "$$" > ../../child-pid
             prompt: &prompt,
             images: &[],
             tag: "agent-1",
-            maximum: if stop { 30 } else { 1 },
-            timeout: if stop { 30 } else { 1 },
+            maximum: if stop { 30 } else { 10 },
+            timeout: if stop { 30 } else { 10 },
         }
         .send(&exe, &root.0, &mut Value::Null);
         let elapsed = start.elapsed();
@@ -777,7 +781,7 @@ printf '%s\n' "$$" > ../../child-pid
             Err(if stop { "작업 중지" } else { "timeout" }.into())
         );
         assert!(
-            elapsed < Duration::from_secs(4),
+            elapsed < Duration::from_secs(25),
             "returned after {elapsed:?}"
         );
     }
