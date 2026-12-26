@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import os
 from pathlib import Path
 import signal
@@ -10,6 +11,19 @@ import sys
 import tempfile
 
 BASE = Path(__file__).resolve().parent
+
+
+class ToolError(Exception):
+    """The tool ran and refused. Its own words are safe to show after redaction."""
+
+
+def refusal(result):
+    """The reason a tool gave, on one line, without anything that looks like a credential."""
+    text = " ".join(str(x.get("text", "")) for x in result.get("content") or [] if isinstance(x, dict))
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", text)
+    text = re.sub(r"(?i)\b(authorization|bearer|token|password|secret|api[_-]?key)\b\W{0,4}(?:bearer\s+)?[^\s,;]+", r"\1 [hidden]", text)
+    text = re.sub(r"[A-Za-z0-9_\-+/=.]{32,}", "[hidden]", text)
+    return " ".join(text.split())[:400] or "no reason given"
 
 
 class NotStarted(Exception):
@@ -71,7 +85,7 @@ def mcp(request):
             dispatched = True
             result = send("tools/call", {"name": name, "arguments": request["arguments"]}, 2)
             if result.get("isError"):
-                raise ValueError("tool failed")
+                raise ToolError(refusal(result))
             text = [x["text"] for x in result.get("content", []) if x.get("type") == "text"]
             return json.dumps(result.get("structuredContent", text), ensure_ascii=False)[:5400]
         except Exception as exc:
@@ -138,5 +152,7 @@ if __name__ == "__main__":
     except NotStarted:
         print("MCP connection failed before dispatch. Check server login and settings.", file=sys.stderr)
         sys.exit(78)
+    except ToolError as exc:
+        sys.exit("Tool request failed: " + str(exc))
     except Exception as exc:
         sys.exit("Tool request failed: " + type(exc).__name__)

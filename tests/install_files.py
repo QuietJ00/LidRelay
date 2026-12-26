@@ -83,5 +83,17 @@ class Install(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
 
 
+class ToolRefusal(unittest.TestCase):
+    def test_reason_is_shown_without_credentials(self):
+        spec = importlib.util.spec_from_file_location("extension_tools", ROOT / "extension_tools.py")
+        tools = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tools)
+        text = tools.refusal({"content": [{"type": "text", "text": "Repo not found\nAuthorization: Bearer abc.def token=xyz " + "A" * 40}]})
+        self.assertTrue(text.startswith("Repo not found"))
+        for hidden in ["abc.def", "xyz", "A" * 40, "\n"]:
+            self.assertNotIn(hidden, text)
+        self.assertEqual(tools.refusal({}), "no reason given")
+
+
 if __name__ == "__main__":
     unittest.main()
