@@ -108,12 +108,22 @@ struct AnswerWeb: NSViewRepresentable {
             web.callAsyncJavaScript("return await renderAnswer(source)",arguments:["source":value],in:nil,in:.page) {
                 [weak self,weak web] result in
                 guard let self,let web,self.ready else {return}
+                if case .failure(let error) = result, (error as? WKError)?.code == .webContentProcessTerminated {return}
                 self.rendering=false;self.last=value
                 if case .failure = result, self.owner.text==value { self.owner.failed=true;return }
                 self.render(web)
             }
         }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { owner.failed = true }
+        private var restarted = false
+        /// macOS ends web processes under memory pressure. Load once more before showing plain text.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            ready = false
+            rendering = false
+            last = nil
+            guard !restarted, let page = AnswerWeb.page else { owner.failed = true; return }
+            restarted = true
+            webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        }
         func webView(
             _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
         ) { owner.failed = true }
