@@ -373,22 +373,32 @@ impl Context {
     }
 }
 
+fn readable(value: &Value) -> bool {
+    ["folders", "threads", "runs"]
+        .iter()
+        .all(|key| value[*key].is_object())
+}
+
+fn backup(base: &Path) -> Option<Value> {
+    fsutil::json_file(&base.join("projects.json.bak"))
+        .ok()
+        .filter(readable)
+}
+
 pub(super) fn catalog(base: &Path) -> Result<Value, String> {
     let path = base.join("projects.json");
     match fs::symlink_metadata(&path) {
         Ok(_) => {
-            let value = fsutil::json_file(&path)?;
-            if ["folders", "threads", "runs"]
-                .iter()
-                .all(|key| value[*key].is_object())
-            {
-                Ok(value)
-            } else {
-                Err("Invalid project catalogue".into())
-            }
+            // The dashboard keeps the last good copy. Never start from an empty list
+            // while the names and titles can still be read.
+            fsutil::json_file(&path)
+                .ok()
+                .filter(readable)
+                .or_else(|| backup(base))
+                .ok_or("Invalid project catalogue".into())
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(json!({"folders":{},"threads":{},"runs":{}}))
+            Ok(backup(base).unwrap_or_else(|| json!({"folders":{},"threads":{},"runs":{}})))
         }
         Err(error) => Err(fsutil::io_error(error)),
     }

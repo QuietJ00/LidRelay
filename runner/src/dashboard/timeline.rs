@@ -128,7 +128,15 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
     let mut rows = Vec::new();
     let ratings = crate::routing::ratings(base);
     for id in projects::members(db, root) {
-        let s = state::snapshot(base, id).map_err(|_| PROJECT_ERROR)?;
+        let Ok(s) = state::snapshot(base, id) else {
+            // Show the readable turns. One damaged record must not hide the conversation.
+            rows.push(
+                json!({"id":id,"request":"","answer":"","status":"failed","label":"기록 손상",
+                "issue":"이 작업의 기록을 읽을 수 없습니다. 다른 작업에는 영향이 없습니다.",
+                "attachments":[],"files":[],"events":[],"steering":[],"permission":"manual"}),
+            );
+            continue;
+        };
         let i = &s["info"];
         let prompt = s["turn_text"].as_str().unwrap_or_else(|| {
             string(&s["task"])

@@ -486,7 +486,11 @@ fn search_and_suggestions_respect_thread_visibility_and_project_scope() {
     f.put(SECOND, &second);
     f.project(json!({"action":"list"}));
     let search = f.project(json!({"action":"search","query":"concise"}));
-    assert_eq!(search["hits"][0]["id"], ID);
+    // Instructions added while a job runs are part of the visible conversation.
+    assert_eq!(search["hits"].as_array().unwrap().len(), 2);
+    assert_eq!(search["hits"][0]["id"], SECOND);
+    assert_eq!(search["hits"][0]["kind"], "추가 요청");
+    assert_eq!(search["hits"][1]["id"], ID);
     let suggestions = f.project(json!({"action":"suggest","folder":folder}));
     assert_eq!(
         suggestions["suggestions"][0]["sources"],
@@ -494,10 +498,9 @@ fn search_and_suggestions_respect_thread_visibility_and_project_scope() {
     );
     assert_eq!(suggestions["suggestions"][1]["category"], "설계");
     f.project(json!({"action":"trash","thread":ID,"head":ID}));
-    assert_eq!(
-        f.project(json!({"action":"search","query":"concise"}))["hits"],
-        json!([])
-    );
+    let search = f.project(json!({"action":"search","query":"concise"}));
+    assert_eq!(search["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(search["hits"][0]["id"], SECOND);
     assert_eq!(
         f.project(json!({"action":"suggest","folder":folder}))["suggestions"],
         json!([])
@@ -577,4 +580,123 @@ fn unfinished_document_can_be_downloaded_before_and_after_stop_without_resuming(
     s["finished"] = json!(true);
     f.put(ID, &s);
     assert!(f.raw(&["download"], req).is_err());
+}
+
+fn projects(f: &Fixture, input: Value) -> Reply<Value> {
+    super::projects::dispatch(&f.base, &input)
+}
+
+#[test]
+fn dead_worker_changes_the_revision_without_a_file_change() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "running", false);
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    s["worker_pid"] = json!(child.id());
+    s["attempt_id"] = json!("a".repeat(32));
+    f.put(ID, &s);
+    let first = projects(&f, json!({"action":"sync","thread":ID})).unwrap();
+    assert_eq!(first["jobs"][0]["status"], "running");
+    let ask =
+        json!({"action":"sync","thread":ID,"revision":first["revision"],"stamp":first["stamp"]});
+    assert!(projects(&f, ask.clone()).unwrap()["jobs"].is_null());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let next = projects(&f, ask).unwrap();
+    assert_eq!(next["jobs"][0]["status"], "interrupted");
+    assert_eq!(next["jobs"][0]["resumable"], true);
+    assert!(next["turns"].is_array());
+}
+
+#[test]
+fn job_that_never_started_can_be_resumed() {
+    let f = Fixture::new();
+    f.job(ID, "queued", false);
+    let row = |f: &Fixture| projects(f, json!({"action":"list"})).unwrap()["jobs"][0].clone();
+    assert_eq!(row(&f)["status"], "queued");
+    fs::File::options()
+        .write(true)
+        .open(f.dir(ID).join("checkpoint.json"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))
+        .unwrap();
+    let held = lock(&f.dir(ID).join("run.lock"), true).unwrap();
+    assert_eq!(row(&f)["status"], "queued");
+    drop(held);
+    let row = row(&f);
+    assert_eq!(row["status"], "interrupted");
+    assert_eq!(row["resumable"], true);
+    assert_eq!(row["attemptID"].as_str().unwrap().len(), 32);
+}
+
+#[test]
+fn damaged_records_do_not_hide_other_conversations() {
+    let f = Fixture::new();
+    f.job(ID, "review_required", true);
+    projects(&f, json!({"action":"list"})).unwrap();
+    // The project of the second job no longer exists.
+    let mut lost = f.job(SECOND, "review_required", true);
+    lost["folder_id"] = json!("0123456789abcdef");
+    f.put(SECOND, &lost);
+    let list = projects(&f, json!({"action":"list"})).unwrap();
+    assert_eq!(list["jobs"].as_array().unwrap().len(), 2);
+    // A truncated catalogue falls back to the last good copy, and is kept for inspection.
+    let path = f.base.join("projects.json");
+    fs::write(&path, "{\"folders\":").unwrap();
+    let list = projects(&f, json!({"action":"list"})).unwrap();
+    assert_eq!(list["jobs"].as_array().unwrap().len(), 2);
+    assert!(fs::read_dir(&f.base).unwrap().flatten().any(|e| e
+        .file_name()
+        .to_string_lossy()
+        .starts_with("projects.json.damaged-")));
+    assert!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).is_ok());
+    // One unreadable turn leaves the others visible.
+    let mut child = f.job(THIRD, "review_required", true);
+    child["parent_run"] = json!(ID);
+    f.put(THIRD, &child);
+    projects(&f, json!({"action":"list"})).unwrap();
+    fs::write(f.dir(THIRD).join("checkpoint.json"), "{").unwrap();
+    let turns = projects(&f, json!({"action":"timeline","thread":ID})).unwrap();
+    assert_eq!(turns["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(turns["turns"][0]["request"], "한국어 요청 fixture");
+    assert!(turns["turns"][1]["issue"].is_string());
+}
+
+#[test]
+fn interrupted_empty_trash_is_undone_or_finished() {
+    let f = Fixture::new();
+    f.job(ID, "review_required", true);
+    f.job(SECOND, "review_required", true);
+    projects(&f, json!({"action":"list"})).unwrap();
+    // Crash after the folder moved and before the catalogue was saved.
+    let staging = f.base.join("empty-trash-0123456789abcdef");
+    fs::create_dir(&staging).unwrap();
+    atomic_json(&staging.join("journal.json"), &json!([f.dir(ID)])).unwrap();
+    fs::rename(f.dir(ID), staging.join("0")).unwrap();
+    drop(super::projects::catalog_lock(&f.base).unwrap());
+    assert!(f.dir(ID).join("checkpoint.json").is_file() && !staging.exists());
+    // Crash after the catalogue was saved: the job stays deleted.
+    let gone = "dev-20000104-000000-abcdef";
+    fs::create_dir_all(staging.join("0")).unwrap();
+    atomic_json(&staging.join("journal.json"), &json!([f.dir(gone)])).unwrap();
+    drop(super::projects::catalog_lock(&f.base).unwrap());
+    assert!(!staging.exists() && !f.dir(gone).exists());
+}
+
+#[test]
+fn search_reads_the_visible_answer_and_decomposed_names() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "review_required", true);
+    s["info"]["agent_summary"] = json!("요약");
+    s["info"]["final_answer"] = json!("표시된 답변의 특이단어");
+    s["steering"] = json!([{"text":"추가지시문장"}]);
+    s["turn_files"] = json!(["\u{1107}\u{1169}\u{1100}\u{1169}.pdf"]);
+    f.put(ID, &s);
+    projects(&f, json!({"action":"list"})).unwrap();
+    for word in ["특이단어", "추가지시", "보고.pdf"] {
+        let hits = projects(&f, json!({"action":"search","query":word})).unwrap();
+        assert_eq!(hits["hits"].as_array().unwrap().len(), 1, "{word}");
+    }
 }

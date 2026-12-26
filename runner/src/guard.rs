@@ -401,7 +401,14 @@ fn interrupt(state: &mut Value) {
     ) {
         state["collaboration"]["status"] = json!("fallback");
     }
-    if truth(&state["inflight"]) {
+    if truth(&state["inflight"])
+        && !mutating(&state["inflight"])
+        && state["inflight"]["tool"] != "mcp"
+    {
+        // A lookup changed nothing, so the job can simply ask again.
+        remove(state, "inflight");
+        remove(state, "agent_dispatch");
+    } else if truth(&state["inflight"]) {
         finish(
             state,
             "needs_user",

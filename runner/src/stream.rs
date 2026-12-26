@@ -306,7 +306,11 @@ impl Decoder {
                 let m = e["method"].as_str()?;
                 if m == "turn/completed" && p["turn"]["id"] == self.turn {
                     if p["turn"]["status"] == "completed" {
-                        self.done = self.message.take()
+                        self.done = self.message.take();
+                        if self.done.is_none() {
+                            // The server stays open, so waiting longer cannot help.
+                            self.failure = Some("Codex finished without an answer".into())
+                        }
                     } else {
                         self.failure = Some(p["turn"]["error"]["message"].to_string())
                     }

@@ -54,7 +54,7 @@ fn compose(a: u32, b: u32) -> Option<u32> {
         .map(|index| data::COMPOSE[index].2)
 }
 
-pub(super) fn nfc(text: &str) -> String {
+pub(in crate::dashboard) fn nfc(text: &str) -> String {
     if text.is_ascii() {
         return text.to_owned();
     }
