@@ -20,7 +20,7 @@ static TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(agent|closing)-[1-9][0-9]{0,5}(-promoted)?(-retry[1-9])?$").unwrap()
 });
 static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]{20,})").unwrap()
+    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?:(?:(?-u:\b)|_|\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]{20,})").unwrap()
 });
 
 fn preview(raw: &str, closing: bool) -> Option<String> {
@@ -306,7 +306,11 @@ impl Decoder {
                 let m = e["method"].as_str()?;
                 if m == "turn/completed" && p["turn"]["id"] == self.turn {
                     if p["turn"]["status"] == "completed" {
-                        self.done = self.message.take()
+                        self.done = self.message.take();
+                        if self.done.is_none() {
+                            // The server stays open, so waiting longer cannot help.
+                            self.failure = Some("Codex finished without an answer".into())
+                        }
                     } else {
                         self.failure = Some(p["turn"]["error"]["message"].to_string())
                     }

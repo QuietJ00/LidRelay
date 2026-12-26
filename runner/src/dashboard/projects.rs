@@ -1,17 +1,32 @@
 use super::files::*;
 use super::*;
 use regex::Regex;
+use std::collections::HashMap;
 use std::fs;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
-mod normalize;
+pub(super) mod normalize;
+
+const BACKUP: &str = "projects.json.bak";
 
 pub(super) fn catalog(base: &Path) -> Reply<Value> {
-    let value = optional_json(
-        &base.join("projects.json"),
-        json!({"folders":{},"threads":{},"runs":{}}),
-    )
-    .map_err(|_| PROJECT_ERROR)?;
+    let path = base.join("projects.json");
+    let missing =
+        matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    let main = read_json(&path).and_then(valid_catalog);
+    // Project names, titles and pins exist nowhere else. Fall back to the last good
+    // copy instead of blocking every conversation or starting empty.
+    match main {
+        Ok(value) => Ok(value),
+        Err(_) => match read_json(&base.join(BACKUP)).and_then(valid_catalog) {
+            Ok(value) => Ok(value),
+            Err(_) if missing => Ok(json!({"folders":{},"threads":{},"runs":{}})),
+            Err(_) => Err(PROJECT_ERROR.into()),
+        },
+    }
+}
+
+fn valid_catalog(value: Value) -> Reply<Value> {
     if ["folders", "threads"].into_iter().all(|key| {
         value[key]
             .as_object()
@@ -178,9 +193,11 @@ fn register(db: &mut Value, s: &Value) -> Reply<()> {
 }
 
 pub(super) fn catalog_lock(base: &Path) -> Reply<fs::File> {
-    lock(&base.join("projects.lock"), false)
+    let lock = lock(&base.join("projects.lock"), false)
         .map_err(|_| PROJECT_ERROR)?
-        .ok_or(PROJECT_ERROR.into())
+        .ok_or(PROJECT_ERROR)?;
+    recover_trash(base);
+    Ok(lock)
 }
 
 pub(super) fn register_child(
@@ -201,6 +218,15 @@ pub(super) fn register_child(
 }
 
 fn save(base: &Path, db: &Value) -> Reply<()> {
+    let path = base.join("projects.json");
+    if let Ok(previous) = read_json(&path).and_then(valid_catalog) {
+        let bytes = previous.to_string();
+        atomic_write(&base.join(BACKUP), bytes.as_bytes()).map_err(|_| PROJECT_ERROR)?;
+    } else if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        // Keep the damaged file for inspection. Never overwrite the good backup with it.
+        let aside = base.join(format!("projects.json.damaged-{}", random(4)?));
+        rename(&path, &aside).map_err(|_| PROJECT_ERROR)?;
+    }
     atomic_json(&base.join("projects.json"), db).map_err(|_| PROJECT_ERROR.into())
 }
 
@@ -217,8 +243,8 @@ fn discover(base: &Path, ids: &[String]) -> Reply<Value> {
             // A freshly created or damaged run is counted as skipped until
             // there is a valid checkpoint to register.
             if let Ok(state) = state::snapshot(base, id) {
-                register(&mut db, &state)?;
-                changed = true;
+                // One orphan must not hide every other conversation.
+                changed |= register(&mut db, &state).is_ok() || adopt(&mut db, state);
             }
         }
     }
@@ -228,7 +254,56 @@ fn discover(base: &Path, ids: &[String]) -> Reply<Value> {
     Ok(db)
 }
 
-fn project_list(base: &Path, db: &Value, ids: &[String]) -> Value {
+/// The project of an unregistered job is gone. Show the job without a project.
+fn adopt(db: &mut Value, mut state: Value) -> bool {
+    let folder = string(&state["folder_id"]).to_owned();
+    if folder.is_empty() || db["folders"].get(&folder).is_some() {
+        return false;
+    }
+    state["folder_id"] = json!("");
+    register(db, &state).is_ok()
+}
+
+/// Rows of finished jobs do not change with time. A session keeps them, so that one
+/// change does not read every checkpoint again.
+type Cached = (String, Option<Value>);
+static ROWS: LazyLock<Mutex<HashMap<PathBuf, Cached>>> = LazyLock::new(Default::default);
+static STATUS: LazyLock<Mutex<HashMap<PathBuf, Cached>>> = LazyLock::new(Default::default);
+
+fn cached(
+    cache: &Mutex<HashMap<PathBuf, Cached>>,
+    path: PathBuf,
+    key: String,
+    make: impl FnOnce() -> Option<Value>,
+) -> Option<Value> {
+    let mut rows = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, value)) = rows.get(&path).filter(|(old, _)| *old == key) {
+        return value.clone();
+    }
+    let value = make();
+    rows.insert(path, (key, value.clone()));
+    value
+}
+
+/// The state of a worker can change without any file changing: a killed process
+/// leaves its last checkpoint behind.
+fn liveness(base: &Path, id: &str, checkpoint: &Value) -> Value {
+    let path = base.join("runs").join(id);
+    let active = cached(&STATUS, path, checkpoint.to_string(), || {
+        let raw = read_json(&base.join("runs").join(id).join("checkpoint.json")).ok()?;
+        matches!(
+            string(&raw["info"]["status"]),
+            "running" | "waiting_reset" | "queued"
+        )
+        .then(|| json!(true))
+    });
+    if active.is_none() {
+        return Value::Null;
+    }
+    state::snapshot(base, id).map_or(Value::Null, |s| s["info"]["status"].clone())
+}
+
+fn project_list(base: &Path, db: &Value, ids: &[String], stamps: &Object) -> Value {
     let folders: Vec<_> = db["folders"]
         .as_object()
         .into_iter()
@@ -254,7 +329,8 @@ fn project_list(base: &Path, db: &Value, ids: &[String]) -> Value {
         if truth(&t["trashed_at"]) {
             continue;
         }
-        let row = (|| {
+        let key = json!([stamps.get(id), t, root]).to_string();
+        let row = cached(&ROWS, base.join("runs").join(id), key, || {
             if t.is_null() {
                 return None;
             }
@@ -282,7 +358,7 @@ fn project_list(base: &Path, db: &Value, ids: &[String]) -> Value {
                 "status":st,"label":if truth(&m["approved_at"]) {"승인 완료"} else {&label},
                 "profile":either(&s["profile"],&json!("balanced")),"time":state::run_time(&i["started_utc"]).ok()?.timestamp()}),
             )
-        })();
+        });
         match row {
             Some(row) => jobs.push(row),
             None => skipped += 1,
@@ -291,31 +367,38 @@ fn project_list(base: &Path, db: &Value, ids: &[String]) -> Value {
     json!({"trashStamp":trash_stamp(db),"trash":trash,"folders":folders,"jobs":jobs,"skipped":skipped})
 }
 
-pub(super) fn sync(base: &Path, req: &Value) -> Reply<Value> {
-    let ids = state::run_ids(base).map_err(|_| PROJECT_ERROR)?;
-    let db = discover(base, &ids)?;
+fn stamps(base: &Path, db: &Value, ids: &[String]) -> Object {
     let mut stamps = Object::new();
-    for id in &ids {
+    for id in ids {
         let dir = base.join("runs").join(id);
         let checkpoint = |name| stamp(&dir.join(name), false).unwrap_or(Value::Null);
-        let published = result_path(base, id, &db)
+        let published = result_path(base, id, db)
             .ok()
             .and_then(|path| stamp(&path.join("run.json"), false).ok());
+        let saved = checkpoint("checkpoint.json");
         stamps.insert(
             id.clone(),
             json!([
-                checkpoint("checkpoint.json"),
+                liveness(base, id, &saved),
+                saved,
                 checkpoint("human-review.json"),
                 stamp(&dir, true).unwrap_or(Value::Null),
                 published
             ]),
         );
     }
-    let revision = sha(json!(["6.2", stamps, db]).to_string());
+    stamps
+}
+
+pub(super) fn sync(base: &Path, req: &Value) -> Reply<Value> {
+    let ids = state::run_ids(base).map_err(|_| PROJECT_ERROR)?;
+    let db = discover(base, &ids)?;
+    let stamps = stamps(base, &db, &ids);
+    let revision = sha(json!(["6.3", stamps, db]).to_string());
     let mut data = Object::new();
     data.insert("revision".into(), json!(revision));
     if req["revision"] != revision {
-        if let Value::Object(rows) = project_list(base, &db, &ids) {
+        if let Value::Object(rows) = project_list(base, &db, &ids, &stamps) {
             data.extend(rows);
         }
     }
@@ -325,6 +408,7 @@ pub(super) fn sync(base: &Path, req: &Value) -> Reply<Value> {
         && !truth(&db["threads"][root]["trashed_at"])
     {
         data.insert("queue".into(), json!(studio::inbox(base, root)?));
+        studio::revive(base, root);
         let selected: Object = members(&db, root)
             .filter_map(|id| Some((id.into(), stamps.get(id)?.clone())))
             .collect();
@@ -396,7 +480,11 @@ fn trash_stamp(db: &Value) -> String {
 }
 
 fn trashable(s: &Value, purge: bool) -> bool {
-    (truth(&s["finished"]) || matches!(string(&s["info"]["status"]), "failed" | "interrupted"))
+    (truth(&s["finished"])
+        || matches!(
+            string(&s["info"]["status"]),
+            "failed" | "interrupted" | "paused_quota"
+        ))
         && !truth(&s["pending"])
         && !truth(&s["authorized"])
         && (!purge || !truth(&s["inflight"]))
@@ -431,7 +519,8 @@ fn change_trash(base: &Path, req: &Value) -> Reply<Value> {
                     .ok_or("작업이 실행 중입니다.")?,
             );
             if !trashable(
-                &state::snapshot(base, id).map_err(|_| PROJECT_ERROR)?,
+                &state::locked_snapshot(base, id, locks.last().ok_or(PROJECT_ERROR)?)
+                    .map_err(|_| PROJECT_ERROR)?,
                 false,
             ) {
                 return Err("진행 중이거나 승인 대기 중인 작업은 삭제할 수 없습니다.".into());
@@ -475,7 +564,11 @@ fn empty_trash(base: &Path, req: &Value) -> Reply<Value> {
                     .map_err(|_| PROJECT_ERROR)?
                     .ok_or("작업이 실행 중입니다.")?,
             );
-            if !trashable(&state::snapshot(base, id).map_err(|_| PROJECT_ERROR)?, true) {
+            if !trashable(
+                &state::locked_snapshot(base, id, locks.last().ok_or(PROJECT_ERROR)?)
+                    .map_err(|_| PROJECT_ERROR)?,
+                true,
+            ) {
                 return Err("진행 중인 작업은 비울 수 없습니다.".into());
             }
             paths.push(dir);
@@ -515,6 +608,11 @@ fn empty_trash(base: &Path, req: &Value) -> Reply<Value> {
     ));
     mkdir(&staging).map_err(|_| PROJECT_ERROR)?;
     let mut moved = Vec::new();
+    // Written first: a crash between the moves and the save can then be undone.
+    if let Err(error) = atomic_json(&staging.join("journal.json"), &json!(paths)) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
     let commit = (|| {
         for (i, path) in paths.iter().enumerate() {
             let dest = staging.join(i.to_string());
@@ -525,13 +623,65 @@ fn empty_trash(base: &Path, req: &Value) -> Reply<Value> {
     })();
     if commit.is_err() {
         for (path, dest) in moved.into_iter().rev() {
-            let _ = rename(&dest, path);
+            if rename(&dest, path).is_err() {
+                return commit.map(|_| Value::Null);
+            }
         }
+        let _ = remove(&staging.join("journal.json"), false);
         let _ = remove(&staging, true);
         commit?;
     }
-    fs::remove_dir_all(staging).map_err(|_| PROJECT_ERROR)?;
+    // The catalogue no longer lists these jobs. A leftover folder is removed later.
+    cleanup_staging(&staging, paths.len());
     Ok(json!({"ok":true}))
+}
+
+fn cleanup_staging(staging: &Path, count: usize) {
+    for n in 0..count {
+        if let Err(e) = fs::remove_dir_all(staging.join(n.to_string())) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return;
+            }
+        }
+    }
+    let _ = remove(&staging.join("journal.json"), false);
+    let _ = remove(staging, true);
+}
+
+/// Finish or undo an interrupted "empty trash". Requires the catalogue lock.
+fn recover_trash(base: &Path) {
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\Aempty-trash-[a-f0-9]{16}\z").unwrap());
+    let Ok(entries) = fs::read_dir(base) else {
+        return;
+    };
+    for staging in entries.flatten().map(|e| e.path()) {
+        let named = staging
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| NAME.is_match(n));
+        if !named || !validate_dir(&staging).unwrap_or(false) {
+            continue;
+        }
+        let (Ok(journal), Ok(db)) = (read_json(&staging.join("journal.json")), catalog(base))
+        else {
+            continue;
+        };
+        let mut kept = false;
+        for (n, original) in array(&journal).iter().enumerate() {
+            let original = PathBuf::from(string(original));
+            let source = staging.join(n.to_string());
+            let name = original.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if db["runs"].get(name).is_none() || !validate_dir(&source).unwrap_or(false) {
+                continue;
+            }
+            let free = matches!(fs::symlink_metadata(&original), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+            kept |= !free || rename(&source, &original).is_err();
+        }
+        if !kept {
+            cleanup_staging(&staging, array(&journal).len());
+        }
+    }
 }
 
 fn result_index(base: &Path, db: &Value) -> Reply<()> {
@@ -797,7 +947,8 @@ pub(super) fn dispatch(base: &Path, req: &Value) -> Reply<Value> {
         "sync" => sync(base, req),
         "list" => {
             let ids = state::run_ids(base).map_err(|_| PROJECT_ERROR)?;
-            Ok(project_list(base, &discover(base, &ids)?, &ids))
+            let db = discover(base, &ids)?;
+            Ok(project_list(base, &db, &ids, &stamps(base, &db, &ids)))
         }
         "timeline" => {
             Ok(json!({"turns":timeline::turns(base,&catalog(base)?,string(&req["thread"]))?}))

@@ -152,12 +152,19 @@ pub(super) fn citations(s: &Value, answer: &str) -> Vec<String> {
 }
 
 pub(super) fn search(base: &Path, db: &Value, query: &Value) -> Vec<Value> {
-    let q = text(query).trim().to_lowercase();
+    // File names from Finder are decomposed, typed Korean is composed.
+    let q = projects::normalize::nfc(text(query).trim()).to_lowercase();
     if !(2..=120).contains(&q.chars().count()) || SECRET.is_match(&q) {
         return Vec::new();
     }
     let mut hits = Vec::new();
-    for (id, _) in db["runs"].as_object().into_iter().flatten().rev().take(500) {
+    for (id, _) in db["runs"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .rev()
+        .take(5000)
+    {
         let thread = projects::thread_for(db, id);
         if thread.is_null() || truth(&thread["trashed_at"]) {
             continue;
@@ -165,7 +172,7 @@ pub(super) fn search(base: &Path, db: &Value, query: &Value) -> Vec<Value> {
         let Ok(s) = state::snapshot(base, id) else {
             continue;
         };
-        let mut summary = &s["info"]["agent_summary"];
+        let mut summary = either(&s["info"]["final_answer"], &s["info"]["agent_summary"]);
         if !truth(summary) {
             summary = array(&s["history"])
                 .iter()
@@ -180,19 +187,30 @@ pub(super) fn search(base: &Path, db: &Value, query: &Value) -> Vec<Value> {
             .collect::<Vec<_>>()
             .join(" "));
         let prompt = either(&s["turn_text"], &s["task"]);
-        let fields = [("요청", prompt), ("답변", summary), ("첨부", &attachments)]
-            .into_iter()
-            .chain(
-                s["files"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(k, v)| (k.as_str(), v)),
-            );
+        let steering = json!(array(&s["steering"])
+            .iter()
+            .map(|row| text(&row["text"]))
+            .collect::<Vec<_>>()
+            .join("\n"));
+        let fields = [
+            ("요청", prompt),
+            ("답변", summary),
+            ("추가 요청", &steering),
+            ("첨부", &attachments),
+        ]
+        .into_iter()
+        .chain(
+            s["files"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| (k.as_str(), v)),
+        );
         for (kind, value) in fields {
             let Some(raw) = value.as_str() else {
                 continue;
             };
+            let raw = projects::normalize::nfc(raw);
             let lowered = raw.to_lowercase();
             if let Some(offset) = lowered.find(&q) {
                 let pos = lowered[..offset].chars().count();

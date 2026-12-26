@@ -18,6 +18,7 @@ python3 -I -B tests/runner_session.py "${CARGO_TARGET_DIR:-runner/target}/debug/
 python3 -I -B tests/no_ruby.py
 python3 receipt_test.py
 python3 -I -B tests/project_design.py
+python3 -I -B tests/project_bundle.py
 # Missing SF Symbols silently render as empty controls.
 swift - <<'SWIFT'
 import AppKit

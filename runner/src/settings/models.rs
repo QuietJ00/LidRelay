@@ -132,6 +132,45 @@ pub(crate) fn solo_policy(solo: &Value) -> Result<Value> {
     Ok(json!({"solo":solo,"providers":vec![key;4],(key):vec![json!([id,solo["effort"]]);4]}))
 }
 
+// Alias targets belong to the execution Mac. Do not expose account IDs,
+// gateway labels or the cache payload to clients.
+fn claude_aliases(home: &Path) -> Value {
+    let dir = home.join(".claude/cache/model-catalog");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return json!({});
+    };
+    let mut aliases = json!({});
+    let now = chrono::Utc::now().timestamp_millis();
+    for entry in entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with("-cc.json"))
+    {
+        let Ok(Some(cache)) = storage::json(&entry.path(), 1024 * 1024) else {
+            continue;
+        };
+        if cache["catalog"]["surface"] != "cc" || cache["staleAt"].as_i64().is_none_or(|t| t <= now)
+        {
+            continue;
+        }
+        let targets = &cache["catalog"]["config"]["provider_alias_targets"];
+        let mut current = json!({});
+        for key in ["opus", "sonnet", "haiku", "fable"] {
+            if let Some(id) = targets[key]["default"]
+                .as_str()
+                .filter(|id| id.len() <= 64 && CLAUDE.captures(id).is_some_and(|c| &c[1] == key))
+            {
+                current[key] = json!(id);
+            }
+        }
+        // Do not guess the active account when valid catalogs disagree.
+        if aliases != json!({}) && current != aliases {
+            return json!({});
+        }
+        aliases = current;
+    }
+    aliases
+}
+
 pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
     if request == json!({"solo":true}) {
         let keys = installed();
@@ -175,7 +214,14 @@ pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
             .into_iter()
             .filter(|k| rows[k].as_object().is_some_and(|m| !m.is_empty()))
             .collect();
-        return Ok(json!({"installed":usable,"catalog":rows,"geminiTitles":titles}));
+        let aliases = if usable.contains(&"CLAUDE") {
+            claude_aliases(&s.home)
+        } else {
+            json!({})
+        };
+        return Ok(
+            json!({"installed":usable,"catalog":rows,"geminiTitles":titles,"claudeAliases":aliases}),
+        );
     }
     if request == json!({"catalog":true}) {
         return Ok(json!({"catalog":catalog(s, true, true).0}));
@@ -503,6 +549,24 @@ pub(super) fn report(s: &Settings) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alias_catalog_is_scoped_and_validated() {
+        let (_root, s) = super::super::tests::fixture();
+        let dir = s.home.join(".claude/cache/model-catalog");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cache = json!({"staleAt":chrono::Utc::now().timestamp_millis()+60000,"catalog":{"surface":"cc","config":{"provider_alias_targets":{"opus":{"default":"claude-opus-5-6"},"sonnet":{"default":"claude-opus-4-6"},"haiku":{"default":"not-an-id"}}}}});
+        let put = |name: &str, c: &Value| std::fs::write(dir.join(name), c.to_string()).unwrap();
+        put("a-cc.json", &cache);
+        assert_eq!(claude_aliases(&s.home), json!({"opus":"claude-opus-5-6"}));
+        cache["catalog"]["config"]["provider_alias_targets"]["opus"]["default"] =
+            json!("claude-opus-4-6");
+        put("b-cc.json", &cache);
+        assert_eq!(claude_aliases(&s.home), json!({}));
+        cache["staleAt"] = json!(0);
+        put("b-cc.json", &cache);
+        assert_eq!(claude_aliases(&s.home)["opus"], "claude-opus-5-6");
+    }
 
     #[test]
     fn fixtures_and_legacy_policy() {

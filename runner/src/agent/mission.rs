@@ -43,11 +43,15 @@ pub(super) fn context(base: &Path, s: &mut Value) -> Result<String, String> {
                 }
             }
             let notes = s["panel_notes"].as_object().cloned().unwrap_or_default();
+            if notes.len() < 2 && s["quota"].as_object().is_some_and(|q| !q.is_empty()) {
+                s["info"]["status"] = json!("paused_quota");
+                return Err("사용량 한도".into());
+            }
             if notes.len() < 2 {
                 return Err("토론에 필요한 두 개 이상의 의견을 받지 못했습니다.".into());
             }
             for key in notes.keys().filter(|key| PROVIDERS.contains(&key.as_str())) {
-                if enabled(&s["mission"]["critiques"][key]) {
+                if enabled(&s["mission"]["critiques"][key]) || enabled(&s["quota"][key]) {
                     continue;
                 }
                 let other: Vec<_> = notes
@@ -93,7 +97,12 @@ fn query(
         .map(|p| p.to_string())
         .collect();
     let old = s["answer_provider"].clone();
+    // A debate needs two opinions, not a wait for one exhausted provider.
+    let wait = remove(s, "auto_wait");
     let result = model(base, s, 0, stage, prompt, &[], &exclude);
+    if !wait.is_null() {
+        s["auto_wait"] = wait;
+    }
     let selected = s["answer_provider"] == key;
     s["answer_provider"] = old;
     match result {
@@ -104,7 +113,10 @@ fn query(
         Ok(_) => Ok(None),
         Err(error) => {
             crate::check(base, s)?;
-            if paused(s) {
+            if paused(s) && enabled(&s["quota"][key]) {
+                s["info"]["status"] = json!("running");
+                Ok(None)
+            } else if paused(s) {
                 Err(error)
             } else {
                 Ok(None)

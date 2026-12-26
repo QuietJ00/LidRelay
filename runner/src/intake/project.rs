@@ -69,42 +69,16 @@ pub(super) fn resolve(base: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn sensitive(path: &str) -> bool {
-    re!(r"(?i)(?:^|/)(?:[^/]*(?:secret|credential|password|private[_-]?key|token)[^/]*|google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)(?:/|$)").is_match(path)
-}
-
 pub(super) fn safe_scope(path: &str) -> bool {
-    !sensitive(path)
-        && path
-            .split('/')
-            .all(|part| re!(r"^[A-Za-z0-9_][A-Za-z0-9_.@+-]*$").is_match(part))
-}
-
-fn source_extension(path: &str) -> bool {
-    re!(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake)$").is_match(path)
+    crate::rules::scope(path)
 }
 
 pub(super) fn safe_path(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or("");
-    path.len() <= 180
-        && safe_scope(path)
-        && (source_extension(path)
-            || [
-                "Makefile",
-                "Dockerfile",
-                "Gemfile",
-                "Info.plist",
-                "go.mod",
-                "go.sum",
-            ]
-            .contains(&name))
-        && !["package-lock.json", "pnpm-lock.yaml", "yarn.lock"].contains(&name)
+    crate::rules::project(path)
 }
 
 fn agent_path(path: &str) -> bool {
-    path.len() <= 180 && !sensitive(path)
-        && path.split('/').all(|part| re!(r"^[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*$").is_match(part))
-        && (source_extension(path) || re!(r"(?i)\.(?:csv|tsv|jsonl|pdf|xlsx|pptx|docx|png|jpe?g|webp|gif|wav|mp3|mp4|zip|log)$").is_match(path))
+    crate::rules::deliverable(path)
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -399,22 +373,32 @@ impl Context {
     }
 }
 
+fn readable(value: &Value) -> bool {
+    ["folders", "threads", "runs"]
+        .iter()
+        .all(|key| value[*key].is_object())
+}
+
+fn backup(base: &Path) -> Option<Value> {
+    fsutil::json_file(&base.join("projects.json.bak"))
+        .ok()
+        .filter(readable)
+}
+
 pub(super) fn catalog(base: &Path) -> Result<Value, String> {
     let path = base.join("projects.json");
     match fs::symlink_metadata(&path) {
         Ok(_) => {
-            let value = fsutil::json_file(&path)?;
-            if ["folders", "threads", "runs"]
-                .iter()
-                .all(|key| value[*key].is_object())
-            {
-                Ok(value)
-            } else {
-                Err("Invalid project catalogue".into())
-            }
+            // The dashboard keeps the last good copy. Never start from an empty list
+            // while the names and titles can still be read.
+            fsutil::json_file(&path)
+                .ok()
+                .filter(readable)
+                .or_else(|| backup(base))
+                .ok_or("Invalid project catalogue".into())
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(json!({"folders":{},"threads":{},"runs":{}}))
+            Ok(backup(base).unwrap_or_else(|| json!({"folders":{},"threads":{},"runs":{}})))
         }
         Err(error) => Err(fsutil::io_error(error)),
     }
@@ -573,6 +557,49 @@ fn result_snapshot(mut state: Value) -> Value {
     state
 }
 
+// An older text-only folder may be supplemented once. Never erase edits,
+// silently mix projects or replace the base against which patches are applied.
+pub(super) fn supplement(next: &mut Value, incoming: &Value) -> Result<(), String> {
+    let bad = "기존 소스와 일치하는 원본 폴더를 선택하세요.";
+    if next["kind"] != "run"
+        || next["project"] != "소스 폴더"
+        || !next["source_assets"].is_null()
+        || incoming["kind"] != "run"
+    {
+        return Err(bad.into());
+    }
+    let original = next["original"].as_object().ok_or(bad)?;
+    let sources = incoming["original"].as_object().ok_or(bad)?;
+    if original.is_empty()
+        || !original
+            .iter()
+            .any(|(p, v)| !p.ends_with(".md") && sources.get(p) == Some(v))
+        || original.keys().any(|p| !sources.contains_key(p))
+    {
+        return Err(bad.into());
+    }
+    for (key, value) in sources {
+        if next["original"][key] == *value {
+            continue;
+        }
+        let mut dest = key.clone();
+        if !next["files"][key].is_null() || !next["original"][key].is_null() {
+            if !key.ends_with(".md") {
+                return Err(bad.into());
+            }
+            dest = format!("attached-original/{key}");
+            if !safe_path(&dest) || sources.contains_key(&dest) || !next["files"][&dest].is_null() {
+                return Err(bad.into());
+            }
+        }
+        next["original"][&dest] = value.clone();
+        next["files"][&dest] = value.clone();
+    }
+    next["source_assets"] = incoming["source_assets"].clone();
+    next["supplement_digest"] = incoming["info"]["base_commit"].clone();
+    Ok(())
+}
+
 pub(super) fn continue_project(
     base: &Path,
     job: &Path,
@@ -627,12 +654,32 @@ pub(super) fn continue_project(
             "scopes",
             "project",
             "source_index",
+            "source_assets",
+            "supplement_digest",
             "indexed_refs",
             "refs_digest",
             "auto_wait",
             "history",
         ],
     );
+    if context.bundle.is_some() {
+        supplement(&mut next, state)?;
+    } else if let Some(assets) = old["source_assets"].as_object() {
+        let from = run_dir(base, parent)?.join("assets");
+        let dest = job.join("assets");
+        fsutil::create_dir(&dest)?;
+        for item in assets.values() {
+            let id = item["id"].as_u64().ok_or("Invalid asset")?.to_string();
+            fsutil::verified(
+                &from.join(&id),
+                512 * 1024 * 1024,
+                item["size"].as_u64(),
+                text(&item["sha"]),
+                Some(&dest.join(id)),
+            )?;
+        }
+        next["source_assets"] = old["source_assets"].clone();
+    }
     let mut feedback = old["feedback"].as_array().cloned().unwrap_or_default();
     if re!(r"(?i)앞으로|다음부터|항상|선호|always|prefer").is_match(text(&old["turn_text"]))
     {

@@ -1,4 +1,3 @@
-use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -6,7 +5,6 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::LazyLock;
 
 macro_rules! re {
     ($pattern:literal) => {{
@@ -17,9 +15,7 @@ macro_rules! re {
 }
 pub(super) use re;
 
-pub(super) static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}").unwrap()
-});
+pub(super) use crate::rules::SECRET;
 
 pub(super) fn clean(text: &str, limit: usize) -> String {
     let text =
@@ -71,13 +67,7 @@ pub(super) fn extension(name: &str) -> String {
 }
 
 pub(super) fn output_path(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 180
-        && name.split('/').all(|part| {
-            re!(r"\A[\p{L}\p{N}_][\p{L}\p{N} ._@+\-]*\z").is_match(part)
-                && !re!(r"(?i)secret|credential|password|private[_-]?key|token|\A(?:google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)\z").is_match(part)
-        })
-        && re!(r"\A(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|yaml|yml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake|csv|tsv|jsonl|pdf|xlsx|pptx|docx|png|jpe?g|webp|gif|wav|mp3|mp4|zip|log)\z").is_match(&extension(name))
+    crate::rules::deliverable(name)
 }
 
 pub(super) fn run_id(id: &str) -> bool {

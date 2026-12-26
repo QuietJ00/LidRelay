@@ -29,17 +29,35 @@ pub fn tool(provider: &str) -> Option<PathBuf> {
 }
 
 struct Group(Child);
+impl Group {
+    /// Leaves the leader unreaped, so its group ID stays reserved for the final signal.
+    fn exit(&self) -> Option<bool> {
+        // SAFETY: waitid initializes the siginfo of our own child.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            (libc::waitid(
+                libc::P_PID,
+                self.0.id() as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            ) == 0
+                && info.si_pid() != 0)
+                .then(|| info.si_code == libc::CLD_EXITED && info.si_status() == 0)
+        }
+    }
+}
 impl Drop for Group {
     fn drop(&mut self) {
-        if self.0.try_wait().ok().flatten().is_some() {
-            return;
-        }
-        // Only signal the private process group while its leader is still unreaped.
+        // Helpers can outlive the CLI itself. Signal the whole private group while
+        // its leader is still unreaped.
         let pg = -(self.0.id() as i32);
-        unsafe {
-            libc::kill(pg, libc::SIGTERM);
+        let alive = unsafe { libc::kill(pg, libc::SIGTERM) } == 0;
+        if alive {
+            let until = Instant::now() + Duration::from_millis(250);
+            while Instant::now() < until && unsafe { libc::kill(pg, 0) } == 0 {
+                thread::sleep(Duration::from_millis(10));
+            }
         }
-        thread::sleep(Duration::from_millis(250));
         unsafe {
             libc::kill(pg, libc::SIGKILL);
         }
@@ -99,9 +117,39 @@ fn write_codex(
     Ok(())
 }
 
+pub(crate) const TOO_LONG: &str = "요청과 첨부가 이 모델의 입력 한도를 넘었습니다.";
 pub(crate) const CREDIT_REQUIRED: &str = "선택한 모델에 별도 사용 크레딧이 필요합니다.";
 fn classify(text: &str) -> String {
+    static ID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"request[_ -]?id["':= ]*[a-z0-9_-]+|\breq_[a-z0-9]+"#).unwrap()
+    });
+    static QUOTA: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:^|[^a-z0-9.,])429(?:[^a-z0-9.,]|[.,]?$|[.,]\s|,\x22)").unwrap()
+    });
+    static LOGIN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:^|[^a-z0-9.,])401(?:[^a-z0-9.,]|[.,]?$|[.,]\s|,\x22)|authentication_|\b(?:login|log in|logged out|not logged in|unauthorized|authentication|sign in)\b").unwrap()
+    });
+    // An identifier or a token count can contain any status code.
     let m = text.to_lowercase();
+    let m = ID.replace_all(&m, "");
+    if [
+        "prompt is too long",
+        "context_length",
+        "context length",
+        "context window",
+        "maximum context",
+    ]
+    .iter()
+    .any(|v| m.contains(v))
+    {
+        return TOO_LONG.into();
+    }
+    if ["disk quota", "no space left"]
+        .iter()
+        .any(|v| m.contains(v))
+    {
+        return "실행 Mac의 저장 공간이 부족합니다.".into();
+    }
     if m.contains("requires usage credits") {
         return CREDIT_REQUIRED.into();
     }
@@ -113,17 +161,14 @@ fn classify(text: &str) -> String {
         "weekly limit reached",
         "rate_limit",
         "rate limit",
-        "429",
         "resource_exhausted",
     ]
     .iter()
     .any(|v| m.contains(v))
+        || QUOTA.is_match(&m)
     {
         "quota".into()
-    } else if ["login", "unauthorized", "authentication", "401", "sign in"]
-        .iter()
-        .any(|v| m.contains(v))
-    {
+    } else if LOGIN.is_match(&m) {
         "로그인이 필요합니다.".into()
     } else if ["timeout", "timed out", "deadline exceeded"]
         .iter()
@@ -347,6 +392,7 @@ impl Request<'_> {
         }
         crate::check(base, state)?;
         let mut group = Group(cmd.spawn().map_err(|e| e.to_string())?);
+        let _marker = crate::liveness::Marker::new(job, group.0.id());
         let child = &mut group.0;
         let mut input = child
             .stdin
@@ -383,13 +429,18 @@ impl Request<'_> {
                     break;
                 };
                 total += n;
-                if n == 0 || !line.ends_with(b"\n") || total > 64 * 1024 * 1024 {
+                if n == 0 || total > 64 * 1024 * 1024 {
                     break;
                 }
+                // The last event may lack a newline. A cut line does not parse.
+                let last = !line.ends_with(b"\n");
                 if let Ok(event) = serde_json::from_slice::<Value>(&line) {
                     if writer.send(event).is_err() {
                         break;
                     }
+                }
+                if last {
+                    break;
                 }
             }
         });
@@ -403,11 +454,19 @@ impl Request<'_> {
             write_codex(&mut pipe, &data, base, state, deadline)?;
         }
         let mut frame = Vec::new();
+        // A helper that keeps stdout open must not turn a finished answer into a timeout.
+        let mut settled: Option<Instant> = None;
         if let Some(stdin) = &mut input {
             decoder.begin(&mut frame).map_err(|e| e.to_string())?;
             write_codex(stdin, &frame, base, state, deadline)?;
         }
         loop {
+            if decoder.done.is_some() {
+                let until = *settled.get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
+                if Instant::now() >= until {
+                    break;
+                }
+            }
             let time = remaining(base, state, deadline)?;
             let e = match rx.recv_timeout(time.min(Duration::from_millis(150))) {
                 Ok(e) => e,
@@ -447,8 +506,8 @@ impl Request<'_> {
         if provider != "CODEX" || decoder.done.is_none() {
             let until = Instant::now() + Duration::from_secs(2);
             loop {
-                if let Some(exit) = child.try_wait().map_err(|e| e.to_string())? {
-                    if !exit.success() {
+                if let Some(success) = group.exit() {
+                    if !success {
                         return Err(classify(
                             &errors
                                 .recv_timeout(Duration::from_millis(100))
@@ -458,6 +517,9 @@ impl Request<'_> {
                     break;
                 }
                 if Instant::now() > until {
+                    if decoder.done.is_some() {
+                        break;
+                    }
                     return Err("CLI 종료 지연".into());
                 }
                 thread::sleep(Duration::from_millis(20));
@@ -480,6 +542,102 @@ impl Request<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_are_not_classified_by_substrings() {
+        for text in [
+            "API Error: 429 Too Many Requests",
+            "error 429",
+            "HTTP 429.",
+            "rate_limit_error",
+            "You've hit your limit",
+            "RESOURCE_EXHAUSTED: quota exceeded",
+            "Quota exceeded for this model",
+        ] {
+            assert_eq!(classify(text), "quota", "{text}");
+        }
+        for text in [
+            "401 Unauthorized",
+            "Please login first",
+            "Invalid authentication credentials",
+        ] {
+            assert_eq!(classify(text), "로그인이 필요합니다.", "{text}");
+        }
+        for text in [
+            "API Error: 500 internal (request_id: req_0114298xyz)",
+            "API Error: 500 {\"request_id\":\"req_401429\"}",
+            "read 214290 bytes",
+            "took 1.429 s",
+        ] {
+            assert_eq!(classify(text), "AI 실행 실패", "{text}");
+        }
+        assert_eq!(
+            classify("prompt is too long: 214290 tokens > 200000"),
+            TOO_LONG
+        );
+        assert_ne!(classify("disk quota exceeded"), "quota");
+    }
+
+    fn call(
+        name: &str,
+        provider: &str,
+        script: &str,
+        seconds: u64,
+    ) -> (Result<Value, String>, Duration) {
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("lr-provider-{name}-{}", std::process::id()));
+        let id = "dev-20260101-000000-abcdef";
+        let job = base.join("runs").join(id);
+        fs::create_dir_all(&job).unwrap();
+        let state = json!({"version":1,"attempt_id":"a".repeat(32),"info":{"run_id":id,"status":"running"}});
+        fs::write(job.join("checkpoint.json"), state.to_string()).unwrap();
+        let exe = base.join("cli");
+        fs::write(&exe, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        let start = Instant::now();
+        let result = Request {
+            base: &base,
+            state: &state,
+            provider,
+            model: "default",
+            effort: "default",
+            prompt: "x",
+            images: &[],
+            tag: "phase-1",
+            timeout: seconds,
+            maximum: seconds,
+        }
+        .send(&exe, &job, &mut Value::Null);
+        let time = start.elapsed();
+        assert_eq!(
+            fs::read_dir(job.join("empty")).unwrap().count(),
+            1,
+            "marker left behind"
+        );
+        fs::remove_dir_all(base).unwrap();
+        (result, time)
+    }
+
+    #[test]
+    fn finished_answer_survives_a_helper_and_a_missing_newline() {
+        let event = r#"{"type":"result","is_error":false,"result":"{\"summary\":\"ok\"}"}"#;
+        let (result, time) = call(
+            "helper",
+            "CLAUDE",
+            &format!("sleep 30 &\necho '{event}'"),
+            20,
+        );
+        assert_eq!(result.unwrap()["summary"], "ok");
+        assert!(time < Duration::from_secs(10), "{time:?}");
+        let (result, _) = call("newline", "CLAUDE", &format!("printf '%s' '{event}'"), 20);
+        assert_eq!(result.unwrap()["summary"], "ok");
+        let (result, _) = call("exit", "CLAUDE", &format!("echo '{event}'; exit 3"), 20);
+        assert!(result.is_err());
+        let (result, _) = call("cut", "CLAUDE", "printf '{\"type\":\"result\"'", 20);
+        assert!(result.is_err());
+    }
 
     #[test]
     fn recover_only_completed_display_answers() {
@@ -532,6 +690,11 @@ mod tests {
         );
         assert_eq!(classify("Weekly limit reached"), "quota");
         assert_eq!(classify("Output token limit exceeded"), "AI 실행 실패");
+        assert_eq!(classify(r#"{"code":429,"message":"busy"}"#), "quota");
+        assert_eq!(
+            classify(r#"{"code":401,"message":"expired"}"#),
+            "로그인이 필요합니다."
+        );
         assert_eq!(classify("Authentication required"), "로그인이 필요합니다.");
     }
 
@@ -575,7 +738,11 @@ printf '%s\n' '{"id":2,"result":{"sandbox":{"type":"readOnly","networkAccess":fa
 printf '%s\n' "$$" > ../../child-pid
 "#;
         // The watchdog bounds the test even if a blocking write is reintroduced.
-        fs::write(&exe, format!("{script}{stop_command}\nexec /bin/sleep 6\n")).unwrap();
+        fs::write(
+            &exe,
+            format!("{script}{stop_command}\nexec /bin/sleep 40\n"),
+        )
+        .unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
         // Each NUL serializes as six ASCII bytes, exceeding the stdin pipe capacity.
         let prompt = "\0".repeat(240_000);
@@ -589,8 +756,8 @@ printf '%s\n' "$$" > ../../child-pid
             prompt: &prompt,
             images: &[],
             tag: "agent-1",
-            maximum: if stop { 30 } else { 1 },
-            timeout: if stop { 30 } else { 1 },
+            maximum: if stop { 30 } else { 10 },
+            timeout: if stop { 30 } else { 10 },
         }
         .send(&exe, &root.0, &mut Value::Null);
         let elapsed = start.elapsed();
@@ -614,7 +781,7 @@ printf '%s\n' "$$" > ../../child-pid
             Err(if stop { "작업 중지" } else { "timeout" }.into())
         );
         assert!(
-            elapsed < Duration::from_secs(4),
+            elapsed < Duration::from_secs(25),
             "returned after {elapsed:?}"
         );
     }

@@ -11,11 +11,7 @@ use std::sync::LazyLock;
 
 pub(super) static RUN_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\Adev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}\z").unwrap());
-pub(super) static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"
-).unwrap()
-});
+pub(super) use crate::rules::SECRET;
 
 pub(super) fn hex(value: &str, length: usize) -> bool {
     value.len() == length
@@ -341,36 +337,10 @@ pub(super) fn upgrade(base: &Path, suffix: &str, output: &mut dyn Write) -> Repl
 }
 
 fn allowed_change(key: &str, agent: bool) -> bool {
-    static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:\A|/)(?:[^/]*(?:secret|credential|password|private[_-]?key|token)[^/]*|google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)(?:/|\z)").unwrap()
-    });
-    static AGENT_PART: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\A[\pL\pN_][\pL\pN ._@+-]*\z").unwrap());
-    static SOURCE_PART: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_][A-Za-z0-9_.@+-]*\z").unwrap());
-    static SOURCE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake)\z").unwrap()
-    });
-    static AGENT_EXT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?i)\.(?:csv|tsv|jsonl|pdf|xlsx|pptx|docx|png|jpe?g|webp|gif|wav|mp3|mp4|zip|log)\z",
-        )
-        .unwrap()
-    });
-    let name = key.rsplit('/').next().unwrap_or("");
-    let part = if agent { &*AGENT_PART } else { &*SOURCE_PART };
-    if key.len() > 180 || SENSITIVE.is_match(key) || !key.split('/').all(|p| part.is_match(p)) {
-        return false;
-    }
     if agent {
-        SOURCE.is_match(key) || AGENT_EXT.is_match(key)
+        crate::rules::deliverable(key)
     } else {
-        !matches!(name, "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock")
-            && (SOURCE.is_match(key)
-                || matches!(
-                    name,
-                    "Makefile" | "Dockerfile" | "Gemfile" | "Info.plist" | "go.mod" | "go.sum"
-                ))
+        crate::rules::project(key)
     }
 }
 

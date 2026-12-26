@@ -39,6 +39,10 @@ impl Row {
                     .map(|t| t.timestamp())
             })
             .filter(|n| *n > 0);
+        // A plan reported above 100% is exhausted, not unknown.
+        let remaining = remaining
+            .min(100.)
+            .max(if remaining >= -100. { 0. } else { remaining });
         ((0. ..=100.).contains(&remaining) && reset.is_none_or(|n| n > now)).then(|| Self {
             group: group.into(),
             window: window.into(),

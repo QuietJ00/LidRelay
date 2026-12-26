@@ -151,7 +151,9 @@ fn probe(
         };
         let filtered: Files = files
             .iter()
-            .filter(|(p, _)| matches_regex(r"(?i)\.(?:html|m?js|css|json|svg|txt)\z", p))
+            .filter(|(p, _)| {
+                matches_regex(r"(?i)\.(?:html|m?js|css|json|geojson|csv|tsv|svg|txt)\z", p)
+            })
             .map(|(p, v)| (p.clone(), v.clone()))
             .collect();
         let mut cmd = process::python(base, "browser-runtime", "web_probe.py")?;
@@ -163,7 +165,7 @@ fn probe(
         }
         (
             cmd,
-            json!({"entry":entry,"files":filtered,"steps":steps}),
+            json!({"entry":entry,"files":filtered,"steps":steps,"assets":s["source_assets"]}),
             70,
         )
     } else if trusted_worker && ready != "browser-runtime" {
@@ -664,6 +666,9 @@ pub(super) fn review_samples(base: &Path, job: &Path, s: &mut Value) -> Result<(
                     "revise"
                 });
                 report["observations"] = json!(observations);
+                if s["kind"] == "run" {
+                    report["snapshot"] = s["visual_samples"].clone();
+                }
                 report["fixes"] = json!(fixes);
             }
         }

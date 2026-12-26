@@ -241,16 +241,10 @@ pub(super) fn extension_request(
     let mut request = json!({"tool": "browser", "steps": steps, "method": "GET"});
     if let Some(file) = action.get("file") {
         let name = file.as_str().ok_or("잘못된 HTML 경로입니다.")?;
-        let sensitive = rx!(
-            r"(?i)(?:^|/)(?:[^/]*(?:secret|credential|password|private[_-]?key|token)[^/]*|google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)(?:/|$)"
-        );
         if name.len() > 180
             || !name.ends_with(".html")
             || action.get("url").is_some()
-            || sensitive.is_match(name)
-            || !name
-                .split('/')
-                .all(|part| rx!(r"\A[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*\z").is_match(part))
+            || !crate::rules::scope(name)
         {
             return Err("잘못된 HTML 경로입니다.".into());
         }

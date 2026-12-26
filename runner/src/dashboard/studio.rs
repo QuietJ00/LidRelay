@@ -56,6 +56,18 @@ fn remember(dir: &Path, requests: impl IntoIterator<Item = String>) -> Reply<()>
     atomic_json(&path, &json!(seen)).map_err(|_| PROJECT_ERROR.into())
 }
 
+/// A restart or a crash ends the queue worker while requests still wait.
+pub(super) fn revive(base: &Path, root: &str) {
+    let Ok(dir) = inbox_dir(base, root) else {
+        return;
+    };
+    let waiting = read_rows(&dir.join("inbox.json"))
+        .is_ok_and(|rows| rows.first().is_some_and(|row| row["state"] != "error"));
+    if waiting {
+        let _ = wake(base, &dir, root);
+    }
+}
+
 fn wake(base: &Path, dir: &Path, root: &str) -> Reply<()> {
     let Some(probe) = lock(&dir.join("inbox.json.worker"), true).map_err(|_| PROJECT_ERROR)? else {
         return Ok(());

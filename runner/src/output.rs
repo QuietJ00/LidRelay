@@ -30,21 +30,8 @@ pub(crate) fn artifact_limit(s: &Value) -> usize {
     }
 }
 const MAX_BYTES: usize = 32 * 1024 * 1024;
-const SOURCE: &str = "rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake";
-const MEDIA: &str = "csv tsv jsonl pdf xlsx pptx docx png jpg jpeg webp gif wav mp3 mp4 zip log";
 static RUN: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\Adev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}\z"));
-static SECRET: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-    regex::bytes::Regex::new(r"(?-u:-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,})").unwrap()
-});
-static SENSITIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    re(
-        r"(?i)(?:secret|credential|password|private[_-]?key|token)|\A(?:google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)\z",
-    )
-});
-static AGENT_COMPONENT: LazyLock<regex::Regex> =
-    LazyLock::new(|| re(r"\A[\p{L}\p{N}_][\p{L}\p{N} ._@+\-]*\z"));
-static SOURCE_COMPONENT: LazyLock<regex::Regex> =
-    LazyLock::new(|| re(r"\A[A-Za-z0-9_][A-Za-z0-9_.@+\-]*\z"));
+use crate::rules::{SECRET_BYTES as SECRET, SENSITIVE};
 static REF: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\AR[0-9]+\.txt\z"));
 static DRAFT: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\Acandidate-[A-Za-z0-9-]+\z"));
 
@@ -129,30 +116,10 @@ fn job(base: &Path, s: &Value) -> Result<PathBuf> {
 }
 
 fn output_path(name: &str, agent: bool) -> bool {
-    if name.is_empty()
-        || name.len() > 180
-        || name.split('/').any(|part| {
-            SENSITIVE.is_match(part)
-                || !(if agent {
-                    &AGENT_COMPONENT
-                } else {
-                    &SOURCE_COMPONENT
-                })
-                .is_match(part)
-        })
-    {
-        return false;
-    }
-    let extension = ext(name);
     if agent {
-        word(SOURCE, &extension) || word(MEDIA, &extension)
+        crate::rules::deliverable(name)
     } else {
-        (word(SOURCE, &extension)
-            || word(
-                "Makefile Dockerfile Gemfile Info.plist go.mod go.sum",
-                leaf(name),
-            ))
-            && !word("package-lock.json pnpm-lock.yaml yarn.lock", leaf(name))
+        crate::rules::project(name)
     }
 }
 

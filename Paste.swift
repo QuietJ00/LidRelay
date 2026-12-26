@@ -198,39 +198,67 @@ struct RequestEditor: NSViewRepresentable {
 }
 
 struct SourceFolder {
+    let excluded: [String]
     let payload: Data
     let names: [String]
     init(_ folder: URL) throws {
         let root = folder.resolvingSymlinksInPath().standardizedFileURL
         let keys: Set<URLResourceKey> = [.isPackageKey,.isDirectoryKey,.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey]
+        var readFailed = false
         guard let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles]) else { throw CocoaError(.fileReadNoPermission) }
+            options: [.skipsHiddenFiles], errorHandler: { _,_ in readFailed = true; return false }) else { throw CocoaError(.fileReadNoPermission) }
         var sources = [String:String](), size = 0
-        let extensions = Set("rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake".split(separator:" ").map(String.init))
+        var omitted = [String](), assets = [String:Int](), bytesByName = [String:Data](), assetSize = 0
+        let binary = Set("tflite onnx wasm mp4 webm mp3 wav jpg jpeg png webp gif woff woff2 zip".split(separator:" ").map(String.init))
+        let extensions = Set("rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake csv tsv geojson sha256 command svg".split(separator:" ").map(String.init))
         for case let url as URL in items {
             let name = url.lastPathComponent
             let info = try url.resourceValues(forKeys: keys)
-            if info.isDirectory == true && url.pathExtension.lowercased() != "xcodeproj" && (info.isPackage == true || ["app","framework","bundle","xcarchive","xcassets","xcuserdata","xcworkspace"].contains(url.pathExtension.lowercased())) {
-                items.skipDescendants()
+            let canonical = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent(name).path
+            guard canonical.hasPrefix(root.path + "/") else { throw CocoaError(.fileReadCorruptFile) }
+            let relative = String(canonical.dropFirst(root.path.count+1)).precomposedStringWithCanonicalMapping
+            let ext = url.pathExtension.lowercased()
+            guard info.isSymbolicLink != true, relative.utf8.count <= 180,
+                  name.precomposedStringWithCanonicalMapping.range(of: #"^[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*$"#,options:.regularExpression) != nil,
+                  name.lowercased().range(of: #"secret|credential|password|private[_-]?key|token|^(vendor|node_modules|dist|build|coverage|fixtures_private|google-services.json|package-lock.json|pnpm-lock.yaml|yarn.lock)$"#,options:.regularExpression) == nil
+            else { omitted.append(relative); items.skipDescendants(); continue }
+            if info.isDirectory == true {
+                if ext != "xcodeproj" && (info.isPackage == true || ["app","framework","bundle","xcarchive","xcassets","xcuserdata","xcworkspace"].contains(ext)) {
+                    omitted.append(relative + "/"); items.skipDescendants()
+                }
                 continue
             }
-            guard info.isSymbolicLink != true, name.range(of: #"^[a-zA-Z0-9_][a-zA-Z0-9_.@+-]*$"#, options:.regularExpression) != nil,
-                name.lowercased().range(of: #"secret|credential|password|private[_-]?key|token|^(vendor|node_modules|dist|build|coverage|fixtures_private|google-services.json|package-lock.json|pnpm-lock.yaml|yarn.lock)$"#,options:.regularExpression) == nil
-            else { items.skipDescendants(); continue }
-            guard info.isRegularFile == true, extensions.contains(url.pathExtension.lowercased()) || ["Gemfile","Dockerfile","Makefile","Info.plist","go.mod","go.sum"].contains(name) else { continue }
-            let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
-            guard resolved.hasPrefix(root.path + "/") else { continue }
-            let relative = String(resolved.dropFirst(root.path.count+1))
-            guard relative.utf8.count <= 180 else { continue }
-            size += info.fileSize ?? 0
-            guard sources.count < 2000, size <= 12*1024*1024 else { throw CocoaError(.fileReadTooLarge) }
+            let isAsset = binary.contains(ext)
+            guard info.isRegularFile == true, isAsset || extensions.contains(ext) || ["Gemfile","Dockerfile","Makefile","Info.plist","go.mod","go.sum"].contains(name),
+                  url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(root.path + "/")
+            else { omitted.append(relative); continue }
+            guard sources[relative] == nil, assets[relative] == nil else { throw CocoaError(.fileReadCorruptFile) }
+            guard sources.count + assets.count < 2000, (info.fileSize ?? 0) <= 512*1024*1024 - assetSize else { throw CocoaError(.fileReadTooLarge) }
             let bytes = try Data(contentsOf:url)
-            guard let text = String(data: bytes,encoding:.utf8), !bytes.contains(0) else { continue }
-            guard text.range(of:#"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"#,options:.regularExpression) == nil else { throw CocoaError(.fileReadNoPermission) }
+            if isAsset {
+                assetSize += bytes.count
+                guard assetSize <= 512*1024*1024 else { throw CocoaError(.fileReadTooLarge) }
+                assets[relative] = bytes.count
+                bytesByName[relative] = bytes
+                continue
+            }
+            size += bytes.count
+            guard size <= 12*1024*1024 else { throw CocoaError(.fileReadTooLarge) }
+            let text = String(decoding: bytes, as: UTF8.self)
+            guard text.utf8.elementsEqual(bytes), !bytes.contains(0) else { omitted.append(relative); continue }
+            guard text.range(of:#"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?<![A-Za-z0-9])sk-|(?:\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"#,options:.regularExpression) == nil else { throw CocoaError(.fileReadNoPermission) }
             sources[relative] = text
         }
+        guard !readFailed else { throw CocoaError(.fileReadNoPermission) }
         guard !sources.isEmpty else { throw CocoaError(.fileReadUnsupportedScheme) }
-        names = sources.keys.sorted()
-        payload = try JSONEncoder().encode(sources)
+        excluded = omitted.sorted()
+        names = (Array(sources.keys) + Array(assets.keys)).sorted()
+        let order = assets.keys.sorted()
+        var data = try JSONSerialization.data(withJSONObject:["sources":sources,"assets":order.map { [$0, assets[$0]!] as [Any] }])
+        guard data.count <= 32*1024*1024, data.count + assetSize + 5 <= 512*1024*1024 else { throw CocoaError(.fileReadTooLarge) }
+        data.insert(contentsOf: Data("LR2\n".utf8), at: 0)
+        data.append(10)
+        for path in order { data.append(bytesByName[path]!) }
+        payload = data
     }
 }

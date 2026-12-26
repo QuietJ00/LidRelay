@@ -348,7 +348,7 @@ fn document_layout_and_source_bundle_checkpoints() {
     let dir = fixture.0.join("input-folder").join("0");
     fsutil::ensure_dir(&dir).unwrap();
     let bundle = dir.join("folder.mp-source.txt");
-    let sources = json!({"src/main.rs":"fn main() {}","안내.md":"ignored fixture"});
+    let sources = json!({"src/main.rs":"fn main() {}","../안내.md":"ignored fixture"});
     fs::write(&bundle, sources.to_string()).unwrap();
     let ctx = fixture
         .context(&[("LIDRELAY_SOURCE", bundle.to_str().unwrap())])
@@ -435,4 +435,65 @@ fn indexed_deck_after_previous_extracts_uses_right_reference() {
     packet::merge_refs(&mut next, &job, &new, &old, &parent).unwrap();
     assert_eq!(next["slide_ref"], "R2");
     assert_eq!(fs::read(job.join("refs/R2")).unwrap(), b"new");
+}
+
+#[test]
+fn folder_payload_is_lossless_and_rejects_partial_assets() {
+    let fixture = Fixture::new();
+    let dir = fixture.0.join("input-folder").join("0");
+    fsutil::ensure_dir(&dir).unwrap();
+    let bundle = dir.join("folder.mp-source.txt");
+    let ctx = fixture
+        .context(&[("LIDRELAY_SOURCE", bundle.to_str().unwrap())])
+        .unwrap();
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/project_bundle.py");
+    assert!(std::process::Command::new("python3")
+        .args(["-I", "-B"])
+        .arg(script)
+        .arg(&bundle)
+        .status()
+        .unwrap()
+        .success());
+    let bytes = fs::read(&bundle).unwrap();
+    fs::write(&bundle, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(fixture.receive(agent_packet(), &ctx).is_err());
+    fs::write(&bundle, &bytes).unwrap();
+    let id = fixture.receive(agent_packet(), &ctx).unwrap();
+    let (job, state) = fixture.checkpoint(&id);
+    assert_eq!(state["original"]["자료/측정 결과.csv"], "a,b");
+    assert_eq!(
+        state["source_assets"]["app/model.tflite"]["sha"],
+        fsutil::sha(&[0, 1, 2])
+    );
+    assert_eq!(fs::read(job.join("assets/1")).unwrap(), [3, 4]);
+    assert_eq!(
+        state["turn_files"],
+        json!(["소스 폴더 · 5개", "제외 1개 · notes.pdf"])
+    );
+    for bad in ["../a.mp4", "secret/a.mp4", "x.pem", "/x.png"] {
+        fs::write(
+            &bundle,
+            format!(
+                "LR2\n{}\nabc",
+                json!({"sources":{"a.js":"hi"},"assets":[[bad,3]]})
+            ),
+        )
+        .unwrap();
+        assert!(fixture.receive(agent_packet(), &ctx).is_err());
+    }
+}
+#[test]
+fn restore_missing_assets_without_overwriting_edits() {
+    let prior = json!({"kind":"run","project":"소스 폴더","original":{"app.js":"a","STATUS.md":"old"},"files":{"app.js":"edited","STATUS.md":"current"}});
+    let mut next = prior.clone();
+    let mut input = json!({"kind":"run","original":{"app.js":"a","STATUS.md":"other","측정.csv":"rows"},"source_assets":{"a.mp4":{"id":0}}});
+    project::supplement(&mut next, &input).unwrap();
+    assert_eq!(next["files"]["app.js"], "edited");
+    assert_eq!(next["files"]["STATUS.md"], "current");
+    assert_eq!(next["files"]["attached-original/STATUS.md"], "other");
+    assert_eq!(next["files"]["측정.csv"], "rows");
+    assert!(project::supplement(&mut next, &input).is_err());
+    input["original"]["app.js"] = json!("wrong");
+    assert!(project::supplement(&mut prior.clone(), &input).is_err());
 }

@@ -164,7 +164,11 @@ fn ranked_at(
         return Vec::new();
     };
 
-    let task = s["task"].as_str().unwrap_or_default();
+    // A follow-up carries the earlier conversation in "task". Choose by the new request.
+    let task = s["turn_text"]
+        .as_str()
+        .or_else(|| s["task"].as_str())
+        .unwrap_or_default();
     let length = task.chars().count();
     let lower = task.to_lowercase();
     let contains = |terms: &[&str]| terms.iter().any(|term| lower.contains(term));

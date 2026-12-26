@@ -1,10 +1,10 @@
 use crate::{
-    agent, check, context, job_path, lock, nonce, output, pipeline, provider, read_json, routing,
-    save, settings, valid_id,
+    agent, check, context, job_path, liveness, lock, nonce, output, pipeline, provider, read_json,
+    routing, save, settings, valid_id,
 };
 use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Value};
-use std::{io, path::Path, thread, time::Duration};
+use std::{path::Path, thread, time::Duration};
 
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -115,8 +115,10 @@ fn auto_wait(base: &Path, s: &mut Value, exhausted: &[&str]) -> Result<(), Strin
         exhausted,
         |state| save(base, state),
         |seconds| {
+            // Instant stops while the Mac sleeps. A quota resets on wall-clock time.
+            let until = Utc::now().timestamp() + seconds as i64;
             let start = std::time::Instant::now();
-            while start.elapsed().as_secs() < seconds {
+            while Utc::now().timestamp() < until && start.elapsed().as_secs() < seconds {
                 check(base, &control)?;
                 thread::sleep(Duration::from_millis(350));
             }
@@ -185,6 +187,7 @@ pub fn ask(
     if s["credit_blocked"].is_object() {
         last = provider::CREDIT_REQUIRED.into();
     }
+    let mut ordinary = None;
     loop {
         let routes = routing::routes(base, s, phase, images, exclude);
         let mut exhausted = Vec::new();
@@ -369,10 +372,16 @@ pub fn ask(
                         if let Some(reset) = routing::cached_reset(base, key) {
                             s["resets"][key] = reset.into();
                         }
+                    } else {
+                        ordinary = Some(err.clone());
                     }
                 }
             }
-            routing::record(base, &row, routing::sample_phase(s, phase));
+            // An exhausted plan or a signed-out CLI says nothing about answer quality.
+            if !matches!(&result, Err(e) if matches!(e.as_str(), "quota" | "사용량 한도" | "로그인이 필요합니다." | "작업 중지" | provider::CREDIT_REQUIRED))
+            {
+                routing::record(base, &row, routing::sample_phase(s, phase));
+            }
             s["info"]["stages"][n - 1] = row;
             save(base, s)?;
             if result.is_ok() {
@@ -381,6 +390,12 @@ pub fn ask(
         }
         if exhausted.is_empty() {
             return Err(last);
+        }
+        // Waiting for one provider's quota would hide why the others failed.
+        if s["auto_wait"].is_null() {
+            if let Some(error) = ordinary {
+                return Err(error);
+            }
         }
         auto_wait(base, s, &exhausted)?;
     }
@@ -415,18 +430,31 @@ fn start_state(s: &mut Value, keep_quota: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn worker_exited(s: &Value) -> bool {
-    s["worker_pid"]
-        .as_i64()
-        .and_then(|pid| libc::pid_t::try_from(pid).ok())
-        .filter(|&pid| pid > 0)
-        .is_some_and(|pid| {
-            let result = unsafe { libc::kill(pid, 0) };
-            result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-        })
+/// A job that cannot start must say why. Otherwise it stays queued with no way to
+/// resume, stop or delete it.
+pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
+    let result = start(base, args);
+    if let (Err(error), Some(id)) = (&result, args.first().filter(|v| valid_id(v))) {
+        let job = base.join("runs").join(id);
+        if job.canonicalize().ok().as_ref() == Some(&job) {
+            if let Ok(_guard) = lock(&job.join("run.lock"), true) {
+                if let Ok(mut s) = read_json(&job.join("checkpoint.json")) {
+                    if s["info"]["run_id"] == *id && s["info"]["status"] == "queued" {
+                        failure(&mut s, error);
+                        if s["attempt_id"].is_null() {
+                            s["attempt_id"] = nonce().unwrap_or_default().into();
+                        }
+                        s["info"]["finished_utc"] = now().into();
+                        let _ = crate::save(base, &s);
+                    }
+                }
+            }
+        }
+    }
+    result
 }
 
-pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
+fn start(base: &Path, args: &[String]) -> Result<(), String> {
     let id = args
         .first()
         .filter(|v| valid_id(v))
@@ -454,15 +482,22 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
         }
     }
     let status = s["info"]["status"].as_str();
-    let stale = matches!(status, Some("running" | "waiting_reset")) && worker_exited(&s);
+    let stale = matches!(status, Some("running" | "waiting_reset"))
+        && liveness::worker_exited(&s, &job.join("checkpoint.json"));
+    // We hold the run lock, so a call that is still running has lost its worker.
+    liveness::stop_orphans(&job);
     let mut keep_quota = stale && status == Some("waiting_reset");
     if args.get(1).map(String::as_str) == Some("--attempt") {
         let token = args.get(2).ok_or("실행 ID 오류")?;
-        if s["attempt_id"] != *token
+        if (!s["attempt_id"].is_null() && s["attempt_id"] != *token)
             || (!s["authorized"].is_null() && !(stale && s["authorized"]["tool"] == "homebrew"))
             || !s["inflight"].is_null()
             || !s["active_command"].is_null()
-            || !(stale || matches!(status, Some("interrupted" | "failed" | "paused_quota")))
+            || !(stale
+                || matches!(
+                    status,
+                    Some("interrupted" | "failed" | "paused_quota" | "queued")
+                ))
         {
             return Ok(());
         }
@@ -486,6 +521,13 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
                 .ok_or("시간 오류")?;
         }
         keep_quota |= status == Some("paused_quota");
+        // Without a known future reset, one attempt is the only way to notice that
+        // the plan recovered.
+        let current = Utc::now().timestamp();
+        let known = s["resets"].clone();
+        if let Some(quota) = s["quota"].as_object_mut() {
+            quota.retain(|key, _| known[key].as_i64().is_some_and(|reset| reset > current));
+        }
         s["auto_wait"] = max.into();
         let info = s["info"].as_object_mut().ok_or("상태 정보 오류")?;
         info.remove("wait_deadline");
@@ -510,6 +552,12 @@ pub fn resume(base: &Path, args: &[String]) -> Result<(), String> {
             .clone();
         s["installing_items"] = json!(items);
         s["installing_upgrades"] = s["authorized"]["upgrades"].clone();
+    }
+    if matches!(
+        s["collaboration"]["status"].as_str(),
+        Some("planning" | "analyzing")
+    ) {
+        s["collaboration"]["status"] = "fallback".into();
     }
     start_state(&mut s, keep_quota)?;
     save(base, &s)?;

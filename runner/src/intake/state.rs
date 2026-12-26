@@ -20,9 +20,7 @@ pub(super) fn secret(text: &str) -> bool {
 }
 
 fn secrets() -> &'static regex::Regex {
-    re!(
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"
-    )
+    &crate::rules::SECRET
 }
 
 pub(super) fn clean(text: &str, limit: usize) -> String {

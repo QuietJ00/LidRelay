@@ -1,5 +1,4 @@
 use super::{flag, list, models};
-use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,19 +6,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
-use std::sync::LazyLock;
 
 const MAX_SCOPE: usize = 12_000;
 const MAX_MANIFEST: u64 = 32 * 1024 * 1024;
-static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,})").unwrap()
-});
-static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:secret|credential|password|private[_-]?key|token)|^(?:google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)$").unwrap()
-});
-static SOURCE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake)$").unwrap()
-});
+use crate::rules::SECRET;
 
 fn safe_component(name: &str) -> bool {
     name.bytes()
@@ -35,20 +25,7 @@ pub(super) fn safe_tag(tag: &str) -> bool {
 }
 
 fn safe_path(path: &str) -> bool {
-    let basename = path.rsplit('/').next().unwrap_or_default();
-    path.len() <= 180
-        && path
-            .split('/')
-            .all(|part| safe_component(part) && !SENSITIVE.is_match(part))
-        && (SOURCE.is_match(basename)
-            || matches!(
-                basename,
-                "Makefile" | "Dockerfile" | "Gemfile" | "Info.plist" | "go.mod" | "go.sum"
-            ))
-        && !matches!(
-            basename,
-            "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock"
-        )
+    crate::rules::project(path)
 }
 
 pub(super) fn clean_note(text: &str, limit: usize) -> String {

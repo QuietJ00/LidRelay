@@ -20,7 +20,15 @@ pub(super) fn run_ids(base: &Path) -> Reply<Vec<String>> {
 }
 
 pub(super) fn snapshot(base: &Path, id: &str) -> Reply<Value> {
-    let mut state = read_json(&job(base, id)?.join("checkpoint.json"))?;
+    read_snapshot(base, id, false)
+}
+pub(super) fn locked_snapshot(base: &Path, id: &str, _held: &fs::File) -> Reply<Value> {
+    read_snapshot(base, id, true)
+}
+fn read_snapshot(base: &Path, id: &str, held: bool) -> Reply<Value> {
+    let dir = job(base, id)?;
+    let path = dir.join("checkpoint.json");
+    let mut state = read_json(&path)?;
     if state["info"]["run_id"] != id {
         return Err("체크포인트 ID 불일치".into());
     }
@@ -28,19 +36,28 @@ pub(super) fn snapshot(base: &Path, id: &str) -> Reply<Value> {
         string(&state["info"]["status"]),
         "running" | "waiting_reset"
     ) {
-        if let Some(pid) = state["worker_pid"]
-            .as_i64()
-            .and_then(|pid| libc::pid_t::try_from(pid).ok())
-            .filter(|&pid| pid > 0)
-        {
-            if unsafe { libc::kill(pid, 0) } == -1
-                && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-            {
-                state["info"]["status"] = json!("interrupted");
-            }
+        if crate::liveness::worker_exited(&state, &path) {
+            state["info"]["status"] = json!("interrupted");
+        }
+    } else if state["info"]["status"] == "queued" && unstarted(&dir, &path, held) {
+        state["info"]["status"] = json!("interrupted");
+        if state["attempt_id"].is_null() {
+            // The job never started, so it has no attempt yet. Resuming needs a stable token.
+            state["attempt_id"] = json!(sha(id)[..32]);
         }
     }
     Ok(state)
+}
+
+/// A worker takes the run lock at once and keeps it. Nobody holding the lock a minute
+/// after submission means that the launch was lost, for example by a restart.
+fn unstarted(dir: &Path, checkpoint: &Path, held: bool) -> bool {
+    let waited = std::fs::metadata(checkpoint)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok());
+    waited.is_some_and(|t| t.as_secs() > 60)
+        && (held || lock(&dir.join("run.lock"), true).is_ok_and(|lock| lock.is_some()))
 }
 
 pub(super) fn visual_unconfirmed(info: &Value) -> bool {
@@ -513,7 +530,7 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
             let name = stage_name(string(&r["stage"]));
             json!({"name":name,"cycle":either(&r["cycle"],&json!(1)),
                "provider":either(&r["actual"],either(&r["provider_attempted"],&json!("—"))),
-               "model":display(&r["model_requested"]),"effort":r["effort"].as_str(),"usage":r["usage"].as_array(),"skills":r["skills"],"helpers":r["helpers"],
+               "model":display(super::stage_model(r)),"effort":r["effort"].as_str(),"usage":r["usage"].as_array(),"skills":r["skills"],"helpers":r["helpers"],
                "capabilityWarning":r["capability_warning"],
                "status":if status == "retry_exhausted" { "재시도 한도" } else { label(status) },
                "duration":duration,"retries":ruby_array(&r["retries"]).len()})

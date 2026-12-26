@@ -5,7 +5,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 mod cycle;
 mod document;
@@ -295,38 +294,10 @@ fn validate_files(files: &Files) -> Result<()> {
     Ok(())
 }
 
-static SENSITIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?i)secret|credential|password|private[_-]?key|token|\A(?:google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)\z").unwrap()
-});
-static SOURCE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake)\z").unwrap()
-});
-static SECRET: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,})").unwrap()
-});
+use crate::rules::{SECRET, SENSITIVE};
 
-fn safe_scope(path: &str) -> bool {
-    !path.is_empty()
-        && path.split('/').all(|part| {
-            part.bytes()
-                .next()
-                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.@+-".contains(&b))
-                && !SENSITIVE.is_match(part)
-        })
-}
 fn safe_path(path: &str) -> bool {
-    let name = leaf(path);
-    path.len() <= 180
-        && safe_scope(path)
-        && !matches!(name, "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock")
-        && (SOURCE.is_match(path)
-            || matches!(
-                name,
-                "Makefile" | "Dockerfile" | "Gemfile" | "Info.plist" | "go.mod" | "go.sum"
-            ))
+    crate::rules::project(path)
 }
 fn valid_text(text: &str) -> bool {
     !text.contains('\0') && !SECRET.is_match(text)

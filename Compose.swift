@@ -182,8 +182,9 @@ struct ComposeView: View {
     private func attach(_ urls: [URL]) {
         guard !sending, draft.pending == nil else { return }
         if let folder = urls.first(where: { $0.hasDirectoryPath }) {
-            guard model.selected == nil, draft.forkID == nil, urls.count == 1, !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else {
-                message = "새 작업에 소스 폴더 하나를 별도로 첨부하세요."
+            let originalSelection = model.selected
+            guard draft.forkID == nil, urls.count == 1, !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else {
+                message = "소스 폴더 하나를 별도로 첨부하세요."
                 return
             }
             let owner = draft
@@ -191,15 +192,16 @@ struct ComposeView: View {
             Task {
                 do {
                     let source = try await Task.detached(priority:.userInitiated) { try SourceFolder(folder) }.value
-                    guard owner === model.draft, model.selected == nil, !sending, !model.sending,
+                    guard owner === model.draft, model.selected == originalSelection, !sending, !model.sending,
                           draft.pending == nil, draft.forkID == nil else { message = ""; return }
                     let alert = NSAlert()
-                    alert.messageText = "\(folder.lastPathComponent) · 소스 \(source.names.count)개 첨부"
-                    alert.informativeText = "아래 파일의 현재 사본을 사용합니다. 전송 전에 민감한 자료가 없는지 확인하세요. 숨김 파일과 빌드 결과 등은 제외됩니다."
+                    alert.messageText = "\(folder.lastPathComponent) · 파일 \(source.names.count)개"
+                    alert.informativeText = source.excluded.isEmpty ? "숨김 파일 제외 · 민감한 자료가 없는지 확인하세요." : "숨김 파일 외 \(source.excluded.count)개 항목 제외 · 목록을 확인하세요."
                     let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:320,height:140))
                     let list = NSTextView(frame:scroll.bounds)
                     list.isEditable = false
-                    list.string = source.names.joined(separator:"\n")
+                    if originalSelection != nil { alert.informativeText += "\n기존 소스 폴더 작업에서 누락된 자료만 보충합니다." }
+                    list.string = (source.excluded.map { "제외 · " + $0 } + source.names).joined(separator:"\n")
                     scroll.documentView = list
                     scroll.hasVerticalScroller = true
                     alert.accessoryView = scroll
@@ -207,7 +209,7 @@ struct ComposeView: View {
                     alert.addButton(withTitle:"취소")
                     message = ""
                     guard alert.runModal() == .alertFirstButtonReturn, owner === model.draft,
-                          model.selected == nil, !model.sending, draft.pending == nil, draft.forkID == nil,
+                          model.selected == originalSelection, !model.sending, draft.pending == nil, draft.forkID == nil,
                           !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else { return }
                     let url = DraftShelf.root.appendingPathComponent("소스-\(UUID().uuidString.prefix(8)).mp-source.txt")
                     try source.payload.write(to:url,options:.withoutOverwriting)
@@ -235,7 +237,7 @@ struct ComposeView: View {
     private func choose() {
         let picker = NSOpenPanel()
         picker.allowsMultipleSelection = true
-        picker.canChooseDirectories = model.selected == nil
+        picker.canChooseDirectories = draft.forkID == nil
         picker.prompt = "첨부"
         if picker.runModal() == .OK { attach(picker.urls) }
     }
