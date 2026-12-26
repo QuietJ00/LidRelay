@@ -416,7 +416,9 @@ fn menu_groups(rows: &[(&str, Vec<Row>)]) -> Vec<Value> {
                     })
                 })
                 .collect();
-            groups.push(json!({"key":p,"title":title(p,g,false),"rows":rows}));
+            // An empty reply is a failed lookup. The app keeps the last reading and says so.
+            let failed = rows.is_empty();
+            groups.push(json!({"key":p,"title":title(p,g,false),"rows":rows,"stale":failed}));
         }
     }
     groups
@@ -736,6 +738,10 @@ mod tests {
         );
         let groups = menu_groups(&[("CLAUDE", claude), ("CODEX", codex), ("ANTIGRAVITY", agy)]);
         assert_eq!(groups[0]["rows"][0]["reset"], now + 3600);
+        assert!(groups.iter().all(|g| g["stale"] == false));
+        let failed = menu_groups(&[("CODEX", vec![])]);
+        assert_eq!(failed[0]["stale"], true);
+        assert_eq!(failed[0]["rows"], json!([]));
         storage::write(
             &s.base.join("routing.json"),
             br#"{"samples":[1],"quota":{"CODEX":[0,1],"OTHER":[1,2]}}"#,

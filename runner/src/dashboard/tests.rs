@@ -700,3 +700,61 @@ fn search_reads_the_visible_answer_and_decomposed_names() {
         assert_eq!(hits["hits"].as_array().unwrap().len(), 1, "{word}");
     }
 }
+
+#[test]
+fn lost_result_files_are_reported() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "agent_done", true);
+    assert!(f.reply(&["detail", ID], Value::Null)["filesError"].is_null());
+    s["info"]["changes"] = json!({"a.txt": "0".repeat(64)});
+    f.put(ID, &s);
+    let error = f.reply(&["detail", ID], Value::Null)["filesError"].clone();
+    assert!(error.as_str().unwrap().contains("결과 폴더"));
+    let result = result_path(&f.base, ID).unwrap();
+    fs::create_dir_all(result.join("changes")).unwrap();
+    let digest = sha(b"one");
+    fs::write(
+        result.join("run.json"),
+        json!({"run_id":ID,"mode":"agent","changes":{"a.txt":digest,"b.txt":digest}}).to_string(),
+    )
+    .unwrap();
+    fs::write(result.join("changes/a.txt"), b"one").unwrap();
+    let detail = f.reply(&["detail", ID], Value::Null);
+    assert_eq!(detail["files"].as_array().unwrap().len(), 1);
+    assert!(detail["filesError"].as_str().unwrap().contains("1개"));
+    fs::write(result.join("changes/b.txt"), b"one").unwrap();
+    assert!(f.reply(&["detail", ID], Value::Null)["filesError"].is_null());
+}
+
+#[test]
+fn model_history_adds_reported_usage_only() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "agent_done", true);
+    let now = "2026-01-10T00:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    s["info"]["started_utc"] = json!("2026-01-09T00:00:00Z");
+    s["info"]["stages"] = json!([
+        {"actual":"CODEX","model_requested":"m","status":"ok","started_utc":"2026-01-09T00:00:00Z",
+         "finished_utc":"2026-01-09T00:00:30Z","usage":[{"input":100,"cached":40,"output":5},{"input":10,"output":1}]},
+        {"provider_attempted":"CODEX","model_requested":"m","status":"error"},
+        {"actual":"CODEX","model_requested":"m","status":"running"},
+        {"actual":"unknown","model_requested":"m","status":"ok"}]);
+    f.put(ID, &s);
+    // Outside the period, and unreadable.
+    f.job(SECOND, "agent_done", true);
+    fs::create_dir_all(f.dir(THIRD)).unwrap();
+    fs::write(f.dir(THIRD).join("checkpoint.json"), b"{").unwrap();
+    let history = history::report(&f.base, now).unwrap()["history"].clone();
+    assert_eq!(history["runs"], 1);
+    assert_eq!(history["skipped"], 1);
+    assert_eq!(
+        history["models"],
+        json!([{"provider":"CODEX","model":"m","stages":2,"failed":1,"measured":1,
+            "input":110,"cached":40,"output":6,"seconds":30}])
+    );
+    assert!(f.project(json!({"action":"history"}))["history"]["models"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}

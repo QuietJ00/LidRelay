@@ -925,6 +925,7 @@ pub(super) fn dispatch(base: &Path, req: &Value) -> Reply<Value> {
         "suggest" => Ok(
             json!({"suggestions":evidence::suggest(base,&catalog(base)?,string(&req["folder"]))?}),
         ),
+        "history" => history::report(base, chrono::Utc::now()),
         "sync" => sync(base, req),
         "list" => {
             let ids = state::run_ids(base).map_err(|_| PROJECT_ERROR)?;

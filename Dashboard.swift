@@ -7,6 +7,13 @@ struct WindowRow: Codable {
 }
 struct Group: Codable {
     let key:String, title:String, rows:[WindowRow]
+    /// The last lookup failed: `rows` holds the previous reading, or nothing.
+    var stale:Bool? = nil
+    /// Known windows first, then any other limit the provider reports.
+    var ordered:[WindowRow] {
+        let known=["5시간","주간"]
+        return known.compactMap(row)+rows.filter{!known.contains($0.window)}
+    }
     func row(_ w:String)->WindowRow? { rows.first{$0.window==w} }
 }
 struct Job: Equatable, Codable, Identifiable {
@@ -217,7 +224,13 @@ final class Store:ObservableObject {
         }
         else if m=="usage",let g=packet.groups {
             let asked=asked ?? Set(Store.providerKeys),old=groups
-            groups=Store.providerKeys.filter{enabled.contains($0)}.flatMap { k in (asked.contains(k) ? g:old).filter{$0.key==k} }
+            groups=Store.providerKeys.filter{enabled.contains($0)}.flatMap { k -> [Group] in
+                let previous=old.filter{$0.key==k}
+                guard asked.contains(k) else {return previous}
+                let fresh=g.filter{$0.key==k}
+                guard fresh.allSatisfy({$0.stale==true}),previous.contains(where:{!$0.rows.isEmpty}) else {return fresh}
+                return previous.map{Group(key:$0.key,title:$0.title,rows:$0.rows,stale:true)}
+            }
         }
         else {return false}
         last[m]=t;return true

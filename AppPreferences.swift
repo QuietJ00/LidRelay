@@ -385,6 +385,8 @@ private struct EnvironmentEditor: View {
             switchRow("서비스 로고 표시", $installedIcons)
                 .onChange(of:installedIcons) { _, _ in s.update() }
             switchRow("메뉴 막대 간략히 표시", $s.compact)
+            Divider()
+            ModelHistoryView()
         }.toggleStyle(.switch).controlSize(.small)
     }
     private var launchAtLogin: Binding<Bool> {

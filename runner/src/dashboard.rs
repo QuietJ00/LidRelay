@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 mod evidence;
 mod files;
+mod history;
 mod projects;
 mod review;
 mod session;

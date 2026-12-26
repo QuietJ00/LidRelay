@@ -421,6 +421,8 @@ struct ComposeView: View {
                         Button("받아쓰기") {
                             if !draft.pasted.dictate() { message = String(localized: "시스템 설정에서 받아쓰기를 확인하세요") }
                         }
+                        Divider()
+                        TemplateMenu(templates: .shared, text: $draft.text) { message = $0 }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "paperclip").font(.system(size: 13, weight: .medium))

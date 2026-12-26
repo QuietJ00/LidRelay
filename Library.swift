@@ -149,6 +149,7 @@ struct EvidenceExcerpt: Decodable {
     let nextLine: Int?
 }
 struct LibraryReply: Decodable {
+    var history: ModelHistory?
     var ok: Bool?
     var jobsPatch: RowPatch<Conversation>?
     var turnsPatch: RowPatch<Turn>?
@@ -848,6 +849,7 @@ struct StudioView: View {
         Divider()
         if c.finished { Button(c.archived ? "복원" : "보관") { model.archive(c, store: store) } }
         Button("작업 상세") { inspecting = c.job }
+        Button("대화 내보내기…") { Task { await Transcript.export(c, model: model) } }
         if c.finished { Button("여기서 분기") { derive(c, branch: true) } }
         Button("요청 복제") { derive(c, branch: false) }
         Divider()

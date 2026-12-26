@@ -37,6 +37,10 @@ struct DetailBody: View {
                 Divider()
                 ResultFiles(runID:d.id, files:files)
             }
+            if let issue = d.filesError {
+                Label(issue, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             VStack(alignment: .leading, spacing: 7) {
                 if let iso=d.approvedAt,let date=ISO8601DateFormatter().date(from:iso) {

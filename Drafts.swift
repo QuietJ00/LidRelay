@@ -27,8 +27,14 @@ enum DraftShelf {
         return stamp(value)
     }
     static func stamp(_ value: stat) -> String {
+        // The device number changes when a volume is mounted again, so it says nothing about the file.
         return
-            "\(value.st_dev):\(value.st_ino):\(value.st_size):\(value.st_mtimespec.tv_sec):\(value.st_mtimespec.tv_nsec)"
+            "\(value.st_ino):\(value.st_size):\(value.st_mtimespec.tv_sec):\(value.st_mtimespec.tv_nsec)"
+    }
+    /// Stamps saved by earlier versions start with the device number.
+    static func current(_ stamp: String) -> String {
+        let parts = stamp.split(separator: ":", omittingEmptySubsequences: false)
+        return parts.count == 5 ? parts.dropFirst().joined(separator: ":") : stamp
     }
     struct Record: Codable {
         var key: String, text: String, files: [URL], stamps: [String], profile: String, resume: Bool, cursor: Int
@@ -47,10 +53,14 @@ enum DraftShelf {
     static func records() -> [Record] {
         let paths = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         return paths.filter { $0.pathExtension == "json" }.compactMap { url in
-            guard let r = try? JSONDecoder().decode(Record.self, from: Data(contentsOf: url)),
-                path(r.key).lastPathComponent == url.lastPathComponent
-            else { return nil }
-            return r
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            guard let r = try? JSONDecoder().decode(Record.self, from: data) else {
+                // Set it aside. A new draft with the same key must not overwrite what can still be recovered.
+                try? FileManager.default.moveItem(
+                    at: url, to: url.appendingPathExtension("damaged-" + UUID().uuidString.prefix(8)))
+                return nil
+            }
+            return path(r.key).lastPathComponent == url.lastPathComponent ? r : nil
         }
     }
 }
@@ -101,7 +111,7 @@ extension Studio {
                 forkID = r.forkID
                 text = r.text
                 files = r.files
-                stamps = r.stamps
+                stamps = r.stamps.map(DraftShelf.current)
                 resume = r.resume
                 cursor = r.cursor
                 permission = r.permission ?? .manual
