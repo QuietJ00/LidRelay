@@ -146,7 +146,7 @@ struct ResultFiles: View {
                 fileRow(index)
             }
             if files.count > 3 {
-                Button(expanded ? "접기" : "파일 \(files.count-3)개 더 보기") { expanded.toggle() }
+                Button(expanded ? tr("접기") : String(format: tr("파일 %d개 더 보기"), files.count-3)) { expanded.toggle() }
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let issue = transfer.errors[runID] {

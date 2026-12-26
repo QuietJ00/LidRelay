@@ -49,7 +49,7 @@ elif [[ "$action" == --package ]]; then
 else
   # CI cross-compiles the release binary on Intel. Run the test on the host.
   swiftc -D "$flag" -D ENVIRONMENT_CONTRACT -whole-module-optimization -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-    "${sources[@]}" tests/environment-contract.swift tests/dashboard.swift tests/ui-contract.swift -o "$stage/check-environment"
+    "${sources[@]}" tests/environment-contract.swift tests/attachment-contract.swift tests/dashboard.swift tests/ui-contract.swift -o "$stage/check-environment"
   "$stage/check-environment" --check-environment
   cp -R Resources/{ko,en}.lproj "$stage/"
   for language in ko en; do

@@ -243,7 +243,7 @@ struct Panel: View {
                     .measureControl("new")
                     #endif
             }.font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().frame(height: 24)
-            if s.skipped > 0 { Text("읽을 수 없는 작업 \(s.skipped)건").font(.system(size: 11)).foregroundStyle(.orange) }
+            if s.skipped > 0 { Text(String(format: tr("읽을 수 없는 작업 %d건"), s.skipped)).font(.system(size: 11)).foregroundStyle(.orange) }
             if ordered.isEmpty {
                 HStack(spacing: Col.gap) {
                     Image(systemName: "tray").font(.system(size: 11)).frame(width: Col.mark, height: 16)

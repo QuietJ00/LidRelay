@@ -7,7 +7,7 @@ enum ConversationState {
     }
 
     static func canTrash(_ status: String, finished: Bool) -> Bool {
-        finished || status == "failed" || status == "interrupted"
+        finished || ["failed", "interrupted", "paused_quota"].contains(status)
     }
 
     static func hasDraft(_ text: String, hasFiles: Bool, hasReference: Bool, hasFork: Bool) -> Bool {

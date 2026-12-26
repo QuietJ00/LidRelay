@@ -1,6 +1,6 @@
-for status in ["running", "queued", "failed", "interrupted", "waiting_reset", "approval", "unknown"] {
+for status in ["running", "queued", "failed", "interrupted", "paused_quota", "waiting_reset", "approval", "unknown"] {
     precondition(ConversationState.active(status, finished: false) == ["running", "queued"].contains(status))
-    precondition(ConversationState.canTrash(status, finished: false) == ["failed", "interrupted"].contains(status))
+    precondition(ConversationState.canTrash(status, finished: false) == ["failed", "interrupted", "paused_quota"].contains(status))
     precondition(!ConversationState.active(status, finished: true))
 }
 precondition(ConversationState.canTrash("verified", finished: true))

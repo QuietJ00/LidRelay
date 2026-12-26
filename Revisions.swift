@@ -466,7 +466,8 @@ struct ArtifactEditor: View {
         dialog.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-edit" + (ext.isEmpty ? "" : "." + ext)
         guard dialog.runModal() == .OK, let destination = dialog.url else { return }
         do {
-            try (patch?.output() ?? Data(text.utf8)).write(to: destination, options: .withoutOverwriting)
+            // The save panel has already confirmed a replacement.
+            try (patch?.output() ?? Data(text.utf8)).write(to: destination, options: .atomic)
             dismiss()
         } catch { failure = error.localizedDescription }
     }

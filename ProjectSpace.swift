@@ -143,7 +143,7 @@ struct ProjectSpace: View {
                                     HStack(spacing:8) {
                                         VStack(alignment:.leading,spacing:3) {
                                             Text(item.text).fixedSize(horizontal:false,vertical:true)
-                                            Text(item.category == nil ? "사용자 요청 \(item.sources.count)건" : "작업 기록 · " + String((item.sources.first ?? "").suffix(6))).font(.caption).foregroundStyle(.secondary)
+                                            Text(item.category == nil ? String(format: tr("사용자 요청 %d건"), item.sources.count) : "작업 기록 · " + String((item.sources.first ?? "").suffix(6))).font(.caption).foregroundStyle(.secondary)
                                                 .help(item.sources.joined(separator:"\n"))
                                         }
                                         Spacer()
@@ -168,7 +168,7 @@ struct ProjectSpace: View {
                 Text(
                     issue.isEmpty
                         ? (section == 3 ? "\(design.rules.utf8.count) / 2,000 B" : section == 1
-                            ? "\(profile.assets.count+uploads.count) / 128개"
+                            ? "\(profile.assets.count+uploads.count) / 128"
                             : "\((profile.memory+profile.instructions).utf8.count) / 16,000 B") : issue
                 )
                 .font(.caption).foregroundStyle(issue.isEmpty ? Color.secondary : .orange).lineLimit(3).help(issue)

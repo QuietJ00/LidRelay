@@ -31,14 +31,33 @@ private final class ProcessStreams {
     var uploadFailed = false
 }
 
+/// A worker that ends early must fail the upload, not terminate the app with SIGPIPE.
+func uploadPipe() -> Pipe {
+    let pipe = Pipe()
+    _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+    return pipe
+}
+
+/// Lets the person stop a long upload. The receipt check later decides whether it arrived.
+final class UploadControl: @unchecked Sendable {
+    static let shared = UploadControl()
+    private let lock = NSLock()
+    private var process: Process?
+    func begin(_ next: Process) { lock.withLock { process = next } }
+    func end(_ old: Process) { lock.withLock { if process === old { process = nil } } }
+    func cancel() { lock.withLock { if let process, process.isRunning { process.terminate() } } }
+}
+
 func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
     if let data = RelaySession.shared.read(mode, body: body) { return (data,nil) }
     let p=Process(),out=Pipe(),err=Pipe()
     if let error = Endpoint.prepare(p, mode: mode) { return (nil, error) }
-    let input=Pipe()
+    let input=uploadPipe()
     if body != nil {p.standardInput=input} else {p.standardInput=FileHandle.nullDevice}
     p.standardOutput=out;p.standardError=err
     do {try p.run()} catch {return(nil,"실행기 시작 실패")}
+    if mode == "submit" { UploadControl.shared.begin(p) }
+    defer { if mode == "submit" { UploadControl.shared.end(p) } }
     let timeout = ["submit", "download", "upgrade zip"].contains(mode) ? 1800 : (mode == "plan" ? 1850 : (mode == "toolchain" && body.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] }?["install"] != nil ? 930 : (mode == "jobs" ? 18 : 42)))
     DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(timeout)) { [weak p] in
         if let p, p.isRunning { p.terminate() }

@@ -369,7 +369,7 @@ private struct SkillEditor: View {
             return
         }
         let alert = NSAlert()
-        alert.messageText = "\(url.lastPathComponent)을 실행기에 저장할까요?"
+        alert.messageText = String(format: tr("‘%@’ 스킬을 실행기에 저장할까요?"), url.lastPathComponent)
         alert.informativeText = tr("같은 이름의 공용 스킬은 모든 프로젝트에서 교체됩니다. 변경된 내용은 다시 켜야 적용됩니다.")
         alert.addButton(withTitle: tr("가져오기"))
         alert.addButton(withTitle: tr("취소"))

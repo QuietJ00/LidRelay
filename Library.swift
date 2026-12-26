@@ -173,7 +173,7 @@ struct LibraryReply: Decodable {
 func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     try await Task.detached(priority: .userInitiated) {
         let (data, error) = fetch(request["action"] == "toolchain" ? "toolchain" : "projects", body: try JSONEncoder().encode(request))
-        guard let data else { throw Submission.Issue(detail: error ?? "\(Endpoint.hostLabel)에 연결할 수 없습니다.") }
+        guard let data else { throw Submission.Issue(detail: error ?? String(format: tr("%@에 연결할 수 없습니다."), tr(Endpoint.hostLabel))) }
         let reply = try JSONDecoder().decode(LibraryReply.self, from: data)
         if let error = reply.error { throw Submission.Issue(detail: error) }
         return reply
@@ -456,10 +456,10 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "휴지통의 대화 \(trash.count)개를 영구 삭제할까요?"
-        alert.informativeText = "\(Endpoint.hostLabel)의 대화 기록, 첨부 사본과 결과물이 삭제됩니다. 복구할 수 없습니다. 다운로드한 파일은 유지됩니다."
-        alert.addButton(withTitle:"취소")
-        alert.addButton(withTitle:"영구 삭제").hasDestructiveAction = true
+        alert.messageText = String(format: tr("휴지통의 대화 %d개를 영구 삭제할까요?"), trash.count)
+        alert.informativeText = String(format: tr("%@의 대화 기록, 첨부 사본과 결과물이 삭제됩니다. 복구할 수 없습니다. 다운로드한 파일은 유지됩니다."), tr(Endpoint.hostLabel))
+        alert.addButton(withTitle:tr("취소"))
+        alert.addButton(withTitle:tr("영구 삭제")).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return }
         sending = true
         Task {
@@ -539,6 +539,48 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
                 trashNotice(accepted ? "초안이 남아 있습니다. 휴지통에서 대화를 복원하세요." : error.localizedDescription)
             }
             store.refreshAfterChange()
+            await refresh()
+        }
+    }
+    /// The server knows nothing about an unsent draft, so ask here before its project goes away.
+    func removeProject(_ project: ProjectFolder) {
+        let key = "new-" + project.id
+        guard let draft = drafts[key], draft.hasContent || draft.pending != nil else {
+            mutate("removeFolder", folder: project.id)
+            return
+        }
+        guard !sending else { return }
+        guard draft.pending == nil else {
+            trashNotice("전송 대기를 취소한 뒤 삭제하세요.")
+            return
+        }
+        let blocker = moveBlocker(draft, folder: "")
+        let alert = NSAlert()
+        alert.messageText = String(format: tr("‘%@’ 프로젝트에 보내지 않은 초안이 있습니다."), String(project.name.prefix(70)))
+        alert.informativeText = blocker.map(tr) ?? tr("초안을 프로젝트 없는 새 작업으로 옮길 수 있습니다.")
+        alert.addButton(withTitle: tr("취소")).keyEquivalent = "\r"
+        alert.addButton(withTitle: tr("초안을 새 작업으로 옮기고 삭제")).isEnabled = blocker == nil
+        let discard = alert.addButton(withTitle: tr("초안과 함께 삭제"))
+        discard.hasDestructiveAction = true
+        let choice: TrashChoice
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: choice = .move
+        case .alertThirdButtonReturn: choice = .discard
+        default: return
+        }
+        sending = true
+        Task {
+            do {
+                let applied = try await trashThread(key, folder: "", choice: choice) {
+                    try await libraryCall(["action": "removeFolder", "folder": project.id, "thread": "", "name": ""]).ok != false
+                }
+                sending = false
+                if applied { fresh(""); saveNavigation() }
+                else { trashNotice("삭제를 확인하지 못했습니다. 목록을 새로고침하세요.") }
+            } catch {
+                sending = false
+                self.error = error.localizedDescription
+            }
             await refresh()
         }
     }
@@ -833,7 +875,7 @@ struct StudioView: View {
         Button("지침 및 공용 자료…") { settings = f }
         Button("이름 변경") { nameDialog("renameFolder", "프로젝트 이름 변경", f.id, "", f.name) }
         if !model.jobs.contains(where: { $0.folder == f.id }) {
-            Button("빈 프로젝트 삭제", role: .destructive) { model.mutate("removeFolder", folder: f.id) }
+            Button("빈 프로젝트 삭제", role: .destructive) { model.removeProject(f) }.disabled(model.sending)
         }
     }
     private func folderRow(_ f: ProjectFolder, _ list: [Conversation]) -> some View {

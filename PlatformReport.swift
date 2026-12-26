@@ -159,7 +159,7 @@ private struct ProbeRecording: View {
                     let panel = NSSavePanel()
                     panel.nameFieldStringValue = "walkthrough.webm"
                     if panel.runModal() == .OK, let url = panel.url {
-                        do { try clip.write(to: url, options: .withoutOverwriting) }
+                        do { try clip.write(to: url, options: .atomic) }
                         catch let issue { error = issue.localizedDescription }
                     }
                 }.disabled(clip == nil)

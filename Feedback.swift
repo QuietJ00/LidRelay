@@ -32,7 +32,7 @@ import WebKit
         guard range.location != NSNotFound, NSMaxRange(range) <= source.length else { return "" }
         let line = source.substring(to: range.location).reduce(firstLine) { $0 + ($1.isNewline ? 1 : 0) }
         let excerpt = source.substring(with: NSRange(location: range.location, length: min(range.length, 800)))
-        return "\(line)행" + (excerpt.isEmpty ? "" : " · " + excerpt)
+        return String(format: tr("%d행"), line) + (excerpt.isEmpty ? "" : " · " + excerpt)
     }
     func selection(_ tab: PreviewTab) async -> String {
         if let text = editor, tab.browser == nil || tab.showCode {
@@ -40,7 +40,7 @@ import WebKit
         }
         if let pdf, let doc = pdf.document, let page = pdf.currentSelection?.pages.first ?? pdf.currentPage {
             let excerpt = String((pdf.currentSelection?.string ?? "").prefix(800))
-            return "\(doc.index(for:page)+1)페이지" + (excerpt.isEmpty ? "" : " · " + excerpt)
+            return String(format: tr("%d페이지"), doc.index(for:page)+1) + (excerpt.isEmpty ? "" : " · " + excerpt)
         }
         if let web = tab.browser, !tab.showCode {
             return await read("String(window.getSelection()).slice(0,800)", web)
@@ -62,7 +62,7 @@ import WebKit
         let percent = [
             rect.minX / size.width, rect.minY / size.height, rect.maxX / size.width, rect.maxY / size.height,
         ].map { String(Int(($0 * 100).rounded())) + "%" }
-        return "좌상단 (\(percent[0]), \(percent[1])) → 우하단 (\(percent[2]), \(percent[3]))"
+        return String(format: tr("좌상단 (%@, %@) → 우하단 (%@, %@)"), percent[0], percent[1], percent[2], percent[3])
     }
 }
 

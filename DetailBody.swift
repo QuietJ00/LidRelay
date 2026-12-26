@@ -115,14 +115,14 @@ struct DetailBody: View {
     }
 
     private func caption(_ t: String) -> some View {
-        Text(t).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+        Text(tr(t)).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
     }
 
     private func row(_ k: String, _ v: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(k).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                .frame(width: 64, alignment: .leading)
-            Text(v).font(.system(size: 12)).monospacedDigit()
+            Text(tr(k)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: tr("현재 단계") == "현재 단계" ? 64 : 104, alignment: .leading)
+            Text(tr(v)).font(.system(size: 12)).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -131,7 +131,7 @@ struct DetailBody: View {
     private func section(_ k: String, _ v: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             caption(k)
-            Text(v).font(.system(size: 12)).monospacedDigit()
+            Text(tr(v)).font(.system(size: 12)).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,11 +140,11 @@ struct DetailBody: View {
     private func stageRow(_ s: RunStage) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(s.name) · \(s.cycle)회차")
+                Text(tr(s.name) + " · " + String(format: tr("%d회차"), s.cycle))
                     .font(.system(size: 13, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Text(s.status)
+                Text(tr(s.status))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(tint(s.status))
             }
@@ -153,15 +153,15 @@ struct DetailBody: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             StageUsage(stage: s)
-            if let warning = s.capabilityWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
+            if let warning = s.capabilityWarning { Text(tr(warning)).font(.caption).foregroundStyle(.orange) }
             if let skills = s.skills, !skills.isEmpty {
                 Text(skills.map { "/" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(.secondary)
             }
             if let team = s.helpers {
-                Text("하위 분석 \(team["completed"] ?? 0)/\(team["planned"] ?? 0)건 완료")
+                Text(String(format: tr("하위 분석 %d/%d건 완료"), team["completed"] ?? 0, team["planned"] ?? 0))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("소요 \(s.duration) · 재시도 \(s.retries)회")
+            Text(String(format: tr("소요 %@ · 재시도 %d회"), s.duration, s.retries))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }

@@ -184,44 +184,52 @@ struct ComposeView: View {
         if let folder = urls.first(where: { $0.hasDirectoryPath }) {
             let originalSelection = model.selected
             guard draft.forkID == nil, urls.count == 1, !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else {
-                message = "소스 폴더 하나를 별도로 첨부하세요."
+                message = tr("소스 폴더 하나를 별도로 첨부하세요.")
                 return
             }
             let owner = draft
-            message = "소스 파일 확인 중…"
+            receipt = nil
+            message = tr("소스 파일 확인 중…")
             Task {
                 do {
                     let source = try await Task.detached(priority:.userInitiated) { try SourceFolder(folder) }.value
                     guard owner === model.draft, model.selected == originalSelection, !sending, !model.sending,
                           draft.pending == nil, draft.forkID == nil else { message = ""; return }
                     let alert = NSAlert()
-                    alert.messageText = "\(folder.lastPathComponent) · 파일 \(source.names.count)개"
-                    alert.informativeText = source.excluded.isEmpty ? "숨김 파일 제외 · 민감한 자료가 없는지 확인하세요." : "숨김 파일 외 \(source.excluded.count)개 항목 제외 · 목록을 확인하세요."
+                    alert.messageText = String(format: tr("%@ · 파일 %d개"), folder.lastPathComponent, source.names.count)
+                    alert.informativeText = source.excluded.isEmpty ? tr("숨김 파일 제외 · 민감한 자료가 없는지 확인하세요.") : String(format: tr("숨김 파일 외 %d개 항목 제외 · 목록을 확인하세요."), source.excluded.count)
                     let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:320,height:140))
                     let list = NSTextView(frame:scroll.bounds)
                     list.isEditable = false
-                    list.string = (source.excluded.map { "제외 · " + $0 } + source.names).joined(separator:"\n")
+                    list.string = (source.excluded.map { tr("제외") + " · " + $0 } + source.names).joined(separator:"\n")
                     scroll.documentView = list
                     scroll.hasVerticalScroller = true
                     alert.accessoryView = scroll
-                    alert.addButton(withTitle:"첨부")
-                    alert.addButton(withTitle:"취소")
+                    alert.addButton(withTitle:tr("첨부"))
+                    alert.addButton(withTitle:tr("취소"))
                     message = ""
                     guard alert.runModal() == .alertFirstButtonReturn, owner === model.draft,
                           model.selected == originalSelection, !model.sending, draft.pending == nil, draft.forkID == nil,
                           !files.contains(where: { $0.lastPathComponent.hasSuffix(".mp-source.txt") }) else { return }
                     let url = DraftShelf.root.appendingPathComponent("소스-\(UUID().uuidString.prefix(8)).mp-source.txt")
-                    try source.payload.write(to:url,options:.withoutOverwriting)
+                    message = tr("소스 파일 준비 중…")
+                    try await Task.detached(priority:.userInitiated) { try source.write(to:url) }.value
+                    message = ""
+                    guard owner === model.draft, model.selected == originalSelection, draft.pending == nil else {
+                        try? FileManager.default.removeItem(at:url)
+                        return
+                    }
                     attach([url])
                     if files.contains(url) { draft.pasted.restore([url]) } else { try? FileManager.default.removeItem(at:url) }
-                } catch { message = "소스 파일과 권한, 민감정보를 확인하세요. 최대 2,000개 · 12 MiB" }
+                } catch { message = error.localizedDescription }
             }
             return
         }
         var updated = files
         for url in urls where url.isFileURL && !updated.contains(url) { updated.append(url) }
         guard updated.count <= 64 else {
-            message = "최대 64개까지 첨부할 수 있습니다."
+            receipt = nil
+            message = tr("최대 64개까지 첨부할 수 있습니다.")
             return
         }
         receipt = nil
@@ -250,16 +258,17 @@ struct ComposeView: View {
                          draftKey: draft.key, parent: model.current?.id ?? "", folder: model.folder, solo: draft.solo)
     }
 
-    private func submit() { sendRequest(nil) }
+    private func submit() { _ = sendRequest(nil) }
 
-    private func sendRequest(_ reviewed: String?, options: WorkOptions? = nil) {
-        guard canSend else { return }
+    /// False keeps the reviewed plan open, because nothing was sent.
+    private func sendRequest(_ reviewed: String?, options: WorkOptions? = nil) -> Bool {
+        guard canSend else { return false }
         if let choice = draft.solo, soloCatalog.known && !soloCatalog.supports(choice) {
             message = tr("선택한 모델을 사용할 수 없습니다. 모델 목록을 새로고침하세요.")
-            return
+            return false
         }
         if queuing { draft.permission = .manual }
-        if draft.permission == .turbo && !PermissionMode.confirmTurbo() { return }
+        if draft.permission == .turbo && !PermissionMode.confirmTurbo() { return false }
         if let reviewed { draft.text = reviewed }
         draft.options = reviewed == nil ? nil : options
         if draft.forkID != nil || draft.solo != nil {
@@ -284,7 +293,7 @@ struct ComposeView: View {
             draft.pending = nil
             sending = false
             model.sending = false
-            return
+            return false
         }
         Task {
             defer {
@@ -299,7 +308,10 @@ struct ComposeView: View {
                 await model.refresh(show: id.isEmpty ? nil : id)
             }
         }
+        return true
     }
+
+    private var blockedByReference: Bool { draft.reference != nil && queuing && draft.hasContent }
 
     private var canSend: Bool {
         model.current?.stopped != true && (draft.reference == nil || !queuing) && !sending && !model.sending && draft.invalid.isEmpty
@@ -412,7 +424,7 @@ struct ComposeView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "paperclip").font(.system(size: 13, weight: .medium))
-                            if inputWidth > 410 { Text(files.isEmpty ? "파일 첨부" : "첨부 \(files.count)개") }
+                            if inputWidth > 410 { Text(files.isEmpty ? tr("파일 첨부") : String(format: tr("첨부 %d개"), files.count)) }
                         }.contentShape(Rectangle())
                     } primaryAction: { choose() }
                     .keyboardShortcut("o", modifiers: .command)
@@ -426,7 +438,7 @@ struct ComposeView: View {
                 }
                 if !queuing || !files.isEmpty || (model.current?.stopped == true && model.queue.isEmpty) { Spacer(minLength: 4) }
                 if sending {
-                    Text(files.isEmpty || progress == 100 ? "접수 중" : "전송 중 \(progress)%")
+                    Text(files.isEmpty || progress == 100 ? tr("접수 중") : String(format: tr("전송 중 %d%%"), progress))
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 } else if !queuing && requestBytes > 27000 {
                     Text("\(requestBytes) / 30,000 B").monospacedDigit().font(.caption2)
@@ -486,8 +498,15 @@ struct ComposeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            editor.disabled(draft.pending != nil || model.sending)
-            if draft.pending != nil {
+            editor.disabled(draft.pending != nil || sending)
+            if sending && !files.isEmpty {
+                HStack {
+                    Text("첨부 파일을 보내는 중입니다.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("전송 중지") { UploadControl.shared.cancel() }
+                        .help("이미 접수된 작업은 목록에 남습니다.")
+                }.font(.caption).padding(.top, 6)
+            } else if draft.pending != nil {
                 HStack {
                     Text(draft.waitFor == "files" ? "작업 완료 후 연결 시 전송" : "접수 확인 대기 · 연결 시 재확인").foregroundStyle(
                         .secondary)
@@ -513,9 +532,12 @@ struct ComposeView: View {
                 Text("대기 요청은 첨부 없이 텍스트 12KB까지 가능합니다.").font(.caption).foregroundStyle(.orange)
             }
 
+            if blockedByReference {
+                Text("현재 작업이 끝난 후 이 버전으로 이어갈 수 있습니다.").font(.caption).foregroundStyle(.secondary)
+            }
             if !draft.invalid.isEmpty { Text("변경되거나 사라진 파일을 눌러 다시 선택하세요.").font(.caption).foregroundStyle(.orange) }
             if !draft.problem.isEmpty { Text(draft.problem).font(.caption).foregroundStyle(.orange) }
-            if !message.isEmpty && receipt == nil {
+            if !message.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     if let repository {
                         Link("비공개 저장소 열기 · " + repository.lastPathComponent, destination: repository)
@@ -540,8 +562,7 @@ struct ComposeView: View {
                           profile == original.profile, draft.solo == original.solo, draft.stamps == original.stamps,
                           files.map(\.lastPathComponent) == original.files, model.folder == original.folder,
                           (model.current?.id ?? "") == original.parent else { return false }
-                    sendRequest(request, options: config)
-                    return true
+                    return sendRequest(request, options: config)
                 }
             }
             .onChange(of:soloCatalog.preferred, initial:true) { _, value in
@@ -549,7 +570,7 @@ struct ComposeView: View {
                     draft.solo = value
                 }
             }
-            .disabled(sending).onAppear {
+            .onAppear {
                 draft.checkFiles()
                 measure()
             }

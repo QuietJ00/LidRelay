@@ -28,17 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         AppAppearance.apply(UserDefaults.standard.string(forKey:AppAppearance.key) ?? "system")
         if UserDefaults.standard.bool(forKey:"automaticUpdates") { AppUpdater.shared.check() }
-        let menus = NSMenu()
-        let edit = NSMenu(title: "편집")
-        let root = menus.addItem(withTitle: "편집", action: nil, keyEquivalent: "")
-        root.submenu = edit
-        for (name, command, key) in [
-            ("잘라내기", "cut:", "x"), ("복사", "copy:", "c"), ("붙여넣기", "paste:", "v"), ("전체 선택", "selectAll:", "a"),
-            ("실행 취소", "undo:", "z"),
-        ] {
-            edit.addItem(withTitle: name, action: Selector(command), keyEquivalent: key)
-        }
-        NSApp.mainMenu = menus
+        NSApp.mainMenu = standardMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let b = item.button {
             b.target = self
@@ -198,6 +188,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return (key, store.primaryUsage(key))
             }
     }
+    /// The status item owns no menu bar, but its windows still need the usual shortcuts.
+    func standardMenu() -> NSMenu {
+        let menus = NSMenu()
+        func section(_ title: String, _ rows: [(String, String, String)]) -> NSMenu {
+            let menu = NSMenu(title: title)
+            for (name, command, key) in rows {
+                if name.isEmpty { menu.addItem(.separator()) }
+                else { menu.addItem(withTitle: tr(name), action: Selector(command), keyEquivalent: key) }
+            }
+            menus.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
+            return menu
+        }
+        let app = section(Endpoint.name, [("설정…", "openPreferences", ","), ("", "", ""), ("종료", "terminate:", "q")])
+        app.items[0].target = self
+        let edit = section(tr("편집"), [
+            ("실행 취소", "undo:", "z"), ("다시 실행", "redo:", "z"), ("", "", ""),
+            ("잘라내기", "cut:", "x"), ("복사", "copy:", "c"), ("붙여넣기", "paste:", "v"), ("전체 선택", "selectAll:", "a"),
+        ])
+        edit.items[1].keyEquivalentModifierMask = [.command, .shift]
+        NSApp.windowsMenu = section(tr("윈도우"), [("최소화", "performMiniaturize:", "m"), ("닫기", "performClose:", "w")])
+        return menus
+    }
+    @MainActor @objc private func openPreferences() { AppPreferences.shared.show() }
     func render() {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { self.render() }
@@ -210,13 +223,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var parts: [Part] = []
         var tip: String
         if store.problem != nil {
-            tip = "\(Endpoint.name) · 오프라인 · " + (store.problem ?? "")
+            tip = "\(Endpoint.name) · " + tr("오프라인") + " · " + tr(store.problem ?? "")
             if let p = icon(symbol("wifi.slash", "오프라인"), 14) { parts.append(p) }
         } else if store.compact || store.groups.isEmpty {
             tip =
                 store.enabled.isEmpty
-                ? "\(Endpoint.name) · 작업 모니터링" : (store.groups.isEmpty ? "\(Endpoint.name) · 불러오는 중" : Endpoint.name)
-            if count > 0 { tip += " · 작업 \(count)개" }
+                ? "\(Endpoint.name) · " + tr("작업 모니터링") : (store.groups.isEmpty ? "\(Endpoint.name) · " + tr("불러오는 중") : Endpoint.name)
+            if count > 0 { tip += " · " + String(format: tr("작업 %d개"), count) }
             var p:[Part] = running ? [(16,{ _ in })] : [icon(Self.compactMark, 16)].compactMap { $0 }
             if count > 0 { p.append(text("\(count)")) }
             parts.append(join(p, 3))
@@ -229,9 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 var pair = [icon(mark, 14)].compactMap { $0 }
                 pair.append(text(value))
                 parts.append(join(pair, 4))
-                lines.append(e.name + " " + (e.row.map { $0.window + " " + pct($0.remaining) } ?? "알 수 없음"))
+                lines.append(e.name + " " + (e.row.map { $0.window + " " + pct($0.remaining) } ?? tr("알 수 없음")))
             }
-            if count > 0 { lines.append("작업 \(count)개") }
+            if count > 0 { lines.append(String(format: tr("작업 %d개"), count)) }
             tip = lines.joined(separator: " · ")
         }
         var all = parts
@@ -317,6 +330,7 @@ if CommandLine.arguments.dropFirst().first == "--check-artifact" {
 }
 if CommandLine.arguments.dropFirst().first == "--check-environment" {
     try checkEnvironmentContract()
+    try checkAttachmentContract()
     Task { @MainActor in
         do { try await checkDashboard(); try await checkTrashContract(); exit(0) }
         catch { print(error); exit(1) }

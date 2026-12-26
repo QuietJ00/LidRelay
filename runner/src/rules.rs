@@ -25,7 +25,7 @@ pub(crate) static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)secret|credential|password|private[_-]?key|token|\A(?:google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)\z").unwrap()
 });
 static COMPONENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*\z").unwrap());
+    LazyLock::new(|| Regex::new(r"\A[\p{L}\p{N}_@(\[][\p{L}\p{N} ._@+()\[\]-]*\z").unwrap());
 
 fn word(list: &str, value: &str) -> bool {
     list.split_ascii_whitespace().any(|x| x == value)
@@ -72,6 +72,8 @@ fn accepted_names_stay_publishable() {
         "Makefile",
         "src/go.mod",
         "a/b/c.swift",
+        "app/(shop)/[slug]/page.tsx",
+        "app/@modal/page.tsx",
     ] {
         assert!(project(name), "{name}");
     }

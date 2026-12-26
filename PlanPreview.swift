@@ -142,7 +142,7 @@ struct PlanReview: View {
                                         .disabled(steps.count == 1)
                                 } label: { Image(systemName: "ellipsis").frame(width: 22, height: 22) }
                                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                                .accessibilityLabel("\(index+1)단계 편집")
+                                .accessibilityLabel(String(format: tr("%d단계 편집"), index+1))
                             }
                         }
                         Button {

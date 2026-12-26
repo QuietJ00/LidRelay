@@ -81,9 +81,9 @@ struct RequestSummary {
             onceOnly = true
             canAuto = false
         } else if data["tool"] as? String == "mcp" {
-            title = "외부 도구를 실행할까요?"
+            title = tr("외부 도구를 실행할까요?")
             target = [data["server"], data["name"]].compactMap { $0 as? String }.joined(separator: " · ")
-            context = "MCP · 계정 데이터가 변경될 수 있습니다. 매번 승인합니다."
+            context = tr("MCP · 계정 데이터가 변경될 수 있습니다. 매번 승인합니다.")
             isRead = false
             onceOnly = true
             canAuto = false
@@ -92,18 +92,18 @@ struct RequestSummary {
                 fields = [String(decoding: bytes, as: UTF8.self)]
             }
         } else if data["tool"] as? String == "browser" {
-            title = "격리 브라우저에서 확인할까요?"
+            title = tr("격리 브라우저에서 확인할까요?")
             target = (data["url"] ?? data["file"]) as? String ?? ""
-            context = "화면 캡처 · 로그인 및 추가 네트워크 요청 차단"
+            context = tr("화면 캡처 · 로그인 및 추가 네트워크 요청 차단")
             isRead = true
             canAuto = false
             if let steps = data["steps"] as? [[String: String]] {
                 fields = steps.map { item in item.keys.sorted().map { key in key + " " + (item[key] ?? "") }.joined(separator: " · ") }
             }
         } else if data["tool"] as? String == "web", let url = data["url"] as? String {
-            title = "웹페이지를 읽을까요?"
+            title = tr("웹페이지를 읽을까요?")
             target = url
-            context = "공개 웹 · 읽기 전용"
+            context = tr("공개 웹 · 읽기 전용")
             isRead = true
             canAuto = true
         } else if data["tool"] as? String == "github" {
@@ -114,11 +114,11 @@ struct RequestSummary {
             target = repo ? parts[1] + "/" + parts[2] : ((data["body"] as? [String: Any])?["name"] as? String ?? path)
             if isRead {
                 if tail.hasPrefix("git/trees/") {
-                    title = "저장소 파일 목록을 읽을까요?"
-                    context = "GitHub · " + String(tail.dropFirst(10)) + " · 읽기 전용"
+                    title = tr("저장소 파일 목록을 읽을까요?")
+                    context = "GitHub · " + String(tail.dropFirst(10)) + tr(" · 읽기 전용")
                 } else {
-                    title = tail.hasPrefix("contents/") ? "파일 내용을 읽을까요?" : "GitHub 정보를 조회할까요?"
-                    context = "GitHub · 읽기 전용" + (tail.isEmpty ? "" : " · " + tail)
+                    title = tr(tail.hasPrefix("contents/") ? "파일 내용을 읽을까요?" : "GitHub 정보를 조회할까요?")
+                    context = "GitHub" + tr(" · 읽기 전용") + (tail.isEmpty ? "" : " · " + tail)
                 }
             } else {
                 if let body = data["body"] as? [String: Any] {
@@ -128,8 +128,8 @@ struct RequestSummary {
                     ]
                     fields = body.keys.sorted().compactMap { key -> String? in
                         guard let value = body[key], key != "name" || path != "user/repos" else { return nil }
-                        let label = names[key] ?? key
-                        if key == "private", let flag = value as? Bool { return label + "  " + (flag ? "비공개" : "공개") }
+                        let label = tr(names[key] ?? key)
+                        if key == "private", let flag = value as? Bool { return label + "  " + tr(flag ? "비공개" : "공개") }
                         if key == "content", let text = value as? String {
                             return label + "  " + String(text.utf8.count) + " B (Base64)"
                         }
@@ -137,12 +137,12 @@ struct RequestSummary {
                         return label + "  " + String(text.prefix(150)) + (text.count > 150 ? "…" : "")
                     }
                 }
-                title = path == "user/repos" ? "비공개 저장소를 만들까요?" : "GitHub에 변경을 적용할까요?"
+                title = tr(path == "user/repos" ? "비공개 저장소를 만들까요?" : "GitHub에 변경을 적용할까요?")
                 context = "GitHub · " + method + (tail.isEmpty ? "" : " · " + tail)
             }
         } else {
-            title = "외부 요청을 허용할까요?"
-            target = "요청 세부 내용을 확인하세요."
+            title = tr("외부 요청을 허용할까요?")
+            target = tr("요청 세부 내용을 확인하세요.")
             context = ""
             isRead = false
             canAuto = false
@@ -170,7 +170,7 @@ struct PermissionCard: View {
             if reply?.ok == true {
                 completed()
             } else {
-                error = reply?.error ?? problem ?? "새로고침 후 요청 상태를 확인하세요."
+                error = tr(reply?.error ?? problem ?? "새로고침 후 요청 상태를 확인하세요.")
                 sending = false
             }
         }
