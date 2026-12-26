@@ -527,6 +527,15 @@ pub(super) fn available_info(base: &Path, id: &str, s: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// One published change by its recorded name.
+pub(super) fn published_file(base: &Path, id: &str, key: &str) -> Reply<File> {
+    published(base, id)?
+        .into_iter()
+        .find(|entry| entry.info["key"] == key)
+        .map(|entry| entry.file)
+        .ok_or_else(|| "결과 파일을 찾을 수 없습니다.".into())
+}
+
 /// Explains result files that the record lists but the folder no longer holds.
 pub(super) fn missing(base: &Path, id: &str, s: &Value) -> Option<String> {
     if !truth(&s["finished"]) {

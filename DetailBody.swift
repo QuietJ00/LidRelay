@@ -35,7 +35,7 @@ struct DetailBody: View {
             if let pages = d.visualCoverage, !pages.isEmpty { VisualCoverage(pages: pages) }
             if let files = d.files, !files.isEmpty {
                 Divider()
-                ResultFiles(runID:d.id, files:files)
+                ResultFiles(runID:d.id, files:files, wholeProject:d.wholeProject == true)
             }
             if let issue = d.filesError {
                 Label(issue, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)

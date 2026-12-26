@@ -205,12 +205,13 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
             .rev()
             .find(|r| r[0] == id)
             .and_then(|r| r[3].as_i64());
-        let data = json!({"rating":rating,"matches":i["matches"],"tokens":crate::meter::total(i),"webSources":crate::research::ledger(&s,&answer),"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
+        let files = available_info(base, id, &s);
+        let data = json!({"wholeProject":bundle::offered(&s,&files),"rating":rating,"matches":i["matches"],"tokens":crate::meter::total(i),"webSources":crate::research::ledger(&s,&answer),"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
             "approval":state::approval(base,&s),"requestedTools":i["requested_tools"],
             "permission":if s["kind"]=="agent" { state::permission(base,&s) } else { "manual" },
             "parent":s["parent_run"],"events":events(&s),"steering":steering,"id":id,"request":clean_str(prompt,30_000),
             "answer":clean_str(&answer,48_000),"attachments":either(&s["turn_files"],&json!([])),
-            "files":available_info(base,id,&s)});
+            "files":files});
         if let Value::Object(data) = data {
             row.extend(data);
         }

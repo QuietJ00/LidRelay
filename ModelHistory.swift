@@ -9,13 +9,14 @@ struct ModelHistory: Decodable, Equatable {
 
         /// Tokens are shown only when a CLI reported them.
         var tokens: String {
-            measured == 0 ? tr("미측정") : (input + output).formatted(.number.notation(.compactName))
+            measured == 0 ? "—" : (input + output).formatted(.number.notation(.compactName))
         }
         var duration: String {
             guard let seconds else { return "—" }
             return seconds < 60 ? String(format: tr("%d초"), seconds) : String(format: tr("%d분 %d초"), seconds / 60, seconds % 60)
         }
         var detail: String {
+            if measured == 0 { return tr("CLI가 토큰 사용량을 보고하지 않았습니다.") }
             var parts = [String(format: tr("입력 %@ · 캐시 %@ · 출력 %@"), input.formatted(), cached.formatted(), output.formatted())]
             if measured < stages { parts.append(String(format: tr("토큰 보고 %d/%d단계"), measured, stages)) }
             return parts.joined(separator: "\n")

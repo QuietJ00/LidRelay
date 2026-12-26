@@ -758,3 +758,59 @@ fn model_history_adds_reported_usage_only() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn whole_project_archive_merges_changes_and_assets() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "review_required", true);
+    s["kind"] = json!("run");
+    s["project"] = json!("소스 폴더");
+    s["original"] = json!({"index.html":"old","자료/측정 결과.csv":"a,b","css/site.css":"body{}"});
+    let image = [0u8, 1, 2, 255];
+    s["source_assets"] = json!({"img/로고 1.png":{"id":0,"size":4,"sha":sha(image)}});
+    s["info"]["mode"] = json!("run");
+    s["info"]["changes"] = json!({"index.html":sha(b"new"),"js/app.js":sha(b"1")});
+    f.put(ID, &s);
+    fs::create_dir_all(f.dir(ID).join("assets")).unwrap();
+    fs::write(f.dir(ID).join("assets/0"), image).unwrap();
+    let result = result_path(&f.base, ID).unwrap();
+    fs::create_dir_all(result.join("changes/js")).unwrap();
+    fs::write(result.join("changes/index.html"), b"new").unwrap();
+    fs::write(result.join("changes/js/app.js"), b"1").unwrap();
+    fs::write(
+        result.join("run.json"),
+        json!({"run_id":ID,"mode":"run","changes":s["info"]["changes"]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(f.reply(&["detail", ID], Value::Null)["wholeProject"], true);
+    let request = json!({"id":ID,"project":true});
+    let zip = f.raw(&["download"], request.clone()).unwrap();
+    let file = f.home.join("project.zip");
+    fs::write(&file, &zip).unwrap();
+    // Python reads the archive independently and checks every CRC.
+    let script = "import json,sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nprint(json.dumps({n:list(z.read(n)) for n in z.namelist()}))";
+    let out = std::process::Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        json!({"index.html":b"new","js/app.js":b"1","css/site.css":b"body{}",
+            "자료/측정 결과.csv":b"a,b","img/로고 1.png":image})
+    );
+    // An altered result or asset stops the download before any byte is sent.
+    fs::write(result.join("changes/index.html"), b"bad").unwrap();
+    assert!(f.raw(&["download"], request.clone()).is_err());
+    fs::write(result.join("changes/index.html"), b"new").unwrap();
+    fs::write(f.dir(ID).join("assets/0"), [0, 1, 2, 3]).unwrap();
+    assert!(f.raw(&["download"], request.clone()).is_err());
+    s["project"] = json!("other");
+    f.put(ID, &s);
+    assert!(f.raw(&["download"], request).is_err());
+}

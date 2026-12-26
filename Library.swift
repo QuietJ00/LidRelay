@@ -118,6 +118,7 @@ struct Conversation: Equatable, Codable, Identifiable {
 struct Turn: Equatable, Decodable, Identifiable {
     struct Match: Equatable, Decodable { let id: String; let line: Int }
     var matches: [Match]? = nil
+    var wholeProject: Bool? = nil
     var rating: Int? = nil
     var tokens: UInt64? = nil
     var citations: [String]? = nil
@@ -1195,7 +1196,8 @@ struct StudioView: View {
             }
             if !t.files.isEmpty {
                 ResultFiles(
-                    runID: t.id, files: t.files, preview: { preview.openVersion(t.id, $0, turns: model.turns) }
+                    runID: t.id, files: t.files, preview: { preview.openVersion(t.id, $0, turns: model.turns) },
+                    wholeProject: t.wholeProject == true
                 )
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }

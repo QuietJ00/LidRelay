@@ -8,21 +8,24 @@ enum ResultTransfer {
         var errorDescription: String? { message }
     }
 
-    static func download(_ file: PublishedFile, runID: String, index: Int, destination: URL) throws -> URL {
-        let manager = FileManager.default
-        let parts = file.name.components(separatedBy: "/")
-        guard runID.utf8.count == 26,
-            runID.range(of: "^dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$", options: .regularExpression) != nil,
-            parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains(":") && !$0.contains("\\") }),
-            file.bytes >= 0, file.bytes <= 512 * 1024 * 1024
-        else {
-            throw Failure(message: "파일 이름이나 크기를 확인하세요.")
-        }
-        let request = try JSONSerialization.data(withJSONObject: ["id": runID, "index": index, "sha": file.sha])
+    static func valid(_ runID: String) -> Bool {
+        runID.utf8.count == 26
+            && runID.range(of: "^dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$", options: .regularExpression) != nil
+    }
+
+    /// A new, empty file that is only linked to its final name once it is complete.
+    private static func stage(in folder: URL) throws -> (URL, FileHandle) {
+        let temporary = folder.appendingPathComponent("." + UUID().uuidString)
+        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw Failure(message: "임시 파일을 만들 수 없습니다.") }
+        return (temporary, FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+    }
+
+    private static func folder(_ parts: [String], in destination: URL) throws -> URL {
         var folder = destination.resolvingSymlinksInPath()
-        for part in [Endpoint.name, runID] + parts.dropLast() {
+        for part in parts {
             folder.appendPathComponent(part, isDirectory: true)
-            do { try manager.createDirectory(at: folder, withIntermediateDirectories: false) } catch CocoaError
+            do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) } catch CocoaError
                 .fileWriteFileExists
             {}
             let values = try folder.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
@@ -30,11 +33,56 @@ enum ResultTransfer {
                 throw Failure(message: "다운로드 폴더를 확인하세요.")
             }
         }
-        let temporary = folder.appendingPathComponent("." + UUID().uuidString)
-        defer { try? manager.removeItem(at: temporary) }
-        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw Failure(message: "임시 파일을 만들 수 없습니다.") }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        return folder
+    }
+
+    /// Reads every entry of the archive and compares its checksum.
+    static func intact(_ archive: URL) -> Bool {
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        check.arguments = ["-tqq", archive.path]
+        check.standardInput = FileHandle.nullDevice
+        check.standardOutput = FileHandle.nullDevice
+        check.standardError = FileHandle.nullDevice
+        do { try check.run() } catch { return false }
+        check.waitUntilExit()
+        return check.terminationStatus == 0
+    }
+
+    /// The uploaded project with its changes and original assets as one ZIP.
+    static func project(runID: String, destination: URL,
+                        read: (Data, @escaping (Data) throws -> Void) -> (Data?, String?) = { fetch("download", body: $0, receive: $1) }) throws -> URL {
+        guard valid(runID) else { throw Failure(message: "파일 이름이나 크기를 확인하세요.") }
+        let request = try JSONSerialization.data(withJSONObject: ["id": runID, "project": true] as [String: Any])
+        let folder = try folder([Endpoint.name, runID], in: destination)
+        let (temporary, handle) = try stage(in: folder)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        var size = 0
+        let (result, issue) = read(request) { block in
+            size += block.count
+            guard size <= 1100 * 1024 * 1024 else { throw Failure(message: "크기 초과") }
+            try handle.write(contentsOf: block)
+        }
+        try handle.close()
+        guard result != nil else { throw Failure(message: issue ?? "파일을 받을 수 없습니다.") }
+        guard intact(temporary) else {
+            throw Failure(message: "파일 검증에 실패했습니다. 새로고침 후 다시 시도하세요.")
+        }
+        return try place(temporary, as: folder.appendingPathComponent("Project-" + runID.dropFirst(4) + ".zip"))
+    }
+
+    static func download(_ file: PublishedFile, runID: String, index: Int, destination: URL) throws -> URL {
+        let parts = file.name.components(separatedBy: "/")
+        guard valid(runID),
+            parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains(":") && !$0.contains("\\") }),
+            file.bytes >= 0, file.bytes <= 512 * 1024 * 1024
+        else {
+            throw Failure(message: "파일 이름이나 크기를 확인하세요.")
+        }
+        let request = try JSONSerialization.data(withJSONObject: ["id": runID, "index": index, "sha": file.sha])
+        let folder = try folder([Endpoint.name, runID] + parts.dropLast(), in: destination)
+        let (temporary, handle) = try stage(in: folder)
+        defer { try? FileManager.default.removeItem(at: temporary) }
         var sha = SHA256()
         var size = 0
         let (result, issue) = fetch(
@@ -51,7 +99,11 @@ enum ResultTransfer {
         guard size == file.bytes, digest == file.sha else {
             throw Failure(message: "파일 검증에 실패했습니다. 새로고침 후 다시 시도하세요.")
         }
-        let target = folder.appendingPathComponent(parts.last!)
+        return try place(temporary, as: folder.appendingPathComponent(parts.last!))
+    }
+
+    private static func place(_ temporary: URL, as target: URL) throws -> URL {
+        let folder = target.deletingLastPathComponent()
         for number in 1...999 {
             var url = target
             if number > 1 {
@@ -60,7 +112,7 @@ enum ResultTransfer {
                 url = folder.appendingPathComponent(stem + " (\(number))" + (ext.isEmpty ? "" : "." + ext))
             }
             do {
-                try manager.linkItem(at: temporary, to: url)
+                try FileManager.default.linkItem(at: temporary, to: url)
                 return url
             } catch CocoaError.fileWriteFileExists { continue }
         }
@@ -90,6 +142,22 @@ final class FileDownloads: ObservableObject {
         saved[run + "-" + String(index)]?.current(file)
     }
     @Published var errors: [String: String] = [:]
+    @Published private(set) var projects: [String: URL] = [:]
+
+    func project(_ runID: String) {
+        guard active.insert(runID).inserted else { return }
+        errors[runID] = nil
+        Task {
+            defer { active.remove(runID) }
+            do {
+                let folder = try FileManager.default.url(
+                    for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                projects[runID] = try await Task.detached(priority: .userInitiated) {
+                    try ResultTransfer.project(runID: runID, destination: folder)
+                }.value
+            } catch { errors[runID] = error.localizedDescription }
+        }
+    }
 
     func start(_ indices: [Int], files: [PublishedFile], runID: String) {
         guard active.insert(runID).inserted else { return }
@@ -117,6 +185,7 @@ struct ResultFiles: View {
     let runID: String
     let files: [PublishedFile]
     var preview: ((Int) -> Void)? = nil
+    var wholeProject = false
     @ObservedObject private var transfer = FileDownloads.shared
     @PanelState private var expanded = false
     private var busy: Bool { transfer.active.contains(runID) }
@@ -149,8 +218,17 @@ struct ResultFiles: View {
                 Button(expanded ? tr("접기") : String(format: tr("파일 %d개 더 보기"), files.count-3)) { expanded.toggle() }
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if wholeProject {
+                HStack(spacing: 10) {
+                    Button("전체 프로젝트 ZIP 다운로드") { transfer.project(runID) }.disabled(busy)
+                        .help("첨부한 원본에 변경 내용을 합친 ZIP입니다. 첨부할 때 제외한 파일은 들어 있지 않습니다.")
+                    if let url = transfer.projects[runID], FileManager.default.fileExists(atPath: url.path) {
+                        Button("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    }
+                }.buttonStyle(.plain).foregroundStyle(Color.accentColor).font(.system(size: 11))
+            }
             if let issue = transfer.errors[runID] {
-                Text(issue).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(tr(issue)).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         }.textSelection(.disabled)
     }

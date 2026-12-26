@@ -40,5 +40,35 @@ import Foundation
     let kept = try fm.contentsOfDirectory(atPath: DraftShelf.root.path).filter { $0.hasPrefix(damaged.lastPathComponent + ".damaged-") }
     precondition(kept.count == 1, "Lost a damaged draft")
     for name in kept { try fm.removeItem(at: DraftShelf.root.appendingPathComponent(name)) }
+
+    // A whole project is kept only when every entry of the ZIP is intact.
+    let source = base.appendingPathComponent("자료")
+    try fm.createDirectory(at: source, withIntermediateDirectories: true)
+    try Data(repeating: 65, count: 5000).write(to: source.appendingPathComponent("a.txt"))
+    let archive = base.appendingPathComponent("source.zip")
+    let zip = Process()
+    zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+    zip.arguments = ["-q0r", archive.path, "자료"]
+    zip.currentDirectoryURL = base
+    try zip.run()
+    zip.waitUntilExit()
+    let whole = try Data(contentsOf: archive), run = "dev-20000101-000000-abcdef"
+    func receive(_ data: Data, _ answer: (Data?, String?)) throws -> URL {
+        try ResultTransfer.project(runID: run, destination: base) { request, write in
+            precondition(String(decoding: request, as: UTF8.self).contains("project"))
+            try! write(data)
+            return answer
+        }
+    }
+    let first = try receive(whole, (Data(), nil)), second = try receive(whole, (Data(), nil))
+    let received = try Data(contentsOf: first)
+    precondition(received == whole && first != second && first.lastPathComponent == "Project-20000101-000000-abcdef.zip")
+    var altered = whole
+    altered[altered.startIndex + 2000] ^= 1
+    for (data, answer) in [(altered, (Data(), nil)), (whole.dropLast(30), (Data(), nil)), (whole, (nil, "offline"))] as [(Data, (Data?, String?))] {
+        do { _ = try receive(Data(data), answer); preconditionFailure("Accepted a broken archive") } catch {}
+    }
+    let left = try fm.contentsOfDirectory(atPath: first.deletingLastPathComponent().path)
+    precondition(left.count == 2, "Left a partial download: \(left)")
     print("PASS conversation export, saved requests and draft records")
 }

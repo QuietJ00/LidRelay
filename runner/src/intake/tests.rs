@@ -447,7 +447,7 @@ fn folder_payload_is_lossless_and_rejects_partial_assets() {
         .context(&[("LIDRELAY_SOURCE", bundle.to_str().unwrap())])
         .unwrap();
     let mut bytes = b"LR2\n".to_vec();
-    bytes.extend(json!({"sources":{"자료/측정 결과.csv":"a,b","index.html":"hello"},"assets":[["app/model.tflite",3],["app/a.mp4",2]]}).to_string().as_bytes());
+    bytes.extend(json!({"sources":{"자료/측정 결과.csv":"a,b","index.html":"hello"},"assets":[["app/model.tflite",3],["app/a.mp4",2]],"excluded":["design.psd"]}).to_string().as_bytes());
     bytes.extend([10, 0, 1, 2, 3, 4]);
     fs::write(&bundle, &bytes[..bytes.len() - 1]).unwrap();
     assert!(fixture.receive(agent_packet(), &ctx).is_err());
@@ -461,6 +461,10 @@ fn folder_payload_is_lossless_and_rejects_partial_assets() {
     );
     assert_eq!(fs::read(job.join("assets/1")).unwrap(), [3, 4]);
     assert_eq!(state["turn_files"], json!(["소스 폴더 · 4개"]));
+    assert_eq!(
+        state["info"]["attachment_notes"],
+        json!(["첨부 형식 제외", "프로젝트에서 제외한 파일: design.psd"])
+    );
     for bad in ["../a.mp4", "secret/a.mp4", "x.pem", "/x.png"] {
         fs::write(
             &bundle,

@@ -2,6 +2,7 @@ use serde_json::{json, Map, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
+mod bundle;
 mod evidence;
 mod files;
 mod history;
@@ -49,7 +50,13 @@ fn dispatch(
             output.write_all(&data).map_err(io_error)
         }
         "upgrade" => files::upgrade(base, arg(1), output),
-        "download" => files::download(base, &request(input, 2048)?, output),
+        "download" => {
+            let req = request(input, 2048)?;
+            if req["project"] == true {
+                return bundle::write(base, &req, output);
+            }
+            files::download(base, &req, output)
+        }
         "action" => {
             let value = request(input, 16_384)
                 .and_then(|req| review::action(base, &req))
