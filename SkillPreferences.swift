@@ -492,7 +492,7 @@ private struct SkillEditor: View {
             Divider()
             HStack {
                 Button { Task { await sync() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.plain).help(dirty ? "변경 취소 및 다시 불러오기" : "다시 불러오기")
+                    .buttonStyle(.plain).named(dirty ? "변경 취소 및 다시 불러오기" : "다시 불러오기")
                 if busy { ProgressView().controlSize(.small) }
                 Text(message.isEmpty && dirty ? "저장하지 않은 변경 사항" : message).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).help(message)

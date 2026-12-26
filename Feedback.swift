@@ -177,7 +177,7 @@ struct FeedbackBar: View {
                         tab.commenting = false
                     } label: {
                         Image(systemName: "xmark").frame(width: 22, height: 22)
-                    }.help("접기")
+                    }.named("접기")
                 }.font(.caption).foregroundStyle(.secondary)
                 HStack(alignment: .bottom, spacing: 9) {
                     TextField("수정할 내용을 입력하세요", text: $tab.comment, axis: .vertical)

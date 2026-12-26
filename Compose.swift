@@ -398,7 +398,7 @@ struct ComposeView: View {
                         draft.reference = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                    }.buttonStyle(.plain).help("버전 지정 해제")
+                    }.buttonStyle(.plain).named("버전 지정 해제")
                     Spacer()
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 17).padding(.vertical, 3)
             }
@@ -406,13 +406,13 @@ struct ComposeView: View {
                 HStack {
                     Label("분기 · " + String(id.suffix(6)), systemImage: "arrow.triangle.branch")
                     Button { draft.forkID = nil; draft.options?.fork = false } label: { Image(systemName: "xmark") }
-                        .disabled(draft.pending != nil).help("분기 해제")
+                        .disabled(draft.pending != nil).named("분기 해제")
                 }.font(.caption).foregroundStyle(.secondary).buttonStyle(.plain)
             }
             if !files.isEmpty { attachments }
             HStack(spacing: 10) {
                 if queuing && files.isEmpty && (model.current?.stopped != true || !model.queue.isEmpty) {
-                    Button(action: choose) { Image(systemName: "paperclip") }.buttonStyle(.plain).help("완료 후 첨부")
+                    Button(action: choose) { Image(systemName: "paperclip") }.buttonStyle(.plain).named("완료 후 첨부")
                     QueueBar(model: model, immediate: $immediate)
                 } else {
                     Menu {

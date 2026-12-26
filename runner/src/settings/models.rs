@@ -464,7 +464,8 @@ pub(super) fn report(s: &Settings) -> Result<String> {
             ""
         };
         text.push_str(&format!("{profile}{suffix}\n"));
-        let row = &config[profile];
+        // Show what a run really uses: planning follows the implementation model.
+        let row = &adaptive(&config[profile], &Value::Null);
         for (i, (stage, default)) in [
             ("plan", "CLAUDE"),
             ("implement", "CODEX"),

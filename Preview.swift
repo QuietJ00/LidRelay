@@ -464,7 +464,7 @@ private struct PreviewContent: View {
                 tab.navigate()
             } label: {
                 Image(systemName: "arrow.right").frame(width: 19, height: 22)
-            }.help("이동")
+            }.named("이동")
         }.padding(.horizontal, 9).frame(height: 31).background(
             Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
     }
@@ -480,12 +480,12 @@ private struct PreviewContent: View {
                             web.goBack()
                         } label: {
                             Image(systemName: "chevron.left").frame(width: 21, height: 26)
-                        }.disabled(!web.canGoBack).help("뒤로")
+                        }.disabled(!web.canGoBack).named("뒤로")
                         Button {
                             web.goForward()
                         } label: {
                             Image(systemName: "chevron.right").frame(width: 21, height: 26)
-                        }.disabled(!web.canGoForward).help("앞으로")
+                        }.disabled(!web.canGoForward).named("앞으로")
                         location
                         Button {
                             if tab.loading {
@@ -496,7 +496,7 @@ private struct PreviewContent: View {
                             }
                         } label: {
                             Image(systemName: tab.loading ? "xmark" : "arrow.clockwise").frame(width: 22, height: 26)
-                        }.help(tab.loading ? "중지" : "새로고침")
+                        }.named(tab.loading ? "중지" : "새로고침")
                     } else {
                         Label("로컬 HTML", systemImage: "lock").foregroundStyle(.secondary)
                         Spacer()
@@ -579,7 +579,7 @@ struct PreviewPane: View {
                 board.close(i)
             } label: {
                 Image(systemName: "xmark").font(.system(size: 10)).frame(width: 19, height: 24)
-            }.help("탭 닫기")
+            }.named("탭 닫기")
         }.padding(.leading, 9).padding(.trailing, 4).frame(height: 25)
             .background(Color.primary.opacity(board.selected == i ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 8))
             .id(t.id)
@@ -603,12 +603,12 @@ struct PreviewPane: View {
                     board.add()
                 } label: {
                     Image(systemName: "plus").frame(width: 26, height: 28)
-                }.help("새 탭")
+                }.named("새 탭")
                 Button {
                     board.choose()
                 } label: {
                     Image(systemName: "folder").frame(width: 26, height: 28)
-                }.help("파일 열기")
+                }.named("파일 열기")
                 Button {
                     board.expanded.toggle()
                 } label: {
@@ -616,12 +616,12 @@ struct PreviewPane: View {
                         systemName: board.expanded
                             ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
                     ).frame(width: 26, height: 28)
-                }.disabled(sending).help(board.expanded ? "분할 보기" : "넓게 보기")
+                }.disabled(sending).named(board.expanded ? "분할 보기" : "넓게 보기")
                 Button {
                     board.hide()
                 } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 16)).frame(width: 26, height: 28)
-                }.help("미리보기 접기")
+                }.named("미리보기 접기")
             }.padding(.leading, board.expanded ? 122 : 12).padding(.trailing, 14).frame(height: 42)
             Divider()
             if let run = board.current.liveRun {

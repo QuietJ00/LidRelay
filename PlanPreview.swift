@@ -56,6 +56,7 @@ struct PlanReview: View {
     @PanelState private var config = WorkOptions()
     @Environment(\.dismiss) private var dismiss
     @PanelState private var steps: [Step] = []
+    @PanelState private var original: [String] = []
     @PanelState private var questions: [String] = []
     @PanelState private var answers: [String] = []
     @PanelState private var provider = ""
@@ -92,9 +93,12 @@ struct PlanReview: View {
         guard let rows = reply.steps, !rows.isEmpty else { error = reply.error ?? "계획 생성 실패"; return }
         provider = reply.provider ?? ""
         steps = rows.map { Step(text: $0) }
+        original = rows
         questions = reply.questions ?? []
         answers = Array(repeating: "", count: questions.count)
     }
+
+    private var edited: Bool { steps.map(\.text) != original || answers.contains { !$0.isEmpty } }
 
     private func move(_ id: UUID, _ offset: Int) {
         guard let index = steps.firstIndex(where: { $0.id == id }), steps.indices.contains(index + offset) else { return }
@@ -195,7 +199,7 @@ struct PlanReview: View {
                 Text(tr(config.debate ? "제안과 반론에 최대 6회 추가 호출" : "계획 생성 1회 · 실행 시 기본 1~4회 예상\n도구·재검토·하위 분석 별도"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("취소") { if discardConfirmed(edited) { dismiss() } }.keyboardShortcut(.cancelAction)
                 Button("계획대로 실행") {
                     var settings = config
                     settings.goals = goalMode ? steps.map(\.text) : []
@@ -203,7 +207,7 @@ struct PlanReview: View {
                     else { error = "요청 또는 첨부가 바뀌었습니다. 닫고 다시 확인하세요." }
                 }.buttonStyle(.borderedProminent).disabled(!valid).keyboardShortcut(.return, modifiers: .command)
             }
-        }.padding(20).frame(width: 534, height: 492).task(id: attempt) { await generate() }
+        }.padding(20).frame(width: 534, height: 492).interactiveDismissDisabled(edited).task(id: attempt) { await generate() }
     }
 }
 

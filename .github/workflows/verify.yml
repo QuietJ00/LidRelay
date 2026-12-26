@@ -87,6 +87,8 @@ jobs:
           "$browser" -m pip install --only-binary=:all: playwright==1.65.3
           "$browser" -m playwright install chromium --only-shell
           "$browser" -I -B tests/browser_recording.py
+          "$browser" -B tests/browser_interactions.py
+          "$browser" -B tests/browser_hang.py
       - name: Exercise single-provider routing, sandbox and result delivery
         run: |
           python3 -m venv "$RUNNER_TEMP/worker"
@@ -94,6 +96,7 @@ jobs:
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/runner_submission.py runner/target/debug/lidrelay-runner
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/attachment_notes.py
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/figures.py
+          "$RUNNER_TEMP/worker/bin/python" -B tests/document_rules.py
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/layout_full.py
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/live_formats.py
           # The production profile permits metadata on HOME, not RUNNER_TEMP.

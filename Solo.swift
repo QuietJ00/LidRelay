@@ -287,7 +287,7 @@ struct ExecutionPicker: View {
                         } else {
                             Button { Task { await catalog.load(force:true) } } label: {
                                 Image(systemName:"arrow.clockwise").frame(width:24,height:24).contentShape(Rectangle())
-                            }.buttonStyle(.plain).help("모델 목록 새로고침")
+                            }.buttonStyle(.plain).named("모델 목록 새로고침")
                         }
                     }
                     if draft.solo != nil {

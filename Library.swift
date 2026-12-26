@@ -907,7 +907,7 @@ struct StudioView: View {
                             model.fresh(f.id)
                         } label: {
                             Image(systemName: "square.and.pencil").frame(width: 19, height: 22)
-                        }.buttonStyle(.plain).help("프로젝트에 새 작업 추가")
+                        }.buttonStyle(.plain).named("프로젝트에 새 작업 추가")
                     }.foregroundStyle(.secondary)), reserve: 51
             ).contextMenu { folderActions(f) }
             if !closed {
@@ -1031,7 +1031,7 @@ struct StudioView: View {
                         model.search = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                    }.buttonStyle(.plain).help("검색 지우기")
+                    }.buttonStyle(.plain).named("검색 지우기")
                 } else if !searching {
                     Text("⌘F").font(.system(size: 11))
                 }
@@ -1318,7 +1318,7 @@ struct StudioView: View {
                     settings = folder
                 } label: {
                     Image(systemName: "slider.horizontal.3").frame(width: 24, height: 26)
-                }.help("프로젝트 지침, 자료 및 기억")
+                }.named("프로젝트 지침, 자료 및 기억")
             }
             if !left { UsageButton(store: store, compact: true) }
             if !preview.visible {
@@ -1339,7 +1339,7 @@ struct StudioView: View {
                     preview.visible = true
                 } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 16)).frame(width: 26, height: 28)
-                }.help("미리보기 열기 (⌥⌘P)")
+                }.named("미리보기 열기 (⌥⌘P)")
             }
         }.buttonStyle(.plain).foregroundStyle(.primary).padding(.leading, left ? 20 : 122).padding(.trailing, 14)
             .frame(height: 42)

@@ -120,12 +120,12 @@ struct QueueBar: View {
                                         NSPasteboard.general.setString(item.text, forType: .string)
                                     } label: {
                                         Image(systemName: "doc.on.doc").frame(width: 22, height: 23)
-                                    }.buttonStyle(.plain).help("요청 복사")
+                                    }.buttonStyle(.plain).named("요청 복사")
                                     Button {
                                         model.cancelItem(item)
                                     } label: {
                                         Image(systemName: "xmark").frame(width: 24, height: 24)
-                                    }.buttonStyle(.plain).help("대기열에서 제거").disabled(item.state == "sending")
+                                    }.buttonStyle(.plain).named("대기열에서 제거").disabled(item.state == "sending")
                                 }
                             }
                         }.padding(15)

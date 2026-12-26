@@ -2,6 +2,19 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 
+extension View {
+    /// An icon-only control: the tooltip is also what VoiceOver reads.
+    func named(_ name: LocalizedStringKey) -> some View { help(name).accessibilityLabel(name) }
+}
+/// Asks before edits are thrown away. Nothing is asked when nothing changed.
+@MainActor func discardConfirmed(_ changed: Bool) -> Bool {
+    guard changed else { return true }
+    let alert = NSAlert()
+    alert.messageText = tr("저장하지 않은 변경 내용을 버릴까요?")
+    alert.addButton(withTitle: tr("계속 편집"))
+    alert.addButton(withTitle: tr("버리기")).hasDestructiveAction = true
+    return alert.runModal() == .alertSecondButtonReturn
+}
 struct WindowRow: Codable {
     let window:String, remaining:Double, reset:Double?, text:String?
 }
@@ -24,7 +37,7 @@ struct Job: Equatable, Codable, Identifiable {
 struct Packet: Codable { let jobs:[Job]?, skipped:Int?, groups:[Group]? }
 func stamp(_ date:Date?,_ format:String="HH:mm")->String {
     guard let date=date else {return "—"}
-    let f=DateFormatter();f.locale=Locale(identifier:"ko_KR");f.dateFormat=format
+    let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.dateFormat=format
     return f.string(from:date)
 }
 func pct(_ p:Double)->String {

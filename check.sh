@@ -7,7 +7,7 @@ for file in *.sh Icon/*.sh; do bash -n "$file"; done
 python3 - <<'PY'
 import ast
 from pathlib import Path
-for path in Path('.').glob('*.py'):
+for path in [*Path('.').glob('*.py'), *Path('tools').glob('*.py')]:
     ast.parse(path.read_text(), filename=str(path))
 PY
 cargo fmt --manifest-path runner/Cargo.toml -- --check
@@ -18,6 +18,8 @@ python3 -I -B tests/runner_session.py "${CARGO_TARGET_DIR:-runner/target}/debug/
 python3 -I -B tests/no_ruby.py
 python3 receipt_test.py
 python3 -I -B tests/project_design.py
+python3 -I -B tests/project_bundle.py
+python3 -I -B tests/install_files.py
 # Missing SF Symbols silently render as empty controls.
 swift - <<'SWIFT'
 import AppKit

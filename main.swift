@@ -1,3 +1,4 @@
+import Network
 import AppKit
 import SwiftUI
 import UserNotifications
@@ -27,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
     func applicationDidFinishLaunching(_ n: Notification) {
         AppAppearance.apply(UserDefaults.standard.string(forKey:AppAppearance.key) ?? "system")
-        if UserDefaults.standard.bool(forKey:"automaticUpdates") { AppUpdater.shared.check() }
+        AppUpdater.shared.start()
         NSApp.mainMenu = standardMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let b = item.button {
@@ -72,9 +73,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wake = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            RelaySession.shared.reset()
-            self?.store.all()
+            self?.reconnect()
         }
+        // Coming back online should not wait for the next minute.
+        network.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let online = path.status == .satisfied
+            if online && !self.online { self.reconnect() }
+            self.online = online
+        }
+        network.start(queue: .main)
+    }
+    private let network = NWPathMonitor()
+    private var online = true
+    private func reconnect() {
+        RelaySession.shared.reset()
+        // A request that was already waiting on the old connection must not swallow this one.
+        store.refreshAfterChange()
+        store.refresh("usage")
     }
     @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         Composer.shared.show(store)
@@ -86,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let changes { NotificationCenter.default.removeObserver(changes) }
         RelaySession.shared.reset()
         timers.forEach { $0.invalidate() }
+        network.cancel()
         if let w = wake { NSWorkspace.shared.notificationCenter.removeObserver(w) }
     }
     func every(_ s: TimeInterval, _ m: String) -> Timer {

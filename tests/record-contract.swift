@@ -70,5 +70,13 @@ import Foundation
     }
     let left = try fm.contentsOfDirectory(atPath: first.deletingLastPathComponent().path)
     precondition(left.count == 2, "Left a partial download: \(left)")
+    let suite = "record-tests." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    precondition(!AppUpdater.failedInstall(defaults, build: 1))
+    defaults.set(8, forKey: AppUpdater.pendingKey)
+    precondition(AppUpdater.failedInstall(defaults, build: 7) && !AppUpdater.failedInstall(defaults, build: 7))
+    defaults.set(8, forKey: AppUpdater.pendingKey)
+    precondition(!AppUpdater.failedInstall(defaults, build: 8))
     print("PASS conversation export, saved requests and draft records")
 }
