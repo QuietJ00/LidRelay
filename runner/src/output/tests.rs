@@ -546,3 +546,20 @@ fn unavailable_review_keeps_machine_readable_answers_intact() {
         assert_eq!(s["info"]["agent_summary"], body);
     }
 }
+
+#[test]
+fn negated_and_unrelated_counts_do_not_create_deliverables() {
+    for (task, expected) in [
+        ("PDF로 변환하지 말고 요약만 해줘", json!({})),
+        (
+            "보고서를 PDF로 만들어줘. 의견은 두 개로 정리해줘",
+            json!({"formats":["pdf"],"count":1}),
+        ),
+        (
+            "보고서를 PDF 두 개로 만들어줘",
+            json!({"formats":["pdf"],"count":2}),
+        ),
+    ] {
+        assert_eq!(requirements(task).unwrap(), expected, "{task}");
+    }
+}

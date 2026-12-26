@@ -258,6 +258,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failures_inside_a_test_are_not_an_unavailable_tool() {
+        let output = |code, err: &str| Output {
+            code,
+            out: String::new(),
+            err: err.into(),
+            timed_out: false,
+        };
+        for text in [
+            "PermissionError: [Errno 13] Permission denied: 'x'",
+            "AssertionError: page not found",
+            "KeyError: command not found",
+        ] {
+            assert!(!unavailable(&output(Some(1), text)), "{text}");
+        }
+        for text in [
+            "sandbox-exec: execvp() failed",
+            "sh: node: command not found",
+            "dyld[12]: Library not loaded: x",
+        ] {
+            assert!(unavailable(&output(Some(1), text)), "{text}");
+        }
+        assert!(unavailable(&output(Some(127), "")));
+    }
+
+    #[test]
     fn captures_the_exit_status_and_stdout() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
         let dir = temp_dir(&root, "capture-test").unwrap();

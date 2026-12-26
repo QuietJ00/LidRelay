@@ -381,3 +381,43 @@ fn unit_tests(
         format!("passed: Python unittest {count}건 통과 · 격리 실행")
     }))
 }
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_missing_outside_package_excuses_a_failed_test() {
+        let files = Files::from([
+            ("app/core.py".to_owned(), String::new()),
+            ("test_app.py".to_owned(), String::new()),
+        ]);
+        let missing = |name: &str| {
+            format!("ERROR: test_app\nModuleNotFoundError: No module named '{name}'\nRan 1 test")
+        };
+        assert_eq!(
+            missing_package(&files, &missing("numpy")).as_deref(),
+            Some("numpy")
+        );
+        assert_eq!(missing_package(&files, &missing("app")), None);
+        let mixed = format!("{}\nFAIL: test_total", missing("numpy"));
+        assert_eq!(missing_package(&files, &mixed), None);
+    }
+
+    #[test]
+    fn jsx_in_a_js_file_is_not_a_syntax_defect() {
+        let error = "SyntaxError: Unexpected token '<'";
+        let mut files = Files::from([("App.js".to_owned(), "return <p/>".to_owned())]);
+        assert!(!jsx(&files, "App.js", error));
+        files.insert(
+            "package.json".into(),
+            r#"{"dependencies":{"react":"19"}}"#.into(),
+        );
+        assert!(jsx(&files, "App.js", error));
+        assert!(!jsx(
+            &files,
+            "App.js",
+            "SyntaxError: Unexpected end of input"
+        ));
+    }
+}

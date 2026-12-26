@@ -55,7 +55,8 @@ def choose(target, root):
         if target == "desktop" and (root/"src-tauri/Cargo.toml").exists():
             return [["cargo", "test", "--offline", "--manifest-path", "src-tauri/Cargo.toml"]]
         path = root/"package.json"
-        if not path.exists() or not json.loads(path.read_text()).get("scripts", {}).get("test"):
+        script = json.loads(path.read_text()).get("scripts", {}).get("test") if path.exists() else None
+        if not isinstance(script, str) or re.fullmatch(r"\s*(?:echo\b[^;&|]*|true|:|exit 0)(?:&&\s*exit 0\s*)?", script):
             raise Unavailable("package.json test 필요")
         return [["npm", "--offline", "test"]]
     if target == "jvm":
@@ -87,6 +88,19 @@ def test_failure(output):
         r"\d+ tests? completed, [1-9]\d* failed|Failed!\s+- Failed:\s+[1-9]", output, re.I))
 
 
+def executed(tool, output):
+    """False when the tool succeeded without running a test, None when it does not say."""
+    if re.search(r"Executed [1-9]\d* tests?|Test run with [1-9]\d* tests?|Ran [1-9]\d* tests?|Tests run: [1-9]|"
+                 r"(?<![\d.])[1-9]\d* (?:tests? )?pass(?:ed|ing)|# pass [1-9]|# tests [1-9]", output, re.I):
+        return True
+    if tool == "go":
+        return bool(re.search(r"^ok\s+(?!.*\[no tests to run\])", output, re.M))
+    if tool == "cargo" or re.search(r"Ran 0 tests|Executed 0 tests|Test run with 0 tests|Tests run: 0\b|"
+                                    r"(?<!\d)0 tests? (?:run|passed)|No tests found|NO-SOURCE\s*$", output, re.I):
+        return False
+    return None
+
+
 def run_command(args, root, deadline):
     if not shutil.which(args[0]):
         raise Unavailable(args[0] + " 필요")
@@ -116,7 +130,7 @@ def run_command(args, root, deadline):
                 return {"status":"partial","note":args[0]+f" 종료 코드 {code} · 빌드 환경과 의존성 확인 필요"}
             return {"status":"failed","note":args[0]+f" 종료 코드 {code}",
                     "errors":["테스트 실패 · 격리 실행 기록 확인"]}
-        if re.search(r"Ran 0 tests|Executed 0 tests|(?<!\d)0 tests? (?:run|passed)|No tests found|NO-SOURCE\s*$", tail, re.I):
+        if executed(args[0], tail) is False:
             raise Unavailable("실행된 테스트를 확인하세요.")
     return None
 

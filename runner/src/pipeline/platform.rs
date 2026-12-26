@@ -844,6 +844,26 @@ mod tests {
         ] {
             assert!(normalize_steps(raw).is_none())
         }
+        // web_probe.py accepts these steps as well.
+        for step in [
+            json!({"select":"#s","value":"b"}),
+            json!({"press":"Shift+Tab"}),
+            json!({"press":"Enter"}),
+            json!({"scroll":"footer"}),
+            json!({"hidden":"#o"}),
+        ] {
+            assert!(valid_step(&step), "{step}");
+        }
+        for step in [
+            json!({"press":"Meta+Shift+Q"}),
+            json!({"select":"#s"}),
+            json!({"scroll":""}),
+        ] {
+            assert!(!valid_step(&step), "{step}");
+        }
+        let mut paths = ["docs/index.html", "site/index.html", "a/b/index.html"];
+        paths.sort_by_key(|p| entry_order(p));
+        assert_eq!(paths[0], "site/index.html");
     }
     #[test]
     fn mixed_job_reserves_a_sample_for_each_format() {

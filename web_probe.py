@@ -3,6 +3,8 @@ import hashlib
 import re
 import json
 import mimetypes
+import os
+import signal
 from pathlib import Path
 import sys
 import time
@@ -13,7 +15,7 @@ ORIGIN = "https://preview.invalid"
 SCREENS = [(390, 844), (768, 1024), (1440, 900)]
 POLICY = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
           "img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; "
-          "worker-src 'self'; form-action 'none'; base-uri 'none'; frame-src 'none'")
+          "worker-src 'self'; form-action 'self'; base-uri 'none'; frame-src 'none'")
 LAYOUT = """() => {
   const items = [...document.querySelectorAll('button, input:not([type=hidden]), select, textarea, [role=button]')]
     .slice(0, 120).filter(e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible');
@@ -128,13 +130,50 @@ def resolve(files, root, raw):
     return None
 
 
+COVERED = """e => {
+  const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+  for (let n = document.elementFromPoint(x, y); n && n !== document.body && !n.contains(e); n = n.parentElement) {
+    const b = n.getBoundingClientRect(), s = getComputedStyle(n);
+    if (n.matches('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')
+        || (['fixed', 'absolute'].includes(s.position) && b.width * b.height > innerWidth * innerHeight * .5
+            && n.innerText.trim())) return true;
+  }
+  return false;
+}"""
+
+
+class Watchdog:
+    """A page stuck in a loop blocks every call to it. Report that instead of vanishing."""
+
+    def __init__(self, limit, stall=20):
+        self.end, self.stall, self.at, self.label = time.monotonic() + limit, stall, None, ""
+
+    def progress(self, label):
+        self.at, self.label = time.monotonic(), label
+
+    def check(self, *_):
+        now = time.monotonic()
+        stuck = self.at is not None and now - self.at > self.stall
+        if not stuck and now < self.end:
+            return
+        text = f"{self.label} · 페이지 응답 없음 (무한 반복 또는 과도한 계산)" if stuck else "검사 시간 초과"
+        print(json.dumps({"status": "failed" if stuck else "partial", "note": text, "errors": [text] if stuck else [],
+                          "warnings": [] if stuck else [text], "images": [], "recorded": False, "details": [text]},
+                         ensure_ascii=False), flush=True)
+        os._exit(0)  # The browser exits with its closed pipe.
+
+
+WATCHDOG = Watchdog(3600)
+
+
 class Smoke:
     """Operate the page like a visitor. Only confirmed failures become errors."""
 
     def __init__(self, page, address, signals, budget):
         self.page, self.address, self.signals = page, address, signals
         self.deadline = time.monotonic() + budget
-        self.errors, self.quiet, self.unsure = [], [], []
+        self.errors, self.quiet, self.unsure, self.layered = [], [], [], []
+        self.target = None
         self.controls = self.links = self.inputs = self.pages = 0
         self.complete = True
 
@@ -142,6 +181,7 @@ class Smoke:
         return self.deadline - time.monotonic()
 
     def open(self, address=None):
+        WATCHDOG.progress("자동 조작")
         self.page.goto(address or self.address, timeout=5000)
         self.page.wait_for_timeout(80)
         self.page.evaluate(WATCH)
@@ -166,6 +206,7 @@ class Smoke:
             target = self.page.evaluate_handle(NEXT).as_element()
             if target is None:
                 return None
+        self.target = target
         before = self.effects()
         target.click(timeout=900)
         self.page.wait_for_timeout(60)
@@ -188,6 +229,7 @@ class Smoke:
             if handle is None:
                 break
             label = self.page.evaluate(LABEL, handle) or "이름 없는 버튼"
+            WATCHDOG.progress(f"‘{label}’ 클릭")
             before = self.effects()
             moved = False
             try:
@@ -218,9 +260,19 @@ class Smoke:
             if self.left() < 2:
                 self.complete = False
                 break
+            WATCHDOG.progress(f"‘{label}’ 다시 클릭")
+            self.target = None
             try:
                 reacted = self.fresh_click(index)
             except Exception:
+                try:
+                    layered = self.target is not None and self.page.evaluate(COVERED, self.target)
+                except Exception:
+                    layered = False
+                if layered:
+                    # A dialog that opens with the page is meant to cover the rest.
+                    self.layered.append(label)
+                    continue
                 self.fail(f"‘{label}’ 누를 수 없음 · 다른 요소에 가려졌거나 움직임")
                 continue
             if reacted is False and not canvas and label not in self.quiet:
@@ -283,6 +335,8 @@ class Smoke:
             text += " (시간 제한으로 일부)"
         if self.quiet:
             text += " · 반응 없는 버튼 후보 " + ", ".join(f"‘{x}’" for x in self.quiet[:3])
+        if self.layered:
+            text += f" · 대화상자에 가려 누르지 않은 버튼 {len(self.layered)}개"
         if self.unsure:
             text += f" · 스냅샷에 없는 링크 대상 {len(self.unsure)}개"
         return text
@@ -317,7 +371,7 @@ def exercise(page, steps):
 def load_assets(directory, assets):
     result = {}
     for key, row in (assets or {}).items():
-        if not re.search(r"(?i)\.(?:wasm|tflite|onnx|mp4|webm|wav|mp3|png|jpe?g|webp|gif|woff2?)$", key):
+        if not re.search(r"(?i)\.(?:wasm|tflite|onnx|mp4|webm|wav|mp3|m4a|ogg|png|jpe?g|webp|gif|avif|ico|woff2?|ttf|otf)$", key):
             continue
         if type(row["id"]) is not int or row["id"] < 0:
             raise ValueError("Invalid asset ID")
@@ -376,6 +430,11 @@ def run(files, entry, steps, out, assets=None):
                 key = resolve(files, root, url.path) if local else None
                 if key is None or route.request.method != "GET":
                     name = unquote(url.path.lstrip("/"))
+                    if local and route.request.method == "POST":
+                        # Needs a server. Keep the page as it is.
+                        if "폼 전송(POST)" not in blocked:
+                            blocked.append("폼 전송(POST)")
+                        return route.fulfill(status=204)
                     if local and pages is not None and route.request.is_navigation_request():
                         pages.append(brief(name, 80))
                     elif name != "favicon.ico":
@@ -431,7 +490,11 @@ def run(files, entry, steps, out, assets=None):
                     context = engine.new_context(**params)
                 console_errors = []
                 page = connect(context, missing, console_errors, exceptions)
+                first = page
+                context.on("page", lambda extra: extra.set_default_timeout(1600))
+                context.on("dialog", lambda dialog: dialog.accept("테스트" if dialog.type == "prompt" else None))
                 current_step = 0
+                WATCHDOG.progress(label)
                 try:
                     page.goto(ORIGIN + "/" + quote(entry), timeout=5000)
                     page.wait_for_timeout(120)
@@ -440,7 +503,12 @@ def run(files, entry, steps, out, assets=None):
                             if not steps:
                                 break
                             for current_step, step in enumerate(steps, 1):
+                                WATCHDOG.progress(f"{label} {current_step}단계")
                                 exercise(page, [step])
+                                if "click" in step:
+                                    page.wait_for_timeout(60)
+                                    # A link may open a new tab. Continue where the visitor would.
+                                    page = context.pages[-1] if context.pages else page
                                 if record:
                                     page.wait_for_timeout(180)
                             current_step = 0
@@ -475,8 +543,8 @@ def run(files, entry, steps, out, assets=None):
                         pass
                 finally:
                     context.close()
-                    if record and page.video:
-                        clip = Path(page.video.path())
+                    if record and first.video:
+                        clip = Path(first.video.path())
                         if clip.is_file() and 4 < clip.stat().st_size <= 4000000:
                             clip.replace(out / "walkthrough.webm")
                             recorded = True
@@ -488,7 +556,7 @@ def run(files, entry, steps, out, assets=None):
                 if missing:
                     warnings.append(f"{label} 제외된 리소스 {len(missing)}개")
                 if exceptions:
-                    (warnings if missing else errors).append(f"{label} JS 오류 {len(exceptions)}건")
+                    (warnings if crippled else errors).append(f"{label} JS 오류 {len(exceptions)}건")
                     detail(f"JS 오류 · {exceptions[0]}")
         # One extra visit on a wide and a narrow screen. The matrix above only looks.
         checks = []
@@ -527,7 +595,7 @@ def run(files, entry, steps, out, assets=None):
         detail("프로젝트에 없는 파일 · " + ", ".join(absent[:5]))
         warnings.insert(0, "없는 파일 " + ", ".join(absent[:3]) + (f" 외 {len(absent)-3}개" if len(absent) > 3 else ""))
     if blocked:
-        warnings.insert(0, "오프라인 검사에서 차단된 외부 주소 " + ", ".join(blocked[:3]))
+        warnings.insert(0, "오프라인 검사에서 차단된 요청 " + ", ".join(blocked[:3]))
     # Screen errors keep their place. Every operation error is also in details.
     merged = errors + smoke
     return {"status": "failed" if merged else ("partial" if warnings else "passed"), "note": note,
@@ -539,5 +607,8 @@ def run(files, entry, steps, out, assets=None):
 
 if __name__ == "__main__":
     args = json.loads(Path(sys.argv[1]).read_text())
+    WATCHDOG = Watchdog(100 + 10 * len(args["steps"]))
+    signal.signal(signal.SIGALRM, WATCHDOG.check)
+    signal.setitimer(signal.ITIMER_REAL, 5, 5)
     print(json.dumps(run(args["files"], args["entry"], args["steps"], Path.cwd(),
                          load_assets(Path.cwd().parent / "assets", args.get("assets"))), ensure_ascii=False))

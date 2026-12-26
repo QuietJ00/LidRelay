@@ -450,6 +450,31 @@ mod tests {
     }
 
     #[test]
+    fn failed_candidate_is_repaired_before_a_review_is_bought() {
+        let mut s = state();
+        s["next"] = json!(2);
+        assert!(skip_review(&mut s));
+        assert_eq!((&s["info"]["cycle"], &s["next"]), (&json!(2), &json!(1)));
+        // The last cycle and a passed check still get their review.
+        let mut last = state();
+        last["info"]["cycle"] = json!(3);
+        assert!(!skip_review(&mut last));
+        let mut passed = state();
+        passed["info"]["verification"] = json!("passed: unittest 3");
+        assert!(!skip_review(&mut passed));
+    }
+
+    #[test]
+    fn known_defects_are_repaired_although_one_check_cannot_run() {
+        let mut s = state();
+        s["info"]["verification"] = json!("passed: unittest 3");
+        s["info"]["platform_checks"] = json!([{"status":"skipped"}]);
+        let mut answer = json!({"action":"revise","fixes":["Handle an empty list"]});
+        mission_verdict(&mut s, &mut answer);
+        assert_eq!(answer["action"], "revise");
+    }
+
+    #[test]
     fn failure_revises_once_and_stops_when_the_same_cause_repeats() {
         let mut s = state();
         s["failure_evidence"] = json!([{"exit":1,"time":"2026-01-01T10:00:00Z","diagnostics":"assertion failed in 2ms"}]);

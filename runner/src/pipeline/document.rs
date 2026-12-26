@@ -68,13 +68,13 @@ Choose a visual argument, not a default business theme. For narrative material o
         "Decide whether the deliverable meets the request. Consider the renderer result.",
     ][ix];
     format!(
-        r#"{role} Use the user's language. Deliver the actual content. Respect lengths and exact slide counts. Do not invent sources. Preserve accepted work on revisions. Use plain text with no markup and no filenames except document.json.
+        r##"{role} Use the user's language. Deliver the actual content. Respect lengths and exact slide counts. Do not invent sources. Preserve accepted work on revisions. Use plain text with no markup and no filenames except document.json.
 One object contains title, optional subtitle, theme (marine, ink, amber, forest or plum) and arrays for requested formats. Choose one palette for the audience and keep it consistent across related files. Use headings that summarize the result. Place evidence next to the argument and supply units and column labels for data.
 pdf/docx/md/txt use sections:[{{"heading":"...","paragraphs":["..."],"bullets":["..."],"table":[["header"],["value"]]}}]. For a section with a visual include a concise caption giving its implication and source. Each section needs content; tables are rectangular and at most six columns.
 {deck}
-xlsx uses sheets:[{{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}}]. Use up to 30 columns. Only SUM, AVERAGE, MIN, MAX and COUNT over a single local A1:B2 range are computed. No external links.
+xlsx uses sheets:[{{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}}]. Use up to 30 columns. Prefer live formulas for totals, ratios and changes. Formulas may use cell references, ranges, other sheets ('Sheet name'!B2), + - * / ^ & %, comparisons and SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, MEDIAN, ROUND, ABS, INT, SQRT, IF, IFERROR, AND, OR, NOT, SUMIF, COUNTIF and AVERAGEIF. The runner calculates them and rejects circular references, division by zero and text in arithmetic. Write literal formula text with a leading apostrophe. Optional formats:{{"C":"0.0%"}} sets the number format per column: 0, 0.0, 0.00, #,##0, #,##0.0, #,##0.00, 0%, 0.0%, 0.00%, "₩"#,##0, "$"#,##0.00, yyyy-mm-dd or @. No external links.
 For PDF/DOCX sections, PPTX slides and XLSX sheets supply an optional visual when useful and always include requested visuals. Use a verified image {{"kind":"image","id":"V1"}}, bar/line chart {{"kind":"bar","title":"...","labels":["A","B"],"values":[3,7]}}, flow {{"kind":"flow","title":"...","labels":["first","next"]}}, timing diagram {{"kind":"timing","title":"Cycles","labels":["load","use"],"rows":[["IF","EX"],["","IF"]]}}, paths with 2–4 nodes per row, or bit fields {{"kind":"fields","title":"Address","labels":["Tag","Set","Byte"],"widths":[22,6,4]}}. Use only supplied IDs, never paths. Use real values, units and short labels. Use specific, clear sentences even with visuals. If the editorial checks flag a weakness, address it on the actual slide, section or sheet when warranted. Keep supporting detail in notes. Do not rely on notes for key evidence.
-{format}"#
+{format}"##
     )
 }
 

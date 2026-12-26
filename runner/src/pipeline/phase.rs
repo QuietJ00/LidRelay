@@ -574,6 +574,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rejected_answers_are_asked_again_with_the_reason_and_a_limit() {
+        let mut s = json!({"info":{"cycle":1,"stages":[{"status":"completed"}]}});
+        let fault = || reject("x.py is outside the allowed scope");
+        assert_eq!(reconsider(&mut s, 1, fault()), None);
+        assert_eq!(s["info"]["stages"][0]["status"], "retry_exhausted");
+        assert_eq!(reconsider(&mut s, 1, fault()), None);
+        let error = reconsider(&mut s, 1, fault()).unwrap();
+        assert!(no_answer(&error) && error.contains("outside the allowed scope"));
+        // A resumed job starts a new count and another stage has its own.
+        assert_eq!(reconsider(&mut s, 1, fault()), None);
+        assert_eq!(reconsider(&mut s, 2, fault()), None);
+        assert_eq!(s["rejected"]["count"], 1);
+        assert_eq!(
+            reconsider(&mut s, 2, "사용자 중지".into()).as_deref(),
+            Some("사용자 중지")
+        );
+    }
+
+    #[test]
     fn solo_author_continues_to_signoff_without_self_review() {
         let base = temp_dir(&std::env::temp_dir().canonicalize().unwrap(), "solo-review").unwrap();
         let id = "dev-20261217-120000-123abc";
