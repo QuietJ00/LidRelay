@@ -69,11 +69,13 @@ Choose a base model and reasoning effort for each provider under **Settings → 
 - **[Local](docs/english.md#local)** runs on the Mac in front of you. No SSH setup is required. Keep this Mac awake while it works.
 - **[Remote](docs/english.md#remote)** lets you start a task on a Mac mini at home from your MacBook over SSH. Once the job ID appears, close the lid and take your laptop with you. The Mac mini keeps working while awake. Reconnect to handle pending approvals, preview files and download results. A job that needs approval waits for your decision.
 
-The interface is currently in Korean. The [English guide](docs/english.md) covers setup, [model choices](docs/english.md#pipeline-settings), [usage meters](docs/english.md#usage-meters) and updates.
+The interface is available in Korean and English. The [English guide](docs/english.md) covers setup, [model choices](docs/english.md#pipeline-settings), [usage meters](docs/english.md#usage-meters) and updates.
 
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**16.0.0 신뢰성과 복구** · 검증에 실패한 결과를 성공으로 표시하던 여러 경우를 고쳤습니다. 실행기가 강제 종료되거나 네트워크가 끊겨도 상태를 바로잡고 이어서 진행합니다. 첨부한 프로젝트는 변경 내용을 합친 전체 ZIP으로 받을 수 있고, 제외한 파일은 이유와 함께 표시합니다. 웹 검사는 버튼, 입력, 탭, 스크롤을 실제로 조작해 확인합니다. 엑셀 수식은 계산한 값을 함께 저장합니다. 대화 내보내기, 요청 템플릿, 최근 30일 모델별 기록을 추가했습니다. 앱과 실행 Mac의 실행기를 함께 업데이트하세요. [변경 내역](docs/upgrade/UPGRADE_CHANGELOG.md)
 
 **15.2.0 자동 분배** · 짧은 계산이나 자료 변환은 한 번의 응답에서 대조할 수 있습니다. 실행기는 명시된 출력 조건을 검사하고, 수정할 때 이전 검사 결과와 반례를 전달합니다. 다른 AI의 검토를 요청하면 검토를 유지합니다. 복구 가능한 답변 형식 오류는 추가 호출 없이 처리합니다. 작업 분배를 자동으로 설정하면 간단한 답변은 AI 하나가 맡습니다. 범위가 명확한 작업은 바로 작성하고 검토합니다. 복합 작업은 계획 단계에서 사용 가능한 AI와 프로필에 맞춰 역할을 나눕니다. 협업을 지정하려면 허용된 환경에서 /team을 사용하세요. Eco의 추가 분석 한도와 솔로 설정은 유지됩니다. 앱과 실행 Mac의 실행기를 함께 업데이트하세요.
 
