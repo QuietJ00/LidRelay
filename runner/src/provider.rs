@@ -341,11 +341,12 @@ impl Request<'_> {
                     .stdin(Stdio::piped());
             }
             "CLAUDE" => {
-                if !images.is_empty() {
-                    message = Some(crate::vision::claude(images, prompt)?);
-                    cmd.stdin(Stdio::piped())
-                        .args(["--input-format", "stream-json"]);
-                }
+                // Other users of this Mac can read process arguments, so send the prompt by pipe.
+                message = Some(crate::vision::claude(images, prompt)?);
+                cmd.stdin(Stdio::piped())
+                    .args(["--input-format", "stream-json"]);
+                // Hooks are the user's own automation. Our calls must not trigger them.
+                cmd.args(["--settings", r#"{"disableAllHooks":true}"#]);
                 cmd.args([
                     "--tools",
                     "",

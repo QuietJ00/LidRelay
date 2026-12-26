@@ -196,7 +196,7 @@ impl Budget {
         if ["carbon", "opus", "astra"]
             .iter()
             .any(|name| model.contains(name))
-            || matches!(effort, "high" | "xhigh")
+            || matches!(effort, "high" | "xhigh" | "max")
         {
             initial += 60;
         }

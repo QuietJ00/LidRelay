@@ -137,6 +137,12 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
         );
         return Ok(());
     }
+    if enabled(&s["inflight"]) && s["inflight"]["method"] == "GET" && s["inflight"]["tool"] != "mcp"
+    {
+        // A crash during a lookup left nothing behind. It is safe to look again.
+        remove(s, "inflight");
+        remove(s, "agent_dispatch");
+    }
     if enabled(&s["inflight"]) {
         stop_with(
             s,
@@ -905,6 +911,18 @@ fn recover(
                 }
             }
         }
+    }
+    // When no provider answered and there is nothing to summarize, asking the same
+    // providers once more only repeats the wait. An unreadable answer is different.
+    let failed = list(&s["info"]["stages"])
+        .last()
+        .is_some_and(|row| row["status"] == "failed" && row["error"] != "invalid_json");
+    if failed
+        && text(&s["answer_candidate"]).trim().is_empty()
+        && text(&s["attempted_answer"]).trim().is_empty()
+        && !quality::successful(s)
+    {
+        return Ok(false);
     }
     quality::closing(base, s, steering)
 }

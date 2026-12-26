@@ -478,7 +478,7 @@ pub(super) fn safe_to_close(s: &Value) -> bool {
     .all(|key| !enabled(&s[*key]))
 }
 
-fn successful(s: &Value) -> bool {
+pub(super) fn successful(s: &Value) -> bool {
     list(&s["steps"])
         .iter()
         .any(|step| step["result"]["exit"] == 0)

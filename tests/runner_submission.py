@@ -51,6 +51,10 @@ if mode.startswith('solo') and name!='codex':
 if mode=='solo-file': mode='shell'
 if mode in ('repeat','repair','format','inline'):
     prompt=' '.join(sys.argv)
+    if name=='claude':
+        # Process arguments are visible to other users of the Mac.
+        assert '"disableAllHooks":true' in prompt and 'Return' not in prompt
+        prompt=json.loads(sys.stdin.readline())['message']['content'][-1]['text']
     answer='```python\n# 간단한 답변\ndef twice(n):\n    return n*2\n```'
     if 'You are the second AI' in prompt:
         assert 'Reject false claims that this review was unavailable' in prompt
