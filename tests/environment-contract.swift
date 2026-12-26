@@ -2,6 +2,23 @@ import Foundation
 
 // Exercise the same payload boundary as libraryCall, including older runners.
 func checkEnvironmentContract() throws {
+    do {
+        let row = #"{"id":"demo","request":"","answer":"","status":"failed","label":"기록 손상","issue":"기록 손상","attachments":[],"files":[],"events":[],"steering":[],"permission":"manual"}"#
+        let decoded = try JSONDecoder().decode(Turn.self,from:Data(row.utf8))
+        precondition(decoded.issue=="기록 손상")
+        let dir=URL(fileURLWithPath:"/tmp/"+UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        try Data("<svg/>".utf8).write(to:dir.appendingPathComponent("logo.svg"))
+        try Data("task-list-item-checkbox-wrapper-large".utf8).write(to:dir.appendingPathComponent("index.html"))
+        try FileManager.default.createSymbolicLink(at:dir.appendingPathComponent("alias.js"),withDestinationURL:dir.appendingPathComponent("index.html"))
+        let source=try SourceFolder(dir)
+        precondition(source.excluded == ["alias.js"])
+        precondition(source.names==["index.html","logo.svg"])
+        let key="\\u003d"+"sk-"+String(repeating:"a",count:32)
+        try Data(key.utf8).write(to:dir.appendingPathComponent("api.js"))
+        precondition((try? SourceFolder(dir)) == nil)
+    }
     precondition(GitHubRepo.name("깃허브에 비공개 레포 my-test 만들어줘") == "my-test")
     precondition(GitHubRepo.name("깃허브에 공개 레포 my-test 만들어줘") == nil)
     precondition(GitHubRepo.name("깃허브에 비공개 레포 ../foo 생성") == nil)

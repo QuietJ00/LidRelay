@@ -214,8 +214,9 @@ struct SourceFolder {
         for case let url as URL in items {
             let name = url.lastPathComponent
             let info = try url.resourceValues(forKeys: keys)
-            guard url.path.hasPrefix(root.path + "/") else { throw CocoaError(.fileReadCorruptFile) }
-            let relative = String(url.path.dropFirst(root.path.count+1)).precomposedStringWithCanonicalMapping
+            let canonical = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent(name).path
+            guard canonical.hasPrefix(root.path + "/") else { throw CocoaError(.fileReadCorruptFile) }
+            let relative = String(canonical.dropFirst(root.path.count+1)).precomposedStringWithCanonicalMapping
             let ext = url.pathExtension.lowercased()
             guard info.isSymbolicLink != true, relative.utf8.count <= 180,
                   name.precomposedStringWithCanonicalMapping.range(of: #"^[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*$"#,options:.regularExpression) != nil,
