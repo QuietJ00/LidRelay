@@ -210,7 +210,7 @@ struct SourceFolder {
         var sources = [String:String](), size = 0
         var omitted = [String](), assets = [String:Int](), bytesByName = [String:Data](), assetSize = 0
         let binary = Set("tflite onnx wasm mp4 webm mp3 wav jpg jpeg png webp gif woff woff2 zip".split(separator:" ").map(String.init))
-        let extensions = Set("rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake csv tsv geojson sha256 command".split(separator:" ").map(String.init))
+        let extensions = Set("rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake csv tsv geojson sha256 command svg".split(separator:" ").map(String.init))
         for case let url as URL in items {
             let name = url.lastPathComponent
             let info = try url.resourceValues(forKeys: keys)
@@ -244,7 +244,7 @@ struct SourceFolder {
             guard size <= 12*1024*1024 else { throw CocoaError(.fileReadTooLarge) }
             let text = String(decoding: bytes, as: UTF8.self)
             guard text.utf8.elementsEqual(bytes), !bytes.contains(0) else { omitted.append(relative); continue }
-            guard text.range(of:#"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"#,options:.regularExpression) == nil else { throw CocoaError(.fileReadNoPermission) }
+            guard text.range(of:#"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?<![A-Za-z0-9])sk-|(?:\\[nrt]|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"#,options:.regularExpression) == nil else { throw CocoaError(.fileReadNoPermission) }
             sources[relative] = text
         }
         guard !readFailed else { throw CocoaError(.fileReadNoPermission) }

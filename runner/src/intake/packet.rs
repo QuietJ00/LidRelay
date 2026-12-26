@@ -284,7 +284,7 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
             state["project"] = json!("PPTX · 텍스트 편집");
         }
     }
-    if let Some((sources, digest, _)) = &sources {
+    if let Some((sources, digest, _, _)) = &sources {
         state::remove(&mut state, "automatic");
         state::merge(
             &mut state,
@@ -298,7 +298,10 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
         );
     }
     let job = Job::create(base, &state)?;
-    if let Some((_, _, assets)) = &sources {
+    if let Some((_, _, assets, exclusions)) = &sources {
+        if !exclusions.is_empty() {
+            state["source_exclusions"] = json!(exclusions);
+        }
         let dir = job.path.join("assets");
         if !assets.is_empty() {
             fsutil::create_dir(&dir)?;
@@ -348,7 +351,22 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
         .take(64)
         .map(|item| item["name"].clone())
         .collect();
-    if let Some((sources, _, assets)) = sources {
+    if let Some((sources, _, assets, exclusions)) = sources {
+        if !exclusions.is_empty() {
+            turn_files.insert(
+                0,
+                json!(format!(
+                    "제외 {}개 · {}",
+                    exclusions.len(),
+                    exclusions
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+            );
+        }
         turn_files.insert(
             0,
             json!(format!(
@@ -368,7 +386,7 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
     )
 }
 
-type FolderBundle = (Value, String, Vec<(String, Vec<u8>)>);
+type FolderBundle = (Value, String, Vec<(String, Vec<u8>)>, Vec<String>);
 fn source_bundle(base: &Path, path: &Path) -> Result<FolderBundle, String> {
     if path
         .strip_prefix(base)
@@ -380,6 +398,7 @@ fn source_bundle(base: &Path, path: &Path) -> Result<FolderBundle, String> {
     }
     let bytes = fsutil::read(path, 512 * MIB)?;
     let mut assets = Vec::new();
+    let mut exclusions = Vec::new();
     let bad = "Invalid folder snapshot";
     let sources: Value = if let Some(buf) = bytes.strip_prefix(b"LR2\n") {
         let n = buf
@@ -388,6 +407,27 @@ fn source_bundle(base: &Path, path: &Path) -> Result<FolderBundle, String> {
             .position(|b| *b == 10)
             .ok_or(bad)?;
         let header: Value = serde_json::from_slice(&buf[..n]).map_err(|_| bad)?;
+        if let Some(excluded) = header.get("excluded") {
+            let list = excluded.as_array().filter(|l| l.len() <= 2000).ok_or(bad)?;
+            for name in list {
+                let name = name
+                    .as_str()
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.chars().count() <= 160
+                            && !s.chars().any(char::is_control)
+                    })
+                    .ok_or(bad)?;
+                exclusions.push(
+                    if crate::rules::SECRET.is_match(name) || crate::rules::SENSITIVE.is_match(name)
+                    {
+                        "보호된 파일".to_owned()
+                    } else {
+                        name.to_owned()
+                    },
+                );
+            }
+        }
         let mut raw = &buf[n + 1..];
         let mut names = std::collections::HashSet::new();
         let rows = header["assets"].as_array().ok_or(bad)?;
@@ -426,7 +466,7 @@ fn source_bundle(base: &Path, path: &Path) -> Result<FolderBundle, String> {
     {
         return Err("소스 목록을 확인하세요.".into());
     }
-    Ok((sources, fsutil::sha(&bytes), assets))
+    Ok((sources, fsutil::sha(&bytes), assets, exclusions))
 }
 
 pub(super) fn finish(

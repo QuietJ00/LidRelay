@@ -200,6 +200,7 @@ struct ComposeView: View {
                     let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:320,height:140))
                     let list = NSTextView(frame:scroll.bounds)
                     list.isEditable = false
+                    if originalSelection != nil { alert.informativeText += "\n기존 소스 폴더 작업에서 누락된 자료만 보충합니다." }
                     list.string = (source.excluded.map { "제외 · " + $0 } + source.names).joined(separator:"\n")
                     scroll.documentView = list
                     scroll.hasVerticalScroller = true

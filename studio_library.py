@@ -10,7 +10,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 MAX = 512 * 1024 * 1024
-SECRET = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|(?<![A-Za-z0-9])sk-(?:proj-|ant-)?[\w-]{20,}|github_pat_\w{20,}|gh[pousr]_\w{25,}|AIza[\w-]{30,}',re.ASCII)
+SECRET = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?<![A-Za-z0-9])sk-|(?:\\[nrt]|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))(?:proj-|ant-)?[\w-]{20,}|github_pat_\w{20,}|gh[pousr]_\w{25,}|AIza[\w-]{30,}',re.ASCII)
 
 def zip_name(info):
     """Korean Windows archives store cp949 names without the UTF-8 flag."""

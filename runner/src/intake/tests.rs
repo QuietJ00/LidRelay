@@ -446,9 +446,16 @@ fn folder_payload_is_lossless_and_rejects_partial_assets() {
     let ctx = fixture
         .context(&[("LIDRELAY_SOURCE", bundle.to_str().unwrap())])
         .unwrap();
-    let mut bytes = b"LR2\n".to_vec();
-    bytes.extend(json!({"sources":{"자료/측정 결과.csv":"a,b","index.html":"hello"},"assets":[["app/model.tflite",3],["app/a.mp4",2]]}).to_string().as_bytes());
-    bytes.extend([10, 0, 1, 2, 3, 4]);
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/project_bundle.py");
+    assert!(std::process::Command::new("python3")
+        .args(["-I", "-B"])
+        .arg(script)
+        .arg(&bundle)
+        .status()
+        .unwrap()
+        .success());
+    let bytes = fs::read(&bundle).unwrap();
     fs::write(&bundle, &bytes[..bytes.len() - 1]).unwrap();
     assert!(fixture.receive(agent_packet(), &ctx).is_err());
     fs::write(&bundle, &bytes).unwrap();
@@ -460,7 +467,10 @@ fn folder_payload_is_lossless_and_rejects_partial_assets() {
         fsutil::sha(&[0, 1, 2])
     );
     assert_eq!(fs::read(job.join("assets/1")).unwrap(), [3, 4]);
-    assert_eq!(state["turn_files"], json!(["소스 폴더 · 4개"]));
+    assert_eq!(
+        state["turn_files"],
+        json!(["소스 폴더 · 5개", "제외 1개 · notes.pdf"])
+    );
     for bad in ["../a.mp4", "secret/a.mp4", "x.pem", "/x.png"] {
         fs::write(
             &bundle,

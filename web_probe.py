@@ -86,6 +86,7 @@ FILL = """() => {
   return count;
 }"""
 LINKS = """() => [...document.querySelectorAll('a[href]')].slice(0, 200).map(a => {
+  try {
   const u = new URL(a.href, location.href), raw = a.getAttribute('href').trim();
   const text = (a.getAttribute('aria-label') || a.innerText || raw).trim().replace(/\\s+/g, ' ').slice(0, 40);
   let kind = 'page';
@@ -95,6 +96,7 @@ LINKS = """() => [...document.querySelectorAll('a[href]')].slice(0, 200).map(a =
   const id = decodeURIComponent(u.hash.slice(1));
   const found = !id || /^[/!]/.test(id) || id === 'top' || !!document.getElementById(id) || document.getElementsByName(id).length > 0;
   return {kind, path: u.pathname, text, found};
+  } catch { return {kind:'anchor',path:'',text:'잘못된 링크',found:false}; }
 })"""
 OFFENDER = """() => {
   let worst = null, right = innerWidth + 2;
