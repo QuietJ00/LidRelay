@@ -303,12 +303,54 @@ pub(crate) fn slide_preview(base: &Path, job: &Path, s: &Value, doc: &Value) -> 
     result
 }
 
+/// The exact number of slides that the user asked for. A slide position, a range, an
+/// approximate number or the size of an attachment is not a requirement.
 fn slide_count(task: &str) -> Option<usize> {
-    let re = regex::Regex::new(r"(?i)(?:pptx?|슬라이드|발표\s*자료|파워포인트)(?:를|는|로|총|분량|\s|약|의|[:：]){0,12}([1-9][0-9]?)\s*(?:장|매|슬라이드|페이지)|([1-9][0-9]?)\s*(?:장(?:짜리|의|으로|분량의)?\s*(?:pptx?|슬라이드|발표\s*자료)|[- ]?slides?\b)").unwrap();
-    re.captures_iter(task)
-        .last()
-        .and_then(|c| c.get(1).or_else(|| c.get(2)))
-        .and_then(|m| m.as_str().parse().ok())
+    let re = |p: &str| regex::Regex::new(p).unwrap();
+    let marker = "User revision request (apply to the supplied previous result):";
+    let turn = task.rsplit(marker).next().unwrap_or(task);
+    let earlier = turn.len() < task.len();
+    let resized = re(
+        r"(?i)([1-9][0-9]{0,2})\s*(?:장|매|페이지|슬라이드)(?:짜리)?(?:으로|로)\s*(?:줄|늘|압축|요약|정리|축소|확장|맞|만들|구성|작성|다시)",
+    );
+    let total = re(
+        r"(?i)(?:pptx?|슬라이드|발표\s*자료|파워포인트)(?:를|는|로|총|분량|\s|의|[:：]){0,12}([1-9][0-9]{0,2})\s*(?:장|매|슬라이드|페이지)|([1-9][0-9]{0,2})\s*(?:장(?:짜리|의|으로|분량의)?\s*(?:pptx?|슬라이드|발표\s*자료)|[- ]?slides?\b)",
+    );
+    let position = re(
+        r"(?i)\A(?:짜리)?\s*(?:째|번|에\b|에서|에는|에만|부터|까지|만\s|이내|이하|이상|내외|안팎|정도|미만|초과|쯤|[~–-]|의\s*(?:제목|내용|본문|표|그림|이미지|차트|그래프|글|텍스트|문구|배경|레이아웃|오타|디자인|색)|(?:을|를|은|는)?\s*[^.,\n]{0,12}(?:수정|고쳐|바꿔|교체|삭제|빼|오타|추가))",
+    );
+    let approximate = re(
+        r"(?i)(?:약|대략|최대|최소|about|around|up to|at least|at most|under|over|[0-9]\s*[~–-])\s*\z",
+    );
+    let find = |text: &str| {
+        if let Some(m) = resized.captures_iter(text).last() {
+            return m[1].parse::<usize>().ok();
+        }
+        total
+            .captures_iter(text)
+            .filter_map(|c| {
+                let number = c.get(1).or_else(|| c.get(2))?;
+                let whole = c.get(0)?;
+                let digit = |ch: Option<char>| ch.is_some_and(|ch| ch.is_ascii_digit());
+                let exact = !digit(text[..number.start()].chars().last())
+                    && !position.is_match(&text[whole.end()..])
+                    && !approximate.is_match(&text[..number.start()]);
+                exact
+                    .then(|| number.as_str().parse::<usize>().ok())
+                    .flatten()
+            })
+            .last()
+    };
+    let changed = re(
+        r"(?i)추가|삭제|제거|빼\s*줘|빼고|늘려|줄여|합쳐|나눠|\b(?:add|remove|delete|insert|split|merge)\b",
+    );
+    let count = find(turn).or_else(|| {
+        // An earlier total no longer holds once slides are added or removed.
+        (earlier && !changed.is_match(turn))
+            .then(|| find(&task[..task.len() - turn.len()]))
+            .flatten()
+    });
+    count.filter(|n| *n < 100)
 }
 
 pub(super) fn verify(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
@@ -553,5 +595,29 @@ mod tests {
         assert_eq!(slide_count("PPT 총 12장으로 만들어줘"), Some(12));
         assert_eq!(slide_count("Make a 3-slide presentation"), Some(3));
         assert_eq!(slide_count("Write a document"), None);
+        let next = "\n\nUser revision request (apply to the supplied previous result):\n";
+        for (task, expected) in [
+            ("발표자료 5장 만들어줘", Some(5)),
+            ("10장짜리 PPT를 만들어줘", Some(10)),
+            ("10장의 PPT를 만들어 줘", Some(10)),
+            ("첨부한 PPT 30장을 10장으로 줄여줘", Some(10)),
+            ("발표자료 12장 만들고 PPT 5장에 표를 넣어줘", Some(12)),
+            ("PPT 10장 이내로 만들어줘", None),
+            ("PPT 약 10장으로 부탁해", None),
+            ("PPT 5~7장으로 부탁해", None),
+            ("슬라이드 3장의 제목을 고쳐줘", None),
+            ("Make about 8 slides", None),
+        ] {
+            assert_eq!(slide_count(task), expected, "{task}");
+        }
+        for (turn, expected) in [
+            ("슬라이드 3장의 제목을 고쳐줘", Some(10)),
+            ("슬라이드 3페이지 오타 수정", Some(10)),
+            ("슬라이드 한 장 추가해줘", None),
+            ("PPT 총 12장으로 다시 만들어줘", Some(12)),
+        ] {
+            let task = format!("PPT 10장 만들어줘{next}{turn}");
+            assert_eq!(slide_count(&task), expected, "{turn}");
+        }
     }
 }

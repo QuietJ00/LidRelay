@@ -752,7 +752,8 @@ pub(super) fn outputs(
     for name in names.iter().filter(|n| !word(INSPECT_MEDIA, &ext(n))) {
         let bytes = &files[name];
         let content = text(bytes).map_err(|err| format!("{name}: {err}"))?;
-        if content.trim().is_empty() {
+        // An empty __init__.py is a normal Python package marker.
+        if content.trim().is_empty() && name.rsplit('/').next() != Some("__init__.py") {
             return Err(format!("{name}: 결과 파일이 비어 있습니다."));
         }
         if ext(name) == "html"

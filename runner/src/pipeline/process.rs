@@ -109,11 +109,30 @@ pub(super) fn capture(
         file.take(count).read_to_end(&mut bytes).map_err(io)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
+    // Test runners print their verdict last. Keep both ends of a long log.
+    let ends = |mut file: File, count: u64| -> Result<String> {
+        let size = file.metadata().map_err(io)?.len();
+        if size <= count {
+            return read(file, count);
+        }
+        let mut head = vec![0; count as usize / 4];
+        file.seek(SeekFrom::Start(0)).map_err(io)?;
+        file.read_exact(&mut head).map_err(io)?;
+        let mut tail = Vec::new();
+        file.seek(SeekFrom::End(-(count as i64 * 3 / 4)))
+            .map_err(io)?;
+        file.take(count).read_to_end(&mut tail).map_err(io)?;
+        Ok(format!(
+            "{}\n[...]\n{}",
+            String::from_utf8_lossy(&head),
+            String::from_utf8_lossy(&tail)
+        ))
+    };
     Ok(Output {
         code,
         timed_out,
         out: read(stdout, 700_000)?,
-        err: read(stderr, 65_536)?,
+        err: ends(stderr, 65_536)?,
     })
 }
 
@@ -226,8 +245,10 @@ pub(super) fn unavailable(output: &Output) -> bool {
     output.timed_out
         || output.code.is_none()
         || matches!(output.code, Some(125..=127))
+        // Only the launcher or the loader can say this. The same words inside a test
+        // failure describe the candidate.
         || matches_regex(
-            r"(?i)sandbox-exec:|operation not permitted|permission denied|library not loaded|command not found|: not found",
+            r"(?im)^sandbox-exec:|^dyld(?:\[\d+\])?:|^(?:/bin/)?(?:ba|z)?sh: .*(?:operation not permitted|permission denied|not found)",
             &format!("{}\n{}", output.out, output.err),
         )
 }

@@ -24,7 +24,7 @@ static AFTER: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 static INPUT: LazyLock<regex::Regex> = LazyLock::new(|| {
     re(
-        r"(?i)\A\s*(?:파일|형식)?\s*(?:으로|로|을|를)?\s*(?:저장된|저장되어|제공된|분석해|검토해|확인해|설명해|만들지\s*마|저장하지\s*마|생성하지\s*마|작성하지\s*마|출력하지\s*마)",
+        r"(?i)\A\s*(?:파일|형식)?\s*(?:으로|로|을|를)?\s*(?:저장된|저장되어|제공된|분석해|검토해|확인해|설명해|(?:만들|저장하|생성하|작성하|출력하|변환하|내보내)지\s*(?:마|말|않))",
     )
 });
 static NEGATIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -56,7 +56,9 @@ pub fn requirements(text: &str) -> Result<Value> {
     static ROUTE: LazyLock<regex::Regex> =
         LazyLock::new(|| re(r"(?i)/(?:codex|claude|antigravity):[\w-]+"));
     static TWO: LazyLock<regex::Regex> = LazyLock::new(|| {
-        re(r"(?i)두\s*개로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b")
+        re(
+            r"(?i)(?:pdf|docx|pptx|xlsx|html|파일|문서|결과물|보고서)(?:을|를|로|으로)?\s*(?:총\s*|각각\s*)?두\s*개로|두\s*개로\s*(?:만들|저장|생성|출력|작성|제작|뽑)|두\s*개(?:의)?\s*(?:파일|문서)로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b",
+        )
     });
     static JOIN: LazyLock<regex::Regex> =
         LazyLock::new(|| re(r"(?i)\A\s*(?:[/,·+&]|and\b|또는|및|와|과)"));

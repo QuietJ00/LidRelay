@@ -202,7 +202,7 @@ pub(super) fn requirements(task: &str) -> Result<Value, String> {
         re!(r"([0-9]+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)"),
         re!(r"\b(?:create|generate|make|export)\s+(?:exactly\s+)?([0-9]+)\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b"),
     ].iter().find_map(|re| re.captures(&text).map(|m| m[1].parse::<usize>().unwrap_or(usize::MAX)))
-        .or_else(|| re!(r"두\s*개로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b").is_match(&text).then_some(2));
+        .or_else(|| re!(r"(?:pdf|docx|pptx|xlsx|html|파일|문서|결과물|보고서)(?:을|를|로|으로)?\s*(?:총\s*|각각\s*)?두\s*개로|두\s*개로\s*(?:만들|저장|생성|출력|작성|제작|뽑)|두\s*개(?:의)?\s*(?:파일|문서)로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b").is_match(&text).then_some(2));
     if count.unwrap_or_default() > 20 {
         return Err("한 요청에 결과 파일은 최대 20개입니다.".into());
     }

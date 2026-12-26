@@ -121,14 +121,22 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
             s["info"]["max_cycles"]
         );
         std::io::stdout().flush().map_err(io)?;
+        if index == 2 && cycle::skip_review(s) {
+            crate::save(base, s)?;
+            continue;
+        }
         if let Err(error) = phase::run(base, &job, s, index as usize, stage) {
             crate::check(base, s)?;
+            let Some(error) = phase::reconsider(s, index, error) else {
+                crate::save(base, s)?;
+                continue;
+            };
             let mission = cycle::mission_limit(s).filter(|reason| *reason == error);
-            let exhausted =
-                matches_regex(r"(?i)retry.exhausted|transient errors exhausted", &error)
-                    && (!s["best_checked"].is_null()
-                        || !s["last_pass"].is_null()
-                        || (yes(&s["verified_once"]) && s["info"]["check_state"] == "passed"));
+            let exhausted = phase::no_answer(&error)
+                && index >= 2
+                && (!s["best_checked"].is_null()
+                    || !s["last_pass"].is_null()
+                    || (yes(&s["verified_once"]) && s["info"]["check_state"] == "passed"));
             if let Some(reason) = mission {
                 s["info"]["final_action"] = json!("needs_user");
                 s["info"]["stop_reason"] = json!(reason);
@@ -159,6 +167,27 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
 fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     crate::check(base, s)?;
     let mut next = s.clone();
+    let selected = cycle::selected(&mut next);
+    let retained = !next["info"]["retained_cycle"].is_null()
+        && next["info"]["retained_cycle"] != next["info"]["cycle"];
+    if retained {
+        // Report the checks of the files that are delivered, not of a later attempt.
+        next["info"]["latest_attempt"] = json!({"cycle": next["info"]["cycle"],
+            "verification": next["info"]["verification"]});
+        for key in [
+            "verification",
+            "platform_checks",
+            "independent_review",
+            "review_fixes",
+            "layout",
+        ] {
+            match selected["info"].get(key) {
+                Some(value) => next["info"][key] = value.clone(),
+                None => remove(&mut next["info"], key),
+            }
+        }
+        next["verification_log"] = selected["verification_log"].clone();
+    }
     let verification = str_at(&next["info"]["verification"]);
     let visual_delivered = list(&next["info"]["references"]["visuals"]).is_empty()
         || list(&next["info"]["stages"])
@@ -168,6 +197,7 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     let status = if verification.starts_with("failed:") || (next["kind"] == "pilot" && !passed) {
         "tests_failed"
     } else if passed
+        && !retained
         && (next["kind"] != "run" || !next["web_root"].is_null())
         && yes(&next["approved"])
         && yes(&next["info"]["independent_review"])
@@ -190,7 +220,7 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     }
     // The publisher accepts a matching existing result after a crash between
     // its atomic rename and the final checkpoint write.
-    publish(base, job, &mut next)?;
+    publish(base, job, &mut next, selected)?;
     *s = next;
     Ok(())
 }
@@ -230,8 +260,7 @@ fn initialize(s: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn publish(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
-    let selected = cycle::selected(s);
+fn publish(base: &Path, job: &Path, s: &mut Value, selected: Value) -> Result<()> {
     let mut changes = BTreeMap::new();
     let mut digests = Map::new();
     let mut original = Map::new();

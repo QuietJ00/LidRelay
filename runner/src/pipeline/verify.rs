@@ -13,6 +13,8 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     platform::run(base, job, s)
 }
 
+const NO_TESTS: &str = "not run: no unittest cases found";
+
 struct Check {
     verification: String,
     evidence: Value,
@@ -134,7 +136,11 @@ fn checked_sources(
         return Ok(Check::new("not run: isolated parser unavailable"));
     }
     if !tests.is_empty() && (s["source_index"].is_null() || pilot) {
-        return unit_tests(base, job, s, files, &tests, pilot);
+        let check = unit_tests(base, job, s, files, &tests, pilot)?;
+        // Functions for pytest are not unittest cases. Check at least the syntax then.
+        if check.verification != NO_TESTS {
+            return Ok(check);
+        }
     }
     let mut paths: Vec<_> = files
         .keys()
@@ -197,6 +203,10 @@ fn checked_sources(
         if process::unavailable(&output) {
             return Ok(Check::new("not run: isolated parser unavailable"));
         }
+        if output.code != Some(0) && jsx(files, path, &output.err) {
+            // Node cannot parse JSX. That is not a defect of the file.
+            continue;
+        }
         if output.code != Some(0) {
             let code = output.code.unwrap_or(1);
             return Ok(Check::failed(
@@ -206,9 +216,42 @@ fn checked_sources(
         }
         count += 1;
     }
+    if count == 0 {
+        return Ok(Check::new("not run: JSX requires a build"));
+    }
     Ok(Check::new(format!(
         "passed: 구문 검사 {count}개 · 빌드 및 실행 테스트 제외"
     )))
+}
+
+fn jsx(files: &Files, path: &str, error: &str) -> bool {
+    path.ends_with(".js")
+        && error.contains("Unexpected token '<'")
+        && (files.iter().any(|(p, v)| {
+            leaf(p) == "package.json" && matches_regex(r#""(?:react|preact|solid-js|next)"\s*:"#, v)
+        }) || matches_regex(r#"\bfrom\s+['"](?:react|preact)"#, &files[path]))
+}
+
+/// A package that neither the project nor this runtime provides.
+fn missing_package(files: &Files, output: &str) -> Option<String> {
+    let found =
+        regex::Regex::new(r"ModuleNotFoundError: No module named '([A-Za-z0-9_]+)").unwrap();
+    let mut names = found.captures_iter(output).map(|m| m[1].to_owned());
+    let first = names.next()?;
+    let local = |name: &str| {
+        files.keys().any(|p| {
+            p.ends_with(".py")
+                && p.split('/')
+                    .any(|part| part == name || part.strip_suffix(".py") == Some(name))
+        })
+    };
+    // Any other failure next to it is a real one.
+    let errors = output
+        .lines()
+        .filter(|l| l.starts_with("ERROR: ") || l.starts_with("FAIL: "))
+        .count();
+    let missing = 1 + names.filter(|n| !local(n)).count();
+    (!local(&first) && errors <= missing).then_some(first)
 }
 
 fn python_roots(base: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
@@ -230,10 +273,23 @@ fn unit_tests(
     let dir = temp_dir(job, "check")?;
     let work = dir.join("work");
     private_dir(&work)?;
-    for (p, data) in files.iter().filter(|(p, _)| p.ends_with(".py")) {
+    // Tests read fixtures, so give them the whole snapshot.
+    for (p, data) in files {
         let target = work.join(p);
         fs::create_dir_all(target.parent().unwrap()).map_err(io)?;
         write_new(&target, data.as_bytes())?;
+    }
+    for (p, row) in s["source_assets"].as_object().into_iter().flatten() {
+        let (Some(id), true) = (row["id"].as_u64(), crate::rules::scope(p)) else {
+            continue;
+        };
+        let source = job.join("assets").join(id.to_string());
+        let target = work.join(p);
+        if target.exists() || !checked_path(&source) {
+            continue;
+        }
+        fs::create_dir_all(target.parent().unwrap()).map_err(io)?;
+        fs::copy(&source, &target).map_err(io)?;
     }
     if pilot {
         let driver = "from greet import greet\nfor x, value in [(None, 'World'), ('', 'World'), ('   ', 'World'), (' Neo ', 'Neo'), ('Li', 'Li')]:\n    assert greet(x) == 'Hello, ' + value + '!'\nprint('5/5 baseline assertions passed')";
@@ -287,7 +343,15 @@ fn unit_tests(
         if process::unavailable(&output) {
             return Ok(Check::new("not run: isolated environment unavailable"));
         }
+        if matches_regex(r"(?m)^Ran 0 tests in ", &joined) {
+            continue;
+        }
         if output.code != Some(0) {
+            if let Some(name) = missing_package(files, &joined) {
+                return Ok(Check::new(format!(
+                    "not run: Python package {name} is not installed"
+                )));
+            }
             return Ok(Check::failed(
                 format!(
                     "failed: unittest {folder} exit {}",
@@ -307,6 +371,9 @@ fn unit_tests(
             return Ok(Check::new("not run: no confirmed unittest results"));
         }
         count += total - skipped;
+    }
+    if count == 0 && !pilot {
+        return Ok(Check::new(NO_TESTS));
     }
     Ok(Check::new(if pilot {
         "passed: 5/5 independent assertions plus candidate test suite".into()

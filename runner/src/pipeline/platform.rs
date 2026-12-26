@@ -104,6 +104,17 @@ fn detect(files: &Files) -> Vec<(&'static str, &'static str, &'static str)> {
     .collect()
 }
 
+/// The page a visitor opens first. Documentation and samples are not the product.
+fn entry_order(path: &str) -> (bool, usize, &str) {
+    let side = path.split('/').any(|part| {
+        matches!(
+            part.to_ascii_lowercase().as_str(),
+            "docs" | "doc" | "examples" | "example" | "samples" | "test" | "tests" | "storybook"
+        )
+    });
+    (side, path.matches('/').count(), path)
+}
+
 pub(crate) fn browser(base: &Path, s: &Value) -> bool {
     let settings = read_file(&base.join("capabilities.json"), 524_288)
         .ok()
@@ -149,6 +160,7 @@ fn probe(
         let Some(steps) = steps.filter(|x| x.len() <= 8 && x.iter().all(valid_step)) else {
             return Ok(json!({"status":"partial","note":"검사 설정 또는 응답 형식을 확인하세요."}));
         };
+        let step_count = steps.len() as u64;
         let filtered: Files = files
             .iter()
             .filter(|(p, _)| {
@@ -166,7 +178,8 @@ fn probe(
         (
             cmd,
             json!({"entry":entry,"files":filtered,"steps":steps,"assets":s["source_assets"]}),
-            70,
+            // Six screens, up to eight steps each, and the automatic operation check.
+            110 + 10 * step_count,
         )
     } else if trusted_worker && ready != "browser-runtime" {
         (
@@ -209,11 +222,14 @@ fn valid_step(step: &Value) -> bool {
     let Some(row) = step.as_object() else {
         return false;
     };
-    ((row.len() == 1
-        && ["click", "visible", "text"]
-            .iter()
-            .any(|key| row.contains_key(*key)))
-        || (row.len() == 2 && row.contains_key("fill") && row.contains_key("value")))
+    let single = ["click", "visible", "hidden", "text", "scroll", "press"];
+    ((row.len() == 1 && single.iter().any(|key| row.contains_key(*key)))
+        || (row.len() == 2
+            && (row.contains_key("fill") || row.contains_key("select"))
+            && row.contains_key("value")))
+        && row.get("press").is_none_or(|key| {
+            matches_regex(r"\A(?:(?:Shift|Control|Alt|Meta)\+)?(?:Enter|Tab|Escape|Space|Backspace|Delete|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|F[1-9]|[A-Za-z0-9])\z", str_at(key))
+        })
         && row.values().all(|v| {
             v.as_str()
                 .is_some_and(|s| (1..=300).contains(&s.chars().count()) && valid_text(s))
@@ -360,7 +376,7 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     let html = files
         .keys()
         .filter(|p| leaf(p) == "index.html")
-        .min_by_key(|p| (p.matches('/').count(), *p))
+        .min_by_key(|p| entry_order(p))
         .map(String::as_str);
     let mut hashes = Map::new();
     let mut images = Vec::new();
@@ -420,7 +436,21 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
         }
         let note = clean_note(&details.join(" · "), 360);
         if data["status"] == "failed" {
-            evidence(s, target, json!([note]));
+            // The author needs the messages, not our measurements. Timings and heap sizes
+            // would also make the same failure look new in every cycle.
+            let mut found = Vec::new();
+            for kind in ["errors", "details", "warnings"] {
+                for text in list(&data[kind]).iter().filter_map(Value::as_str) {
+                    let text = clean_note(text, 300);
+                    if found.len() < 14 && !found.contains(&text) {
+                        found.push(text);
+                    }
+                }
+            }
+            if found.is_empty() {
+                found.push(note.clone());
+            }
+            evidence(s, target, json!(found));
         }
         rows.push(json!({"target":target,"status":data["status"],"note":note}));
     }
@@ -485,7 +515,11 @@ pub(super) fn layout(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
         );
     } else if s["kind"] == "run" && !browser(base, s) {
         let files = file_map(&s["files"])?;
-        let Some((_, html)) = files.iter().find(|(p, _)| leaf(p) == "index.html") else {
+        let Some((_, html)) = files
+            .iter()
+            .filter(|(p, _)| leaf(p) == "index.html")
+            .min_by_key(|(p, _)| entry_order(p))
+        else {
             return Ok(());
         };
         if matches_regex(

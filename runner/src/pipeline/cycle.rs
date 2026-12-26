@@ -62,11 +62,16 @@ pub(super) fn mission_verdict(s: &mut Value, answer: &mut Value) {
     if matches!(str_at(&answer["action"]), "blocked" | "needs_user") {
         return;
     }
-    let blocked = list(&s["info"]["platform_checks"])
-        .iter()
-        .any(|r| matches!(str_at(&r["status"]), "partial" | "skipped"));
-    answer["action"] = json!(if blocked { "needs_user" } else { "revise" });
     let mut fixes = notes(answer, "fixes");
+    // A check that this Mac cannot run needs the user. Known defects do not: repair them first.
+    let actionable = !fixes.is_empty()
+        || !list(&s["info"]["review_fixes"]).is_empty()
+        || str_at(&s["info"]["verification"]).starts_with("failed:");
+    let blocked = !actionable
+        && list(&s["info"]["platform_checks"])
+            .iter()
+            .any(|r| matches!(str_at(&r["status"]), "partial" | "skipped"));
+    answer["action"] = json!(if blocked { "needs_user" } else { "revise" });
     fixes.extend(missing);
     fixes.truncate(12);
     answer["fixes"] = json!(fixes);
@@ -149,6 +154,7 @@ pub(super) fn advance(s: &mut Value, answer: &Value) -> Result<()> {
     let verification = str_at(&s["info"]["verification"]).to_owned();
     let failed = verification.starts_with("failed:");
     let mut approved = yes(&s["approved"]);
+    let mut generic = false;
     if !review_fixes.is_empty() && !matches!(action, "needs_user" | "blocked") {
         action = "revise";
         approved = false;
@@ -166,7 +172,8 @@ pub(super) fn advance(s: &mut Value, answer: &Value) -> Result<()> {
     if failed && !matches!(action, "needs_user" | "blocked") {
         action = "revise";
         approved = false;
-        if fixes.is_empty() {
+        generic = fixes.is_empty();
+        if generic {
             fixes.push(format!("Repair failed checks ({verification}). Preserve all test cases, scripts and acceptance criteria."));
         }
     }
@@ -214,7 +221,8 @@ pub(super) fn advance(s: &mut Value, answer: &Value) -> Result<()> {
         Some("같은 검증 오류 반복")
     } else if prior.iter().any(|p| p["digest"] == file_digest) {
         Some("변경 없음 또는 기존 결과 반복")
-    } else if prior.iter().any(|p| p["issue_key"] == issue_key) {
+    } else if !generic && prior.iter().any(|p| p["issue_key"] == issue_key) {
+        // Our own wording is the same for every failure. failure_key compares those.
         Some("동일한 수정 요청 반복")
     } else if index >= i["max_cycles"].as_u64().unwrap_or(0) {
         // Exactly one additional correction for fresh independent findings on a changed result.
@@ -273,6 +281,25 @@ pub(super) fn advance(s: &mut Value, answer: &Value) -> Result<()> {
     remove(s, "approved");
     remove(s, "verification_log");
     Ok(())
+}
+
+/// A candidate that failed its checks cannot be approved. Send the evidence straight back
+/// to the author instead of paying for a review and a verdict first. The last cycle, and
+/// a failure that repeats, still get both.
+pub(super) fn skip_review(s: &mut Value) -> bool {
+    if !str_at(&s["info"]["verification"]).starts_with("failed:")
+        || s["info"]["cycle"].as_u64() >= s["info"]["max_cycles"].as_u64()
+        || !s["pending"].is_null()
+    {
+        return false;
+    }
+    let mut next = s.clone();
+    let answer = json!({"action":"revise","fixes":[]});
+    if advance(&mut next, &answer).is_err() || !next["info"]["stop_reason"].is_null() {
+        return false;
+    }
+    *s = next;
+    true
 }
 
 fn snapshot(s: &Value) -> Value {
