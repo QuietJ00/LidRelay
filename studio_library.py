@@ -10,7 +10,17 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 MAX = 512 * 1024 * 1024
-SECRET = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(?:proj-|ant-)?[\w-]{20,}|github_pat_\w{20,}|gh[pousr]_\w{25,}|AIza[\w-]{30,}',re.ASCII)
+SECRET = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|(?<![A-Za-z0-9])sk-(?:proj-|ant-)?[\w-]{20,}|github_pat_\w{20,}|gh[pousr]_\w{25,}|AIza[\w-]{30,}',re.ASCII)
+
+def zip_name(info):
+    """Korean Windows archives store cp949 names without the UTF-8 flag."""
+    if info.flag_bits & 0x800 or info.filename.isascii():
+        return info.filename
+    try:
+        name = info.filename.encode('cp437').decode('cp949')
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return info.filename
+    return name if name.isprintable() else info.filename
 
 def directory(key):
     if not re.fullmatch('[0-9a-f]{16}',key) or key not in json.loads((BASE/'projects.json').read_text())['folders']:

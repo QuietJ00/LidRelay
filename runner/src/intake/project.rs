@@ -69,42 +69,16 @@ pub(super) fn resolve(base: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn sensitive(path: &str) -> bool {
-    re!(r"(?i)(?:^|/)(?:[^/]*(?:secret|credential|password|private[_-]?key|token)[^/]*|google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)(?:/|$)").is_match(path)
-}
-
 pub(super) fn safe_scope(path: &str) -> bool {
-    !sensitive(path)
-        && path
-            .split('/')
-            .all(|part| re!(r"^[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*\z").is_match(part))
-}
-
-fn source_extension(path: &str) -> bool {
-    re!(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake|csv|tsv|geojson|sha256|command)$").is_match(path)
+    crate::rules::scope(path)
 }
 
 pub(super) fn safe_path(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or("");
-    path.len() <= 180
-        && safe_scope(path)
-        && (source_extension(path)
-            || [
-                "Makefile",
-                "Dockerfile",
-                "Gemfile",
-                "Info.plist",
-                "go.mod",
-                "go.sum",
-            ]
-            .contains(&name))
-        && !["package-lock.json", "pnpm-lock.yaml", "yarn.lock"].contains(&name)
+    crate::rules::project(path)
 }
 
 fn agent_path(path: &str) -> bool {
-    path.len() <= 180 && !sensitive(path)
-        && path.split('/').all(|part| re!(r"^[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*$").is_match(part))
-        && (source_extension(path) || re!(r"(?i)\.(?:csv|tsv|jsonl|pdf|xlsx|pptx|docx|png|jpe?g|webp|gif|wav|mp3|mp4|zip|log)$").is_match(path))
+    crate::rules::deliverable(path)
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {

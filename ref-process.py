@@ -6,12 +6,15 @@ from xlrd.biffh import XLRDError
 from openpyxl.utils.exceptions import InvalidFileException
 import argparse, base64, hashlib, io, json, os, re, stat, subprocess, sys, tarfile, zipfile, gzip, warnings, unicodedata
 from pathlib import Path, PurePosixPath
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from studio_library import zip_name
 from defusedxml import ElementTree as ET
 from PIL import Image, ImageOps
 import pillow_heif
 
 pillow_heif.register_heif_opener()
-Image.MAX_IMAGE_PIXELS = 40000000
+# Current phones take 48 to 100 megapixel photos. Images are reduced right after decoding.
+Image.MAX_IMAGE_PIXELS = 120000000
 warnings.simplefilter("error", Image.DecompressionBombWarning)
 os.umask(0o077)
 Mi = 1024**2
@@ -20,9 +23,14 @@ bad = re.compile(
     re.I,
 )
 secret = re.compile(
-    r'-----BEGIN [ A-Z]*PRIVATE KEY|(?:sk-|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w-]{18,}|(?:password|passwd|api[-_]?key|access[-_]?token|client[-_]?secret)["\x27 ]*[:=]\s*["\x27]?[^\s"\x27]{5,}|Bearer\s+[\w.=-]{10,}|://[^/\s:]+:[^/\s]+@|\b\d{6}-[1-4]\d{6}\b',
+    r'-----BEGIN [ A-Z]*PRIVATE KEY|(?:(?<![A-Za-z0-9])sk-|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w-]{18,}|(?:password|passwd|api[-_]?key|access[-_]?token|client[-_]?secret)["\x27 ]*[:=]\s*["\x27]?[^\s"\x27]{5,}|Bearer\s+[\w.=-]{10,}|://[^/\s:]+:[^/\s]+@|\b\d{6}-[1-4]\d{6}\b',
     re.I,
 )
+
+
+# Repository settings carry no credentials. Unlisted hidden files stay protected.
+HARMLESS = {".gitignore", ".gitattributes", ".gitkeep", ".editorconfig", ".prettierrc", ".eslintrc", ".eslintrc.json",
+            ".nvmrc", ".nojekyll", ".dockerignore", ".python-version", ".swift-version", ".ruby-version"}
 
 
 def check(ok, msg):
@@ -105,6 +113,25 @@ def speaker_notes(archive, slide, seen):
     return ""
 
 
+def text_encoding(stream, ext):
+    """Decide before copying, so a large cp949 table is stored once and correctly."""
+    head = stream.read(4)
+    names = ["utf-16"] if head[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-8-sig"]
+    if ext in (".txt", ".csv", ".tsv", ".md"):
+        names.append("cp949")
+    for name in names:
+        stream.seek(0)
+        decoder = codecs.getincrementaldecoder(name)()
+        try:
+            while block := stream.read(Mi):
+                decoder.decode(block)
+            decoder.decode(b"", final=True)
+            return name
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
 def pages(spec, count):
     if not spec:
         return list(range(1, count + 1))
@@ -170,7 +197,7 @@ class Packet:
             return
         label = display_name(name)
         parts = PurePosixPath(name).parts
-        clutter = {"__MACOSX", ".DS_Store", "__pycache__", "node_modules",
+        clutter = HARMLESS | {"__MACOSX", ".DS_Store", "__pycache__", "node_modules",
                    "vendor", "dist", "build", "target", "coverage"}
         cleaned = "/".join("metadata" if p in clutter or p.startswith("._") else p for p in parts)
         if not link and not name.startswith("/") and cleaned != name and safe(cleaned):
@@ -179,6 +206,9 @@ class Packet:
             self.blocked.append(label + " · 보호된 경로 또는 링크")
 
     def file(self, p, n, spec=None, lines=None):
+        if p.name.startswith(".") and p.name.lower() in HARMLESS and not p.is_symlink():
+            self.skip.append(display_name(n) + " · 설정 파일")
+            return
         if (
             not safe(n)
             or p.is_symlink()
@@ -198,7 +228,12 @@ class Packet:
         with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
             if not spec and not lines and p.stat().st_size > 4*Mi and p.suffix.lower() in (".txt",".csv",".tsv",".md",".json",".jsonl",".py",".js",".ts",".swift",".log",".xml",".html",".sql"):
                 idx="R%d"%(len(self.items)+1)
-                dec=codecs.getincrementaldecoder("utf-8-sig")()
+                encoding=text_encoding(f, p.suffix.lower())
+                if not encoding:
+                    self.skip.append(display_name(n)+" · 텍스트 인코딩 미지원")
+                    return
+                f.seek(0)
+                dec=codecs.getincrementaldecoder(encoding)()
                 digest=hashlib.sha256()
                 raw=hashlib.sha256()
                 tail=""
@@ -210,7 +245,7 @@ class Packet:
                         b=f.read(Mi)
                         raw.update(b)
                         v=dec.decode(b,final=not b)
-                        check(not re.search(r"[\x00-\x08\x0e-\x1f]",v) and not secret.search(tail+v),"바이너리 또는 민감정보 의심")
+                        check(not re.search(r"[\x00-\x08\x0e-\x1f]",v) and not secret.search(tail+v),f"{display_name(n)} · 바이너리 또는 민감정보 의심")
                         tail=(tail+v)[-8192:]
                         chunk=v.encode()
                         size+=len(chunk)
@@ -224,6 +259,22 @@ class Packet:
             check(len(b)<=512*Mi,"첨부 크기 초과")
         self.add(n, b, spec, 0, lines)
 
+    def optional(self, p):
+        """A stored project file must not stop every new job. Protected content is not sent."""
+        kept = [len(rows) for rows in (self.items, self.skip, self.images, self.blocked)]
+        size, reason = self.visual_bytes, ""
+        try:
+            self.file(p, p.name)
+            if len(self.blocked) > kept[3]:
+                reason = "보호된 경로 또는 이름"
+        except ValueError as exc:
+            reason = str(exc).rpartition(" · ")[2][:80]
+        if reason:
+            for rows, count in zip((self.items, self.skip, self.images, self.blocked), kept):
+                del rows[count:]
+            self.visual_bytes = size
+            self.skip.append(f"프로젝트 자료 제외 · {display_name(p.name)} · {reason}")
+
     def add(self, n, b, spec=None, depth=0, lines=None):
         # A malformed leaf must not leave orphan visuals or shift later R/V IDs.
         start, size = len(self.images), self.visual_bytes
@@ -232,6 +283,7 @@ class Packet:
             self.extract(n, b, spec, depth, lines)
         except (MalformedDocument, XLRDError, InvalidFileException, struct.error,
                 subprocess.CalledProcessError, subprocess.TimeoutExpired,
+                Image.DecompressionBombWarning, Image.DecompressionBombError, NotImplementedError,
                 OSError, SyntaxError, json.JSONDecodeError, UnicodeDecodeError, KeyError,
                 pdf.PdfiumError, zipfile.BadZipFile, tarfile.TarError, EOFError,
                 lzma.LZMAError, zlib.error) as exc:
@@ -245,7 +297,8 @@ class Packet:
             del self.skip[skip_start:]
             del self.images[start:]
             self.visual_bytes = size
-            self.skip.append(display_name(n) + " · 파일 형식 또는 내용 오류")
+            large = isinstance(exc, (Image.DecompressionBombWarning, Image.DecompressionBombError))
+            self.skip.append(display_name(n) + (" · 이미지가 1억 2천만 화소를 초과" if large else " · 파일 형식 또는 내용 오류"))
 
     def extract(self, n, b, spec, depth, lines):
         self.count += 1
@@ -386,14 +439,22 @@ class Packet:
                     if x == "content.xml" or x.endswith(".xhtml"):
                         put(x, " ".join(xml(z.read(x)).itertext()))
             else:
-                check(depth == 0, "중첩 압축은 제외 후 다시 시도하세요")
+                if depth:
+                    self.skip.append(display_name(n) + " · 중첩 압축")
+                    return
                 for i in entries:
                     if i.is_dir():
                         continue
-                    if i.filename.startswith("__MACOSX/") or not safe(i.filename) or stat.S_ISLNK(i.external_attr >> 16):
-                        self.exclude_path(i.filename, stat.S_ISLNK(i.external_attr >> 16))
+                    name = zip_name(i)
+                    if name.startswith("__MACOSX/") or not safe(name) or stat.S_ISLNK(i.external_attr >> 16):
+                        self.exclude_path(name, stat.S_ISLNK(i.external_attr >> 16))
                         continue
-                    self.add(n + "/" + i.filename, z.read(i), None, 1)
+                    try:
+                        body = z.read(i)
+                    except (NotImplementedError, zipfile.BadZipFile, zlib.error, EOFError):
+                        self.skip.append(display_name(name) + " · 압축 형식 미지원 또는 손상")
+                        continue
+                    self.add(n + "/" + name, body, None, 1)
                 return
             for x in names:
                 if (
@@ -406,7 +467,9 @@ class Packet:
                 ):
                     pic(lambda: Image.open(io.BytesIO(z.read(x))), x, optional=True)
         elif ext in (".tar", ".tgz", ".gz", ".bz2", ".xz"):
-            check(not depth, "중첩 압축 제한")
+            if depth:
+                self.skip.append(display_name(n) + " · 중첩 압축")
+                return
             import bz2, lzma
 
             read = {
@@ -577,7 +640,7 @@ class Packet:
                 return
             self.skip.append(display_name(n) + " · 읽을 내용 없음/미지원")
             return
-        check(not secret.search(txt), f"{idx} 민감정보 의심. 전송 중단")
+        check(not secret.search(txt), f"{display_name(n)} · 민감정보 의심. 전송 중단")
         self.items.append(dict(id=idx, name=n, mode=mode, sha256=sha(b), text=txt))
 
 
@@ -620,6 +683,11 @@ def main():
         "--yes", action="store_true", help="표시된 자료의 클라우드 전송에 동의"
     )
     args = p.parse_intermixed_args()
+    args.request = args.request.lstrip()
+    try:
+        optional = set(json.loads(os.environ.get("LIDRELAY_OPTIONAL_REFS") or "[]"))
+    except ValueError:
+        optional = set()
     if args.command=="document":
         check(args.formats and not (args.scope or args.verify_web or args.new),"문서 옵션 오류")
         print("문서 출력 ·",args.formats.upper())
@@ -696,11 +764,17 @@ def main():
             result = subprocess.run([str(root/"doc-runtime/bin/python"),"-I","-B",
                                      str(root/"ppt-edit.py"),"extract",str(v)],
                                     capture_output=True,timeout=45)
-            check(result.returncode==0,"PPTX 텍스트 추출 실패 · 원본 형식과 크기를 확인하세요.")
-            slide_packet = json.loads(result.stdout)
-            runs = slide_packet["slide_runs"]
-            check(runs and not any(secret.search(value) for value in runs.values()) and
-                  not secret.search("".join(runs.values())), "편집 가능한 텍스트가 없거나 민감정보 의심")
+            check(result.returncode==0 or automatic_deck,"PPTX 텍스트 추출 실패 · 원본 형식과 크기를 확인하세요.")
+            found = json.loads(result.stdout) if result.returncode==0 else {}
+            runs = found.get("slide_runs")
+            check(not any(secret.search(value) for value in (runs or {}).values()) and
+                  not secret.search("".join((runs or {}).values())), f"{display_name(v.name)} · 민감정보 의심")
+            if not runs and automatic_deck:
+                # Scanned slides have no editable text. Read their pictures as references.
+                pack.file(v, v.name)
+                continue
+            check(runs, "편집 가능한 텍스트가 없는 PPTX입니다. 이미지로만 된 자료는 새 문서로 요청하세요.")
+            slide_packet = found
             large_deck=len(result.stdout)>64000
             if large_deck:
                 slide_packet["slide_runs"]={}
@@ -713,6 +787,8 @@ def main():
             else:
                 print("원본 유지 · PPTX 텍스트만 편집",v.name,len(runs),"개 구간")
             print("세 서비스에는 슬라이드 본문 텍스트를 전달합니다. 원본은 작업 폴더에 보관합니다.")
+        elif f in optional:
+            pack.optional(v)
         else:
             pack.file(v, v.name, spec, lines)
     if pack.blocked and args.yes and not args.preview:

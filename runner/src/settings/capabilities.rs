@@ -17,9 +17,7 @@ const CONFLICT: &str = "설정이 변경되었습니다. 다시 불러오세요.
 static NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z").unwrap());
 static HASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A[a-f0-9]{64}\z").unwrap());
-static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,})").unwrap()
-});
+use crate::rules::SECRET;
 static HEADER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)\A---\r?\n(.*?)\r?\n---(?:\r?\n|\z)").unwrap());
 static TITLE: LazyLock<Regex> = LazyLock::new(|| {

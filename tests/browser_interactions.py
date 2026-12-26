@@ -1,0 +1,66 @@
+"""Operate synthetic pages offline. A rendered screen alone must never count as a working page."""
+import sys
+import tempfile
+import unicodedata
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from web_probe import run
+
+TABS = """<div><button role=tab data-t=a>A</button><button role=tab data-t=b>B</button></div>
+<section id=a>AA</section><section id=b hidden>BB</section><script>
+for (const b of document.querySelectorAll('[role=tab]'))
+  b.onclick = () => { for (const s of ['a','b']) document.getElementById(s).hidden = s !== b.dataset.t };</script>"""
+MODAL = """<button onclick="m.hidden=false">열기</button><button onclick="q.textContent='1'">다른</button><p id=q>0</p>
+<div id=m hidden style="position:fixed;inset:0;background:#fff"><button onclick="m.hidden=true">닫기</button></div>"""
+# name: (files, entry, steps, status, text expected in errors or warnings, text expected in the note)
+CASES = {
+    "error on click": ({"index.html": "<button onclick='nope()'>저장</button>"}, "index.html", [],
+                       "failed", "‘저장’ 클릭 시 JS 오류 · nope is not defined", ""),
+    "broken link": ({"index.html": "<a href='missing.html'>소개</a>"}, "index.html", [], "failed", "‘소개’ 깨진 링크", ""),
+    "missing anchor": ({"index.html": "<a href='#none'>가격</a>"}, "index.html", [], "failed", "‘가격’ 연결 위치 없음", ""),
+    "covered control": ({"index.html": "<button onclick=\"this.textContent='k'\">아래</button><div style='position:fixed;inset:0'></div>"},
+                        "index.html", [], "failed", "‘아래’ 누를 수 없음", ""),
+    "narrow screen only": ({"index.html": "<style>#m{display:none}@media(max-width:600px){#m{display:block}}</style><button id=m onclick='openMenu()'>메뉴</button><p>x</p>"},
+                           "index.html", [], "failed", "‘메뉴’ 클릭 시 JS 오류", ""),
+    "input handler error": ({"index.html": "<input oninput='bad()'><p>x</p>"}, "index.html", [], "failed", "입력 시 JS 오류", ""),
+    "tabs": ({"index.html": TABS}, "index.html", [], "passed", "", "버튼 2개"),
+    "modal": ({"index.html": MODAL}, "index.html", [], "passed", "", "버튼 3개"),
+    "dialogs are a reaction": ({"index.html": "<button onclick=\"alert('hi')\">알림</button><button onclick='print()'>인쇄</button>"},
+                               "index.html", [], "passed", "", "버튼 2개"),
+    "silent button": ({"index.html": "<button>구매하기</button>"}, "index.html", [], "passed", "", "반응 없는 버튼 후보 ‘구매하기’"),
+    "router link": ({"index.html": "<a href='/about' onclick=\"event.preventDefault();history.pushState(0,'','/about');q.textContent='about'\">소개</a><p id=q>home</p>"},
+                    "index.html", [], "passed", "", "링크 1개"),
+    "form": ({"index.html": "<form onsubmit=\"event.preventDefault();r.textContent=n.value\"><input id=n required><button>보내기</button></form><p id=r></p>"},
+             "index.html", [], "passed", "", "입력 1개"),
+    "nested Korean paths": ({"내 사이트/index.html": "<link rel=stylesheet href='스타일 시트.css'><script src='/앱.js'></script><a href='하위/소개.html?x=1'>소개</a>",
+                             "내 사이트/스타일 시트.css": "a{color:red}", "내 사이트/앱.js": "1", "내 사이트/하위/소개.html": "<h1>소개</h1>"},
+                            "내 사이트/index.html", [], "passed", "", "링크 1개"),
+    "decomposed names": ({"index.html": "<script src='" + unicodedata.normalize("NFD", "한글.js") + "'></script><p>x</p>", "한글.js": "1"},
+                         "index.html", [], "passed", "", ""),
+    "local data": ({"index.html": "<p id=o>no</p><script>fetch('d.json').then(r=>r.json()).then(d=>o.textContent=d.a)</script>", "d.json": '{"a":"yes"}'},
+                   "index.html", [{"text": "yes"}], "passed", "", ""),
+    "file outside the snapshot": ({"index.html": "<img src='img/없음.png' alt=x><p>x</p>"}, "index.html", [], "partial", "없는 파일 img/없음.png", ""),
+    "external script": ({"index.html": "<script src='https://cdn.example.com/a.js'></script><button onclick='lib()'>실행</button>"},
+                        "index.html", [], "partial", "cdn.example.com", ""),
+    "more steps": ({"index.html": "<select id=s onchange='o.textContent=this.value'><option>a<option>b</select><p id=o></p><input id=i onkeydown=\"if(event.key==='Enter')o.hidden=true\" autofocus><div style='height:3000px'></div><footer>끝</footer>"},
+                   "index.html", [{"select": "#s", "value": "b"}, {"visible": "#o"}, {"click": "#i"}, {"press": "Enter"}, {"hidden": "#o"}, {"scroll": "footer"}], "passed", "", ""),
+}
+
+
+def check(name):
+    files, entry, steps, status, text, note = CASES[name]
+    with tempfile.TemporaryDirectory() as folder:
+        result = run(files, entry, steps, Path(folder))
+    found = " / ".join(result["errors"] + result["warnings"])
+    good = result["status"] == status and text in found and note in result["note"] and len(result["images"]) == 6
+    return name, good, result
+
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor(4) as pool:
+        rows = list(pool.map(check, CASES))
+    for name, good, result in rows:
+        print("PASS" if good else "FAIL", name, "" if good else result)
+    sys.exit(not all(good for _, good, _ in rows))

@@ -20,7 +20,7 @@ static TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(agent|closing)-[1-9][0-9]{0,5}(-promoted)?(-retry[1-9])?$").unwrap()
 });
 static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]{20,})").unwrap()
+    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?:(?-u:\b)|_)sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]{20,})").unwrap()
 });
 
 fn preview(raw: &str, closing: bool) -> Option<String> {

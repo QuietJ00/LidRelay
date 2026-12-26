@@ -4,6 +4,7 @@ mod meter;
 mod production;
 mod provider;
 mod research;
+mod rules;
 mod stream;
 mod vision;
 use regex::Regex;
