@@ -67,7 +67,7 @@ LABEL = """e => (e.getAttribute('aria-label') || e.innerText || e.value || e.tit
   .trim().replace(/\\s+/g, ' ').slice(0, 40)"""
 FILL = """() => {
   let count = 0;
-  const samples = {email:'test@example.com', url:'https://example.com', tel:'010-0000-0000', date:'2026-01-15',
+  const samples = {email:'test@localhost', url:'https://example.com', tel:'202-555-0117', date:'2026-01-15',
                    time:'09:30', month:'2026-01', week:'2026-W03', 'datetime-local':'2026-01-15T09:30', color:'#336699'};
   for (const e of [...document.querySelectorAll('input, textarea, select')].slice(0, 40)) {
     if (e.disabled || e.readOnly || !e.getClientRects().length) continue;

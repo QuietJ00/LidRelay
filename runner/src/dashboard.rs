@@ -145,3 +145,32 @@ fn read_line_chunk(
 
 #[cfg(test)]
 mod tests;
+
+// Historical rows use only metadata recorded at invocation time.
+fn stage_model(row: &Value) -> &Value {
+    let requested = &row["model_requested"];
+    if row["actual"] == "CLAUDE"
+        || (row["actual"].is_null() && row["provider_attempted"] == "CLAUDE")
+    {
+        if let Some(id) = row["usage"]
+            .as_array()
+            .and_then(|a| a.last())
+            .and_then(|r| r.get("reported"))
+            .filter(|v| {
+                v.as_str().is_some_and(|s| {
+                    s.starts_with("claude-") && s.bytes().any(|b| b.is_ascii_digit())
+                })
+            })
+        {
+            return id;
+        }
+    }
+    requested
+}
+#[test]
+fn claude_record_uses_its_own_version() {
+    let mut r = json!({"actual":"CLAUDE","model_requested":"opus","usage":[{"reported":"claude-opus-4-6"}]});
+    assert_eq!(stage_model(&r), "claude-opus-4-6");
+    r["usage"] = json!([]);
+    assert_eq!(stage_model(&r), "opus");
+}

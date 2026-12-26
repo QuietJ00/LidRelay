@@ -148,7 +148,7 @@ struct DetailBody: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(tint(s.status))
             }
-            Text([s.provider, s.model, s.effort].compactMap { $0 }.joined(separator: " · "))
+            Text([s.provider, s.provider == "CLAUDE" ? SoloChoice.title(s.model) : s.model, s.effort].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -20,6 +20,9 @@ func checkEnvironmentContract() throws {
     precondition(Set(models.map(\.effort)) == ["low","high"])
     precondition(SoloChoice.choices("CODEX",rows:[:]).isEmpty)
     precondition(SoloChoice.choices("CLAUDE",rows:["haiku":[]]).first?.effort == "default")
+    precondition(SoloChoice.title("claude-opus-5-6") == "Opus 5.6")
+    precondition(SoloChoice.title("claude-haiku-4-5-20251001") == "Haiku 4.5")
+    precondition(SoloChoice.title("sonnet") == "Sonnet")
     func decode(_ json: String) throws -> LibraryReply {
         try JSONDecoder().decode(LibraryReply.self, from: Data(json.utf8))
     }

@@ -87,6 +87,7 @@ jobs:
           "$browser" -m pip install --only-binary=:all: playwright==1.65.3
           "$browser" -m playwright install chromium --only-shell
           "$browser" -I -B tests/browser_recording.py
+          "$browser" -I -B tests/browser_interactions.py
       - name: Exercise single-provider routing, sandbox and result delivery
         run: |
           python3 -m venv "$RUNNER_TEMP/worker"

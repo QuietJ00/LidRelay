@@ -264,7 +264,7 @@ fn events(s: &Value) -> Vec<Value> {
             } else {
                 String::new()
             };
-            let model = [&r["model_requested"], &r["effort"]]
+            let model = [super::stage_model(r), &r["effort"]]
                 .into_iter()
                 .filter(|v| !v.is_null())
                 .map(text)
