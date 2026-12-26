@@ -19,6 +19,11 @@ type Object = Map<String, Value>;
 const PROJECT_ERROR: &str = "프로젝트를 처리할 수 없습니다. 새로고침 후 다시 시도하세요.";
 const ACTION_ERROR: &str = "처리 상태를 확인할 수 없습니다. 새로고침해 주세요.";
 
+/// The project catalogue for every other part of the runner, repaired from its backup.
+pub(crate) fn catalogue(base: &Path) -> Reply<Value> {
+    projects::catalog(base)
+}
+
 pub fn result_path(base: &Path, id: &str) -> Reply<PathBuf> {
     projects::result_path(base, id, &projects::catalog(base)?)
 }

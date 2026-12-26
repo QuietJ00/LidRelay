@@ -343,7 +343,7 @@ fn unit_tests(
         if process::unavailable(&output) {
             return Ok(Check::new("not run: isolated environment unavailable"));
         }
-        if matches_regex(r"(?m)^Ran 0 tests in ", &joined) {
+        if nothing_to_run(output.code, &joined) {
             continue;
         }
         if output.code != Some(0) {
@@ -382,9 +382,26 @@ fn unit_tests(
     }))
 }
 
+/// A module that fails while it is set up also ran no tests, but that is a failure.
+/// Python 3.12 exits with 5 when there was nothing to run.
+fn nothing_to_run(code: Option<i32>, output: &str) -> bool {
+    matches!(code, Some(0 | 5))
+        && matches_regex(r"(?m)^Ran 0 tests in ", output)
+        && !matches_regex(r"(?m)^FAILED\b", output)
+}
+
 #[cfg(test)]
 mod package_tests {
     use super::*;
+
+    #[test]
+    fn a_failed_setup_is_not_an_empty_suite() {
+        let ran = "\nRan 0 tests in 0.000s\n\n";
+        assert!(nothing_to_run(Some(5), &format!("{ran}NO TESTS RAN")));
+        assert!(nothing_to_run(Some(0), &format!("{ran}OK")));
+        assert!(!nothing_to_run(Some(1), &format!("{ran}FAILED (errors=1)")));
+        assert!(!nothing_to_run(Some(1), ran));
+    }
 
     #[test]
     fn only_a_missing_outside_package_excuses_a_failed_test() {

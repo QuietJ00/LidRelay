@@ -13,6 +13,11 @@ base = Path(__file__).resolve().parents[1]
 with patch.object(sys, 'stdin', TextIOWrapper(BytesIO(b'{}'))), redirect_stdout(TextIOWrapper(BytesIO())):
     bridge = runpy.run_path(str(base / 'menu-submit.py'))
 convert = bridge['web_project_bundle']
+# Every layer must accept the same source files, or a whole upload is refused.
+import re
+rust = re.search(r'SOURCE: &str = "([^"]+)"', (base / 'runner/src/rules.rs').read_text())[1]
+swift = re.search(r'extensions = Set\("([^"]+)"', (base / 'Paste.swift').read_text())[1]
+assert bridge['SOURCES'] == set(rust.split()) == set(swift.split())
 with tempfile.TemporaryDirectory() as d:
     source = Path(d)/'project.zip'
     def write(extra):

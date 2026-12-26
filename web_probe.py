@@ -195,7 +195,7 @@ class Smoke:
     def effects(self):
         """None after a navigation, because the new document has no watcher yet."""
         count = self.page.evaluate("window.__probe ? window.__probe.effects : null")
-        return None if count is None else count + self.signals["dialogs"]
+        return None if count is None else count + self.signals["dialogs"] + len(self.signals["served"])
 
     def fresh_click(self, index):
         """Reload before blaming a control that an earlier click may have covered."""
@@ -239,8 +239,12 @@ class Smoke:
                 moved = after is None
                 if after == before:
                     doubtful.append((index, label))
-            except Exception:
-                doubtful.append((index, label))
+            except Exception as problem:
+                # The click landed, but the content policy stopped a form for another site.
+                if "click action done" in str(problem):
+                    moved = True
+                else:
+                    doubtful.append((index, label))
             if self.signals["exceptions"]:
                 self.fail(f"‘{label}’ 클릭 시 JS 오류 · {self.signals['exceptions'][0]}")
             if self.signals["missing_pages"]:
@@ -403,6 +407,7 @@ def run(files, entry, steps, out, assets=None):
             details.append(text)
 
     recorded = False
+    served = []
     started = time.monotonic()
     with sync_playwright() as api:
         engine = api.chromium.launch(chromium_sandbox=True, args=[
@@ -430,7 +435,18 @@ def run(files, entry, steps, out, assets=None):
                 key = resolve(files, root, url.path) if local else None
                 if key is None or route.request.method != "GET":
                     name = unquote(url.path.lstrip("/"))
+                    # A form or button that leaves for a server or another site cannot be followed
+                    # here. That is no fault of the page, but it is not confirmed either.
+                    if (pages is not None and route.request.is_navigation_request()
+                            and route.request.frame.parent_frame is None
+                            and (not local or route.request.method == "GET" and re.fullmatch(r"(?:[^/]*/)*[^/.]*", name))):
+                        label = f"서버 경로 /{name[:60]}" if local else url.netloc[:80]
+                        if label not in blocked:
+                            blocked.append(label)
+                        served.append(label)
+                        return route.fulfill(status=204)
                     if local and route.request.method == "POST":
+                        served.append(name)
                         # Needs a server. Keep the page as it is.
                         if "폼 전송(POST)" not in blocked:
                             blocked.append("폼 전송(POST)")
@@ -561,7 +577,7 @@ def run(files, entry, steps, out, assets=None):
         # One extra visit on a wide and a narrow screen. The matrix above only looks.
         checks = []
         for width, height, budget in ((1440, 900, 13), (390, 844, 9)):
-            signals = {"exceptions": [], "missing_pages": [], "dialogs": 0, "site": (files, root)}
+            signals = {"exceptions": [], "missing_pages": [], "served": served, "dialogs": 0, "site": (files, root)}
             context = engine.new_context(viewport={"width": width, "height": height}, offline=True,
                                          service_workers="block", accept_downloads=False)
             try:

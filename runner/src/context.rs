@@ -157,9 +157,8 @@ pub fn take_steering(base: &Path, s: &mut Value, root: &str) -> Result<(), Strin
 
 pub fn instructions(base: &Path, s: &mut Value) -> Result<String, String> {
     let mut fields = json!({});
-    let catalog = base.join("projects.json");
-    if catalog.exists() {
-        let db = read_json(&catalog)?;
+    {
+        let db = crate::dashboard::catalogue(base)?;
         let id = s["info"]["run_id"].as_str().ok_or("작업 ID 오류")?;
         if let Some(root) = db["runs"][id].as_str() {
             if !db["threads"][root]["trashed_at"].is_null() {

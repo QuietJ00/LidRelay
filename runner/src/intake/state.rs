@@ -368,6 +368,8 @@ impl Job {
         state["info"]["status"] = json!("queued");
         intent(state);
         let id = text(&state["info"]["run_id"]).to_owned();
+        // Repairs a damaged catalogue and keeps a copy of it before it is replaced below.
+        let _ = crate::dashboard::catalogue(base);
         let _lock = fsutil::lock(&base.join("projects.lock"), None)?;
         let mut db = project::catalog(base)?;
         context.validate(&db)?;

@@ -251,6 +251,25 @@ pub(super) fn unavailable(output: &Output) -> bool {
             r"(?im)^sandbox-exec:|^dyld(?:\[\d+\])?:|^(?:/bin/)?(?:ba|z)?sh: .*(?:operation not permitted|permission denied|not found)",
             &format!("{}\n{}", output.out, output.err),
         )
+        || only_network_denied(&format!("{}\n{}", output.out, output.err))
+}
+
+/// The sandbox has no network. A test that opens a socket cannot run here, which says
+/// nothing about the candidate, but only when no other error was reported.
+fn only_network_denied(text: &str) -> bool {
+    let errors: Vec<_> = text
+        .lines()
+        .map(|line| line.trim_start_matches([' ', '\t']))
+        .filter(|line| matches_regex(r"^(?:\[?[\w.]*(?:Error|Exception)\b)", line))
+        .collect();
+    // A refused file names its path in quotes. That is the candidate reaching outside.
+    let denied = |line: &str| {
+        matches_regex(
+            r"\[Errno 1\] Operation not permitted\W*$|\b(?:listen|connect|bind) EPERM\b",
+            line,
+        )
+    };
+    !errors.is_empty() && errors.into_iter().all(denied)
 }
 
 #[cfg(test)]
@@ -269,12 +288,16 @@ mod tests {
             "PermissionError: [Errno 13] Permission denied: 'x'",
             "AssertionError: page not found",
             "KeyError: command not found",
+            "PermissionError: [Errno 1] Operation not permitted: '/etc/x'",
+            "PermissionError: [Errno 1] Operation not permitted\nAssertionError: 1 != 2",
         ] {
             assert!(!unavailable(&output(Some(1), text)), "{text}");
         }
         for text in [
             "sandbox-exec: execvp() failed",
             "sh: node: command not found",
+            "Traceback:\nPermissionError: [Errno 1] Operation not permitted\nFAILED (errors=1)",
+            "  Error: listen EPERM: operation not permitted 127.0.0.1",
             "dyld[12]: Library not loaded: x",
         ] {
             assert!(unavailable(&output(Some(1), text)), "{text}");

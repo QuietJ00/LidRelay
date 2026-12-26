@@ -103,6 +103,11 @@ class Documents(unittest.TestCase):
         self.assertEqual(source["D5"].value, "=B2*C2")
         self.assertEqual(json.loads(self.script("layout_check.py", "xlsx", "new").stdout)["errors"], [])
 
+    def test_decimals_compare_like_excel(self):
+        self.sheet([["가", "나", "합"], [0.1, 0.2, 0.3], ['=IF(SUM(A2:B2)=C2,"OK","NO")', "=A2+B2=C2", "=A2+B2>C2"]])
+        row = load_workbook(self.dir / "document.xlsx", data_only=True).active[3]
+        self.assertEqual([c.value for c in row], ["OK", True, False])
+
     def test_formulas_reach_other_sheets(self):
         self.render({"sheets": [{"name": "입력 값", "rows": [["수"], [4]]},
                                 {"name": "요약", "rows": [["결과"], ["='입력 값'!A2*2"]]}]}, "xlsx")

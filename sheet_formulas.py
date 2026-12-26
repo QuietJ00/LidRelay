@@ -332,6 +332,9 @@ def compare(op, a, b):
     rank = lambda v: 2 if isinstance(v, bool) else 1 if isinstance(v, str) else 0
     if rank(a) != rank(b):
         a, b = rank(a), rank(b)
+    elif rank(a) == 0:
+        # Excel compares numbers at 15 significant digits, so 0.1+0.2 equals 0.3.
+        a, b = (float(format(v, ".15g")) if isinstance(v, float) else v for v in (a, b))
     return {"=": a == b, "<>": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
 
 

@@ -232,7 +232,7 @@ struct SourceFolder {
         var omitted = [String](), media = [String:(url: URL, size: Int)]()
         func omit(_ relative: String, _ reason: String) { omitted.append(relative + " — " + tr(reason)) }
         let binary = Set("tflite onnx wasm mp4 webm mp3 wav jpg jpeg png webp gif woff woff2 zip".split(separator:" ").map(String.init))
-        let extensions = Set("rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake csv tsv geojson sha256 command".split(separator:" ").map(String.init))
+        let extensions = Set("rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake csv tsv geojson sha256 command svg".split(separator:" ").map(String.init))
         for case let url as URL in items {
             let name = url.lastPathComponent
             let info = try url.resourceValues(forKeys: keys)

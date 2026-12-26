@@ -4,7 +4,7 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub(crate) const SOURCE: &str = "rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake csv tsv geojson sha256 command";
+pub(crate) const SOURCE: &str = "rb py js jsx ts tsx mjs cjs go rs swift java kt kts c cc cpp h hpp cs html css scss vue svelte sh sql md txt json yaml yml toml xml proto dart gradle pbxproj xcscheme storyboard xib csproj sln php r m mm graphql prisma cmake csv tsv geojson sha256 command svg";
 pub(crate) const MEDIA: &str = "jsonl pdf xlsx pptx docx png jpg jpeg webp gif wav mp3 mp4 zip log";
 const NAMED: &str = "Makefile Dockerfile Gemfile Info.plist go.mod go.sum";
 const LOCKS: &str = "package-lock.json pnpm-lock.yaml yarn.lock";
@@ -67,6 +67,7 @@ fn accepted_names_stay_publishable() {
         "자료/측정 결과.csv",
         "내 사이트/앱.js",
         "data.TSV",
+        "assets/logo.svg",
         "map.geojson",
         "run.command",
         "Makefile",

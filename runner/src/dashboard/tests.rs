@@ -814,3 +814,23 @@ fn whole_project_archive_merges_changes_and_assets() {
     f.put(ID, &s);
     assert!(f.raw(&["download"], request).is_err());
 }
+
+#[test]
+fn damaged_catalogue_is_repaired_for_every_reader() {
+    let f = Fixture::new();
+    f.job(ID, "agent_done", true);
+    f.project(json!({"action":"list"}));
+    f.project(json!({"action":"create","name":"One"}));
+    let path = f.base.join("projects.json");
+    let good = fs::read(f.base.join("projects.json.bak")).unwrap();
+    fs::write(&path, b"{broken").unwrap();
+    catalogue(&f.base).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(&good).unwrap()
+    );
+    assert!(fs::read_dir(&f.base).unwrap().flatten().any(|e| e
+        .file_name()
+        .to_string_lossy()
+        .starts_with("projects.json.damaged-")));
+}

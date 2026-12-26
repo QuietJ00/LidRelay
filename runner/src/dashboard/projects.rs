@@ -19,10 +19,26 @@ pub(super) fn catalog(base: &Path) -> Reply<Value> {
     match main {
         Ok(value) => Ok(value),
         Err(_) => match read_json(&base.join(BACKUP)).and_then(valid_catalog) {
-            Ok(value) => Ok(value),
+            Ok(value) => {
+                restore(base, &value);
+                Ok(value)
+            }
             Err(_) if missing => Ok(json!({"folders":{},"threads":{},"runs":{}})),
             Err(_) => Err(PROJECT_ERROR.into()),
         },
+    }
+}
+
+/// Other readers open the file directly, so put the good copy back at once. Skipped while
+/// someone holds the lock, who will write the file anyway.
+fn restore(base: &Path, good: &Value) {
+    if let Ok(Some(_lock)) = lock(&base.join("projects.lock"), true) {
+        if read_json(&base.join("projects.json"))
+            .and_then(valid_catalog)
+            .is_err()
+        {
+            let _ = save(base, good);
+        }
     }
 }
 

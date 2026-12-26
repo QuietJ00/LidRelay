@@ -219,6 +219,11 @@ fn an_interrupted_lookup_can_run_again_but_a_change_cannot() {
         let mut state = fixture.state("Hello");
         state["inflight"] = request;
         state["agent_dispatch"] = json!({"tool":"web","approved":true});
+        if status.is_empty() {
+            // The worker releases it before it checks for unfinished requests.
+            release_lookup(&mut state);
+            assert!(state["inflight"].is_null());
+        }
         let _ = resume(&fixture.base, &mut state);
         if status.is_empty() {
             assert!(state["inflight"].is_null() && state["agent_dispatch"].is_null());
