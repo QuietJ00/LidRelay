@@ -26,3 +26,28 @@ with tempfile.TemporaryDirectory() as folder:
     assert result["status"] == "failed" and len(result["images"]) == 6
     assert len(result["errors"]) == 6 and all("가로 넘침" in item for item in result["errors"])
     assert any("겹침 후보 1 · 잘림 후보 2" in item for item in result["warnings"])
+
+# Binary resources are scoped to the job, checked before use, and served
+# through the same offline origin as the source snapshot.
+from web_probe import load_assets
+import hashlib
+with tempfile.TemporaryDirectory() as folder:
+    out = Path(folder)
+    data = b"\x00asm\x01\x00\x00\x00"
+    (out / "0").write_bytes(data)
+    manifest = {"demo/test.wasm": {"id":0,"size":len(data),"sha":hashlib.sha256(data).hexdigest()}}
+    assets = load_assets(out, manifest)
+    files = {"index.html":'<a href="./demo/">Go</a>',"demo/index.html": """
+    <p id="status">Loading</p><script>
+    fetch('test.wasm').then(r=>r.arrayBuffer()).then(b=>WebAssembly.compile(b))
+      .then(()=>document.getElementById('status').textContent='Ready');
+    </script>"""}
+    result = run(files, "index.html", [{"click":"a"},{"text":"Ready"}], out, assets)
+    assert result["status"] == "passed", result
+    (out / "0").write_bytes(b"x"*len(data))
+    try:
+        load_assets(out, manifest)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("modified asset accepted")

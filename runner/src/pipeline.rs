@@ -299,7 +299,7 @@ static SENSITIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?i)secret|credential|password|private[_-]?key|token|\A(?:google-services\.json|vendor|node_modules|dist|build|coverage|fixtures_private)\z").unwrap()
 });
 static SOURCE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake)\z").unwrap()
+    regex::Regex::new(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake|csv|tsv|geojson|sha256|command)\z").unwrap()
 });
 static SECRET: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,})").unwrap()
@@ -308,12 +308,12 @@ static SECRET: LazyLock<regex::Regex> = LazyLock::new(|| {
 fn safe_scope(path: &str) -> bool {
     !path.is_empty()
         && path.split('/').all(|part| {
-            part.bytes()
+            part.chars()
                 .next()
-                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
                 && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.@+-".contains(&b))
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " ._@+-".contains(c))
                 && !SENSITIVE.is_match(part)
         })
 }

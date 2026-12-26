@@ -230,7 +230,7 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
         None
     };
     let sources = if let Some(bundle) = &context.bundle {
-        if !context.parent.is_empty() || !automatic || slide {
+        if !automatic || slide || context.fork || truth(&context.artifact) {
             return Err("새 작업으로 소스 폴더를 제출하세요.".into());
         }
         Some(source_bundle(base, bundle)?)
@@ -284,7 +284,7 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
             state["project"] = json!("PPTX · 텍스트 편집");
         }
     }
-    if let Some((sources, digest)) = &sources {
+    if let Some((sources, digest, _)) = &sources {
         state::remove(&mut state, "automatic");
         state::merge(
             &mut state,
@@ -298,6 +298,17 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
         );
     }
     let job = Job::create(base, &state)?;
+    if let Some((_, _, assets)) = &sources {
+        let dir = job.path.join("assets");
+        if !assets.is_empty() {
+            fsutil::create_dir(&dir)?;
+        }
+        for (n, (path, data)) in assets.iter().enumerate() {
+            fsutil::write(&dir.join(n.to_string()), data)?;
+            state["source_assets"][path] =
+                json!({"id":n,"size":data.len(),"sha":fsutil::sha(data)});
+        }
+    }
     let dir = job.path.join("refs");
     fsutil::create_dir(&dir)?;
     if let Some(deck) = deck {
@@ -337,12 +348,12 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
         .take(64)
         .map(|item| item["name"].clone())
         .collect();
-    if let Some((sources, _)) = sources {
+    if let Some((sources, _, assets)) = sources {
         turn_files.insert(
             0,
             json!(format!(
                 "소스 폴더 · {}개",
-                sources.as_object().unwrap().len()
+                sources.as_object().unwrap().len() + assets.len()
             )),
         );
     }
@@ -357,7 +368,8 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
     )
 }
 
-fn source_bundle(base: &Path, path: &Path) -> Result<(Value, String), String> {
+type FolderBundle = (Value, String, Vec<(String, Vec<u8>)>);
+fn source_bundle(base: &Path, path: &Path) -> Result<FolderBundle, String> {
     if path
         .strip_prefix(base)
         .ok()
@@ -366,11 +378,43 @@ fn source_bundle(base: &Path, path: &Path) -> Result<(Value, String), String> {
     {
         return Err("Invalid folder snapshot".into());
     }
-    let bytes = fsutil::read(path, 32 * MIB).map_err(|_| "Invalid folder snapshot")?;
-    let sources: Value = serde_json::from_slice(&bytes).map_err(|_| "소스 목록을 확인하세요.")?;
+    let bytes = fsutil::read(path, 512 * MIB)?;
+    let mut assets = Vec::new();
+    let bad = "Invalid folder snapshot";
+    let sources: Value = if let Some(buf) = bytes.strip_prefix(b"LR2\n") {
+        let n = buf
+            .iter()
+            .take(32 * 1024 * 1024 + 1)
+            .position(|b| *b == 10)
+            .ok_or(bad)?;
+        let header: Value = serde_json::from_slice(&buf[..n]).map_err(|_| bad)?;
+        let mut raw = &buf[n + 1..];
+        let mut names = std::collections::HashSet::new();
+        let rows = header["assets"].as_array().ok_or(bad)?;
+        if rows.len() > 2000 {
+            return Err(bad.into());
+        }
+        for row in rows {
+            let key = row[0].as_str().ok_or(bad)?;
+            let len = row[1].as_u64().ok_or(bad)? as usize;
+            if !project::safe_scope(key)||key.len()>180||!names.insert(key)||!re!(r"(?i)\.(?:tflite|onnx|wasm|mp4|webm|mp3|wav|jpg|jpeg|png|webp|gif|woff2?|zip)\z").is_match(key)||len>raw.len(){return Err(bad.into())}
+            assets.push((key.to_owned(), raw[..len].to_vec()));
+            raw = &raw[len..];
+        }
+        if !raw.is_empty() {
+            return Err(bad.into());
+        }
+        header["sources"].clone()
+    } else {
+        if bytes.len() > 32 * 1024 * 1024 {
+            return Err(bad.into());
+        }
+        serde_json::from_slice(&bytes).map_err(|_| bad)?
+    };
     let entries = sources.as_object().ok_or("소스 목록을 확인하세요.")?;
     let mut size = 0;
-    if !(1..=2000).contains(&entries.len())
+    if assets.len() + entries.len() > 2000
+        || !(1..=2000).contains(&entries.len())
         || entries.iter().any(|(path, value)| {
             let Some(value) = value.as_str() else {
                 return true;
@@ -382,7 +426,7 @@ fn source_bundle(base: &Path, path: &Path) -> Result<(Value, String), String> {
     {
         return Err("소스 목록을 확인하세요.".into());
     }
-    Ok((sources, fsutil::sha(&bytes)))
+    Ok((sources, fsutil::sha(&bytes), assets))
 }
 
 pub(super) fn finish(

@@ -1,4 +1,6 @@
 """Offline browser matrix. The execution Mac supplies a filtered text snapshot."""
+import hashlib
+import re
 import json
 import mimetypes
 from pathlib import Path
@@ -49,7 +51,29 @@ def exercise(page, steps):
             raise ValueError("unsupported step")
 
 
-def run(files, entry, steps, out):
+def load_assets(directory, assets):
+    result = {}
+    for key, row in (assets or {}).items():
+        if not re.search(r"(?i)\.(?:wasm|tflite|onnx|mp4|webm|wav|mp3|png|jpe?g|webp|gif|woff2?)$", key):
+            continue
+        if type(row["id"]) is not int or row["id"] < 0:
+            raise ValueError("Invalid asset ID")
+        path = directory / str(row["id"])
+        if path.is_symlink() or directory.is_symlink() or path.stat().st_size != row["size"]:
+            raise ValueError("Invalid asset")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != row["sha"]:
+            raise ValueError("Asset changed")
+        result[key] = data
+    return result
+
+
+def run(files, entry, steps, out, assets=None):
+    policy = POLICY
+    if assets:
+        files = {**files, **assets}
+        policy = policy.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'") + "; media-src 'self'; connect-src 'self'; worker-src 'self'"
+
     from playwright.sync_api import Error, sync_playwright
     errors, warnings, images, metrics = [], [], [], []
     recorded = False
@@ -79,21 +103,40 @@ def run(files, entry, steps, out):
                 def serve(route):
                     url = urlsplit(route.request.url)
                     key = unquote(url.path.lstrip("/"))
+                    if key.endswith("/") or not key:
+                        key += "index.html"
                     if (url.scheme != "https" or url.netloc != "preview.invalid" or key not in files
                             or route.request.method != "GET"):
                         if key != "favicon.ico":
                             missing.add(key[:80])
                         return route.abort()
                     typ = mimetypes.guess_type(key)[0] or "text/plain"
-                    route.fulfill(status=200, content_type=typ + "; charset=utf-8", body=files[key].encode(),
-                                  headers={"Content-Security-Policy": POLICY, "X-Content-Type-Options": "nosniff"})
+                    data = files[key]
+                    headers = {"Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff",
+                               "Permissions-Policy": "camera=(), microphone=(), geolocation=()"}
+                    status = 200
+                    if isinstance(data, str):
+                        data = data.encode()
+                        typ += "; charset=utf-8"
+                    else:
+                        headers["Accept-Ranges"] = "bytes"
+                        match = re.fullmatch(r"bytes=(\d+)-(\d*)", route.request.headers.get("range", ""))
+                        if match:
+                            start = int(match[1])
+                            end = min(int(match[2] or len(data)-1), len(data)-1)
+                            if start > end:
+                                return route.fulfill(status=416, headers={"Content-Range": f"bytes */{len(data)}"})
+                            headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+                            data = data[start:end+1]
+                            status = 206
+                    route.fulfill(status=status, content_type=typ, body=data, headers=headers)
 
                 context.route("**/*", serve)
                 page = context.new_page()
                 page.on("pageerror", lambda _: exceptions.append(True))
-                page.set_default_timeout(1600)
+                page.set_default_timeout(5000 if assets else 1600)
                 console_errors = []
-                page.on("console", lambda msg: console_errors.append(True) if msg.type == "error" else None)
+                page.on("console", lambda msg: console_errors.append(True) if msg.type == "error" and msg.text.strip() != "INFO: Created TensorFlow Lite XNNPACK delegate for CPU." else None)
                 current_step = 0
                 try:
                     page.goto(ORIGIN + "/" + quote(entry), timeout=5000)
@@ -156,4 +199,5 @@ def run(files, entry, steps, out):
 
 if __name__ == "__main__":
     args = json.loads(Path(sys.argv[1]).read_text())
-    print(json.dumps(run(args["files"], args["entry"], args["steps"], Path.cwd()), ensure_ascii=False))
+    print(json.dumps(run(args["files"], args["entry"], args["steps"], Path.cwd(),
+                         load_assets(Path.cwd().parent / "assets", args.get("assets"))), ensure_ascii=False))

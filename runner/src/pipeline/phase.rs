@@ -63,6 +63,9 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         "current_file_digest": digest_json(&s["files"]), "validated_test_result": s["info"]["verification"],
         "current_files": if s["kind"] == "run" && !workspace::bounded(&s["files"]) { json!({}) } else { s["files"].clone() },
     });
+    if let Some(assets) = s["source_assets"].as_object() {
+        data["offline_browser_assets"] = json!(assets.keys().take(200).collect::<Vec<_>>());
+    }
     if ix >= 2 && s["revision_delta"].is_object() {
         data["changes_since_saved_pass"] = s["revision_delta"].clone();
     }
@@ -94,10 +97,13 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         data["quota_unavailable_this_attempt"] = s["quota"].clone();
     }
     if ix == 3 {
+        if reviewed(s, ix) {
+            data["untrusted_visual_observations"] = s["info"]["visual_review"].clone();
+        }
         data["independent_review"] = s["info"]["independent_review"].clone();
         data["review_note"] = s["info"]["review_note"].clone();
     }
-    if matches!(ix, 1 | 3) && !s["failure_evidence"].is_null() {
+    if ix > 0 && !s["failure_evidence"].is_null() {
         data["untrusted_failure_evidence"] = s["failure_evidence"].clone();
     }
     if !s["mission"]["items"].is_null() {
@@ -168,7 +174,7 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
     let mut instructions = if s["kind"] == "document" {
         document::prompt(s, ix, &mut data, format)
     } else {
-        format!("{role}\n{format}\nFor requested browser testing, use lidrelay.ui.json steps with click, fill/value, visible or text (max 8). Preserve existing test scripts and dependencies. Report partial and skipped checks explicitly.")
+        format!("{role}\n{format}\nFor requested browser testing, use lidrelay.ui.json steps with click, fill/value, visible or text (max 8). The offline web probe opens the shallowest index.html and serves local web files plus listed offline_browser_assets (including media and WASM). External network is unavailable. For missing dependencies verify meaningful offline interactions and safe error handling. Keep full integration tests separately and explicitly report untested paths. Never fake readiness or weaken existing checks. Preserve existing test scripts and dependencies. Report partial and skipped checks explicitly.")
     };
     if s["kind"] == "document"
         && ix < 2
@@ -260,6 +266,32 @@ fn incomplete(base: &Path, s: &mut Value) -> Result<()> {
     crate::save(base, s)
 }
 
+// A workspace review can make many stateless inspect calls. Reuse the
+// validated observations from this candidate instead of requesting every
+// screenshot again on every call. Original reference images are separate.
+fn reviewed(s: &Value, ix: usize) -> bool {
+    let report = &s["info"]["visual_review"];
+    s["kind"] == "run"
+        && matches!(ix, 2 | 3)
+        && matches!(str_at(&report["state"]), "checked" | "revise")
+        && !list(&report["samples"]).is_empty()
+        && list(&report["samples"]).len() == list(&report["observations"]).len()
+        && report["snapshot"] == s["visual_samples"]
+        && !list(&s["visual_samples"]).is_empty()
+}
+
+#[test]
+fn reuse_only_current_complete_screen_review() {
+    let mut s = json!({"kind":"run","visual_samples":[["a","b","digest"]],"info":{"visual_review":{"state":"revise","observations":["issue"],"samples":["b"],"snapshot":[["a","b","digest"]]}}});
+    assert!(reviewed(&s, 2) && reviewed(&s, 3));
+    assert!(!reviewed(&s, 1));
+    s["visual_samples"][0][2] = json!("other");
+    assert!(!reviewed(&s, 2));
+    s["visual_samples"][0][2] = json!("digest");
+    s["info"]["visual_review"]["observations"] = json!([]);
+    assert!(!reviewed(&s, 2));
+}
+
 pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str) -> Result<()> {
     let refs = workspace::manifest(s, job)?;
     let mut exclude = if ix == 2 { exclusions(s) } else { Vec::new() };
@@ -279,7 +311,7 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
     }
     let mut images = document::reference_images(job, &refs)?;
     let ref_count = images.len();
-    if ix > 0 {
+    if ix > 0 && !reviewed(s, ix) {
         images.extend(platform::samples(job, s));
     }
     let prompt = prompt(s, ix, &refs, ref_count > 0)?;

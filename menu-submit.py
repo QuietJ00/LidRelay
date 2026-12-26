@@ -15,6 +15,53 @@ import studio_library, receipts, hashlib
 MAX_BYTES = 512 * 1024 * 1024
 
 
+def web_project_bundle(path):
+    """Keep offline model web projects intact. Do not unpack paths or nested archives."""
+    import zipfile, unicodedata
+    if not zipfile.is_zipfile(path):
+        return None
+    with zipfile.ZipFile(path) as z:
+        members = [m for m in z.infolist() if not m.is_dir() and not m.filename.startswith('__MACOSX/')]
+        if not any(Path(m.filename).name=='index.html' for m in members) or not any(
+                Path(m.filename).suffix.lower() in ('.wasm','.tflite','.onnx') for m in members):
+            return None
+        bad='프로젝트 ZIP에 누락 위험이 있습니다. 압축을 풀고 폴더로 첨부해 제외 목록을 확인하세요.'
+        if len(members)>2000 or sum(m.file_size for m in members)>MAX_BYTES:
+            raise ValueError(bad)
+        top = members[0].filename.partition('/')[0]+'/'
+        if not all(m.filename.startswith(top) for m in members):
+            top=''
+        sources, assets, seen = {}, [], set()
+        size = 0
+        for m in members:
+            name=unicodedata.normalize('NFC',m.filename)
+            if (any(not part or part.startswith('.') for part in name.split('/')) or '\\' in name
+                    or (m.external_attr>>16)&0o170000==0o120000 or m.flag_bits&1):
+                raise ValueError(bad)
+            key=name[len(unicodedata.normalize('NFC',top)):]
+            if key.casefold() in seen or not key:
+                raise ValueError(bad)
+            seen.add(key.casefold())
+            if Path(key).suffix.lower() in ('.wasm','.tflite','.onnx','.mp4','.webm','.mp3','.wav','.png','.jpg','.jpeg','.gif','.webp','.woff','.woff2','.zip'):
+                assets.append((key,m))
+            else:
+                size+=m.file_size
+                if size>12*1024*1024:
+                    raise ValueError(bad)
+                sources[key]=z.read(m).decode('utf-8')
+        header=json.dumps(dict(sources=sources,assets=[[k,m.file_size] for k,m in assets]),ensure_ascii=False).encode()
+        if len(header)+sum(m.file_size for _,m in assets)+5>MAX_BYTES:
+            raise ValueError(bad)
+        dest=path.parent/'project.mp-source.txt'
+        with dest.open('xb') as f:
+            f.write(b'LR2\n'+header+b'\n')
+            for _,m in assets:
+                with z.open(m) as src:
+                    while block:=src.read(1024*1024):
+                        f.write(block)
+        return dest
+
+
 def submit(data, stream=None):
     if data.get('format')=='library':
         return studio_library.library(data,stream)
@@ -96,9 +143,20 @@ def submit(data, stream=None):
                         size-=len(block)
                         digest.update(block)
                         target.write(block)
+            if kind=='auto' and name.lower().endswith('.zip'):
+                converted=web_project_bundle(path)
+                if converted:
+                    if bundle:
+                        raise ValueError('소스 폴더 또는 프로젝트 ZIP 하나만 첨부하세요.')
+                    bundle=converted
+                    if command[1]=='ask':
+                        command=[str(BASE/'doc-runtime/bin/python'),'-I','-B',str(BASE/'ref-process.py'),'agent','Agent',request,'--automatic','--profile',profile]
+                        if data.get('autoResume') is True:
+                            command.append('--auto-resume')
+                    continue
             if name.endswith('.mp-source.txt'):
-                if bundle or kind!='auto' or data.get('parentID') or path.stat().st_size>32*1024*1024:
-                    raise ValueError('새 작업에 소스 폴더 하나만 첨부하세요.')
+                if bundle or kind!='auto' or path.stat().st_size>MAX_BYTES:
+                    raise ValueError('소스 폴더 하나만 첨부하세요.')
                 bundle=path
             else:
                 command.extend(['--ref',str(path)])

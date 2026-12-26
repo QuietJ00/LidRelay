@@ -77,11 +77,11 @@ pub(super) fn safe_scope(path: &str) -> bool {
     !sensitive(path)
         && path
             .split('/')
-            .all(|part| re!(r"^[A-Za-z0-9_][A-Za-z0-9_.@+-]*$").is_match(part))
+            .all(|part| re!(r"^[\p{L}\p{N}_][\p{L}\p{N} ._@+-]*\z").is_match(part))
 }
 
 fn source_extension(path: &str) -> bool {
-    re!(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake)$").is_match(path)
+    re!(r"(?i)\.(?:rb|py|js|jsx|ts|tsx|mjs|cjs|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|html|css|scss|vue|svelte|sh|sql|md|txt|json|ya?ml|toml|xml|proto|dart|gradle|pbxproj|xcscheme|storyboard|xib|csproj|sln|php|r|m|mm|graphql|prisma|cmake|csv|tsv|geojson|sha256|command)$").is_match(path)
 }
 
 pub(super) fn safe_path(path: &str) -> bool {
@@ -573,6 +573,49 @@ fn result_snapshot(mut state: Value) -> Value {
     state
 }
 
+// An older text-only folder may be supplemented once. Never erase edits,
+// silently mix projects or replace the base against which patches are applied.
+pub(super) fn supplement(next: &mut Value, incoming: &Value) -> Result<(), String> {
+    let bad = "기존 소스와 일치하는 원본 폴더를 선택하세요.";
+    if next["kind"] != "run"
+        || next["project"] != "소스 폴더"
+        || !next["source_assets"].is_null()
+        || incoming["kind"] != "run"
+    {
+        return Err(bad.into());
+    }
+    let original = next["original"].as_object().ok_or(bad)?;
+    let sources = incoming["original"].as_object().ok_or(bad)?;
+    if original.is_empty()
+        || !original
+            .iter()
+            .any(|(p, v)| !p.ends_with(".md") && sources.get(p) == Some(v))
+        || original.keys().any(|p| !sources.contains_key(p))
+    {
+        return Err(bad.into());
+    }
+    for (key, value) in sources {
+        if next["original"][key] == *value {
+            continue;
+        }
+        let mut dest = key.clone();
+        if !next["files"][key].is_null() || !next["original"][key].is_null() {
+            if !key.ends_with(".md") {
+                return Err(bad.into());
+            }
+            dest = format!("attached-original/{key}");
+            if !safe_path(&dest) || sources.contains_key(&dest) || !next["files"][&dest].is_null() {
+                return Err(bad.into());
+            }
+        }
+        next["original"][&dest] = value.clone();
+        next["files"][&dest] = value.clone();
+    }
+    next["source_assets"] = incoming["source_assets"].clone();
+    next["supplement_digest"] = incoming["info"]["base_commit"].clone();
+    Ok(())
+}
+
 pub(super) fn continue_project(
     base: &Path,
     job: &Path,
@@ -627,12 +670,32 @@ pub(super) fn continue_project(
             "scopes",
             "project",
             "source_index",
+            "source_assets",
+            "supplement_digest",
             "indexed_refs",
             "refs_digest",
             "auto_wait",
             "history",
         ],
     );
+    if context.bundle.is_some() {
+        supplement(&mut next, state)?;
+    } else if let Some(assets) = old["source_assets"].as_object() {
+        let from = run_dir(base, parent)?.join("assets");
+        let dest = job.join("assets");
+        fsutil::create_dir(&dest)?;
+        for item in assets.values() {
+            let id = item["id"].as_u64().ok_or("Invalid asset")?.to_string();
+            fsutil::verified(
+                &from.join(&id),
+                512 * 1024 * 1024,
+                item["size"].as_u64(),
+                text(&item["sha"]),
+                Some(&dest.join(id)),
+            )?;
+        }
+        next["source_assets"] = old["source_assets"].clone();
+    }
     let mut feedback = old["feedback"].as_array().cloned().unwrap_or_default();
     if re!(r"(?i)앞으로|다음부터|항상|선호|always|prefer").is_match(text(&old["turn_text"]))
     {
