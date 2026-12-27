@@ -144,13 +144,15 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
             .flat_map(|h| list(&h["changed_paths"]))
             .filter_map(Value::as_str)
             .collect::<BTreeSet<_>>());
-        data["untrusted_visual_observations"] = s["info"]["visual_review"].clone();
+        data["untrusted_visual_observations"] =
+            crate::rules::visual_evidence(&s["info"]["visual_review"]);
     } else {
         data["quota_unavailable_this_attempt"] = s["quota"].clone();
     }
     if ix == 3 {
         if reviewed(s, ix) {
-            data["untrusted_visual_observations"] = s["info"]["visual_review"].clone();
+            data["untrusted_visual_observations"] =
+                crate::rules::visual_evidence(&s["info"]["visual_review"]);
         }
         data["independent_review"] = s["info"]["independent_review"].clone();
         data["review_note"] = s["info"]["review_note"].clone();

@@ -539,6 +539,9 @@ fn events(s: &Value) -> Vec<Value> {
     {
         rows.push(event("화면 검사", i["layout"].clone(), "info", ""));
     }
+    for idea in array(&i["visual_review"]["suggestions"]).iter().take(4) {
+        rows.push(event("검토 참고 의견", clean(idea, 360), "info", ""));
+    }
     if truth(&i["comparison"]) {
         rows.push(event("결과 비교", clean(&i["comparison"], 300), "info", ""));
     }

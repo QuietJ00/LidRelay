@@ -834,3 +834,17 @@ fn damaged_catalogue_is_repaired_for_every_reader() {
         .to_string_lossy()
         .starts_with("projects.json.damaged-")));
 }
+
+#[test]
+fn optional_review_notes_reach_the_user() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "verified", true);
+    s["info"]["visual_review"] =
+        json!({"state":"checked","fixes":[],"suggestions":["Shorten the last line"]});
+    f.put(ID, &s);
+    f.project(json!({"action":"list"}));
+    let timeline = f
+        .project(json!({"action":"timeline","thread":ID}))
+        .to_string();
+    assert!(timeline.contains("검토 참고 의견") && timeline.contains("Shorten the last line"));
+}

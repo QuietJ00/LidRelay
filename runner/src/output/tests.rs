@@ -447,6 +447,12 @@ fn pdf_rendering_and_visual_findings_are_bound_to_candidate() {
     let page1 = json!({"id":"file0.pdf.p1","observation":"Title is readable.","fix":""});
     let page2 = json!({"id":"file0.pdf.p2","observation":"Text overflows at the edge.","fix":"Move the caption"});
     assert!(review::visual_verdict(&json!({"pages":[page2,page1]}), &inspected).is_none());
+    let mut wording = page2.clone();
+    wording["impact"] = json!("wording");
+    let verdict = review::visual_verdict(&json!({"pages":[page1,wording]}), &inspected).unwrap();
+    assert_eq!(verdict["state"], "checked");
+    assert_eq!(verdict["fixes"], json!([]));
+    assert_eq!(verdict["suggestions"], json!(["Move the caption"]));
     reply("CODEX", json!({"pages":[page1,page2]}));
     reply(
         "CODEX",
