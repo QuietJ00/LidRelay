@@ -1055,3 +1055,12 @@
 "이어서 실행할 대화가 없어 예약을 멈췄습니다." = "Paused because the conversation no longer exists.";
 "프로젝트를 찾을 수 없습니다." = "Project not found.";
 "접수 상태를 확인하세요." = "Check whether the request was received.";
+"보내지 않았습니다." = "Not sent.";
+"대화를 찾을 수 없습니다." = "Conversation not found.";
+"비교 기록 삭제" = "Delete Comparison";
+"요청과 묶음 기록만 지웁니다. 대화는 남습니다." = "Removes only the request and the grouping. The conversations stay.";
+"비교를 보내다가 중단되었습니다. 이미 받은 AI가 있을 수 있습니다." = "Sending the comparison was interrupted. Some AIs may already have the request.";
+"비교 보기" = "View Comparison";
+"이 초안 계속 사용" = "Keep Using This Draft";
+"예약할 요청은 12KB까지 입력할 수 있습니다." = "A scheduled request can be up to 12 KB.";
+"이어갈 대화의 마지막 작업이 실패해 실행하지 못했습니다." = "Not run because the last task in this conversation failed.";

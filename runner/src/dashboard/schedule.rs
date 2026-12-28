@@ -11,6 +11,7 @@ const LIMIT: usize = 20;
 const LATE: i64 = 6 * 3600;
 const FAILURES: u64 = 3;
 const READ_ERROR: &str = "예약 목록을 읽을 수 없습니다. 실행 Mac의 저장 공간과 권한을 확인하세요.";
+const STOPPED: &str = "세 번 연속 실패해 예약을 멈췄습니다. 원인을 확인한 뒤 다시 켜세요.";
 const BUSY: &str = "이전 작업이 끝나지 않아 건너뛰었습니다.";
 
 fn path(base: &Path) -> PathBuf {
@@ -170,8 +171,11 @@ pub(super) fn api(base: &Path, req: &Value) -> Reply<Value> {
                     rows.push(row);
                 } else {
                     let old = find(rows, id).ok_or(GONE)?;
+                    // A corrected typo must not restart a paused request. A finished one-time
+                    // request has no next time, so a new time starts it again.
+                    row["enabled"] = json!(old["enabled"] == true || old["next"].is_null());
                     // Keep the record of a request that is being sent right now.
-                    for key in ["id", "last", "pending"] {
+                    for key in ["id", "last", "pending", "now"] {
                         if !old[key].is_null() {
                             row[key] = old[key].clone();
                         }
@@ -186,7 +190,11 @@ pub(super) fn api(base: &Path, req: &Value) -> Reply<Value> {
             Ok(())
         })?,
         "schedulePause" => edit(base, |rows| {
-            find(rows, id).ok_or(GONE)?["enabled"] = json!(false);
+            let row = find(rows, id).ok_or(GONE)?;
+            row["enabled"] = json!(false);
+            if truth(&row["pending"]) {
+                row["pending"]["held"] = json!(true);
+            }
             Ok(())
         })?,
         "scheduleResume" => edit(base, |rows| {
@@ -205,8 +213,19 @@ pub(super) fn api(base: &Path, req: &Value) -> Reply<Value> {
         }
         _ => {}
     }
-    let rows = read(base)?;
-    let background = agent(base, rows.iter().any(|row| row["enabled"] == true));
+    let background = agent(base);
+    let mut rows = read(base)?;
+    // Clocks may change before the next run, so each time carries its own offset.
+    for row in &mut rows {
+        for (key, time) in [
+            ("nextOffset", row["next"].as_i64()),
+            ("lastOffset", row["last"]["at"].as_i64()),
+        ] {
+            if let Some(time) = time.and_then(|t| Local.timestamp_opt(t, 0).single()) {
+                row[key] = json!(time.offset().local_minus_utc());
+            }
+        }
+    }
     Ok(json!({"schedules":rows,"background":background,"offset":now.offset().local_minus_utc()}))
 }
 
@@ -240,7 +259,31 @@ pub(super) fn tick(base: &Path) -> Reply<()> {
             fire(base, string(&row["id"]), &now)?;
         }
     }
+    // The last request may just have ended. This can end the current process, so it goes last.
+    if !read(base)?.iter().any(active) {
+        agent(base);
+    }
     Ok(())
+}
+
+fn active(row: &Value) -> bool {
+    row["enabled"] == true || truth(&row["pending"]) || row["now"] == true
+}
+
+/// Whether an interrupted send ended before anything was handed over. Every send writes its
+/// receipt first, so without one there is no job, and the same receipt key is still unused.
+fn unsent(base: &Path, pending: &Value, now: i64) -> bool {
+    let request = string(&pending["request"]);
+    let receipts = base.join("receipts");
+    let missing = |name: String| {
+        fs::symlink_metadata(receipts.join(name))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    pending["held"] != true
+        && hex(request, 32)
+        && pending["at"].as_i64().is_some_and(|at| now - at <= LATE)
+        && missing(request.into())
+        && missing(format!("{request}.run"))
 }
 
 enum Step {
@@ -255,12 +298,13 @@ fn fire<Z: TimeZone>(base: &Path, id: &str, now: &DateTime<Z>) -> Reply<()> {
             return Ok(Step::Done);
         };
         if truth(&row["pending"]) {
-            // An earlier check ended while sending. Look it up, but never send it again.
+            // An earlier check ended while sending. Look it up, but never send it twice.
+            let send = unsent(base, &row["pending"], stamp);
             return Ok(Step::Send(
                 row.clone(),
                 text(&row["pending"]["parent"]),
                 text(&row["pending"]["folder"]),
-                false,
+                send,
             ));
         }
         let asked = row["now"] == true;
@@ -279,10 +323,11 @@ fn fire<Z: TimeZone>(base: &Path, id: &str, now: &DateTime<Z>) -> Reply<()> {
                 return Ok(Step::Done);
             }
         }
-        match target(base, row) {
+        match target(base, row, asked) {
             Ok((parent, folder)) => {
                 let request = sha(format!("{id}:{due}:{asked}:{stamp}"))[..32].to_owned();
-                row["pending"] = json!({"request":request,"parent":parent,"folder":folder});
+                row["pending"] =
+                    json!({"request":request,"parent":parent,"folder":folder,"at":stamp});
                 Ok(Step::Send(row.clone(), parent, folder, true))
             }
             Err(reason) => {
@@ -299,7 +344,9 @@ fn fire<Z: TimeZone>(base: &Path, id: &str, now: &DateTime<Z>) -> Reply<()> {
     let result = studio::submit(base, &parent, &folder, &request, send);
     edit(base, |rows| {
         // The request may have been changed or removed while it was being sent.
-        let Some(row) = find(rows, id).filter(|r| r["pending"] == row["pending"]) else {
+        let Some(row) =
+            find(rows, id).filter(|r| r["pending"]["request"] == row["pending"]["request"])
+        else {
             return Ok(());
         };
         row["pending"] = Value::Null;
@@ -329,27 +376,49 @@ fn failed(row: &mut Value) {
     }
 }
 
+fn broken(s: &Value) -> bool {
+    matches!(
+        state::status(s),
+        "failed" | "interrupted" | "tests_failed" | "agent_denied"
+    )
+}
+
 /// Where the request goes, or why it must not be sent now.
-fn target(base: &Path, row: &mut Value) -> Reply<(String, String)> {
+/// `asked` is a click on Run Now, which also works for a paused request.
+fn target(base: &Path, row: &mut Value, asked: bool) -> Reply<(String, String)> {
     let last = text(&row["last"]["run"]);
-    if RUN_ID.is_match(&last) && row["last"]["counted"] != true {
+    let mut counted = false;
+    if RUN_ID.is_match(&last) {
         // A purged conversation has no record and cannot block the next one.
         if let Ok(s) = state::snapshot(base, &last) {
-            match state::status(&s) {
-                "failed" | "interrupted" | "tests_failed" | "agent_denied" => {
-                    row["last"]["counted"] = json!(true);
+            let result = if broken(&s) {
+                "failed"
+            } else if truth(&s["finished"]) {
+                "done"
+            } else {
+                return Err(BUSY.into());
+            };
+            // Each result counts once. A later error must not find the old success again.
+            if row["last"]["counted"] != result {
+                row["last"]["counted"] = json!(result);
+                if result == "failed" {
+                    counted = true;
                     failed(row);
-                    if row["enabled"] != true {
-                        return Err(
-                            "세 번 연속 실패해 예약을 멈췄습니다. 원인을 확인한 뒤 다시 켜세요."
-                                .into(),
-                        );
-                    }
+                } else {
+                    row["failures"] = json!(0);
                 }
-                _ if !truth(&s["finished"]) => return Err(BUSY.into()),
-                _ => row["failures"] = json!(0),
             }
         }
+    }
+    let stop = |row: &mut Value| {
+        let reached = !asked && row["failures"].as_u64().unwrap_or(0) >= FAILURES;
+        if reached {
+            row["enabled"] = json!(false);
+        }
+        reached
+    };
+    if stop(row) {
+        return Err(STOPPED.into());
     }
     let db = projects::catalog(base)?;
     let thread = string(&row["thread"]);
@@ -370,6 +439,16 @@ fn target(base: &Path, row: &mut Value) -> Reply<(String, String)> {
         return Err("이어서 실행할 대화가 없어 예약을 멈췄습니다.".into());
     };
     let s = state::snapshot(base, parent)?;
+    if !truth(&s["finished"]) && broken(&s) {
+        // It stays like this until someone looks at it, so it counts every time.
+        if !counted && !asked {
+            failed(row);
+            if stop(row) {
+                return Err(STOPPED.into());
+            }
+        }
+        return Err("이어갈 대화의 마지막 작업이 실패해 실행하지 못했습니다.".into());
+    }
     if !truth(&s["finished"]) || !studio::inbox(base, thread)?.is_empty() {
         return Err(BUSY.into());
     }
@@ -437,7 +516,7 @@ fn launchctl(args: &[&str]) -> bool {
 }
 
 /// Exists only while a request is scheduled. Returns whether it is running.
-fn agent(base: &Path, wanted: bool) -> bool {
+fn agent(base: &Path) -> bool {
     let Some(home) = account_home()
         .filter(|home| !cfg!(test) && home.canonicalize().is_ok_and(|home| base.starts_with(home)))
     else {
@@ -452,10 +531,17 @@ fn agent(base: &Path, wanted: bool) -> bool {
     let domain = format!("gui/{}", unsafe { libc::getuid() });
     let service = format!("{domain}/{}", label(base));
     let present = fs::symlink_metadata(&file).is_ok();
-    if !wanted {
+    // Read under the lock, so that a request saved meanwhile is not left without it.
+    let Ok(rows) = read(base) else {
+        return present;
+    };
+    if !rows.iter().any(active) {
+        // The file first: when the item itself runs this, bootout ends this process.
         if present {
-            launchctl(&["bootout", &service]);
             let _ = remove(&file, false);
+        }
+        if present || launchctl(&["print", &service]) {
+            launchctl(&["bootout", &service]);
         }
         return false;
     }
@@ -472,7 +558,11 @@ fn agent(base: &Path, wanted: bool) -> bool {
     }
     fs::create_dir_all(&folder).is_ok()
         && atomic_write(&file, content.as_bytes()).is_ok()
-        && launchctl(&["bootstrap", &domain, &file.to_string_lossy()])
+        && (0..5).any(|n| {
+            // An item that is just being removed cannot be added for a moment.
+            std::thread::sleep(std::time::Duration::from_millis(n * 200));
+            launchctl(&["bootstrap", &domain, &file.to_string_lossy()])
+        })
 }
 
 #[cfg(test)]

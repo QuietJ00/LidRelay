@@ -480,6 +480,8 @@ private func reply(_ json: String) -> Submission.Receipt {
     let saved = DraftShelf.records().first { $0.key == item.key }!
     let reopened = Studio.Draft(key: item.key, record: saved)
     precondition(reopened.stopped)
+    let kept = DraftShelf.records().first { $0.key == item.key }
+    precondition(kept?.pending == saved.pending && kept?.stopped == true, "Opening a draft must not rewrite it half-loaded")
     studio.drafts = [reopened.key: reopened]
     studio.post = { submission, _ in log.add(submission.format); return reply(absent) }
     await studio.drain()
@@ -546,12 +548,38 @@ private func reply(_ json: String) -> Submission.Receipt {
     item = Comparisons(url).items.first { $0.id == id }!
     precondition(item.entries[1].run == "job-CODEX" && item.entries[1].issue == nil && log.all.count == 4 && log.all.last == "receipt")
     precondition(book.holding("job-CODEX")?.id == id && book.holding("other") == nil)
+    // Interrupted halfway: the draft remembers it, also after a restart, and cannot be compared again by accident.
+    draft.text = "Again"
+    studio.post = { submission, _ in
+        log.add("again-" + submission.format)
+        DispatchQueue.main.sync { MainActor.assumeIsolated {
+            let record = DraftShelf.records().first { $0.key == draft.key }
+            precondition(record?.comparing != nil && Studio.Draft(key: draft.key, record: record).comparing != nil)
+        } }
+        if submission.format == "receipt" { throw Submission.Issue(detail: "offline") }
+        throw Submission.Issue(detail: "refused")
+    }
+    let uncertain = await studio.compare(choices, in: book)!
+    precondition(draft.text == "Again" && draft.comparing == uncertain && !studio.canCompare)
+    draft.comparing = nil
+    // Every AI confirmed that it has nothing: the draft is free again and the reason stays visible.
+    studio.post = { submission, _ in
+        if submission.format == "receipt" { return try! JSONDecoder().decode(Submission.Receipt.self, from: Data(#"{"id":null,"message":"","state":"absent"}"#.utf8)) }
+        throw Submission.Issue(detail: "refused")
+    }
+    let nobody = await studio.compare(choices, in: book)!
+    precondition(draft.text == "Again" && draft.comparing == nil && studio.canCompare)
+    precondition(book.items.first { $0.id == nobody }!.entries.allSatisfy { $0.unsent == true && $0.issue == "refused" })
+    book.remove(nobody)
+    precondition(!Comparisons(url).items.contains { $0.id == nobody } && Comparisons(url).items.contains { $0.id == id })
     // Without a saved record nothing is sent, and the draft stays.
     try! Data("{".utf8).write(to: url)
     let damaged = Comparisons(url)
     draft.text = "Keep me"
+    let before = log.all.count
+    studio.post = { submission, _ in log.add(submission.format); throw Submission.Issue(detail: "unexpected") }
     let refused = await studio.compare(choices, in: damaged)
-    precondition(refused == nil && log.all.count == 4 && draft.text == "Keep me" && !draft.problem.isEmpty)
+    precondition(refused == nil && log.all.count == before && draft.text == "Keep me" && !draft.problem.isEmpty)
     precondition(try! Data(contentsOf: url) == Data("{".utf8))
     draft.clear()
     print("PASS schedules and answer comparison")

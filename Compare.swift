@@ -8,6 +8,8 @@ struct AnswerSet: Codable, Equatable, Identifiable {
         let solo: SoloChoice
         var run: String? = nil
         var issue: String? = nil
+        /// The runner confirmed that it never received this request.
+        var unsent: Bool? = nil
     }
     var id = UUID()
     let request: String
@@ -48,10 +50,17 @@ struct AnswerSet: Codable, Equatable, Identifiable {
             return true
         } catch { return false }
     }
-    func update(_ id: UUID, _ entry: String, run: String?, issue: String?) {
+    func remove(_ id: UUID) {
+        let next = items.filter { $0.id != id }
+        guard !damaged, (try? JSONEncoder().encode(next).write(to: url, options: .atomic)) != nil else { return }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        items = next
+    }
+    func update(_ id: UUID, _ entry: String, run: String?, issue: String?, unsent: Bool? = nil) {
         guard var item = items.first(where: { $0.id == id }), let i = item.entries.firstIndex(where: { $0.id == entry }) else { return }
         item.entries[i].run = run
         item.entries[i].issue = issue
+        item.entries[i].unsent = unsent
         if !save(item) { items = items.map { $0.id == id ? item : $0 } }
     }
 }
@@ -59,7 +68,7 @@ struct AnswerSet: Codable, Equatable, Identifiable {
 extension Studio {
     /// A new task, or a finished conversation from which every AI gets its own branch.
     var canCompare: Bool {
-        !sending && draft.pending == nil && draft.reference == nil && draft.forkID == nil && draft.invalid.isEmpty
+        !sending && draft.pending == nil && draft.comparing == nil && draft.reference == nil && draft.forkID == nil && draft.invalid.isEmpty
             && (selected == nil || current?.finished == true)
             && (1...30000).contains(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count)
     }
@@ -79,6 +88,13 @@ extension Studio {
         let item = AnswerSet(request: text, date: Date(), entries: choices.map { .init(id: AnswerSet.key(), solo: $0) })
         guard store.save(item) else {
             draft.problem = tr("비교 기록을 저장할 수 없어 보내지 않았습니다.")
+            return nil
+        }
+        // If the app ends halfway, the draft still knows that some AIs may have the request.
+        draft.comparing = item.id
+        guard draft.save() else {
+            draft.comparing = nil
+            store.remove(item.id)
             return nil
         }
         sending = true
@@ -101,6 +117,16 @@ extension Studio {
                 store.update(item.id, entry.id, run: nil, issue: error.localizedDescription)
             }
         }
+        if !accepted {
+            await recheck(item, in: store)
+            let entries = store.items.first { $0.id == item.id }?.entries ?? []
+            accepted = entries.contains { $0.run != nil }
+            // Free the draft only when it is certain that nobody has the request.
+            if !accepted, entries.allSatisfy({ $0.unsent == true }) {
+                draft.comparing = nil
+                draft.save()
+            }
+        }
         if accepted { draft.clear() }
         return item.id
     }
@@ -108,13 +134,17 @@ extension Studio {
     /// A lost reply does not mean a lost request. Look it up, but never send it again.
     func recheck(_ item: AnswerSet, in book: Comparisons? = nil) async {
         let store = book ?? .shared
-        for entry in item.entries where entry.run == nil {
+        for entry in (store.items.first { $0.id == item.id } ?? item).entries where entry.run == nil {
             let post = post
             let reply = try? await Task.detached {
                 try post(Submission(text: "", profile: "balanced", format: "receipt", autoResume: false, files: [], preview: false,
                                     requestID: entry.id), { _ in })
             }.value
-            if let id = reply?.id { store.update(item.id, entry.id, run: id, issue: nil) }
+            if let id = reply?.id {
+                store.update(item.id, entry.id, run: id, issue: nil)
+            } else if reply?.state == "absent" {
+                store.update(item.id, entry.id, run: nil, issue: entry.issue ?? "보내지 않았습니다.", unsent: true)
+            }
         }
     }
 }
@@ -179,6 +209,7 @@ struct CompareColumns: View {
         let entry: AnswerSet.Entry
         var job: Conversation?
         var turn: Turn?
+        var deleted = false
         var id: String { entry.id }
     }
     let request: String
@@ -195,7 +226,8 @@ struct CompareColumns: View {
                 Spacer(minLength: 4)
                 if c.job?.isActive == true { ProgressView().controlSize(.small) }
             }
-            Text(verbatim: c.job.map { tr($0.label.isEmpty ? ($0.phase ?? "실행 중") : $0.label) } ?? tr(c.entry.issue ?? "접수 확인 중"))
+            Text(verbatim: c.job.map { tr($0.label.isEmpty ? ($0.phase ?? "실행 중") : $0.label) } 
+                 ?? tr(c.deleted ? "대화를 찾을 수 없습니다." : c.entry.issue ?? "접수 확인 중"))
                 .font(.caption).foregroundStyle(c.job == nil && c.entry.issue != nil ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
@@ -263,12 +295,17 @@ struct CompareSheet: View {
             HStack {
                 Text("답변 비교").font(.headline)
                 Spacer()
+                Button("비교 기록 삭제") {
+                    dismiss()
+                    store.remove(id)
+                }.help("요청과 묶음 기록만 지웁니다. 대화는 남습니다.")
                 Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if !error.isEmpty { Text(verbatim: error).foregroundStyle(.orange) }
             if let item = store.items.first(where: { $0.id == id }) {
                 CompareColumns(request: item.request, columns: item.entries.map { entry in
-                    .init(entry: entry, job: entry.run.flatMap { model.byID[$0] }, turn: entry.run.flatMap { turns[$0] })
+                    .init(entry: entry, job: entry.run.flatMap { model.byID[$0] }, turn: entry.run.flatMap { turns[$0] },
+                          deleted: !model.byID.isEmpty && entry.run.map { model.byID[$0] == nil } == true)
                 }, title: { Self.title($0, catalog) }, board: board) { job in
                     dismiss()
                     model.open(job)

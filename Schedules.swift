@@ -6,6 +6,8 @@ struct Schedule: Decodable, Equatable, Identifiable {
     var time: String? = nil, at: String? = nil
     var days: [Int]? = nil, every: Int? = nil
     var next: Double? = nil
+    /// Offsets at those times. They differ from today's after a clock change.
+    var nextOffset: Int? = nil, lastOffset: Int? = nil
     var enabled: Bool? = nil, resume: Bool? = nil
     var folder: String? = nil, thread: String? = nil
     var solo: SoloChoice? = nil
@@ -90,9 +92,10 @@ struct ScheduleRule: Equatable {
                         days: timed ? chosen : nil, every: rhythm == "hours" ? every : nil)
         return String(decoding: try JSONEncoder().encode(wire), as: UTF8.self)
     }
+    private var bytes: Int { text.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count }
+    var tooLong: Bool { bytes > 12000 }
     var valid: Bool {
-        let count = text.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count
-        return (1...12000).contains(count) && (rhythm != "days" || !days.isEmpty)
+        (1...12000).contains(bytes) && (rhythm != "days" || !days.isEmpty)
     }
 }
 
@@ -165,6 +168,7 @@ struct ScheduleEditor: View {
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.14)))
                 .accessibilityLabel("예약할 요청")
+            if rule.tooLong { Text("예약할 요청은 12KB까지 입력할 수 있습니다.").font(.caption).foregroundStyle(.orange) }
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 11) {
                 GridRow {
                     Text("반복")
@@ -234,7 +238,7 @@ struct ScheduleList: View {
 
     private func status(_ s: Schedule) -> (String, Bool)? {
         guard let last = s.last else { return nil }
-        let time = Schedule.moment(last.at, offset: offset)
+        let time = Schedule.moment(last.at, offset: s.lastOffset ?? offset)
         if last.state == "sent" { return (String(format: tr("최근 실행 %@"), time), false) }
         return (time + " · " + tr(last.detail ?? "접수 상태를 확인하세요."), true)
     }
@@ -249,7 +253,7 @@ struct ScheduleList: View {
                                 s.solo.map { SoloChoice.label($0.provider) }].compactMap { $0 }.joined(separator: " · "))
                     .foregroundStyle(.secondary).lineLimit(1)
                 if s.enabled == true, let next = s.next {
-                    Text(verbatim: String(format: tr("다음 %@"), Schedule.moment(next, offset: offset))).foregroundStyle(.secondary)
+                    Text(verbatim: String(format: tr("다음 %@"), Schedule.moment(next, offset: s.nextOffset ?? offset))).foregroundStyle(.secondary)
                 }
                 if let (text, warning) = status(s) {
                     Text(verbatim: text).foregroundStyle(warning ? Color.orange : Color.secondary)

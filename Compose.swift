@@ -344,7 +344,7 @@ struct ComposeView: View {
 
     private var canSend: Bool {
         model.current?.stopped != true && (draft.reference == nil || !queuing) && !sending && !model.sending && draft.invalid.isEmpty
-            && draft.pending == nil
+            && draft.pending == nil && draft.comparing == nil
             && requestBytes <= (queuing && files.isEmpty ? 12000 : 30000)
             && (model.selected == nil || model.current != nil)
             && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -566,6 +566,16 @@ struct ComposeView: View {
                 Text("대기 요청은 첨부 없이 텍스트 12KB까지 가능합니다.").font(.caption).foregroundStyle(.orange)
             }
 
+            if let id = draft.comparing, !sending {
+                HStack(spacing: 10) {
+                    Text("비교를 보내다가 중단되었습니다. 이미 받은 AI가 있을 수 있습니다.").foregroundStyle(.orange)
+                    Button("비교 보기") { model.comparing = .init(id: id) }
+                    Button("이 초안 계속 사용") {
+                        draft.comparing = nil
+                        draft.save()
+                    }
+                }.font(.caption).buttonStyle(.link)
+            }
             if blockedByReference {
                 Text("현재 작업이 끝난 후 이 버전으로 이어갈 수 있습니다.").font(.caption).foregroundStyle(.secondary)
             }
