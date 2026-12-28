@@ -109,11 +109,30 @@ pub(super) fn capture(
         file.take(count).read_to_end(&mut bytes).map_err(io)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
+    // Test runners print their verdict last. Keep both ends of a long log.
+    let ends = |mut file: File, count: u64| -> Result<String> {
+        let size = file.metadata().map_err(io)?.len();
+        if size <= count {
+            return read(file, count);
+        }
+        let mut head = vec![0; count as usize / 4];
+        file.seek(SeekFrom::Start(0)).map_err(io)?;
+        file.read_exact(&mut head).map_err(io)?;
+        let mut tail = Vec::new();
+        file.seek(SeekFrom::End(-(count as i64 * 3 / 4)))
+            .map_err(io)?;
+        file.take(count).read_to_end(&mut tail).map_err(io)?;
+        Ok(format!(
+            "{}\n[...]\n{}",
+            String::from_utf8_lossy(&head),
+            String::from_utf8_lossy(&tail)
+        ))
+    };
     Ok(Output {
         code,
         timed_out,
         out: read(stdout, 700_000)?,
-        err: read(stderr, 65_536)?,
+        err: ends(stderr, 65_536)?,
     })
 }
 
@@ -226,15 +245,65 @@ pub(super) fn unavailable(output: &Output) -> bool {
     output.timed_out
         || output.code.is_none()
         || matches!(output.code, Some(125..=127))
+        // Only the launcher or the loader can say this. The same words inside a test
+        // failure describe the candidate.
         || matches_regex(
-            r"(?i)sandbox-exec:|operation not permitted|permission denied|library not loaded|command not found|: not found",
+            r"(?im)^sandbox-exec:|^dyld(?:\[\d+\])?:|^(?:/bin/)?(?:ba|z)?sh: .*(?:operation not permitted|permission denied|not found)",
             &format!("{}\n{}", output.out, output.err),
         )
+        || only_network_denied(&format!("{}\n{}", output.out, output.err))
+}
+
+/// The sandbox has no network. A test that opens a socket cannot run here, which says
+/// nothing about the candidate, but only when no other error was reported.
+fn only_network_denied(text: &str) -> bool {
+    let errors: Vec<_> = text
+        .lines()
+        .map(|line| line.trim_start_matches([' ', '\t']))
+        .filter(|line| matches_regex(r"^(?:\[?[\w.]*(?:Error|Exception)\b)", line))
+        .collect();
+    // A refused file names its path in quotes. That is the candidate reaching outside.
+    let denied = |line: &str| {
+        matches_regex(
+            r"\[Errno 1\] Operation not permitted\W*$|\b(?:listen|connect|bind) EPERM\b",
+            line,
+        )
+    };
+    !errors.is_empty() && errors.into_iter().all(denied)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failures_inside_a_test_are_not_an_unavailable_tool() {
+        let output = |code, err: &str| Output {
+            code,
+            out: String::new(),
+            err: err.into(),
+            timed_out: false,
+        };
+        for text in [
+            "PermissionError: [Errno 13] Permission denied: 'x'",
+            "AssertionError: page not found",
+            "KeyError: command not found",
+            "PermissionError: [Errno 1] Operation not permitted: '/etc/x'",
+            "PermissionError: [Errno 1] Operation not permitted\nAssertionError: 1 != 2",
+        ] {
+            assert!(!unavailable(&output(Some(1), text)), "{text}");
+        }
+        for text in [
+            "sandbox-exec: execvp() failed",
+            "sh: node: command not found",
+            "Traceback:\nPermissionError: [Errno 1] Operation not permitted\nFAILED (errors=1)",
+            "  Error: listen EPERM: operation not permitted 127.0.0.1",
+            "dyld[12]: Library not loaded: x",
+        ] {
+            assert!(unavailable(&output(Some(1), text)), "{text}");
+        }
+        assert!(unavailable(&output(Some(127), "")));
+    }
 
     #[test]
     fn captures_the_exit_status_and_stdout() {

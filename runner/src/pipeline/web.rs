@@ -261,10 +261,11 @@ pub(super) fn verify(base: &Path, job: &Path, s: &mut Value, locked: bool) -> Re
             } else if out.code == Some(0) {
                 "passed"
             } else if process::unavailable(&out)
-                || matches_regex(
-                    r"(?i)cannot find module|ERR_MODULE_NOT_FOUND|EACCES|ENOENT|ERR_DLOPEN_FAILED",
-                    &joined,
-                )
+                || (!matches_regex(r#"(?i)cannot find module ['"]\.{1,2}/"#, &joined)
+                    && matches_regex(
+                        r"(?i)cannot find module|ERR_MODULE_NOT_FOUND|EACCES|ENOENT|ERR_DLOPEN_FAILED",
+                        &joined,
+                    ))
             {
                 "blocked"
             } else {

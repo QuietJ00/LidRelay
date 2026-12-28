@@ -471,6 +471,10 @@ fn folder_payload_is_lossless_and_rejects_partial_assets() {
         state["turn_files"],
         json!(["소스 폴더 · 5개", "제외 1개 · notes.pdf"])
     );
+    assert_eq!(
+        state["info"]["attachment_notes"],
+        json!(["첨부 형식 제외", "프로젝트에서 제외한 파일: notes.pdf"])
+    );
     for bad in ["../a.mp4", "secret/a.mp4", "x.pem", "/x.png"] {
         fs::write(
             &bundle,
@@ -496,4 +500,40 @@ fn restore_missing_assets_without_overwriting_edits() {
     assert!(project::supplement(&mut next, &input).is_err());
     input["original"]["app.js"] = json!("wrong");
     assert!(project::supplement(&mut prior.clone(), &input).is_err());
+}
+
+#[test]
+fn followup_to_a_long_answer_keeps_the_end_and_the_full_text() {
+    for request in ["마지막 결론을 다시 설명해줘".to_owned(), "나".repeat(9000)] {
+        let fixture = Fixture::new();
+        let mut packet = agent_packet();
+        packet["request"] = json!("긴 설명을 해줘");
+        let id = fixture
+            .receive(packet, &fixture.context(&[]).unwrap())
+            .unwrap();
+        let (old, mut parent) = fixture.checkpoint(&id);
+        let answer = format!(
+            "시작 \"인용\"\n{}\n마지막 결론 42",
+            "본문입니다. ".repeat(4000)
+        );
+        parent["finished"] = json!(true);
+        parent["info"]["status"] = json!("done");
+        parent["info"]["agent_summary"] = json!(answer);
+        // Close to the limit that used to be refused.
+        parent["task"] = json!("가".repeat(9500));
+        fs::write(old.join("checkpoint.json"), parent.to_string()).unwrap();
+        let context = fixture.context(&[("LIDRELAY_PARENT", &id)]).unwrap();
+        let mut next = agent_packet();
+        next["request"] = json!(request);
+        let child = fixture.receive(next, &context).unwrap();
+        let (job, s) = fixture.checkpoint(&child);
+        let task = state::text(&s["task"]);
+        assert!(task.len() <= 30_000);
+        assert!(task.contains(&request));
+        assert!(request.len() > 20_000 || task.contains("마지막 결론 42"));
+        let saved = job.join("work/previous/_previous-answer.md");
+        assert_eq!(fs::read_to_string(saved).unwrap(), answer);
+        // Reading it is optional, so the follow-up keeps the direct answer path.
+        assert_eq!(s["previous_outputs"], json!([]));
+    }
 }

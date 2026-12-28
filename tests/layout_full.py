@@ -27,4 +27,16 @@ url = 'https://developer.mozilla.org/api/v1/search?q=sample'
 for malformed in ('{"documents":[{"title":"end', '{"documents":[{}]}', '{"documents":null}'):
     assert isinstance(web['extract'](url, malformed), str)
 assert web['extract']('https://example.org/', '<html><script>bad()</script>Body</html>') == 'Body'
+assert web['extract']('https://example.org/', '<!-- x -->\n<!DOCTYPE html><html><script>bad()</script>Body</html>') == 'Body'
+decode = web['decode']
+assert decode('한국어'.encode('cp949'), 'text/html; charset=euc-kr') == '한국어'
+assert decode('<meta charset="euc-kr">한국어'.encode('cp949'), 'text/html').endswith('한국어')
+assert decode('한국어'.encode(), '') == '한국어'
+for data, kind in ((b'%PDF-1.7 x', 'text/plain'), (b'x', 'image/png'), (b'\0\1\2', '')):
+    try:
+        decode(data, kind)
+    except ValueError as error:
+        assert '텍스트가 아닌' in str(error)
+    else:
+        raise AssertionError(kind)
 print('PASS public search parsing')

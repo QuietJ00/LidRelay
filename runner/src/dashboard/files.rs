@@ -389,12 +389,17 @@ fn ordered_object(mut raw: &str) -> Reply<Vec<(String, &str)>> {
 }
 
 fn published(base: &Path, id: &str) -> Reply<Vec<Published>> {
+    Ok(listed(base, id)?.0)
+}
+
+/// The files that can be opened, and how many recorded ones are gone.
+fn listed(base: &Path, id: &str) -> Reply<(Vec<Published>, usize)> {
     static TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\pL\pN ._()-]").unwrap());
     let root = result_path(base, id)?;
     let raw = fs_read_string(&root.join("run.json"))?;
     let info: Value = serde_json::from_str(&raw).map_err(|_| "Invalid manifest")?;
     if info["run_id"] != id {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let doc = info["mode"] == "document";
     let field = if doc { "artifacts" } else { "changes" };
@@ -402,7 +407,7 @@ fn published(base: &Path, id: &str) -> Reply<Vec<Published>> {
         .into_iter()
         .find(|(key, _)| key == field)
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     };
     let mut title = String::new();
     if doc {
@@ -420,6 +425,7 @@ fn published(base: &Path, id: &str) -> Reply<Vec<Published>> {
         }
     }
     let mut files = Vec::new();
+    let mut lost = 0;
     for (key, raw_sha) in ordered_object(entries)? {
         let allowed = if doc {
             matches!(
@@ -447,6 +453,7 @@ fn published(base: &Path, id: &str) -> Reply<Vec<Published>> {
             root.join("changes").join(&key)
         };
         let Ok(file) = regular(&path) else {
+            lost += 1;
             continue;
         };
         let bytes = file.metadata().map_err(io_error)?.len();
@@ -457,7 +464,7 @@ fn published(base: &Path, id: &str) -> Reply<Vec<Published>> {
         };
         files.push(Published {file, info:json!({"key":key,"name":name,"bytes":bytes,"sha":digest,"baseSHA":info["base_digests"][&key]})});
     }
-    Ok(files)
+    Ok((files, lost))
 }
 
 fn fs_read_string(path: &Path) -> Reply<String> {
@@ -518,6 +525,34 @@ pub(super) fn available_info(base: &Path, id: &str, s: &Value) -> Vec<Value> {
         .into_iter()
         .map(|entry| entry.info)
         .collect()
+}
+
+/// One published change by its recorded name.
+pub(super) fn published_file(base: &Path, id: &str, key: &str) -> Reply<File> {
+    published(base, id)?
+        .into_iter()
+        .find(|entry| entry.info["key"] == key)
+        .map(|entry| entry.file)
+        .ok_or_else(|| "결과 파일을 찾을 수 없습니다.".into())
+}
+
+/// Explains result files that the record lists but the folder no longer holds.
+pub(super) fn missing(base: &Path, id: &str, s: &Value) -> Option<String> {
+    if !truth(&s["finished"]) {
+        return None;
+    }
+    let recorded = ["artifacts", "changes"]
+        .iter()
+        .any(|key| s["info"][key].as_object().is_some_and(|m| !m.is_empty()));
+    match listed(base, id) {
+        Err(_) if recorded => Some(
+            "결과 폴더를 읽을 수 없습니다. 실행 Mac에서 이동 또는 삭제됐는지 확인하세요.".into(),
+        ),
+        Ok((_, lost)) if lost > 0 => Some(format!(
+            "결과 파일 {lost}개를 찾을 수 없습니다. 실행 Mac에서 이동 또는 삭제됐는지 확인하세요."
+        )),
+        _ => None,
+    }
 }
 
 pub(super) fn download(base: &Path, req: &Value, output: &mut dyn Write) -> Reply<()> {

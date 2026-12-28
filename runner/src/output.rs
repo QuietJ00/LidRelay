@@ -1,5 +1,6 @@
 //! Validation, read-only review, and publication of run outputs.
 mod archive;
+pub(crate) use archive::crc_after as crc;
 mod constraints;
 pub(crate) use constraints::{inline_json, json_only};
 mod deliverables;

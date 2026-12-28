@@ -98,7 +98,7 @@ struct QueueBar: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "list.bullet")
-                    Text(model.queue.contains { $0.state == "error" } ? "접수 확인" : "대기 \(model.queue.count)개")
+                    Text(model.queue.contains { $0.state == "error" } ? tr("접수 확인") : String(format: tr("대기 %d개"), model.queue.count))
                 }
             }.buttonStyle(.plain).disabled(model.queue.isEmpty)
                 .popover(isPresented: $inspect) {
@@ -120,12 +120,12 @@ struct QueueBar: View {
                                         NSPasteboard.general.setString(item.text, forType: .string)
                                     } label: {
                                         Image(systemName: "doc.on.doc").frame(width: 22, height: 23)
-                                    }.buttonStyle(.plain).help("요청 복사")
+                                    }.buttonStyle(.plain).named("요청 복사")
                                     Button {
                                         model.cancelItem(item)
                                     } label: {
                                         Image(systemName: "xmark").frame(width: 24, height: 24)
-                                    }.buttonStyle(.plain).help("대기열에서 제거").disabled(item.state == "sending")
+                                    }.buttonStyle(.plain).named("대기열에서 제거").disabled(item.state == "sending")
                                 }
                             }
                         }.padding(15)
@@ -169,8 +169,8 @@ final class JobAlerts: NSObject, UNUserNotificationCenterDelegate {
     private func post(_ title: String, _ body: String, id: String? = nil) {
         guard UserDefaults.standard.bool(forKey: "jobAlerts") else { return }
         let c = UNMutableNotificationContent()
-        c.title = title
-        c.body = body
+        c.title = tr(title)
+        c.body = tr(body)
         c.sound = .default
         if let id { c.userInfo = ["run": id] }
         UNUserNotificationCenter.current().add(
@@ -178,7 +178,7 @@ final class JobAlerts: NSObject, UNUserNotificationCenterDelegate {
     }
     func update(_ store: Store) {
         let online = store.errors["jobs"] == nil
-        if lastOnline == false && online { post("\(Endpoint.hostLabel) 연결 복구", "작업 목록을 다시 불러왔습니다.") }
+        if lastOnline == false && online { post(String(format: tr("%@ 연결 복구"), tr(Endpoint.hostLabel)), "작업 목록을 다시 불러왔습니다.") }
         lastOnline = online
         if online, store.last["jobs"] != nil {
             let old = previous

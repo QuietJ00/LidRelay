@@ -714,3 +714,151 @@ fn search_reads_the_visible_answer_and_decomposed_names() {
         assert_eq!(hits["hits"].as_array().unwrap().len(), 1, "{word}");
     }
 }
+
+#[test]
+fn lost_result_files_are_reported() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "agent_done", true);
+    assert!(f.reply(&["detail", ID], Value::Null)["filesError"].is_null());
+    s["info"]["changes"] = json!({"a.txt": "0".repeat(64)});
+    f.put(ID, &s);
+    let error = f.reply(&["detail", ID], Value::Null)["filesError"].clone();
+    assert!(error.as_str().unwrap().contains("결과 폴더"));
+    let result = result_path(&f.base, ID).unwrap();
+    fs::create_dir_all(result.join("changes")).unwrap();
+    let digest = sha(b"one");
+    fs::write(
+        result.join("run.json"),
+        json!({"run_id":ID,"mode":"agent","changes":{"a.txt":digest,"b.txt":digest}}).to_string(),
+    )
+    .unwrap();
+    fs::write(result.join("changes/a.txt"), b"one").unwrap();
+    let detail = f.reply(&["detail", ID], Value::Null);
+    assert_eq!(detail["files"].as_array().unwrap().len(), 1);
+    assert!(detail["filesError"].as_str().unwrap().contains("1개"));
+    fs::write(result.join("changes/b.txt"), b"one").unwrap();
+    assert!(f.reply(&["detail", ID], Value::Null)["filesError"].is_null());
+}
+
+#[test]
+fn model_history_adds_reported_usage_only() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "agent_done", true);
+    let now = "2026-01-10T00:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    s["info"]["started_utc"] = json!("2026-01-09T00:00:00Z");
+    s["info"]["stages"] = json!([
+        {"actual":"CODEX","model_requested":"m","status":"ok","started_utc":"2026-01-09T00:00:00Z",
+         "finished_utc":"2026-01-09T00:00:30Z","usage":[{"input":100,"cached":40,"output":5},{"input":10,"output":1}]},
+        {"provider_attempted":"CODEX","model_requested":"m","status":"error"},
+        {"actual":"CODEX","model_requested":"m","status":"running"},
+        {"actual":"unknown","model_requested":"m","status":"ok"}]);
+    f.put(ID, &s);
+    // Outside the period, and unreadable.
+    f.job(SECOND, "agent_done", true);
+    fs::create_dir_all(f.dir(THIRD)).unwrap();
+    fs::write(f.dir(THIRD).join("checkpoint.json"), b"{").unwrap();
+    let history = history::report(&f.base, now).unwrap()["history"].clone();
+    assert_eq!(history["runs"], 1);
+    assert_eq!(history["skipped"], 1);
+    assert_eq!(
+        history["models"],
+        json!([{"provider":"CODEX","model":"m","stages":2,"failed":1,"measured":1,
+            "input":110,"cached":40,"output":6,"seconds":30}])
+    );
+    assert!(f.project(json!({"action":"history"}))["history"]["models"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn whole_project_archive_merges_changes_and_assets() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "review_required", true);
+    s["kind"] = json!("run");
+    s["project"] = json!("소스 폴더");
+    s["original"] = json!({"index.html":"old","자료/측정 결과.csv":"a,b","css/site.css":"body{}"});
+    let image = [0u8, 1, 2, 255];
+    s["source_assets"] = json!({"img/로고 1.png":{"id":0,"size":4,"sha":sha(image)}});
+    s["info"]["mode"] = json!("run");
+    s["info"]["changes"] = json!({"index.html":sha(b"new"),"js/app.js":sha(b"1")});
+    f.put(ID, &s);
+    fs::create_dir_all(f.dir(ID).join("assets")).unwrap();
+    fs::write(f.dir(ID).join("assets/0"), image).unwrap();
+    let result = result_path(&f.base, ID).unwrap();
+    fs::create_dir_all(result.join("changes/js")).unwrap();
+    fs::write(result.join("changes/index.html"), b"new").unwrap();
+    fs::write(result.join("changes/js/app.js"), b"1").unwrap();
+    fs::write(
+        result.join("run.json"),
+        json!({"run_id":ID,"mode":"run","changes":s["info"]["changes"]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(f.reply(&["detail", ID], Value::Null)["wholeProject"], true);
+    let request = json!({"id":ID,"project":true});
+    let zip = f.raw(&["download"], request.clone()).unwrap();
+    let file = f.home.join("project.zip");
+    fs::write(&file, &zip).unwrap();
+    // Python reads the archive independently and checks every CRC.
+    let script = "import json,sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nprint(json.dumps({n:list(z.read(n)) for n in z.namelist()}))";
+    let out = std::process::Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        json!({"index.html":b"new","js/app.js":b"1","css/site.css":b"body{}",
+            "자료/측정 결과.csv":b"a,b","img/로고 1.png":image})
+    );
+    // An altered result or asset stops the download before any byte is sent.
+    fs::write(result.join("changes/index.html"), b"bad").unwrap();
+    assert!(f.raw(&["download"], request.clone()).is_err());
+    fs::write(result.join("changes/index.html"), b"new").unwrap();
+    fs::write(f.dir(ID).join("assets/0"), [0, 1, 2, 3]).unwrap();
+    assert!(f.raw(&["download"], request.clone()).is_err());
+    s["project"] = json!("other");
+    f.put(ID, &s);
+    assert!(f.raw(&["download"], request).is_err());
+}
+
+#[test]
+fn damaged_catalogue_is_repaired_for_every_reader() {
+    let f = Fixture::new();
+    f.job(ID, "agent_done", true);
+    f.project(json!({"action":"list"}));
+    f.project(json!({"action":"create","name":"One"}));
+    let path = f.base.join("projects.json");
+    let good = fs::read(f.base.join("projects.json.bak")).unwrap();
+    fs::write(&path, b"{broken").unwrap();
+    catalogue(&f.base).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(&good).unwrap()
+    );
+    assert!(fs::read_dir(&f.base).unwrap().flatten().any(|e| e
+        .file_name()
+        .to_string_lossy()
+        .starts_with("projects.json.damaged-")));
+}
+
+#[test]
+fn optional_review_notes_reach_the_user() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "verified", true);
+    s["info"]["visual_review"] =
+        json!({"state":"checked","fixes":[],"suggestions":["Shorten the last line"]});
+    f.put(ID, &s);
+    f.project(json!({"action":"list"}));
+    let timeline = f
+        .project(json!({"action":"timeline","thread":ID}))
+        .to_string();
+    assert!(timeline.contains("검토 참고 의견") && timeline.contains("Shorten the last line"));
+}

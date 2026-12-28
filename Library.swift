@@ -118,6 +118,7 @@ struct Conversation: Equatable, Codable, Identifiable {
 struct Turn: Equatable, Decodable, Identifiable {
     struct Match: Equatable, Decodable { let id: String; let line: Int }
     var matches: [Match]? = nil
+    var wholeProject: Bool? = nil
     var rating: Int? = nil
     var tokens: UInt64? = nil
     var citations: [String]? = nil
@@ -149,6 +150,7 @@ struct EvidenceExcerpt: Decodable {
     let nextLine: Int?
 }
 struct LibraryReply: Decodable {
+    var history: ModelHistory?
     var ok: Bool?
     var jobsPatch: RowPatch<Conversation>?
     var turnsPatch: RowPatch<Turn>?
@@ -173,7 +175,7 @@ struct LibraryReply: Decodable {
 func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     try await Task.detached(priority: .userInitiated) {
         let (data, error) = fetch(request["action"] == "toolchain" ? "toolchain" : "projects", body: try JSONEncoder().encode(request))
-        guard let data else { throw Submission.Issue(detail: error ?? "\(Endpoint.hostLabel)에 연결할 수 없습니다.") }
+        guard let data else { throw Submission.Issue(detail: error ?? String(format: tr("%@에 연결할 수 없습니다."), tr(Endpoint.hostLabel))) }
         let reply = try JSONDecoder().decode(LibraryReply.self, from: data)
         if let error = reply.error { throw Submission.Issue(detail: error) }
         return reply
@@ -230,6 +232,11 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     }
     @Published var loading = false
     @Published var sending = false
+    /// The draft whose request is being sent now. Checks for a receipt do not count.
+    @Published var uploading: String?
+    var post: @Sendable (Submission, @escaping @Sendable (Int) -> Void) throws -> Submission.Receipt = {
+        try $0.send(progress: $1)
+    }
     @Published var archived = false
     @Published var collapsed = Set<String>()
     @Published var search = ""
@@ -456,10 +463,10 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "휴지통의 대화 \(trash.count)개를 영구 삭제할까요?"
-        alert.informativeText = "\(Endpoint.hostLabel)의 대화 기록, 첨부 사본과 결과물이 삭제됩니다. 복구할 수 없습니다. 다운로드한 파일은 유지됩니다."
-        alert.addButton(withTitle:"취소")
-        alert.addButton(withTitle:"영구 삭제").hasDestructiveAction = true
+        alert.messageText = String(format: tr("휴지통의 대화 %d개를 영구 삭제할까요?"), trash.count)
+        alert.informativeText = String(format: tr("%@의 대화 기록, 첨부 사본과 결과물이 삭제됩니다. 복구할 수 없습니다. 다운로드한 파일은 유지됩니다."), tr(Endpoint.hostLabel))
+        alert.addButton(withTitle:tr("취소"))
+        alert.addButton(withTitle:tr("영구 삭제")).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return }
         sending = true
         Task {
@@ -539,6 +546,48 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
                 trashNotice(accepted ? "초안이 남아 있습니다. 휴지통에서 대화를 복원하세요." : error.localizedDescription)
             }
             store.refreshAfterChange()
+            await refresh()
+        }
+    }
+    /// The server knows nothing about an unsent draft, so ask here before its project goes away.
+    func removeProject(_ project: ProjectFolder) {
+        let key = "new-" + project.id
+        guard let draft = drafts[key], draft.hasContent || draft.pending != nil else {
+            mutate("removeFolder", folder: project.id)
+            return
+        }
+        guard !sending else { return }
+        guard draft.pending == nil else {
+            trashNotice("전송 대기를 취소한 뒤 삭제하세요.")
+            return
+        }
+        let blocker = moveBlocker(draft, folder: "")
+        let alert = NSAlert()
+        alert.messageText = String(format: tr("‘%@’ 프로젝트에 보내지 않은 초안이 있습니다."), String(project.name.prefix(70)))
+        alert.informativeText = blocker.map(tr) ?? tr("초안을 프로젝트 없는 새 작업으로 옮길 수 있습니다.")
+        alert.addButton(withTitle: tr("취소")).keyEquivalent = "\r"
+        alert.addButton(withTitle: tr("초안을 새 작업으로 옮기고 삭제")).isEnabled = blocker == nil
+        let discard = alert.addButton(withTitle: tr("초안과 함께 삭제"))
+        discard.hasDestructiveAction = true
+        let choice: TrashChoice
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: choice = .move
+        case .alertThirdButtonReturn: choice = .discard
+        default: return
+        }
+        sending = true
+        Task {
+            do {
+                let applied = try await trashThread(key, folder: "", choice: choice) {
+                    try await libraryCall(["action": "removeFolder", "folder": project.id, "thread": "", "name": ""]).ok != false
+                }
+                sending = false
+                if applied { fresh(""); saveNavigation() }
+                else { trashNotice("삭제를 확인하지 못했습니다. 목록을 새로고침하세요.") }
+            } catch {
+                sending = false
+                self.error = error.localizedDescription
+            }
             await refresh()
         }
     }
@@ -806,6 +855,7 @@ struct StudioView: View {
         Divider()
         if c.finished { Button(c.archived ? "복원" : "보관") { model.archive(c, store: store) } }
         Button("작업 상세") { inspecting = c.job }
+        Button("대화 내보내기…") { Task { await Transcript.export(c, model: model) } }
         if c.finished { Button("여기서 분기") { derive(c, branch: true) } }
         Button("요청 복제") { derive(c, branch: false) }
         Divider()
@@ -833,7 +883,7 @@ struct StudioView: View {
         Button("지침 및 공용 자료…") { settings = f }
         Button("이름 변경") { nameDialog("renameFolder", "프로젝트 이름 변경", f.id, "", f.name) }
         if !model.jobs.contains(where: { $0.folder == f.id }) {
-            Button("빈 프로젝트 삭제", role: .destructive) { model.mutate("removeFolder", folder: f.id) }
+            Button("빈 프로젝트 삭제", role: .destructive) { model.removeProject(f) }.disabled(model.sending)
         }
     }
     private func folderRow(_ f: ProjectFolder, _ list: [Conversation]) -> some View {
@@ -862,7 +912,7 @@ struct StudioView: View {
                             model.fresh(f.id)
                         } label: {
                             Image(systemName: "square.and.pencil").frame(width: 19, height: 22)
-                        }.buttonStyle(.plain).help("프로젝트에 새 작업 추가")
+                        }.buttonStyle(.plain).named("프로젝트에 새 작업 추가")
                     }.foregroundStyle(.secondary)), reserve: 51
             ).contextMenu { folderActions(f) }
             if !closed {
@@ -986,7 +1036,7 @@ struct StudioView: View {
                         model.search = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                    }.buttonStyle(.plain).help("검색 지우기")
+                    }.buttonStyle(.plain).named("검색 지우기")
                 } else if !searching {
                     Text("⌘F").font(.system(size: 11))
                 }
@@ -1151,7 +1201,8 @@ struct StudioView: View {
             }
             if !t.files.isEmpty {
                 ResultFiles(
-                    runID: t.id, files: t.files, preview: { preview.openVersion(t.id, $0, turns: model.turns) }
+                    runID: t.id, files: t.files, preview: { preview.openVersion(t.id, $0, turns: model.turns) },
+                    wholeProject: t.wholeProject == true
                 )
                 .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
@@ -1272,7 +1323,7 @@ struct StudioView: View {
                     settings = folder
                 } label: {
                     Image(systemName: "slider.horizontal.3").frame(width: 24, height: 26)
-                }.help("프로젝트 지침, 자료 및 기억")
+                }.named("프로젝트 지침, 자료 및 기억")
             }
             if !left { UsageButton(store: store, compact: true) }
             if !preview.visible {
@@ -1293,7 +1344,7 @@ struct StudioView: View {
                     preview.visible = true
                 } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 16)).frame(width: 26, height: 28)
-                }.help("미리보기 열기 (⌥⌘P)")
+                }.named("미리보기 열기 (⌥⌘P)")
             }
         }.buttonStyle(.plain).foregroundStyle(.primary).padding(.leading, left ? 20 : 122).padding(.trailing, 14)
             .frame(height: 42)

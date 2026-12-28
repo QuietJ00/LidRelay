@@ -2,8 +2,10 @@ use serde_json::{json, Map, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
+mod bundle;
 mod evidence;
 mod files;
+mod history;
 mod projects;
 mod review;
 mod session;
@@ -16,6 +18,11 @@ type Object = Map<String, Value>;
 
 const PROJECT_ERROR: &str = "프로젝트를 처리할 수 없습니다. 새로고침 후 다시 시도하세요.";
 const ACTION_ERROR: &str = "처리 상태를 확인할 수 없습니다. 새로고침해 주세요.";
+
+/// The project catalogue for every other part of the runner, repaired from its backup.
+pub(crate) fn catalogue(base: &Path) -> Reply<Value> {
+    projects::catalog(base)
+}
 
 pub fn result_path(base: &Path, id: &str) -> Reply<PathBuf> {
     projects::result_path(base, id, &projects::catalog(base)?)
@@ -48,7 +55,13 @@ fn dispatch(
             output.write_all(&data).map_err(io_error)
         }
         "upgrade" => files::upgrade(base, arg(1), output),
-        "download" => files::download(base, &request(input, 2048)?, output),
+        "download" => {
+            let req = request(input, 2048)?;
+            if req["project"] == true {
+                return bundle::write(base, &req, output);
+            }
+            files::download(base, &req, output)
+        }
         "action" => {
             let value = request(input, 16_384)
                 .and_then(|req| review::action(base, &req))

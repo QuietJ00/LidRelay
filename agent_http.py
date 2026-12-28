@@ -1,12 +1,13 @@
 import http.client
 import ipaddress
 import json
+import re
 import socket
 import ssl
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit, quote
+from urllib.parse import urljoin, urlsplit, quote
 from html.parser import HTMLParser
 
 def public_page(url, limit):
@@ -27,9 +28,30 @@ def public_page(url, limit):
         target+='?'+quote(parsed.query, safe="/%:@!$&'()*+,;=?-._~")
     conn.request('GET',target,headers={'User-Agent':'LidRelay/2.0'})
     response=conn.getresponse()
+    if 300 <= response.status < 400 and response.getheader('Location'):
+        # Never follow it here. A new address needs its own check.
+        target=urljoin(url,response.getheader('Location'))
+        raise ValueError(f'HTTP {response.status} · 이동한 주소: {target[:180]}')
     if not 200 <= response.status < 300:
         raise ValueError(f'HTTP {response.status}')
-    return response.read(limit).decode('utf-8','replace')
+    return decode(response.read(limit),response.getheader('Content-Type') or '')
+
+def decode(data,kind):
+    """Text of a page in its own encoding. Files that are not text are named, not garbled."""
+    name=kind.partition(';')[0].strip().lower()
+    if data[:5]==b'%PDF-' or (name and not re.match(r'text/|application/(?:[\w.+-]*(?:json|xml|javascript|yaml)|x-ndjson)',name)):
+        raise ValueError(f'텍스트가 아닌 형식입니다: {name or "PDF"}')
+    if b'\0' in data[:1000] and data[:2] not in (b'\xff\xfe',b'\xfe\xff'):
+        raise ValueError('텍스트가 아닌 형식입니다')
+    found=re.search(r'charset\s*=\s*["\']?([\w-]+)',kind,re.I) or re.search(
+        r'<meta[^>]{0,200}charset\s*=\s*["\']?([\w-]+)',data[:4096].decode('latin-1'),re.I)
+    label=found[1].lower() if found else 'utf-8'
+    if label in ('euc-kr','ks_c_5601-1987','korean','x-windows-949'): label='cp949'
+    if data[:2] in (b'\xff\xfe',b'\xfe\xff'): label='utf-16'
+    try:
+        return data.decode(label,'replace')
+    except LookupError:
+        return data.decode('utf-8','replace')
 
 class PageText(HTMLParser):
     def __init__(self):
@@ -64,7 +86,7 @@ def extract_document(url,body):
     if host=='api.openalex.org' and urlsplit(url).path=='/works':
         return json.dumps([{k:r.get(k) for k in ('title','doi','publication_year')}
                            for r in json.loads(body)['results'][:6]],ensure_ascii=False)
-    if body.lstrip().lower().startswith(('<!doctype html','<html')):
+    if re.match(r'(?is)\ufeff?\s*(?:<\?xml[^>]*>\s*|<!--.*?-->\s*)*<(?:!doctype html|html|head|body)\b',body):
         parser=PageText()
         parser.feed(body)
         return ' '.join(' '.join(parser.parts).split())

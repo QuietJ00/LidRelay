@@ -351,7 +351,13 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
         .take(64)
         .map(|item| item["name"].clone())
         .collect();
+    let mut notes = match &packet["attachment_notes"] {
+        Value::Null => Vec::new(),
+        Value::Array(rows) => rows.clone(),
+        row => vec![row.clone()],
+    };
     if let Some((sources, _, assets, exclusions)) = sources {
+        notes.extend(exclusion_note(&exclusions));
         if !exclusions.is_empty() {
             turn_files.insert(
                 0,
@@ -382,11 +388,32 @@ fn submit(base: &Path, packet: Value, context: &Context) -> Result<String, Strin
         context,
         request,
         turn_files,
-        &packet["attachment_notes"],
+        &json!(notes),
     )
 }
 
 type FolderBundle = (Value, String, Vec<(String, Vec<u8>)>, Vec<String>);
+
+/// Files left out of the upload are listed with the attachments, never dropped in silence.
+fn exclusion_note(names: &[String]) -> Option<Value> {
+    let shown: Vec<_> = names
+        .iter()
+        .take(20)
+        .map(|n| state::clean(n, 160))
+        .collect();
+    let more = names.len().saturating_sub(shown.len());
+    (!names.is_empty()).then(|| {
+        json!(format!(
+            "프로젝트에서 제외한 파일: {}{}",
+            shown.join(", "),
+            if more > 0 {
+                format!(" 외 {more}개")
+            } else {
+                String::new()
+            }
+        ))
+    })
+}
 fn source_bundle(base: &Path, path: &Path) -> Result<FolderBundle, String> {
     if path
         .strip_prefix(base)

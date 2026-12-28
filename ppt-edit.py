@@ -174,6 +174,10 @@ if __name__ == "__main__":
     import sys
     import hashlib
     from pathlib import Path
+    from unicodedata import east_asian_width
+
+    def units(text):
+        return sum(2 if east_asian_width(c) in 'WF' else 1 for c in text)
 
     action, path, *args = sys.argv[1:]
     source = Path(path)
@@ -195,7 +199,8 @@ if __name__ == "__main__":
             if key not in runs or not isinstance(value,str):
                 raise ValueError('Invalid run ID or replacement')
             old = runs[key]
-            if len(value)>max(len(old)+4, int(1.12*len(old))):
+            # Korean letters are about twice as wide as Latin ones.
+            if units(value)>max(units(old)+4, int(1.12*units(old))):
                 raise ValueError(f'Shorten replacement for {key} to fit original layout')
         render(source, changes, Path('document.pptx'))
         print(f'{len(changes)}개 구간 수정 · 서식, 도형, 이미지 및 슬라이드 구조 대조 완료')

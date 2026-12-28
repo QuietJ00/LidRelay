@@ -43,13 +43,13 @@ struct SourcePages: View {
                             page -= 1
                         } label: {
                             Image(systemName: "chevron.left").frame(width: 24, height: 24)
-                        }.disabled(page == 0).help("이전 구간")
+                        }.disabled(page == 0).named("이전 구간")
                         Text("\(page+1) / \(slices.count)").monospacedDigit()
                         Button {
                             page += 1
                         } label: {
                             Image(systemName: "chevron.right").frame(width: 24, height: 24)
-                        }.disabled(page + 1 >= slices.count).help("다음 구간")
+                        }.disabled(page + 1 >= slices.count).named("다음 구간")
                     }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).frame(height: 32)
                     Divider()
                 }

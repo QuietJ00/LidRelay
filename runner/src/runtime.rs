@@ -472,15 +472,17 @@ fn start(base: &Path, args: &[String]) -> Result<(), String> {
     if !s["pending"].is_null() || s["finished"] == true {
         return Ok(());
     }
-    let db = base.join("projects.json");
-    if db.exists() {
-        let catalog = read_json(&db)?;
+    {
+        let catalog = crate::dashboard::catalogue(base)?;
         if let Some(root) = catalog["runs"][id].as_str() {
             if !catalog["threads"][root]["trashed_at"].is_null() {
                 return Err("휴지통에서 대화를 복원하세요.".into());
             }
         }
     }
+    // We hold the run lock, so a lookup in flight has lost its worker and changed nothing.
+    // Look again instead of asking the user.
+    agent::release_lookup(&mut s);
     let status = s["info"]["status"].as_str();
     let stale = matches!(status, Some("running" | "waiting_reset"))
         && liveness::worker_exited(&s, &job.join("checkpoint.json"));

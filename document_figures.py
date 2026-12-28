@@ -2,6 +2,7 @@
 import math
 import re
 from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -14,6 +15,41 @@ WASH = "#F1F6F7"
 def font(size, bold):
     face = "Bold" if bold else "Regular"
     return ImageFont.truetype(str(Path(__file__).parent / "doc-fonts" / f"NanumGothic-{face}.ttf"), size)
+
+
+FALLBACK = Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
+# Joiners and presentation selectors have no shape of their own.
+INVISIBLE = re.compile("[\u200b-\u200d\u2060\ufe0e\ufe0f\ufeff]")
+
+
+@lru_cache(maxsize=2)
+def glyphs(path):
+    from reportlab.pdfbase.ttfonts import TTFontFile
+    return frozenset(TTFontFile(str(path)).charToGlyph)
+
+
+def spans(text):
+    """Split text into (uses the fallback font, part). Never drop a character silently."""
+    own = glyphs(Path(__file__).parent / "doc-fonts" / "NanumGothic-Regular.ttf")
+    text = INVISIBLE.sub("", text)
+    missing = {c for c in text if ord(c) not in own and c not in "\n\r\t"}
+    if missing:
+        other = glyphs(FALLBACK) if FALLBACK.is_file() else frozenset()
+        lost = sorted(c for c in missing if ord(c) not in other)
+        if lost:
+            raise ValueError("이 문서에 표시할 수 없는 문자: " + " ".join(lost[:12]) + " · 다른 표현으로 바꾸세요.")
+    return [(key, "".join(part)) for key, part in groupby(text, lambda c: c in missing)]
+
+
+def number(value):
+    """A short, readable value. 100/3 is 33.33 on a chart, not sixteen digits."""
+    if isinstance(value, int):
+        return str(value) if abs(value) < 10**15 else f"{value:.3e}"
+    if value == 0:
+        return "0"
+    if 1 <= abs(value) < 1e15:
+        return f"{value:.2f}".rstrip("0").rstrip(".")
+    return f"{value:.3g}"
 
 
 def figure(spec, index):
@@ -39,10 +75,20 @@ def figure(spec, index):
     def label(x, y, text, width, size=42, color=INK, anchor="lm", bold=False):
         if not isinstance(text, str) or not text.strip() or len(text) > 160 or not text.isprintable():
             raise ValueError("Invalid figure label")
+        parts = spans(text)
         while size >= 26:
             face = font(size, bold)
-            if draw.textlength(text, font=face) <= width:
-                draw.text((x, y), text, color, font=face, anchor=anchor)
+            faces = [ImageFont.truetype(str(FALLBACK), size) if other else face for other, _ in parts]
+            lengths = [draw.textlength(part, font=f) for f, (_, part) in zip(faces, parts)]
+            if sum(lengths) <= width:
+                if len(parts) == 1 and not parts[0][0]:
+                    draw.text((x, y), parts[0][1], color, font=face, anchor=anchor)
+                    return
+                ascent, descent = face.getmetrics()
+                left = x - sum(lengths) * {"l": 0, "m": .5, "r": 1}[anchor[0]]
+                for f, (_, part), length in zip(faces, parts, lengths):
+                    draw.text((left, y + (ascent-descent)/2), part, color, font=f, anchor="ls")
+                    left += length
                 return
             size -= 2
         raise ValueError("Shorten figure label: " + text[:24])
@@ -123,7 +169,7 @@ def figure(spec, index):
                 label(64, y, text, 305, 38)
                 if value:
                     draw.rectangle((min(zero,end), y-23, max(zero,end), y+23), ACCENT)
-                label(1370, y, str(value), 260, 38, anchor="rm", bold=True)
+                label(1370, y, number(value), 260, 38, anchor="rm", bold=True)
         else:
             points = [(130+i*1180/(n-1), 736-(v-lo)*500/span) for i,v in enumerate(values)]
             for y in (236, 486, 736):
@@ -131,7 +177,7 @@ def figure(spec, index):
             draw.line(points, ACCENT, 8)
             for (x,y), text, value in zip(points,labels,values):
                 draw.ellipse((x-13,y-13,x+13,y+13), ACCENT)
-                label(x, y-47, str(value), min(230,1150/(n-1)), 34, anchor="mm", bold=True)
+                label(x, y-47, number(value), min(230,1150/(n-1)), 34, anchor="mm", bold=True)
                 label(x, 817, text, min(230,1150/(n-1)), 34, anchor="mm")
     canvas.save(target)
     return target

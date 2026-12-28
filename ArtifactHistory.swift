@@ -238,17 +238,17 @@ func compareLines(_ old: String, _ new: String) -> String {
     let diff = ArtifactTextDiff.compute(old: old, new: new)
     var lines = [String]()
     switch diff.outcome {
-    case .identical: return "두 파일이 같습니다."
+    case .identical: return tr("두 파일이 같습니다.")
     case .unavailable(let why): return why
-    case .partial(let gap): lines.append("일부만 비교 · 이전 \(gap.old) / 현재 \(gap.new) 구간 제외")
+    case .partial(let gap): lines.append(String(format: tr("일부만 비교 · 이전 %@ / 현재 %@ 구간 제외"), "\(gap.old)", "\(gap.new)"))
     case .changed: break
     }
     lines.append("+\(diff.added)  −\(diff.removed)")
-    if diff.finalNewlineChanged { lines.append("마지막 줄바꿈 변경") }
+    if diff.finalNewlineChanged { lines.append(tr("마지막 줄바꿈 변경")) }
     for hunk in diff.hunks(context: 2) {
         lines.append(hunk.header)
         for line in diff.lines[hunk.lines] {
-            if lines.count > 1200 { return lines.joined(separator: "\n") + "\n… 표시 한도 초과" }
+            if lines.count > 1200 { return lines.joined(separator: "\n") + "\n… " + tr("표시 한도 초과") }
             let prefix = line.kind == .added ? "+ " : line.kind == .removed ? "− " : "  "
             lines.append(
                 prefix + String(line.text.prefix(900))

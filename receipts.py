@@ -52,11 +52,26 @@ def previous(path):
         return {'state':'absent','message':'이전 접수가 중단되어 다시 보냅니다.'}
     return value
 
+def cancel(path):
+    """Refuse this request from now on, unless it already became a job.
+
+    A stopped client only closes its connection. The worker may already hold every byte
+    and still be preparing the files, so the refusal has to be recorded here.
+    """
+    old = previous(path)
+    if old['state'] != 'absent':
+        return old
+    value = {'state':'cancelled','message':'전송을 중지했습니다.'}
+    write(path,value)
+    return value
+
 def once(key, fingerprint, launch):
     with journal(key) as path:
         old = previous(path)
         if path.exists():
             saved = json.loads(path.read_text())
+            if saved.get('state') == 'cancelled':
+                return old
             if saved.get('digest') != fingerprint:
                 raise ValueError('기존 요청과 입력이 다릅니다. 새 요청으로 보내세요.')
             if old['state'] != 'absent':

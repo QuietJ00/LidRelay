@@ -168,7 +168,7 @@ struct WorkPanel: View {
                 } label: { Image(systemName:"chevron.right") }.disabled(index+1 >= count).accessibilityLabel("다음 화면")
             }
             if pinned != nil {
-                Button { pageKey = nil } label: { Image(systemName:"arrow.down.to.line") }.help("최신 내용 따라가기")
+                Button { pageKey = nil } label: { Image(systemName:"arrow.down.to.line") }.named("최신 내용 따라가기")
             }
         }.frame(minHeight:24)
         if pictures, f.proofs.indices.contains(index) {

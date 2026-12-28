@@ -447,6 +447,12 @@ fn pdf_rendering_and_visual_findings_are_bound_to_candidate() {
     let page1 = json!({"id":"file0.pdf.p1","observation":"Title is readable.","fix":""});
     let page2 = json!({"id":"file0.pdf.p2","observation":"Text overflows at the edge.","fix":"Move the caption"});
     assert!(review::visual_verdict(&json!({"pages":[page2,page1]}), &inspected).is_none());
+    let mut wording = page2.clone();
+    wording["impact"] = json!("wording");
+    let verdict = review::visual_verdict(&json!({"pages":[page1,wording]}), &inspected).unwrap();
+    assert_eq!(verdict["state"], "checked");
+    assert_eq!(verdict["fixes"], json!([]));
+    assert_eq!(verdict["suggestions"], json!(["Move the caption"]));
     reply("CODEX", json!({"pages":[page1,page2]}));
     reply(
         "CODEX",
@@ -544,5 +550,22 @@ fn unavailable_review_keeps_machine_readable_answers_intact() {
         answer(&f.0, &mut s, body).unwrap();
         assert_eq!(s["info"]["status"], "review_incomplete");
         assert_eq!(s["info"]["agent_summary"], body);
+    }
+}
+
+#[test]
+fn negated_and_unrelated_counts_do_not_create_deliverables() {
+    for (task, expected) in [
+        ("PDF로 변환하지 말고 요약만 해줘", json!({})),
+        (
+            "보고서를 PDF로 만들어줘. 의견은 두 개로 정리해줘",
+            json!({"formats":["pdf"],"count":1}),
+        ),
+        (
+            "보고서를 PDF 두 개로 만들어줘",
+            json!({"formats":["pdf"],"count":2}),
+        ),
+    ] {
+        assert_eq!(requirements(task).unwrap(), expected, "{task}");
     }
 }

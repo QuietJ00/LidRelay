@@ -55,7 +55,12 @@ fn compose(a: u32, b: u32) -> Option<u32> {
 }
 
 pub(in crate::dashboard) fn nfc(text: &str) -> String {
-    if text.is_ascii() {
+    // Ordinary typed Korean is composed already. None of these can combine with a neighbour.
+    let composed = |ch: char| {
+        ch.is_ascii()
+            || matches!(ch, '\u{ac00}'..='\u{d7a3}' | '\u{4e00}'..='\u{9fff}' | '\u{2010}'..='\u{2027}' | '·')
+    };
+    if text.chars().all(composed) {
         return text.to_owned();
     }
     let mut scalars = Vec::new();

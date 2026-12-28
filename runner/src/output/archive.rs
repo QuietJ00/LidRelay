@@ -38,8 +38,13 @@ extern "C" {
 }
 
 pub(super) fn crc(bytes: &[u8]) -> u32 {
+    crc_after(0, bytes)
+}
+
+/// Continues a checksum over the next part of the data.
+pub(crate) fn crc_after(initial: u32, bytes: &[u8]) -> u32 {
     // Inputs are bounded below the zlib unsigned length limit.
-    unsafe { crc32(0, bytes.as_ptr(), bytes.len() as c_uint) as u32 }
+    unsafe { crc32(initial.into(), bytes.as_ptr(), bytes.len() as c_uint) as u32 }
 }
 
 fn inflate_entry(input: &[u8], size: usize) -> Option<Vec<u8>> {

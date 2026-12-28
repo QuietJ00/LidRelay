@@ -26,7 +26,7 @@ NAMED = {'Makefile', 'Dockerfile', 'Gemfile', 'Info.plist', 'go.mod', 'go.sum'}
 SKIPPED = re.compile(r'(?i)secret|credential|password|private[_-]?key|token|^(?:google-services\.json|vendor|node_modules|dist|build|coverage|'
                      r'fixtures_private|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|__MACOSX|\.DS_Store|\._.*|\.git(?:ignore|attributes|keep)|'
                      r'\.editorconfig|\.prettierrc|\.eslintrc(?:\.json)?|\.nojekyll|\.nvmrc)$')
-PART = re.compile(r'[^\W][\w .@+-]*')
+PART = re.compile(r'[\w@(\[][\w .@+()\[\]-]*')
 CHANGE = re.compile(r'(?i)수정|고쳐|고치|추가|변경|바꿔|바꾸|개선|구현|완성|리팩|만들|삭제|제거|적용|업데이트|최적화|버그|오류|'
                     r'\b(?:fix|add|change|edit|modify|update|improve|implement|refactor|remove|build|repair|redesign)\b')
 
@@ -126,7 +126,7 @@ def submit(data, stream=None):
     key = data.get("requestID")
     if data.get("format") == "receipt":
         with receipts.journal(key) as path:
-            return receipts.previous(path)
+            return receipts.cancel(path) if data.get("cancel") is True else receipts.previous(path)
     digest = hashlib.sha256(json.dumps(data,sort_keys=True).encode())
     request = data['text'].strip()
     profile = data['profile']

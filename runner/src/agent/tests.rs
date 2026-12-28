@@ -203,6 +203,38 @@ fn resume_holds_pending_and_never_replays_uncertain_actions() {
 }
 
 #[test]
+fn an_interrupted_lookup_can_run_again_but_a_change_cannot() {
+    let fixture = Fixture::new();
+    for (request, status) in [
+        (
+            json!({"tool":"github","method":"POST","path":"repos/a/b/issues"}),
+            "needs_user",
+        ),
+        (json!({"tool":"mcp","method":"GET"}), "needs_user"),
+        (
+            json!({"tool":"web","method":"GET","url":"https://example.org/"}),
+            "",
+        ),
+    ] {
+        let mut state = fixture.state("Hello");
+        state["inflight"] = request;
+        state["agent_dispatch"] = json!({"tool":"web","approved":true});
+        if status.is_empty() {
+            // The worker releases it before it checks for unfinished requests.
+            release_lookup(&mut state);
+            assert!(state["inflight"].is_null());
+        }
+        let _ = resume(&fixture.base, &mut state);
+        if status.is_empty() {
+            assert!(state["inflight"].is_null() && state["agent_dispatch"].is_null());
+        } else {
+            assert_eq!(state["info"]["status"], status);
+            assert!(!state["inflight"].is_null());
+        }
+    }
+}
+
+#[test]
 fn reference_extract_is_paginated_and_digest_bound() {
     let fixture = Fixture::new();
     let mut s = fixture.state("Read all");

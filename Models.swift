@@ -38,6 +38,8 @@ struct RunDetail: Decodable {
     let approval: PendingRequest?
     let agent: Bool?
     let files: [PublishedFile]?
+    var filesError: String? = nil
+    var wholeProject: Bool? = nil
     let id: String, name: String, label: String, phase: String, cycle: Int, max: Int, elapsed: String, started: String
     let approvedAt: String?, archived: Bool?, finished: Bool?, version: Int?, originalLabel: String?, parent: String?,
         child: String?

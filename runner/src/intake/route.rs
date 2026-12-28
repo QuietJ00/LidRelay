@@ -284,7 +284,7 @@ pub(super) fn requirements(task: &str) -> Result<Value, String> {
         let before = &text[..token.start()];
         let after = &text[token.end()..];
         if before.ends_with(|c: char| c.is_ascii_alphanumeric()) || after.starts_with(|c: char| c.is_ascii_alphanumeric())
-            || re!(r"^\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|저장|작성|생성|제작|출력)지\s*마").is_match(after) {
+            || re!(r"^\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|(?:저장|작성|생성|제작|출력|변환)하?|내보내)지\s*(?:마|말|않)").is_match(after) {
             continue;
         }
         let dest = re!(r#"\b(?:(?:save|export|convert|render)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)|(?:write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|named|called)|(?:write|output)\s+(?:(?:the|my|your)\s+)?(?:results?|summary|conclusions?|findings?|data|report|answer|output|it)\s+(?:to|into)|(?:save|write|export|create|generate|produce|deliver|return|make|give)(?:\s+me)?)\s+(?:an?\s+)?["'`]*$"#).is_match(before);
@@ -313,7 +313,7 @@ pub(super) fn requirements(task: &str) -> Result<Value, String> {
         re!(r"(\d+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)"),
         re!(r"\b(?:create|generate|make|export)\s+(\d+)\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b"),
     ].iter().find_map(|pattern| pattern.captures(&text).map(|m| m[1].parse::<usize>().unwrap_or(usize::MAX)))
-        .or_else(|| re!(r"두\s*개로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b").is_match(&text).then_some(2));
+        .or_else(|| re!(r"(?:pdf|docx|pptx|xlsx|html|파일|문서|결과물|보고서)(?:을|를|로|으로)?\s*(?:총\s*|각각\s*)?두\s*개로|두\s*개로\s*(?:만들|저장|생성|출력|작성|제작|뽑)|두\s*개(?:의)?\s*(?:파일|문서)로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b").is_match(&text).then_some(2));
     if number.is_some_and(|n| n > 20) {
         return Err("한 요청에 결과 파일은 최대 20개입니다.".into());
     }

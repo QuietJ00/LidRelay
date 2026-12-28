@@ -106,19 +106,23 @@ struct UsageBlock:View {
     let group:Group
     var compact = false
     var body:some View {
-        let rows=["5시간","주간"].compactMap { w in group.row(w).map{(w,$0)} }
+        let rows=group.ordered
         VStack(alignment:.leading,spacing:compact ? 2 : 4) {
             HStack(spacing:Col.gap) {
                 BrandMark(key:group.key)
                 Text(group.title).font(.system(size:12,weight:.semibold)).lineLimit(1).truncationMode(.tail)
                     .help(group.title).accessibilityAddTraits(.isHeader)
                 Spacer(minLength:0)
+                if group.stale==true && !rows.isEmpty {
+                    Label("이전 값",systemImage:"exclamationmark.triangle").font(.system(size:11)).foregroundStyle(.orange).fixedSize()
+                        .help("사용량을 조회하지 못해 이전 값을 표시합니다. CLI 로그인과 버전을 확인하세요.")
+                }
             }
             VStack(alignment:.leading,spacing:compact ? 2 : 3) {
                 if rows.isEmpty {
-                    Text("표시할 한도 없음").font(.system(size:11)).foregroundStyle(.secondary)
+                    Text(group.stale==true ? "조회 실패 · CLI 로그인과 버전 확인" : "표시할 한도 없음").font(.system(size:11)).foregroundStyle(.secondary)
                 } else {
-                    ForEach(rows,id:\.0) { w,r in UsageLine(name:w,row:r,compact:compact) }
+                    ForEach(rows.indices,id:\.self) { i in UsageLine(name:rows[i].window,row:rows[i],compact:compact) }
                 }
             }.padding(.leading,Col.mark+Col.gap)
         }

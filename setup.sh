@@ -25,15 +25,25 @@ target=$(mktemp -d)
 trap 'rm -r -- "$target"' EXIT
 cargo build --locked --release --manifest-path runner/Cargo.toml --target-dir "$target"
 mkdir -p "$base" "$HOME/.local/bin"
-# Do not replace a worker while a checkpoint is in use.
+# BEGIN lock
+# New jobs wait on this lock, so none can start with half of the old files. The shell
+# keeps descriptor 9, and with it the lock, until setup ends.
+updates="$HOME/.local/share/.lidrelay-updates"
+[[ ! -L "$updates" && ! -L "$updates/active" ]] || { echo "Unsafe installation path" >&2; exit 1; }
+mkdir -p "$updates"
+exec 9<>"$updates/active"
 "$python" - "$base" <<'PYTHON'
-import fcntl, pathlib,sys
+import fcntl, pathlib, sys
+BUSY = 'Wait for active jobs to finish before upgrading.'
+try:fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)
+except BlockingIOError:sys.exit(BUSY)
 for lock in pathlib.Path(sys.argv[1]).glob('runs/dev-*/run.lock'):
     if lock.is_symlink():sys.exit('Unexpected lock path')
     with lock.open("r") as f:
         try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:sys.exit('Wait for active jobs to finish before upgrading.')
+        except BlockingIOError:sys.exit(BUSY)
 PYTHON
+# END lock
 for dir in "$base/runs" "$base/inbox" "$base/doc-fonts" "$HOME/$prefix-Results" "$HOME/$prefix-Projects"; do
   [[ ! -L "$dir" ]] || { echo "Refusing linked directory: $dir" >&2; exit 1; }
   mkdir -p "$dir"
@@ -63,15 +73,22 @@ PYTHON
 if [[ ! -e "$base/models.json" ]]; then
   install -m 600 models.example.json "$base/models.json"
 fi
+# Prepare and try the new set first, then switch all of it or nothing.
+stage=$(mktemp -d "$base/.install-XXXXXX")
+trap 'rm -r -- "$target"; [[ ! -d "$stage" ]] || rm -r -- "$stage"' EXIT
+mkdir "$stage/doc-fonts"
 for source in *.py; do
   case "$source" in *test*.py) continue ;; esac
-  install -m 600 "$source" "$base/$source"
+  install -m 600 "$source" "$stage/$source"
 done
-install -m 600 LayoutProbe.swift "$base/"
-install -m 600 doc-fonts/* "$base/doc-fonts/"
-install -m 700 "$target/release/lidrelay-runner" "$base/.new-runner-$$"
-"$base/.new-runner-$$" models
-mv -f "$base/.new-runner-$$" "$base/lidrelay-runner"
+install -m 600 LayoutProbe.swift "$stage/"
+install -m 600 doc-fonts/* "$stage/doc-fonts/"
+install -m 700 "$target/release/lidrelay-runner" "$stage/lidrelay-runner"
+# The runner reads its settings from its own folder.
+install -m 600 "$base/models.json" "$stage/models.json"
+"$stage/lidrelay-runner" models
+rm -- "$stage/models.json"
+"$python" -I -B tools/replace_files.py "$base" "$stage"
 if [[ ! -L "$link" || $(readlink "$link") != "$base/lidrelay-runner" ]]; then
   ln -s "$base/lidrelay-runner" "$link.new-$$"
   mv -f "$link.new-$$" "$link"

@@ -83,7 +83,7 @@ def check(fmt):
     if fmt=='pptx':
         from pptx import Presentation
         doc=Presentation('document.pptx')
-        dense=0
+        dense=unplaced=0
         for i,slide in enumerate(doc.slides,1):
             del errors[6:]
             shapes=list(slide.shapes)
@@ -104,15 +104,20 @@ def check(fmt):
                         break
             for j,shape in enumerate(shapes,1):
                 if not shape.has_text_frame or not shape.text.strip() or shape.rotation: continue
-                if min(shape.left,shape.top)<-25400 or shape.left+shape.width>doc.slide_width+25400 or shape.top+shape.height>doc.slide_height+25400:
+                if None in (shape.left,shape.top,shape.width,shape.height):
+                    unplaced+=1
+                    continue
+                # Editing text never moves a shape. Off-slide items belong to the original design.
+                if new and (min(shape.left,shape.top)<-25400 or shape.left+shape.width>doc.slide_width+25400 or shape.top+shape.height>doc.slide_height+25400):
                     errors.append(f'slide {i} box {j} outside slide')
-                if sys.argv[-1]=='new':
+                if new:
                     p=shape.text_frame.paragraphs[0]
                     if p.font.size:
                         size=round(p.font.size.pt)
                         lines=sum(max(1,math.ceil(font(size).getlength(s)/max(1,shape.width/12700))) for s in shape.text.splitlines())
                         if lines*size > shape.height/12700+3:errors.append(f'slide {i} box {j} text too tall')
         note=f'PPTX {len(doc.slides)}장 도형 경계 검사 · 실제 글꼴 배치 미확인'
+        if unplaced: note+=f' · 위치를 알 수 없는 도형 {unplaced}개 제외'
         if dense: note+=f' · 복잡한 {dense}장 겹침 검사 생략'
     else:
         from openpyxl import load_workbook
@@ -130,7 +135,7 @@ def check(fmt):
                         if lines*11>h+4:errors.append(f'sheet {i} {cell.coordinate} height insufficient')
                     if len(errors)>=6:break
                 if len(errors)>=6:break
-        note=f'XLSX 시트 {len(doc.sheetnames)}개 행 높이·셀 오류 검사 · 수식 재계산 제외'
+        note=f'XLSX 시트 {len(doc.sheetnames)}개 행 높이·셀 오류 검사 · 수식은 생성할 때 계산'
     images=[]
     if fmt=='pptx' and sys.argv[-1]=='new' and not errors:
         try:

@@ -32,6 +32,11 @@ import importlib.util
 spec=importlib.util.spec_from_file_location("document_figures",root/"document_figures.py")
 figures=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(figures)
+def formulas():
+    spec=importlib.util.spec_from_file_location("sheet_formulas",root/"sheet_formulas.py")
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 figures.INK,figures.ACCENT,figures.WASH = "#"+navy,"#"+teal,"#"+tint
 assets={}
 def asset(s):
@@ -93,7 +98,11 @@ def pdf(path):
     doc=SimpleDocTemplate(str(path),pagesize=A4,leftMargin=49,rightMargin=49,topMargin=59,bottomMargin=56,title=title,author='lidrelay')
     def para(v,size=11,bold=False,color=navy,after=8,before=0,keep=False):
         style=ParagraphStyle('text',fontName='Bold' if bold else 'Regular',fontSize=size,leading=size*1.6,spaceAfter=after,spaceBefore=before,textColor=colors.HexColor('#'+color),wordWrap='CJK',keepWithNext=keep)
-        return Paragraph(escape(v.replace('−','-')).replace('\n','<br/>'),style)
+        parts=figures.spans(v.replace('−','-'))
+        if any(other for other,_ in parts) and 'Fallback' not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont('Fallback',str(figures.FALLBACK)))
+        return Paragraph(''.join(f'<font name="Fallback">{escape(p)}</font>' if other else escape(p)
+                                 for other,p in parts).replace('\n','<br/>'),style)
     def page(c,doc):
         c.setStrokeColor(colors.HexColor('#'+teal));c.setLineWidth(1.3);c.line(55,802,540,802)
         c.setFont('Regular',9);c.setFillColor(colors.HexColor('#'+teal));c.drawRightString(540,32,'%02d'%doc.page)
@@ -112,7 +121,7 @@ def pdf(path):
             items.append(Image(img[0],*fit(img,doc.width-16,314)))
             if section.get('caption'):
                 items[-1].keepWithNext=True
-                items.append(para(string(section['caption']),10,True,teal))
+                items.append(para(string(section['caption']),10,True,teal,8,7))
             items.append(Spacer(1,12))
     doc.build(items,onFirstPage=page,onLaterPages=page)
     r=PdfReader(path)
@@ -122,6 +131,15 @@ def docx(path):
     from docx.shared import Pt,RGBColor
     from docx.oxml.ns import qn
     doc=Document()
+    section=doc.sections[0]
+    section.page_width,section.page_height=Pt(595.3),Pt(841.9)
+    section.left_margin=section.right_margin=section.top_margin=section.bottom_margin=Pt(72)
+    # Theme fonts win over a named font in Word, so remove them from every style.
+    for fonts in doc.styles.element.iter(qn('w:rFonts')):
+        for key in [k for k in fonts.attrib if k.endswith('Theme')]:
+            del fonts.attrib[key]
+        for key in ('ascii','hAnsi','eastAsia'): fonts.set(qn('w:'+key),font)
+    for lang in doc.styles.element.iter(qn('w:lang')): lang.set(qn('w:eastAsia'),'ko-KR')
     for k,size,color in [('Normal',11,navy),('Title',26,navy),('Heading 1',16,teal)]:
         style=doc.styles[k];style.font.name=font;style.font.size=Pt(size);style.font.color.rgb=RGBColor.from_string(color)
         style.element.rPr.rFonts.set(qn('w:eastAsia'),font)
@@ -129,6 +147,7 @@ def docx(path):
     doc.styles['Normal'].paragraph_format.line_spacing=1.22
     doc.styles['Normal'].paragraph_format.widow_control=True
     doc.styles['Heading 1'].paragraph_format.keep_with_next=True
+    doc.styles['Heading 1'].paragraph_format.space_after=Pt(5)
     doc.add_heading(title,0)
     if sub: doc.add_paragraph(sub)
     for section,(h,p,b,t) in zip(d["sections"],sections()):
@@ -139,6 +158,10 @@ def docx(path):
             table=doc.add_table(rows=0,cols=len(t[0]));table.style='Table Grid'
             table.autofit=False
             for col,w in zip(table.columns,column_widths(t,425)):col.width=Pt(w)
+            # Without a total width some viewers shrink the columns to their text.
+            total=table._tbl.tblPr.find(qn('w:tblW'))
+            if total is None: total=table._tbl.tblPr._add_tblW()
+            total.set(qn('w:type'),'dxa');total.set(qn('w:w'),str(425*20))
             from docx.oxml import OxmlElement
             for index,row in enumerate(t):
                 tr=table.add_row()
@@ -148,6 +171,7 @@ def docx(path):
                     cell.width=col.width
                     cell.text=v
                     shade=OxmlElement('w:shd')
+                    shade.set(qn('w:val'),'clear')
                     shade.set(qn('w:fill'),navy if index==0 else tint if index%2 else 'FFFFFF')
                     cell._tc.get_or_add_tcPr().append(shade)
                     for run in cell.paragraphs[0].runs:
@@ -172,6 +196,7 @@ def pptx(path):
     from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN, MSO_ANCHOR
     from pptx.oxml.xmlchemy import OxmlElement
     from functools import lru_cache
+    from copy import deepcopy
 
     # Model output is data only. Never evaluate styling instructions or resource paths.
     ink, accent, wash, light = navy, teal, tint, highlight
@@ -220,6 +245,25 @@ def pptx(path):
                 return lines, size
         raise ValueError('Shorten slide text or move detail to speaker notes')
 
+    def dress(p,size,bold,color):
+        """Set the style on the paragraph and on every run. PowerPoint ignores the first."""
+        p.font.name, p.font.size, p.font.bold = font, Pt(size), bold
+        p.font.color.rgb = RGBColor.from_string(color)
+        ea = OxmlElement('a:ea')
+        ea.set('typeface',font)
+        base = p.font._element
+        base.append(ea)
+        for item in p._p:
+            if item.tag.rpartition('}')[2] not in ('r','br'): continue
+            style = OxmlElement('a:rPr')
+            style.set('lang','ko-KR' if re.search('[가-힣]',text_of(p)) else 'en-US')
+            for k,v in base.attrib.items(): style.set(k,v)
+            style.extend(deepcopy(child) for child in base)
+            old = item.find(style.tag)
+            if old is not None: item.remove(old)
+            item.insert(0,style)
+    def text_of(p): return ''.join(r.text for r in p.runs)
+
     def box(x,y,w,h,text,pt,color,bold=False,right=False):
         lines,size = typeset(text,w,h,pt,bold)
         f = slide.shapes.add_textbox(*map(Pt,(x,y,w,h))).text_frame
@@ -231,11 +275,7 @@ def pptx(path):
         p.alignment = PP_ALIGN.RIGHT if right else PP_ALIGN.LEFT
         p.space_before = p.space_after = Pt(0)
         p.line_spacing = Pt(size*1.25)
-        p.font.name, p.font.size, p.font.bold = font, Pt(size), bold
-        p.font.color.rgb = RGBColor.from_string(color)
-        ea = OxmlElement('a:ea')
-        ea.set('typeface',font)
-        p.font._element.append(ea)
+        dress(p,size,bold,color)
 
     def stack(lines,x,y,w,h,pt,color,emphasis=None):
         if not lines: return
@@ -293,11 +333,7 @@ def pptx(path):
                 cell.text_frame.text = '\v'.join(content)
                 paragraph = cell.text_frame.paragraphs[0]
                 paragraph.alignment = PP_ALIGN.CENTER
-                paragraph.font.name,paragraph.font.size,paragraph.font.bold = font,Pt(size),not r or not c
-                paragraph.font.color.rgb = RGBColor.from_string('FFFFFF' if not r else ink)
-                east = OxmlElement('a:ea')
-                east.set('typeface',font)
-                paragraph.font._element.append(east)
+                dress(paragraph,size,not r or not c,'FFFFFF' if not r else ink)
 
     def spread(labels,lines):
         # Only commit to a three-column spread if every column fits at presentation size.
@@ -458,24 +494,40 @@ def pptx(path):
     loaded = Presentation(path)
     check(all(not s.get("visual") or any(x.shape_type==13 for x in slide.shapes) for s,slide in zip(slides,loaded.slides)),"Missing slide figure")
     check(len(loaded.slides)==len(slides),'PPTX readback failed')
+NUMBER_FORMATS=('0','0.0','0.00','#,##0','#,##0.0','#,##0.00','0%','0.0%','0.00%','"₩"#,##0','"$"#,##0.00','yyyy-mm-dd','@')
 def xlsx(path):
     from openpyxl import Workbook,load_workbook
     from openpyxl.styles import Font,PatternFill,Alignment
     from openpyxl.utils import get_column_letter
     wb=Workbook();wb.remove(wb.active)
+    calc=formulas()
+    contents,sources={},{}
+    body=Font(name=font,size=11)
     for s in seq(d.get('sheets'),25):
         name=string(s['name'])
-        check(len(name)<=31 and not re.search(r'[\\/*?:\[\]]',name) and name.casefold() not in [a.casefold() for a in wb.sheetnames],'Invalid or duplicate sheet name')
+        check(len(name)<=31 and not re.search(r'[\\/*?:\[\]]',name) and name.strip("'")==name and name.casefold() not in [a.casefold() for a in wb.sheetnames],'Invalid or duplicate sheet name')
         ws=wb.create_sheet(name);ws.freeze_panes='A2'
-        rows=seq(s['rows'],2000)
+        rows=contents[name]=[list(seq(row,30)) for row in seq(s['rows'],2000)]
+        styles=s.get('formats') or {}
+        check(isinstance(styles,dict) and all(re.fullmatch('[A-Z]{1,2}',str(k)) and v in NUMBER_FORMATS for k,v in styles.items()),
+              'Use column formats from: '+', '.join(NUMBER_FORMATS))
         widths={}
         for i,row in enumerate(rows,1):
-            for j,v in enumerate(seq(row,30),1):
+            for j,v in enumerate(row,1):
                 check(v is None or isinstance(v,(str,float,int)) and (not isinstance(v,float) or math.isfinite(v)),'Invalid cell')
+                # Excel keeps 15 digits. Longer numbers are identifiers.
+                if type(v) is int and abs(v)>=10**15: v=row[j-1]=str(v)
+                formula=isinstance(v,str) and calc.looks_like_formula(v)
+                if isinstance(v,str) and v.startswith("'="): v=row[j-1]=v[1:]
                 c=ws.cell(i,j,v)
                 if isinstance(v,str):
                     check(len(v)<=3000,'Cell too long')
-                    if not re.fullmatch(r'=(SUM|AVERAGE|MIN|MAX|COUNT)\([A-Z]{1,2}[1-9]\d{0,3}:[A-Z]{1,2}[1-9]\d{0,3}\)',v,re.I): c.data_type='s'
+                    if formula: sources[name,i,j]=v
+                    else: c.data_type='s'
+                style=styles.get(get_column_letter(j))
+                if style and i>1: c.number_format=style
+                elif isinstance(v,float) and abs(v)>=.01 and round(v,4)!=v: c.number_format='#,##0.00##'
+                c.font=body
                 if i==1:
                     c.font=Font(name=font,bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor=navy)
                 elif i%2==0: c.fill=PatternFill('solid',fgColor=tint)
@@ -498,7 +550,12 @@ def xlsx(path):
             obj=Image(img[0])
             obj.width,obj.height=fit(img,760,480)
             ws.add_image(obj,"A"+str(ws.max_row+3))
+    results=calc.calculate(contents,sources)
+    for (name,i,j),value in results.items():
+        cell=wb[name].cell(i,j)
+        if isinstance(value,float) and cell.number_format=='General': cell.number_format='#,##0.00##'
     wb.save(path)
+    if results: calc.store(path,wb.sheetnames,results)
     loaded=load_workbook(path)
     check(all(not s.get("visual") or sheet._images for s,sheet in zip(d["sheets"],loaded.worksheets)),"Missing sheet figure")
     check(loaded.sheetnames==wb.sheetnames,'XLSX readback failed')

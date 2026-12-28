@@ -574,6 +574,15 @@ fn auto_routes_with_evidence_and_risk() {
             Direct,
         ),
         ("서로 독립적인 함수 두 개를 코드만 보여줘", Direct),
+        ("이 문장을 한 문장으로 다듬어 줘. 감사합니다!", Direct),
+        ("Explain briefly how to improve a habit", Direct),
+        ("인증샷에 넣을 문구를 짧게 써줘", Direct),
+        ("이 회계 감사 절차를 봐줘", Plan),
+        ("프랑스의 수도가 어디야?", Direct),
+        ("광합성이 뭐야?", Direct),
+        ("지금 환율이 뭐야?", Plan),
+        ("현재 대통령이 누구야?", Plan),
+        ("prove that 2+2=4", Plan),
         ("Write a function and verify it independently", Plan),
         (
             &format!(

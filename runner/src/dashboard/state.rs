@@ -560,7 +560,7 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
         }).collect::<Vec<_>>(),
         "mission":mission(&s),"hasRecording":truth(&s["walkthrough"]),"platformChecks":i["platform_checks"],
         "baselines":baselines,"screenNames":screen_names,"approval":approval(base,&s),"agent":s["kind"]=="agent",
-        "files":files,"version":m["version"],"finished":s["finished"],"archived":m["archived"],
+        "wholeProject":bundle::offered(&s,&files),"files":files,"filesError":missing(base,id,&s),"version":m["version"],"finished":s["finished"],"archived":m["archived"],
         "approvedAt":m["approved_at"],"parent":s["parent_run"],"child":m["child"],"originalLabel":label(st),
         "name":name(&s),"label":if truth(&m["approved_at"]) { "사용자 승인 완료" } else { delivery_label(&s,st) },
         "phase":phase(&s,false),"cycle":either(&i["cycle"],&json!(1)),"max":either(&i["max_cycles"],&json!(1)),

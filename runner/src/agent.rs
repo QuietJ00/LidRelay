@@ -123,6 +123,16 @@ pub(crate) fn install_requests(s: &mut Value, action: &Value) {
     }
 }
 
+/// A crash during a lookup left nothing behind, so it is safe to look again. Browser steps
+/// count as lookups: that browser is offline and refuses every request.
+pub(crate) fn release_lookup(s: &mut Value) {
+    if enabled(&s["inflight"]) && s["inflight"]["method"] == "GET" && s["inflight"]["tool"] != "mcp"
+    {
+        remove(s, "inflight");
+        remove(s, "agent_dispatch");
+    }
+}
+
 /// Continue an agent checkpoint under the dispatcher's existing lock.
 pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
     if s["kind"] != "agent" || enabled(&s["finished"]) || enabled(&s["pending"]) {
@@ -137,6 +147,7 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
         );
         return Ok(());
     }
+    release_lookup(s);
     if enabled(&s["inflight"]) {
         stop_with(
             s,
@@ -905,6 +916,18 @@ fn recover(
                 }
             }
         }
+    }
+    // When no provider answered and there is nothing to summarize, asking the same
+    // providers once more only repeats the wait. An unreadable answer is different.
+    let failed = list(&s["info"]["stages"])
+        .last()
+        .is_some_and(|row| row["status"] == "failed" && row["error"] != "invalid_json");
+    if failed
+        && text(&s["answer_candidate"]).trim().is_empty()
+        && text(&s["attempted_answer"]).trim().is_empty()
+        && !quality::successful(s)
+    {
+        return Ok(false);
     }
     quality::closing(base, s, steering)
 }

@@ -73,5 +73,20 @@ import Foundation
     toggled.update = { responses += 1 }
     try await idle(toggled)
     precondition(responses == 2 && toggled.groups.map(\.key) == ["CODEX"])
+
+    // A failed lookup keeps the last reading and marks it; a later success clears the mark.
+    defaults.removePersistentDomain(forName: name)
+    defaults.set(["CODEX"], forKey: "enabledProviders")
+    func reading(_ rows: [WindowRow], _ stale: Bool) throws -> Data {
+        try JSONEncoder().encode(Packet(jobs: nil, skipped: nil, groups: [Group(key: "CODEX", title: "Codex", rows: rows, stale: stale)]))
+    }
+    let row = WindowRow(window: "1440분", remaining: 40, reset: nil, text: nil)
+    var answers = [try reading([], true), try reading([row], false), try reading([], true), try reading([row], false)]
+    let failing = Store(defaults: defaults) { _ in (answers.removeFirst(), nil) }
+    for (rows, stale) in [(0, true), (1, false), (1, true), (1, false)] {
+        failing.refresh("usage")
+        try await idle(failing)
+        precondition(failing.groups.count == 1 && failing.groups[0].ordered.count == rows && failing.groups[0].stale == stale)
+    }
     print("PASS dashboard refresh, recovery and provider changes")
 }

@@ -2,11 +2,31 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 
+extension View {
+    /// An icon-only control: the tooltip is also what VoiceOver reads.
+    func named(_ name: LocalizedStringKey) -> some View { help(name).accessibilityLabel(name) }
+}
+/// Asks before edits are thrown away. Nothing is asked when nothing changed.
+@MainActor func discardConfirmed(_ changed: Bool) -> Bool {
+    guard changed else { return true }
+    let alert = NSAlert()
+    alert.messageText = tr("저장하지 않은 변경 내용을 버릴까요?")
+    alert.addButton(withTitle: tr("계속 편집"))
+    alert.addButton(withTitle: tr("버리기")).hasDestructiveAction = true
+    return alert.runModal() == .alertSecondButtonReturn
+}
 struct WindowRow: Codable {
     let window:String, remaining:Double, reset:Double?, text:String?
 }
 struct Group: Codable {
     let key:String, title:String, rows:[WindowRow]
+    /// The last lookup failed: `rows` holds the previous reading, or nothing.
+    var stale:Bool? = nil
+    /// Known windows first, then any other limit the provider reports.
+    var ordered:[WindowRow] {
+        let known=["5시간","주간"]
+        return known.compactMap(row)+rows.filter{!known.contains($0.window)}
+    }
     func row(_ w:String)->WindowRow? { rows.first{$0.window==w} }
 }
 struct Job: Equatable, Codable, Identifiable {
@@ -17,7 +37,7 @@ struct Job: Equatable, Codable, Identifiable {
 struct Packet: Codable { let jobs:[Job]?, skipped:Int?, groups:[Group]? }
 func stamp(_ date:Date?,_ format:String="HH:mm")->String {
     guard let date=date else {return "—"}
-    let f=DateFormatter();f.locale=Locale(identifier:"ko_KR");f.dateFormat=format
+    let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.dateFormat=format
     return f.string(from:date)
 }
 func pct(_ p:Double)->String {
@@ -31,14 +51,55 @@ private final class ProcessStreams {
     var uploadFailed = false
 }
 
-func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
+/// A worker that ends early must fail the upload, not terminate the app with SIGPIPE.
+func uploadPipe() -> Pipe {
+    let pipe = Pipe()
+    _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+    return pipe
+}
+
+/// Lets the person stop one long upload. The receipt check later decides whether it arrived.
+final class UploadControl: @unchecked Sendable {
+    static let shared = UploadControl()
+    private let lock = NSLock()
+    private var processes: [String: Process] = [:]
+    private var stopped = Set<String>()
+    func isStopped(_ key: String) -> Bool { lock.withLock { stopped.contains(key) } }
+    /// The stop can arrive before the process starts.
+    func begin(_ process: Process, key: String) {
+        lock.withLock {
+            processes[key] = process
+            if stopped.contains(key) { process.terminate() }
+        }
+    }
+    func end(_ key: String) { lock.withLock { processes[key] = nil } }
+    func cancel(_ key: String) {
+        lock.withLock {
+            stopped.insert(key)
+            if let process = processes[key], process.isRunning { process.terminate() }
+        }
+    }
+}
+
+/// Reasons the runner gives for a download. Any other diagnostics stay out of the interface.
+func runnerIssue(_ mode: String, _ diagnostics: String) -> String? {
+    guard mode == "download" else { return nil }
+    let known = ["프로젝트 ZIP을 만들 수 없습니다. 결과 파일과 원본 기록을 확인하세요.",
+                 "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다."]
+    let lines = diagnostics.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    return known.first { lines.contains($0) }
+}
+func fetch(_ mode:String, body:Data?=nil, uploadKey:String?=nil, preview:PreviewPipe?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
     if let data = RelaySession.shared.read(mode, body: body) { return (data,nil) }
+    if let uploadKey, UploadControl.shared.isStopped(uploadKey) { return (nil, tr("전송을 중지했습니다.")) }
     let p=Process(),out=Pipe(),err=Pipe()
     if let error = Endpoint.prepare(p, mode: mode) { return (nil, error) }
-    let input=Pipe()
+    let input=uploadPipe()
     if body != nil {p.standardInput=input} else {p.standardInput=FileHandle.nullDevice}
     p.standardOutput=out;p.standardError=err
     do {try p.run()} catch {return(nil,"실행기 시작 실패")}
+    if let uploadKey { UploadControl.shared.begin(p, key: uploadKey) }
+    defer { if let uploadKey { UploadControl.shared.end(uploadKey) } }
     let timeout = ["submit", "download", "upgrade zip"].contains(mode) ? 1800 : (mode == "plan" ? 1850 : (mode == "toolchain" && body.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] }?["install"] != nil ? 930 : (mode == "jobs" ? 18 : 42)))
     DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(timeout)) { [weak p] in
         if let p, p.isRunning { p.terminate() }
@@ -92,6 +153,7 @@ func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((Fil
         return (nil, "전송이 중단됐습니다. 작업 목록과 첨부 파일을 확인하세요.")
     }
     if p.terminationStatus==0 {return(data,nil)}
+    if let reason = runnerIssue(mode, String(decoding: streams.diagnostics, as: UTF8.self)) { return (nil, reason) }
     #if LOCAL_ONLY
     return (nil, "로컬 실행기 응답 오류")
     #else
@@ -198,7 +260,13 @@ final class Store:ObservableObject {
         }
         else if m=="usage",let g=packet.groups {
             let asked=asked ?? Set(Store.providerKeys),old=groups
-            groups=Store.providerKeys.filter{enabled.contains($0)}.flatMap { k in (asked.contains(k) ? g:old).filter{$0.key==k} }
+            groups=Store.providerKeys.filter{enabled.contains($0)}.flatMap { k -> [Group] in
+                let previous=old.filter{$0.key==k}
+                guard asked.contains(k) else {return previous}
+                let fresh=g.filter{$0.key==k}
+                guard fresh.allSatisfy({$0.stale==true}),previous.contains(where:{!$0.rows.isEmpty}) else {return fresh}
+                return previous.map{Group(key:$0.key,title:$0.title,rows:$0.rows,stale:true)}
+            }
         }
         else {return false}
         last[m]=t;return true

@@ -90,7 +90,7 @@ struct RevisionPanel<Content: View>: View {
                     transfers.start([selected.index], files: selected.files, runID: selected.ref.run)
                 } label: {
                     Image(systemName: "arrow.down.to.line").frame(width: 22, height: 24)
-                }.disabled(transfers.active.contains(selected.ref.run)).help("현재 버전 다운로드")
+                }.disabled(transfers.active.contains(selected.ref.run)).named("현재 버전 다운로드")
             }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 14).frame(height: 36)
             Divider()
             if let error = transfers.errors[selected.ref.run] { Text(error).font(.caption).foregroundStyle(.orange) }
@@ -466,7 +466,8 @@ struct ArtifactEditor: View {
         dialog.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-edit" + (ext.isEmpty ? "" : "." + ext)
         guard dialog.runModal() == .OK, let destination = dialog.url else { return }
         do {
-            try (patch?.output() ?? Data(text.utf8)).write(to: destination, options: .withoutOverwriting)
+            // The save panel has already confirmed a replacement.
+            try (patch?.output() ?? Data(text.utf8)).write(to: destination, options: .atomic)
             dismiss()
         } catch { failure = error.localizedDescription }
     }

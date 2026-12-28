@@ -495,12 +495,12 @@ impl View {
                 return Ok(a);
             };
             if round == self.rounds {
-                return Err("Read budget exhausted".into());
+                return Err(phase::reject("Read budget exhausted"));
             }
             let requests = requests
                 .as_array()
                 .filter(|r| (1..=4).contains(&r.len()))
-                .ok_or("Invalid read request")?;
+                .ok_or_else(|| phase::reject("Invalid read request"))?;
             for req in requests {
                 let response = self.lookup(s, req).unwrap_or_else(|e| json!({"error": e}));
                 history.push(response.to_string());
@@ -526,7 +526,7 @@ impl View {
             }
             crate::save(base, s)?;
         }
-        Err("Read budget exhausted".into())
+        Err(phase::reject("Read budget exhausted"))
     }
     pub fn merge(
         &self,

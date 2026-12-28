@@ -73,6 +73,15 @@ extension View {
         store.groups = [Group(key: "CODEX", title: "Codex", rows: [
             WindowRow(window: windows[0], remaining: 9.5, reset: nil, text: "12/31 23:59"),
             WindowRow(window: windows[1], remaining: 100, reset: nil, text: nil)])]
+        store.groups[0].stale = true
+        _ = render("usage-stale", Panel(s: store), width: 356, height: 360, keys: settings + columns)
+        store.groups[0].stale = nil
+        let rows = [("CLAUDE", "example-model-with-a-long-name-for-narrow-columns", 0), ("CODEX", "", 3)].map {
+            ModelHistory.Row(provider: $0.0, model: $0.1, stages: 1200, failed: $0.2, measured: $0.2 == 0 ? 0 : 900,
+                             input: 12_345_678, cached: 1000, output: 4000, seconds: 754)
+        }
+        _ = render("history", ModelHistoryView(history: ModelHistory(days: 30, runs: 40, skipped: 1, truncated: false, models: rows))
+            .frame(width: 624), width: 624, height: 220, keys: [])
         let panel = render("usage", Panel(s: store), width: 356, height: 360, keys: settings + columns)
         precondition(abs(panel["refresh"]!.midY - panel["settings"]!.midY) <= 1, "Menu toolbar alignment")
         for window in windows {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct SharedAsset: Decodable, Identifiable {
+struct SharedAsset: Decodable, Equatable, Identifiable {
     let id: String, name: String, bytes: Int
     var autoAttach: Bool? = nil
 }
@@ -13,7 +13,7 @@ struct ProjectDesign: Codable, Equatable {
     var accent = "auto"
     var rules = ""
 }
-struct ProjectProfile: Decodable {
+struct ProjectProfile: Decodable, Equatable {
     var design: ProjectDesign?
     var dismissed: [String]? = nil
     var version = "", instructions = "", memory = ""
@@ -55,6 +55,11 @@ struct ProjectSpace: View {
     @PanelState var profile = ProjectProfile()
     @PanelState var suggestions: [MemorySuggestion] = []
     @PanelState private var design = ProjectDesign()
+    @PanelState private var loaded: ProjectProfile?
+    private var edited: Bool {
+        guard let loaded else { return false }
+        return profile != loaded || design != (loaded.design ?? ProjectDesign()) || !uploads.isEmpty
+    }
     @PanelState private var query = ""
     @PanelState private var autoAttach = true
     @PanelState private var uploads: [URL] = []
@@ -93,7 +98,7 @@ struct ProjectSpace: View {
             Spacer()
             Text(tag).font(.caption).foregroundStyle(.secondary)
             Button(action: remove) { Image(systemName: "xmark").frame(width: 23, height: 23) }.buttonStyle(.plain)
-                .help("목록에서 빼기")
+                .named("목록에서 빼기")
         }
     }
     var body: some View {
@@ -143,18 +148,18 @@ struct ProjectSpace: View {
                                     HStack(spacing:8) {
                                         VStack(alignment:.leading,spacing:3) {
                                             Text(item.text).fixedSize(horizontal:false,vertical:true)
-                                            Text(item.category == nil ? "사용자 요청 \(item.sources.count)건" : "작업 기록 · " + String((item.sources.first ?? "").suffix(6))).font(.caption).foregroundStyle(.secondary)
+                                            Text(item.category == nil ? String(format: tr("사용자 요청 %d건"), item.sources.count) : "작업 기록 · " + String((item.sources.first ?? "").suffix(6))).font(.caption).foregroundStyle(.secondary)
                                                 .help(item.sources.joined(separator:"\n"))
                                         }
                                         Spacer()
                                         Button {
                                             profile.memory += (profile.memory.isEmpty ? "" : "\n") + item.text
                                             suggestions.removeAll { $0.id == item.id }
-                                        } label: { Image(systemName:"plus.circle").frame(width:22,height:22) }.help("기억에 추가")
+                                        } label: { Image(systemName:"plus.circle").frame(width:22,height:22) }.named("기억에 추가")
                                         Button {
                                             profile.dismissed = Array(((profile.dismissed ?? []) + [item.id]).suffix(128))
                                             suggestions.removeAll { $0.id == item.id }
-                                        } label: { Image(systemName:"xmark").frame(width:22,height:22) }.help("다시 제안하지 않기")
+                                        } label: { Image(systemName:"xmark").frame(width:22,height:22) }.named("다시 제안하지 않기")
                                     }.buttonStyle(.plain)
                                 }
                             }
@@ -168,12 +173,12 @@ struct ProjectSpace: View {
                 Text(
                     issue.isEmpty
                         ? (section == 3 ? "\(design.rules.utf8.count) / 2,000 B" : section == 1
-                            ? "\(profile.assets.count+uploads.count) / 128개"
+                            ? "\(profile.assets.count+uploads.count) / 128"
                             : "\((profile.memory+profile.instructions).utf8.count) / 16,000 B") : issue
                 )
                 .font(.caption).foregroundStyle(issue.isEmpty ? Color.secondary : .orange).lineLimit(3).help(issue)
                 Spacer()
-                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy && ready)
+                Button("취소") { if discardConfirmed(edited) { dismiss() } }.keyboardShortcut(.cancelAction).disabled(busy && ready)
                 Button("저장") {
                     busy = true
                     Task {
@@ -188,13 +193,14 @@ struct ProjectSpace: View {
                     }
                 }.keyboardShortcut(.defaultAction).disabled(!ready || busy || design.rules.utf8.count > 2000)
             }
-        }.padding(20).frame(width: 462, height: 408).interactiveDismissDisabled(busy)
+        }.padding(20).frame(width: 462, height: 408).interactiveDismissDisabled(busy || edited)
             .task {
                 guard !ready else { return }
                 busy = true
                 do {
                     profile = try await ProjectTransport.exchange(folder.id)
                     design = profile.design ?? ProjectDesign()
+                    loaded = profile
                     ready = true
                     busy = false
                     let candidates = try? await libraryCall(["action": "suggest", "folder": folder.id])

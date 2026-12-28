@@ -102,7 +102,10 @@ pub fn run(base: &Path) -> Result<(), String> {
                 println!("{}", json!({"summary":answer,"provider":key}));
                 return Ok(());
             }
-            let steps = lines(&reply["steps"], 8)?;
+            // Another provider can still answer when one returns a malformed plan.
+            let Ok(steps) = lines(&reply["steps"], 8) else {
+                continue;
+            };
             if steps.len() < 2 {
                 continue;
             }

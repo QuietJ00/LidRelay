@@ -24,22 +24,26 @@ struct LiveAnswer: View {
             }
         }
         .task(id: turn.id) {
+            var pause = 5
             while !Task.isCancelled {
-                await follow()
+                let connected = await follow()
                 if Task.isCancelled { return }
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                // Offline, every attempt fails. Do not start a connection every five seconds.
+                pause = connected ? 5 : min(40, pause * 2)
+                do { try await Task.sleep(for: .seconds(pause)) } catch { return }
             }
         }
     }
 
-    @MainActor private func follow() async {
+    /// Returns false when the runner could not be reached.
+    @MainActor private func follow() async -> Bool {
         let process = Process()
-        guard Endpoint.prepare(process, mode: "stream \(turn.id) live") == nil else { return }
+        guard Endpoint.prepare(process, mode: "stream \(turn.id) live") == nil else { return false }
         let output = Pipe()
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         process.standardOutput = output
-        do { try process.run() } catch { return }
+        do { try process.run() } catch { return false }
         defer { if process.isRunning { process.terminate() } }
         await withTaskCancellationHandler {
             do {
@@ -65,5 +69,8 @@ struct LiveAnswer: View {
         } onCancel: {
             if process.isRunning { process.terminate() }
         }
+        // The output closes a moment before the process ends.
+        for _ in 0..<10 where process.isRunning && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+        return process.isRunning || process.terminationStatus == 0
     }
 }

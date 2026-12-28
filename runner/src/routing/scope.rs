@@ -26,9 +26,22 @@ fn has_inputs(s: &Value) -> bool {
 
 pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
     use Scope::*;
-    let text = models::task(s).trim().to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    let size = text.chars().count();
+    let raw = models::task(s).trim().to_lowercase();
+    let size = raw.chars().count();
+    // Thanks are not an audit and a photo is not an authentication.
+    let text = regex::Regex::new(r"감사(?:합니다|해요|드립니다|드려요|하겠습니다|했습니다)|감사\s*(?:인사|편지|카드|메일|문자|메시지|문구|의\s*말)|인증\s*샷")
+        .unwrap()
+        .replace_all(&raw, " ")
+        .into_owned();
+    // English words match from their beginning: "improve" is not "prove".
+    let has = |words: &[&str]| {
+        words.iter().any(|w| {
+            text.match_indices(w).any(|(at, _)| {
+                !w.starts_with(|c: char| c.is_ascii_alphabetic())
+                    || !text[..at].ends_with(|c: char| c.is_ascii_alphabetic())
+            })
+        })
+    };
     let code = has(&[
         "function",
         "함수",
@@ -395,8 +408,54 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
                     "안내문",
                     "공지문",
                 ])));
+    // One short question about settled knowledge. Anything current needs a lookup.
+    let question = size <= 60
+        && !raw.contains('\n')
+        && has(&[
+            "뭐야",
+            "뭔가요",
+            "무엇",
+            "무슨 뜻",
+            "뜻이",
+            "어디야",
+            "어디인가",
+            "누구야",
+            "누구인가",
+            "몇 개야",
+            "차이가 뭐",
+            "what does ",
+            "who was ",
+            "who wrote ",
+            "where is ",
+            "what's ",
+        ])
+        && !has(&[
+            "오늘",
+            "지금",
+            "현재",
+            "최근",
+            "요즘",
+            "올해",
+            "내일",
+            "어제",
+            "가격",
+            "환율",
+            "날씨",
+            "뉴스",
+            "today",
+            "now",
+            "current",
+            "latest",
+            "price",
+            "weather",
+            "news",
+            "이 파일",
+            "내 ",
+            "우리",
+        ]);
     let simple_text = size <= 320
         && (translation
+            || question
             || models::routine(s)
             || has(&[
                 "안녕",

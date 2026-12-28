@@ -26,6 +26,13 @@ struct DevTool: Decodable, Identifiable {
 }
 
 func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+/// Translates a message from the runner that may contain one count.
+func trReply(_ text: String, using translate: (String) -> String = tr) -> String {
+    let exact = translate(text)
+    guard exact == text, let range = text.range(of: "[0-9]+", options: .regularExpression) else { return exact }
+    let key = text.replacingCharacters(in: range, with: "%@"), format = translate(key)
+    return format == key ? text : String(format: format, String(text[range]))
+}
 
 enum AppAppearance {
     static let key = "interfaceAppearance"
@@ -385,6 +392,8 @@ private struct EnvironmentEditor: View {
             switchRow("서비스 로고 표시", $installedIcons)
                 .onChange(of:installedIcons) { _, _ in s.update() }
             switchRow("메뉴 막대 간략히 표시", $s.compact)
+            Divider()
+            ModelHistoryView()
         }.toggleStyle(.switch).controlSize(.small)
     }
     private var launchAtLogin: Binding<Bool> {

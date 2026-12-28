@@ -20,6 +20,7 @@ struct UpdateRecord: Codable {
     @Published var busy = false
     @Published var status = ""
     @Published private var staged: URL?
+    private var daily: Timer?
     var ready: Bool { staged != nil }
     private var executableHash = ""
     private var manualInstall = false
@@ -129,6 +130,28 @@ struct UpdateRecord: Codable {
         let p = Process()
         p.executableURL = helper
         p.arguments = [staged.path, Bundle.main.bundleURL.path, id, String(ProcessInfo.processInfo.processIdentifier), executableHash]
+        let info = NSDictionary(contentsOf: staged.appendingPathComponent("Contents/Info.plist"))
+        UserDefaults.standard.set(Int(info?["CFBundleVersion"] as? String ?? ""), forKey: Self.pendingKey)
         try? p.run()
+    }
+    static let pendingKey = "pendingUpdateBuild"
+    /// The update installs after the app has quit, so the next launch is the first chance to report a failure.
+    static func failedInstall(_ defaults: UserDefaults, build: Int) -> Bool {
+        guard let pending = defaults.object(forKey: pendingKey) as? Int else { return false }
+        defaults.removeObject(forKey: pendingKey)
+        return build < pending
+    }
+    func start() {
+        let build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+        let failed = Self.failedInstall(.standard, build: build)
+        if failed { status = tr("지난 종료 때 업데이트를 적용하지 못했습니다. 다시 확인하세요.") }
+        // After a failure wait for the user, or the same update would fail at every quit.
+        if !failed && UserDefaults.standard.bool(forKey: "automaticUpdates") { check() }
+        // The app often stays open for weeks.
+        daily = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in
+            Task { @MainActor in
+                if UserDefaults.standard.bool(forKey: "automaticUpdates") { AppUpdater.shared.check() }
+            }
+        }
     }
 }

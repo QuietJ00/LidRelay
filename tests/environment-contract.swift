@@ -13,12 +13,24 @@ func checkEnvironmentContract() throws {
         try Data("task-list-item-checkbox-wrapper-large".utf8).write(to:dir.appendingPathComponent("index.html"))
         try FileManager.default.createSymbolicLink(at:dir.appendingPathComponent("alias.js"),withDestinationURL:dir.appendingPathComponent("index.html"))
         let source=try SourceFolder(dir)
-        precondition(source.excluded == ["alias.js"])
+        precondition(source.excluded == ["alias.js — " + tr("링크")])
         precondition(source.names==["index.html","logo.svg"])
         let key="\\u003d"+"sk-"+String(repeating:"a",count:32)
         try Data(key.utf8).write(to:dir.appendingPathComponent("api.js"))
         precondition((try? SourceFolder(dir)) == nil)
     }
+    let english = NSDictionary(contentsOfFile: "Resources/en.lproj/Localizable.strings") as! [String: String]
+    for text in ["결과 폴더를 읽을 수 없습니다. 실행 Mac에서 이동 또는 삭제됐는지 확인하세요.",
+                 "결과 파일 12개를 찾을 수 없습니다. 실행 Mac에서 이동 또는 삭제됐는지 확인하세요.",
+                 "프로젝트 ZIP을 만들 수 없습니다. 결과 파일과 원본 기록을 확인하세요.",
+                 "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다."] {
+        let shown = trReply(text) { english[$0] ?? $0 }
+        precondition(shown.range(of: "[가-힣]", options: .regularExpression) == nil, text)
+        precondition(!text.contains("12") || shown.contains("12"))
+    }
+    precondition(runnerIssue("download", "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.\n") == "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.")
+    precondition(runnerIssue("download", "/private/path: failure") == nil)
+    precondition(runnerIssue("library", "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.") == nil)
     precondition(GitHubRepo.name("깃허브에 비공개 레포 my-test 만들어줘") == "my-test")
     precondition(GitHubRepo.name("깃허브에 공개 레포 my-test 만들어줘") == nil)
     precondition(GitHubRepo.name("깃허브에 비공개 레포 ../foo 생성") == nil)
@@ -300,6 +312,7 @@ func isolatedDraftRoot() throws -> URL {
     ok = try await studio.trashThread("no-draft", folder: "", choice: .plain) { true }
     precondition(ok)
     print("PASS trash, draft move/discard, pending sends, conflicts and original files")
+    try await checkStoppedUpload(attachment)
 
     let stopped = Conversation(id: "job", thread: "thread", folder: "other", title: "Test",
         status: "interrupted", label: "", profile: "deep", pinned: false, archived: false, finished: false, time: 1)
@@ -354,3 +367,70 @@ func isolatedDraftRoot() throws -> URL {
     print("PASS receipt navigation, stopped draft, sync, download freshness, attachment identity and Solo fallback")
 }
 #endif
+
+/// Stopping an upload must never lead to a second, automatic one.
+private final class PostLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    func add(_ value: String) { lock.withLock { values.append(value) } }
+    var all: [String] { lock.withLock { values } }
+}
+private func reply(_ json: String) -> Submission.Receipt {
+    try! JSONDecoder().decode(Submission.Receipt.self, from: Data(json.utf8))
+}
+@MainActor private func checkStoppedUpload(_ attachment: URL) async throws {
+    let absent = #"{"id":null,"message":"","state":"absent"}"#
+    func sample(_ key: String) -> Studio.Draft {
+        let item = Studio.Draft(key: key)
+        item.text = "send this"
+        item.files = [attachment]
+        item.pending = "request-" + key
+        return item
+    }
+    let refused = #"{"id":null,"message":"","state":"cancelled"}"#
+    for (name, receipt) in [("lost", refused), ("old-worker", absent), ("arrived", #"{"id":"job-1","message":"","state":"accepted"}"#)] {
+        let studio = Studio(), log = PostLog(), item = sample("stop-" + name)
+        studio.drafts = [item.key: item]
+        studio.post = { submission, _ in
+            log.add(submission.format)
+            if submission.format == "receipt" {
+                let body = try! JSONEncoder().encode(submission)
+                precondition(String(decoding: body, as: UTF8.self).contains(#""cancel":true"#))
+                return reply(receipt)
+            }
+            precondition(submission.cancel == nil)
+            DispatchQueue.main.sync { MainActor.assumeIsolated { item.stopSending() } }
+            precondition(UploadControl.shared.isStopped("request-" + item.key))
+            throw Submission.Issue(detail: "terminated")
+        }
+        let id = await studio.deliver(item, probe: false)
+        await studio.drain()
+        precondition(log.all.filter { $0 != "receipt" }.count == 1, "A stopped request was sent again")
+        precondition(item.pending == nil && !item.stopped && studio.uploading == nil)
+        if name != "arrived" {
+            precondition(log.all.count == (name == "lost" ? 2 : 3))
+            precondition(id == nil && item.text == "send this" && item.files == [attachment] && !item.problem.isEmpty)
+        } else {
+            precondition(id == "job-1" && item.text.isEmpty)
+        }
+        item.clear()
+    }
+    // Offline, then a restart: the stop is remembered and only the receipt is checked.
+    let studio = Studio(), log = PostLog(), item = sample("stop-offline")
+    item.stopSending()
+    studio.post = { submission, _ in
+        log.add(submission.format)
+        throw Submission.Issue(detail: "offline")
+    }
+    let none = await studio.deliver(item, probe: true)
+    precondition(none == nil && item.pending != nil && item.stopped)
+    let saved = DraftShelf.records().first { $0.key == item.key }!
+    let reopened = Studio.Draft(key: item.key, record: saved)
+    precondition(reopened.stopped)
+    studio.drafts = [reopened.key: reopened]
+    studio.post = { submission, _ in log.add(submission.format); return reply(absent) }
+    await studio.drain()
+    precondition(Set(log.all) == ["receipt"] && reopened.pending == nil && reopened.text == "send this")
+    reopened.clear()
+    print("PASS stopped uploads are never sent again, also after a restart")
+}
