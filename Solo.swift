@@ -4,6 +4,10 @@ struct SoloChoice: Codable, Equatable {
     let provider: String
     let model: String
     let effort: String
+    /// Codex only. Omitted when off, so records from before 16.2 stay equal.
+    var fast: Bool? = nil
+
+    var standard: Self { Self(provider: provider, model: model, effort: effort) }
 
     static let keys = ["CODEX", "ANTIGRAVITY", "CLAUDE"]
     static let levels = ["minimal", "low", "medium", "high", "xhigh", "max"]
@@ -54,6 +58,7 @@ struct SoloChoice: Codable, Equatable {
     static let shared = SoloCatalog()
     private struct Reply: Decodable {
         let claudeAliases: [String:String]?
+        let fastModels: [String]?
         let geminiTitles: [String:String]?
         let installed: [String]
         let catalog: [String:[String:[String]]]
@@ -96,7 +101,11 @@ struct SoloChoice: Codable, Equatable {
     }
 
     func supports(_ choice: SoloChoice) -> Bool {
-        providers.contains(choice.provider) && choices(choice.provider).contains(choice)
+        providers.contains(choice.provider) && choices(choice.provider).contains(choice.standard)
+            && (choice.fast != true || offersFast(choice))
+    }
+    func offersFast(_ choice: SoloChoice) -> Bool {
+        choice.provider == "CODEX" && reply?.fastModels?.contains(choice.model) == true
     }
 
     func initial(_ provider: String? = nil) -> SoloChoice? {
@@ -193,8 +202,10 @@ struct SoloFields: View {
     @ObservedObject var catalog: SoloCatalog
     @Binding var choice: SoloChoice?
     private func select(_ list: [SoloChoice]) {
-        choice = list.first(where: { $0.effort == choice?.effort })
+        var next = list.first(where: { $0.effort == choice?.effort })
             ?? list.first(where: { $0.effort == "medium" }) ?? list.first
+        if choice?.fast == true, let item = next, catalog.offersFast(item) { next?.fast = true }
+        choice = next
     }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -232,11 +243,24 @@ struct SoloFields: View {
                         GridRow {
                             Text("추론 강도")
                             PipelinePopup(tr("추론 강도"), Binding(get:{choice.effort},set:{value in
-                                if let item = variants.first(where: { $0.effort == value }) { self.choice = item }
+                                if var item = variants.first(where: { $0.effort == value }) {
+                                    item.fast = choice.fast
+                                    self.choice = item
+                                }
                             }), variants.map { ($0.effort, $0.effort == "default" ? tr("CLI 기본값") : $0.effort) })
                                 .frame(maxWidth:.infinity).disabled(variants.count < 2)
                         }
                     }
+                }
+                if catalog.offersFast(choice) {
+                    Toggle("빠른 처리 · 사용량이 더 많이 듭니다", isOn: Binding(get:{ choice.fast == true }, set:{ on in
+                        var next = choice.standard
+                        if on { next.fast = true }
+                        self.choice = next
+                    })).font(.callout)
+                }
+                if choice.provider == "CLAUDE" && choice.model == "fable" {
+                    Text("요금제에 따라 별도 사용 크레딧이 필요할 수 있습니다.").font(.caption).foregroundStyle(.secondary)
                 }
             } else if !catalog.reading, let choice {
                 Text(SoloChoice.title(choice.family) + " · " + tr("사용 불가")).foregroundStyle(.secondary)
@@ -267,9 +291,10 @@ struct ExecutionPicker: View {
             let name = catalog.displayName(solo.provider, solo.family)
             return solo.effort == "default" ? name : name + " · " + solo.effort
         }
-        let profile = ["smart":"Auto","economy":"Eco","deep":"Deep"][draft.profile] ?? "Balance"
+        let profile = Self.profiles.first { $0.0 == draft.profile }.map { tr($0.1) } ?? tr("균형")
         return width >= 520 ? tr("오케스트레이터") + " · " + profile : profile
     }
+    static let profiles = [("smart", "자동"), ("economy", "절약"), ("balanced", "균형"), ("deep", "심층")]
     private var symbol: String {
         ["smart":"wand.and.stars","economy":"leaf","deep":"square.3.layers.3d"][draft.profile] ?? "circle.lefthalf.filled"
     }
@@ -281,6 +306,7 @@ struct ExecutionPicker: View {
                     BrandMark(key:solo.provider == "ANTIGRAVITY" ? "GEMINI" : solo.provider)
                 } else { Image(systemName:symbol) }
                 if width >= 350 { Text(label).lineLimit(1).truncationMode(.middle) }
+                if draft.solo?.fast == true { Image(systemName:"bolt.fill").accessibilityLabel(tr("빠른 처리")) }
                 if draft.resume { Image(systemName:"arrow.clockwise") }
                 Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold))
             }.frame(maxWidth:width >= 520 ? 230 : 116, minHeight:26, alignment:.trailing).contentShape(Rectangle())
@@ -305,9 +331,7 @@ struct ExecutionPicker: View {
                     if draft.solo != nil {
                         SoloFields(catalog:catalog,choice:choice)
                     } else {
-                        ModeSegments(tr("프로필"), $draft.profile, [
-                            ("smart", "Auto"), ("economy", "Eco"), ("balanced", "Balance"), ("deep", "Deep")
-                        ])
+                        ModeSegments(tr("프로필"), $draft.profile, Self.profiles.map { ($0.0, tr($0.1)) })
                     }
                     if catalog.failed {
                         Text("실행기의 모델 목록을 확인할 수 없습니다.").font(.caption).foregroundStyle(.secondary)

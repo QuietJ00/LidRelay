@@ -349,6 +349,7 @@ if CommandLine.arguments.dropFirst().first == "--check-environment" {
     try checkEnvironmentContract()
     try checkAttachmentContract()
     try MainActor.assumeIsolated { try checkRecordContract() }
+    MainActor.assumeIsolated { checkSeenResults() }
     Task { @MainActor in
         do { try await checkDashboard(); try await checkTrashContract(); exit(0) }
         catch { print(error); exit(1) }

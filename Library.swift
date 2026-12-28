@@ -191,7 +191,33 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
             latest = jobs.filter { seen.insert($0.thread).inserted }
             byID = Dictionary(jobs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             byThread = Dictionary(uniqueKeysWithValues: latest.map { ($0.thread, $0) })
+            noteSeen()
         }
+    }
+    // Results the user has already opened. A new status of the same run is new again.
+    // Unlike a pending approval, a finished result stops asking for attention once seen.
+    static let seenKey = "studio.seen.v1." + Endpoint.storage
+    @Published private(set) var seen = Set(UserDefaults.standard.stringArray(forKey: Studio.seenKey) ?? [])
+    private var seenKnown = UserDefaults.standard.stringArray(forKey: Studio.seenKey) != nil
+    private static func stamp(_ c: Conversation) -> String { c.id + ":" + c.status }
+    func needsLook(_ c: Conversation) -> Bool {
+        guard !c.archived, ConversationState.mark(c.status)?.needsLook == true else { return false }
+        return c.status == "awaiting_action" || !seen.contains(Self.stamp(c))
+    }
+    /// The first list after an update is the baseline, so old results do not all light up.
+    func noteSeen(active: Bool = NSApp?.isActive == true) {
+        guard !latest.isEmpty else { return }
+        var next = seen
+        if !seenKnown {
+            next.formUnion(latest.map(Self.stamp))
+        } else if active, let current {
+            next.insert(Self.stamp(current))
+        }
+        if next.count > 4000 { next.formIntersection(latest.map(Self.stamp)) }
+        guard next != seen || !seenKnown else { return }
+        seenKnown = true
+        seen = next
+        UserDefaults.standard.set(next.sorted(), forKey: Self.seenKey)
     }
     private(set) var latest: [Conversation] = []
     private(set) var byID: [String: Conversation] = [:]
@@ -332,6 +358,7 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         archived = j.archived
         collapsed.remove(j.folder)
         error = ""
+        noteSeen(active: true)
         if refreshNow { Task { await refresh(quiet: true) } }
     }
     func refresh(show: String? = nil, quiet: Bool = false) async {
@@ -664,12 +691,34 @@ private struct LibraryEdit: Identifiable {
     let id = UUID(), action: String, heading: String, key: String, thread: String
     var name: String
 }
+private struct StatusMark: View {
+    let mark: ConversationState.Mark
+    let unseen: Bool
+    private var look: (String, String) {
+        switch mark {
+        case .running: ("circle.dotted", "작업 중")
+        case .waiting: ("clock", "사용량 대기")
+        case .attention: ("exclamationmark.circle", "확인 필요")
+        case .failed: ("xmark.circle", "작업 중단 또는 검증 실패")
+        case .done: ("checkmark", "작업 완료")
+        }
+    }
+    var body: some View {
+        // The shape carries the meaning. Color only separates new results from seen ones.
+        Image(systemName: unseen ? look.0 + ".fill" : look.0)
+            .font(.system(size: mark == .done ? 9 : 11, weight: .medium))
+            .foregroundStyle(!unseen ? Color.secondary.opacity(0.75) : mark == .failed ? Color.red : Color.orange)
+            .help(tr(look.1)).accessibilityLabel(tr(look.1))
+    }
+}
 private struct SidebarItem: View {
     let title: String, symbol: String?, active: Bool, action: () -> Void
     var nested = false
     var trailing: AnyView? = nil
     var reserve: CGFloat = 28
     var running = false
+    var mark: ConversationState.Mark? = nil
+    var unseen = false
     @PanelState private var over = false
     var body: some View {
         HStack(spacing: 0) {
@@ -695,6 +744,8 @@ private struct SidebarItem: View {
                         trailing
                     } else if running {
                         Circle().fill(Color.accentColor).frame(width: 6, height: 6).accessibilityLabel("작업 중")
+                    } else if let mark {
+                        StatusMark(mark: mark, unseen: unseen)
                     } else {
                         Color.clear
                     }
@@ -774,6 +825,8 @@ struct StudioView: View {
     @PanelState private var hits = [SearchHit]()
     @PanelState private var searchTarget: String?
     @PanelState private var searchBusy = false
+    @PanelState private var onlyLook = false
+    @ObservedObject private var solo = SoloCatalog.shared
     @FocusState private var searching: Bool
     private func nameDialog(
         _ action: String, _ heading: String, _ key: String = "", _ thread: String = "", _ name: String = ""
@@ -803,7 +856,7 @@ struct StudioView: View {
         }.padding(.leading, 10).padding(.trailing, 4).foregroundStyle(.secondary).frame(height: 26).padding(.top, 13)
             .padding(.bottom, 2)
     }
-    private func derive(_ c: Conversation, branch: Bool, regenerate: Bool = false) {
+    private func derive(_ c: Conversation, branch: Bool, regenerate: Bool = false, using choice: SoloChoice? = nil) {
         guard !model.sending else { return }
         guard model.newTaskAvailable(c.folder) else {
             model.error = "이 프로젝트의 기존 새 작업 초안을 먼저 저장하거나 비워 주세요."
@@ -837,6 +890,7 @@ struct StudioView: View {
                     draft.clear()
                     draft.profile = c.profile
                     draft.text = turn.request
+                    if let choice { draft.solo = choice }
                     if !turn.attachments.isEmpty { draft.problem = "요청만 복제했습니다. 필요한 첨부 파일을 다시 선택하세요." }
                     draft.save()
                 } catch { model.error = error.localizedDescription }
@@ -874,7 +928,7 @@ struct StudioView: View {
                     Image(systemName: "ellipsis").frame(width: 24, height: 26).contentShape(Rectangle())
                         .accessibilityLabel(c.title + " 작업 메뉴")
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            ), running: c.isActive
+            ), running: c.isActive, mark: ConversationState.mark(c.status), unseen: model.needsLook(c)
         ).contextMenu { actions(c) }
     }
     @ViewBuilder private func folderActions(_ f: ProjectFolder) -> some View {
@@ -1047,8 +1101,29 @@ struct StudioView: View {
                         searching ? Color.accentColor.opacity(0.75) : .clear, lineWidth: 1)
                 )
                 .padding(.top, 5).padding(.bottom, 4)
+            let look = visible.filter { model.needsLook($0) }
+            let looking = onlyLook && !filtering
+            if !filtering && (looking || !look.isEmpty) {
+                Button { onlyLook.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: look.isEmpty ? "checkmark.circle" : "exclamationmark.circle.fill")
+                            .foregroundStyle(look.isEmpty ? Color.secondary : Color.orange).frame(width: 17)
+                        Text(look.isEmpty ? "모두 확인했습니다" : "확인 필요")
+                        if !look.isEmpty { Text("\(look.count)").monospacedDigit().foregroundStyle(.secondary) }
+                        Spacer()
+                        if looking { Text("전체 보기").foregroundStyle(.secondary) }
+                    }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 10).frame(height: 28)
+                        .background(Color.primary.opacity(looking ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(looking ? .isSelected : [])
+                    .help(looking ? "전체 작업 보기" : "확인이 필요한 작업만 보기")
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if looking {
+                        // Keep the opened row in place although opening it marks it as seen.
+                        ForEach(visible.filter { model.needsLook($0) || $0.thread == model.selected }) { row($0) }
+                    } else {
                     contents(found)
                     outputResults(matches)
                     if !pins.isEmpty {
@@ -1071,6 +1146,7 @@ struct StudioView: View {
                     }
                     if visible.isEmpty && filtering && matches.isEmpty && found.isEmpty && !searchBusy {
                         Text("검색 결과 없음").foregroundStyle(.secondary).padding(10)
+                    }
                     }
                 }
                 .padding(.bottom, 14)
@@ -1174,13 +1250,10 @@ struct StudioView: View {
                     if preview.visible && preview.current.liveRun == t.id { preview.hide() }
                     else { preview.workspace(t.id) }
                 } label: {
-                    HStack(spacing:7) {
-                        Image(systemName:"waveform.path.ecg")
-                        Text(tr(c?.phase ?? "작업 현황")).lineLimit(1)
-                        if let provider = c?.provider { Text(provider).foregroundStyle(.secondary) }
-                        Image(systemName:preview.visible && preview.current.liveRun == t.id ? "chevron.down":"chevron.right").font(.caption)
-                    }.frame(minHeight:22).contentShape(Rectangle())
-                }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).help("작업 현황")
+                    RunProgress(phase: c?.phase, provider: c?.provider, start: c.map { Date(timeIntervalSince1970: $0.time) },
+                                events: t.events ?? [], waiting: !running,
+                                open: preview.visible && preview.current.liveRun == t.id)
+                }.buttonStyle(.plain).help("작업 현황")
             } else if let events = t.events, !events.isEmpty {
                 ActivityList(
                     events: events,
@@ -1198,13 +1271,6 @@ struct StudioView: View {
             {
                 Label("이전 작업에서 분기 · " + String(parent.suffix(6)), systemImage: "arrow.triangle.branch").font(.caption)
                     .foregroundStyle(.secondary)
-            }
-            if !t.files.isEmpty {
-                ResultFiles(
-                    runID: t.id, files: t.files, preview: { preview.openVersion(t.id, $0, turns: model.turns) },
-                    wholeProject: t.wholeProject == true
-                )
-                .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
             }
             if running {
                 LiveAnswer(turn: t, board: preview, model:model, deferWebView: deferWebView).id(t.id)
@@ -1242,6 +1308,13 @@ struct StudioView: View {
             } else if let c, active, t.events?.isEmpty != false {
                 Text([c.phase, c.provider].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
             }
+            if !t.files.isEmpty {
+                ResultFiles(
+                    runID: t.id, files: t.files, preview: { preview.openVersion(t.id, $0, turns: model.turns) },
+                    wholeProject: t.wholeProject == true
+                )
+                .frame(maxWidth: 500, alignment: .leading).padding(.top, 3)
+            }
             if let request = t.approval {
                 PermissionCard(id:t.id, request:request) {
                     store.refreshAfterChange()
@@ -1264,6 +1337,22 @@ struct StudioView: View {
             if let issue = t.issue {
                 Label(issue, systemImage: "exclamationmark.circle")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            if let c, c.id == model.current?.id, t.approval == nil, ConversationState.mark(c.status) == .failed {
+                HStack(spacing: 10) {
+                    Button { derive(c, branch: false) } label: { Label("새 작업으로 다시 시도", systemImage: "arrow.clockwise") }
+                    let used = c.solo?.provider ?? c.provider
+                    let others = solo.providers.filter { $0 != used }
+                    if !others.isEmpty {
+                        Menu("다른 AI로 다시 시도") {
+                            ForEach(others, id: \.self) { key in
+                                Button(SoloChoice.label(key)) { derive(c, branch: false, using: solo.initial(key)) }
+                            }
+                        }.fixedSize()
+                    }
+                }.controlSize(.small).disabled(model.sending)
+                    .help("요청을 새 초안으로 옮깁니다. 내용을 확인한 뒤 보내세요.")
+                    .task { await solo.load() }
             }
         }.font(.system(size: 14)).padding(.vertical, 16).id(t.id)
     }
@@ -1426,6 +1515,7 @@ struct StudioView: View {
                 ).frame(maxWidth: 688).padding(.horizontal, preview.visible ? 16 : 28)
             }
             if model.selected == nil && !model.archived {
+                StarterRequests(draft: model.draft)
                 Spacer()
                 Spacer().frame(height: 44)
             }

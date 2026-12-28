@@ -5,6 +5,8 @@
 
 ## English
 
+**16.2.0 status and next steps** · The sidebar separates running, needs review, failed and finished tasks, and can list only the ones to look at. A running task shows its current step and elapsed time. Retry a failed task as a new draft or with another AI. Requests to Antigravity are no longer passed as process arguments, which other users of that Mac could read. Solo mode adds Claude Fable and Codex fast mode. Update the app and the execution Mac together.
+
 **15.2.0 automatic routing** · For short, self-contained calculations and transformations, Auto can reconcile results in one response. The runner checks explicit output constraints and uses prior checks and counterexamples to target repairs. Explicit second-reader requests retain review. Recoverable formatting errors in direct answers are handled locally. Select Auto for work distribution. Self-contained replies can use one provider. Bounded work can keep final review without a planning call. Larger requests use a planner to assign complementary roles within the profile and available providers. Use /team to request collaboration where enabled. Eco keeps its helper limit. Solo stays pinned. Update the client and worker together.
 
 **14.0.0 production and review** · A timed-out visual assignment can be reassigned once with its images to an eligible collaborator. This may use additional quota. Changed, successfully checked outputs with new independent findings can receive one final correction and recheck beyond the normal staged profile. Repeated issues, explicit mission limits and unresolved decisions still stop the run. Review the delivered file and author any sections reserved for you.
@@ -74,6 +76,8 @@ The interface is available in Korean and English. The [English guide](docs/engli
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**16.2.0 상태와 다음 행동** · 사이드바에서 진행 중, 확인 필요, 실패, 완료를 구분하고 확인할 작업만 모아 봅니다. 실행 중에는 현재 단계와 경과 시간을 표시합니다. 실패한 작업은 새 초안이나 다른 AI로 다시 시도할 수 있습니다. Antigravity에 보내는 요청은 더 이상 같은 Mac의 다른 사용자가 볼 수 있는 실행 인자로 전달하지 않습니다. 솔로 모드에 Claude Fable과 Codex 빠른 처리를 추가했습니다. 앱과 실행 Mac을 함께 업데이트하세요.
 
 **16.1.0 신뢰성과 복구** · 검증에 실패한 결과를 성공으로 표시하던 여러 경우를 고쳤습니다. 실행기가 강제 종료되거나 네트워크가 끊겨도 상태를 바로잡고 이어서 진행합니다. 첨부한 프로젝트는 변경 내용을 합친 전체 ZIP으로 받을 수 있고, 제외한 파일은 이유와 함께 표시합니다. 웹 검사는 버튼, 입력, 탭, 스크롤을 실제로 조작해 확인합니다. 엑셀 수식은 계산한 값을 함께 저장합니다. 대화 내보내기, 요청 템플릿, 최근 30일 모델별 기록을 추가했습니다. 앱과 실행 Mac의 실행기를 함께 업데이트하세요. [변경 내역](docs/upgrade/UPGRADE_CHANGELOG.md)
 

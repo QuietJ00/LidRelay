@@ -40,7 +40,8 @@ if name=='codex':
     emit({'id':2,'result':{'thread':{'id':'t'},'approvalPolicy':'never','sandbox':{'type':'readOnly','networkAccess':False}}})
     assert read()['params']['effort']=='high'
     emit({'id':3,'result':{'turn':{'id':'u'}}})
-elif '-p' not in sys.argv: sys.exit(2)
+elif name=='claude' and '-p' not in sys.argv: sys.exit(2)
+elif name=='agy' and sys.argv[sys.argv.index('--input-format')+1]!='stream-json': sys.exit(2)
 mode=(root/'scenario').read_text()
 log=root/'requests'
 prior=log.read_text().splitlines() if log.exists() else []
@@ -55,6 +56,11 @@ if mode in ('repeat','repair','format','inline'):
         # Process arguments are visible to other users of the Mac.
         assert '"disableAllHooks":true' in prompt and 'Return' not in prompt
         prompt=json.loads(sys.stdin.readline())['message']['content'][-1]['text']
+    elif name=='agy':
+        assert 'Return' not in prompt
+        message=json.loads(sys.stdin.readline())
+        assert message['event']=='user'
+        prompt=message['message']['content']
     answer='```python\n# 간단한 답변\ndef twice(n):\n    return n*2\n```'
     if 'You are the second AI' in prompt:
         assert 'Reject false claims that this review was unavailable' in prompt

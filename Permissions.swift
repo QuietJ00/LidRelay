@@ -48,7 +48,7 @@ struct PermissionPicker: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: mode.icon)
-                if !compact || mode != .manual { Text(mode.label) }
+                if !compact || mode != .manual { Text((compact ? "" : tr("승인") + ": ") + mode.label) }
                 if !compact { Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)) }
             }.frame(height: 26).contentShape(Rectangle())
         }.buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize()

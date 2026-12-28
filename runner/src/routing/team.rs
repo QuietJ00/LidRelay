@@ -2,6 +2,7 @@ use super::scope::{self, Scope};
 #[cfg(test)]
 use super::tests::{check, invoke, save};
 use super::{cache, current_team, flag, list, models, ranked, workspace};
+use crate::provider::schema;
 #[cfg(not(test))]
 use crate::{check, runtime::metered, save};
 use chrono::Utc;
@@ -49,6 +50,33 @@ const SPECIALIST: &str = r#"Read-only specialist. No tools except explicitly pro
 Answer only the assigned question from the excerpts and any attached images. Cite locations,
 disclose missing evidence and never claim unseen content. Return JSON only with a summary string containing the usable component first, and a check string with one specific input, expected outcome and failure condition. No generic advice.
 "#;
+
+// Every field is required by a strict schema, so "not applicable" needs its own value:
+// an empty paths list or the visual provider "none".
+fn plan_schema() -> Value {
+    let provider = json!({"type":"string","enum":super::PROVIDERS});
+    let load = json!({"type":"string","enum":["light","normal","full"]});
+    let assignment = schema(
+        json!({"provider":provider,"question":{"type":"string"},"load":load,
+        "paths":{"type":"array","items":{"type":"string"}}}),
+    );
+    schema(json!({"lead":provider,"load":load,
+        "visual_provider":{"type":"string","enum":["CLAUDE","CODEX","ANTIGRAVITY","none"]},
+        "assignments":{"type":"array","items":assignment}}))
+}
+
+fn finding_schema(images: bool, edits: bool) -> Value {
+    let text = json!({"type":"string"});
+    let mut fields = json!({"summary":text,"check":text});
+    if images {
+        fields["inspected_images"] = json!({"type":"integer"});
+    }
+    if edits {
+        fields["edits"] =
+            json!({"type":"array","items":schema(json!({"path":text,"old":text,"new":text}))});
+    }
+    schema(fields)
+}
 
 static NEXT_TAG: AtomicU64 = AtomicU64::new(0);
 
@@ -229,6 +257,7 @@ fn ask(
     load: &str,
     prompt: &str,
     images: &[String],
+    schema: &Value,
     usage: &mut Value,
 ) -> Result<Value, Failure> {
     let (model, effort) = models::spec(s, key, phase, load).ok_or(Failure::Invalid)?;
@@ -249,12 +278,22 @@ fn ask(
     );
     #[cfg(test)]
     let result = {
-        let _ = usage;
+        let _ = (usage, schema);
         invoke(base, s, key, model, effort, prompt, images, &tag, budget)
     };
     #[cfg(not(test))]
     let result = metered(
-        base, s, key, model, effort, prompt, images, &tag, budget, usage,
+        base,
+        s,
+        key,
+        model,
+        effort,
+        prompt,
+        images,
+        &tag,
+        budget,
+        Some(schema),
+        usage,
     );
     result.map_err(|e| Failure::from_error(&e))
 }
@@ -281,7 +320,15 @@ fn specialist(
     prompt.push_str(&json!({"question": task.question, "evidence": data}).to_string());
     let mut usage = json!({});
     let result = ask(
-        base, s, task.key, phase, task.load, &prompt, images, &mut usage,
+        base,
+        s,
+        task.key,
+        phase,
+        task.load,
+        &prompt,
+        images,
+        &finding_schema(!images.is_empty(), data["workspace"].is_object()),
+        &mut usage,
     )
     .and_then(|response| {
         if !images.is_empty() && response["inspected_images"].as_u64() != Some(images.len() as u64)
@@ -428,6 +475,7 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
         "full",
         &format!("{PLAN}{payload}"),
         &[],
+        &plan_schema(),
         &mut usage,
     );
     crate::meter::helper(s, &usage);

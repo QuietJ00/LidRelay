@@ -16,9 +16,14 @@ from pathlib import Path
 def emit(v): print(json.dumps(v),flush=True)
 def read(): return json.loads(input())
 key={'agy':'ANTIGRAVITY','codex':'CODEX','claude':'CLAUDE'}[Path(sys.argv[0]).name]
-if 'app-server' not in sys.argv and '-p' not in sys.argv: sys.exit(1)
+if key=='CLAUDE' and '-p' not in sys.argv or key=='CODEX' and 'app-server' not in sys.argv: sys.exit(1)
 root=Path.home()
 if key!=(root/'provider').read_text(): sys.exit(1)
+if key=='ANTIGRAVITY':
+    # The request arrives as one user message, never as an argument other users can read.
+    assert sys.argv[sys.argv.index('--input-format')+1]=='stream-json' and '-p' not in sys.argv
+    message=read()
+    assert message['event']=='user' and message['message']['role']=='user' and message['message']['content']
 if key=='CODEX':
     assert read()['method']=='initialize'
     emit({'id':1,'result':{}})

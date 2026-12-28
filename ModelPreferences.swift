@@ -307,9 +307,9 @@ struct ModelEditor: View {
                 }
                 Spacer()
                 Picker("프로필", selection: $profile) {
-                    Text("Eco").tag("economy")
-                    Text("Balance").tag("balanced")
-                    Text("Deep").tag("deep")
+                    Text("절약").tag("economy")
+                    Text("균형").tag("balanced")
+                    Text("심층").tag("deep")
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }
             .help(profile == "economy" ? tr("추가 분석 없이 진행합니다.") :
