@@ -25,6 +25,8 @@ CASES = {
     # A busy Mac can need seconds for the first click in a new browser.
     "slow first response": ({"index.html": "<button id=b disabled onclick=\"o.textContent='됨'\">시작</button><p id=o></p><script>setTimeout(()=>b.disabled=false,2500)</script>"},
                             "index.html", [{"click": "#b"}, {"text": "됨"}], "passed", "", ""),
+    "tab that opens late": ({"index.html": "<button id=b onclick=\"setTimeout(()=>window.open('b.html'),700)\">새 창</button>", "b.html": "<p>둘째</p>"},
+                            "index.html", [{"click": "#b"}, {"text": "둘째"}], "passed", "", ""),
     "malformed link": ({"index.html": "<a href='http://[bad'>고장</a><button onclick=\"this.textContent='k'\">확인</button>"},
                        "index.html", [], "failed", "‘잘못된 링크’ 연결 위치 없음", "버튼 1개"),
     "dialog open at the start": ({"index.html": "<button onclick=\"this.textContent='k'\">아래</button><div role=dialog style='position:fixed;inset:0;background:#fff'>쿠키 안내</div>"},

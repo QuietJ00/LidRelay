@@ -376,6 +376,21 @@ def exercise(page, steps):
             raise ValueError("unsupported step")
 
 
+def advance(context, page, step):
+    """Run one step. A new tab can open late, so look there before calling it a failure."""
+    from playwright.sync_api import TimeoutError
+    try:
+        exercise(page, [step])
+    except TimeoutError:
+        latest = context.pages[-1] if context.pages else page
+        if latest == page:
+            raise
+        # The step changed nothing on the old page, so it is safe to run it here.
+        page = latest
+        exercise(page, [step])
+    return page
+
+
 def load_assets(directory, assets):
     result = {}
     for key, row in (assets or {}).items():
@@ -524,7 +539,7 @@ def run(files, entry, steps, out, assets=None):
                                 break
                             for current_step, step in enumerate(steps, 1):
                                 WATCHDOG.progress(f"{label} {current_step}단계")
-                                exercise(page, [step])
+                                page = advance(context, page, step)
                                 if "click" in step:
                                     page.wait_for_timeout(60)
                                     # A link may open a new tab. Continue where the visitor would.
