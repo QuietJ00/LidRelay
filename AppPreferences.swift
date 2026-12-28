@@ -26,6 +26,13 @@ struct DevTool: Decodable, Identifiable {
 }
 
 func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+/// Translates a message from the runner that may contain one count.
+func trReply(_ text: String, using translate: (String) -> String = tr) -> String {
+    let exact = translate(text)
+    guard exact == text, let range = text.range(of: "[0-9]+", options: .regularExpression) else { return exact }
+    let key = text.replacingCharacters(in: range, with: "%@"), format = translate(key)
+    return format == key ? text : String(format: format, String(text[range]))
+}
 
 enum AppAppearance {
     static let key = "interfaceAppearance"

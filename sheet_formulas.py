@@ -43,6 +43,8 @@ def tokens(source):
 
 def looks_like_formula(value):
     """Text that starts with = and names a cell. Other such text stays literal."""
+    if re.fullmatch(r"={3,}.*|==.*=\s*", value, re.S):
+        return False  # A divider such as === Q1 ===. No formula starts like this.
     return value.startswith("=") and bool(REFERENCE.search(re.sub(r'"[^"]*"', "", value)))
 
 
@@ -172,6 +174,36 @@ class Book:
             self.active.discard(key)
         self.done[key] = value
         return value
+
+    def prepare(self, key):
+        """Calculate what key depends on first, so that a long chain needs no deep recursion."""
+        self.active.clear()
+        stack, seen = [(key, False)], set()
+        while stack:
+            key, ready = stack.pop()
+            if ready:
+                try:
+                    self.cell(key)
+                except (CellError, ValueError):
+                    pass  # Reported where the value is used, if it is used at all.
+                continue
+            if key in seen or key in self.done:
+                continue
+            seen.add(key)
+            stack.append((key, True))
+            trees = [self.trees[key]]
+            while trees:
+                tree = trees.pop()
+                if tree[0] == "ref":
+                    try:
+                        found = self.area(tree[1], key[0])
+                    except ValueError:
+                        continue
+                    stack.extend((k, False) for k in found if k in self.trees and k not in seen)
+                elif tree[0] == "call":
+                    trees.extend(tree[2])
+                elif tree[0] != "value":
+                    trees.extend(tree[1:])
 
     def area(self, text, sheet):
         name, _, ref = text.rpartition("!")
@@ -369,7 +401,11 @@ def calculate(sheets, formulas):
         name, row, col = key
         where = f"{name}!{letters(col)}{row}"
         try:
-            result[key] = book.cell((name.casefold(), row, col))
+            try:
+                result[key] = book.cell((name.casefold(), row, col))
+            except RecursionError:
+                book.prepare((name.casefold(), row, col))
+                result[key] = book.cell((name.casefold(), row, col))
         except CellError as error:
             raise ValueError(f"{where}: 수식 결과 오류 {error}. 참조 값을 확인하거나 IFERROR로 처리하세요.") from None
         except RecursionError:

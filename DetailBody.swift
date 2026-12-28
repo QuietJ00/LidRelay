@@ -38,7 +38,7 @@ struct DetailBody: View {
                 ResultFiles(runID:d.id, files:files, wholeProject:d.wholeProject == true)
             }
             if let issue = d.filesError {
-                Label(issue, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                Label(trReply(issue), systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Divider()

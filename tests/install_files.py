@@ -48,6 +48,20 @@ class Install(unittest.TestCase):
             tool.replace(self.base, self.stage)
         self.assertEqual(self.state(), before)
 
+    def test_an_interrupt_right_after_a_replacement_restores_it(self):
+        before, real = self.state(), os.replace
+        for name in ["a.py", "new.ttf"]:
+            def interrupt(source, target):
+                real(source, target)
+                if self.stage in pathlib.Path(source).parents and pathlib.Path(target).name == name:
+                    raise KeyboardInterrupt
+
+            with self.subTest(name), mock.patch.object(tool.os, "replace", interrupt), self.assertRaises(KeyboardInterrupt):
+                tool.replace(self.base, self.stage)
+            self.assertEqual(self.state(), before)
+            for lost in ["a.py", "lidrelay-runner", "fonts/new.ttf"]:
+                (self.stage / lost).write_text("new")
+
     def test_linked_target_is_refused_before_any_change(self):
         (self.base / "lidrelay-runner").unlink()
         (self.base / "lidrelay-runner").symlink_to(self.base / "models.json")

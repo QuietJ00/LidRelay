@@ -137,6 +137,22 @@ class Documents(unittest.TestCase):
         self.sheet(rows)
         self.assertEqual(load_workbook(self.dir / "document.xlsx", data_only=True).active["A2000"].value, 1999)
 
+    def test_long_chain_that_points_down(self):
+        rows = [["잔액"]] + [[f"=A{n+1}+1"] for n in range(2, 2000)] + [[1]]
+        self.sheet(rows)
+        self.assertEqual(load_workbook(self.dir / "document.xlsx", data_only=True).active["A2"].value, 1999)
+        loop = {("S", n, 1): f"=A{n % 1500 + 1}" for n in range(1, 1501)}
+        with self.assertRaises(ValueError):
+            sheet_formulas.calculate({"S": [[f] for f in loop.values()]}, loop)
+
+    def test_divider_text_is_not_a_formula(self):
+        for text in ["=== Q1 ===", "== A1 ==", "====B2"]:
+            self.assertFalse(sheet_formulas.looks_like_formula(text), text)
+        for text in ["=A1", "==A1", "=A1=B1"]:
+            self.assertTrue(sheet_formulas.looks_like_formula(text), text)
+        self.sheet([["구분"], ["=== Q1 ==="]])
+        self.assertEqual(load_workbook(self.dir / "document.xlsx").active["A2"].value, "=== Q1 ===")
+
     def deck(self, text, width=140, left=20):
         deck = Presentation()
         slide = deck.slides.add_slide(deck.slide_layouts[6])

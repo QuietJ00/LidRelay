@@ -32,15 +32,16 @@ def replace(base, stage):
             if target.exists():
                 (backup / name).parent.mkdir(parents=True, exist_ok=True)
                 os.link(target, backup / name)
-            os.replace(stage / name, target)
+            # Record it first. An interrupt can arrive right after the replacement.
             done.append(name)
+            os.replace(stage / name, target)
         restored = True
     except BaseException:
         for name in reversed(done):
             if (backup / name).exists():
                 os.replace(backup / name, base / name)
             else:
-                (base / name).unlink()
+                (base / name).unlink(missing_ok=True)
         restored = True
         raise
     finally:

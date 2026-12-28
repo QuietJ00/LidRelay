@@ -58,26 +58,40 @@ func uploadPipe() -> Pipe {
     return pipe
 }
 
-/// Lets the person stop a long upload. The receipt check later decides whether it arrived.
+/// Lets the person stop one long upload. The receipt check later decides whether it arrived.
 final class UploadControl: @unchecked Sendable {
     static let shared = UploadControl()
     private let lock = NSLock()
-    private var process: Process?
-    func begin(_ next: Process) { lock.withLock { process = next } }
-    func end(_ old: Process) { lock.withLock { if process === old { process = nil } } }
-    func cancel() { lock.withLock { if let process, process.isRunning { process.terminate() } } }
+    private var processes: [String: Process] = [:]
+    private var stopped = Set<String>()
+    func isStopped(_ key: String) -> Bool { lock.withLock { stopped.contains(key) } }
+    /// The stop can arrive before the process starts.
+    func begin(_ process: Process, key: String) {
+        lock.withLock {
+            processes[key] = process
+            if stopped.contains(key) { process.terminate() }
+        }
+    }
+    func end(_ key: String) { lock.withLock { processes[key] = nil } }
+    func cancel(_ key: String) {
+        lock.withLock {
+            stopped.insert(key)
+            if let process = processes[key], process.isRunning { process.terminate() }
+        }
+    }
 }
 
-func fetch(_ mode:String, body:Data?=nil, preview:PreviewPipe?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
+func fetch(_ mode:String, body:Data?=nil, uploadKey:String?=nil, preview:PreviewPipe?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
     if let data = RelaySession.shared.read(mode, body: body) { return (data,nil) }
+    if let uploadKey, UploadControl.shared.isStopped(uploadKey) { return (nil, tr("전송을 중지했습니다.")) }
     let p=Process(),out=Pipe(),err=Pipe()
     if let error = Endpoint.prepare(p, mode: mode) { return (nil, error) }
     let input=uploadPipe()
     if body != nil {p.standardInput=input} else {p.standardInput=FileHandle.nullDevice}
     p.standardOutput=out;p.standardError=err
     do {try p.run()} catch {return(nil,"실행기 시작 실패")}
-    if mode == "submit" { UploadControl.shared.begin(p) }
-    defer { if mode == "submit" { UploadControl.shared.end(p) } }
+    if let uploadKey { UploadControl.shared.begin(p, key: uploadKey) }
+    defer { if let uploadKey { UploadControl.shared.end(uploadKey) } }
     let timeout = ["submit", "download", "upgrade zip"].contains(mode) ? 1800 : (mode == "plan" ? 1850 : (mode == "toolchain" && body.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] }?["install"] != nil ? 930 : (mode == "jobs" ? 18 : 42)))
     DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(timeout)) { [weak p] in
         if let p, p.isRunning { p.terminate() }

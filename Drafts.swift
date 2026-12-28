@@ -43,6 +43,7 @@ enum DraftShelf {
         var permission: PermissionMode? = nil
         var reference: RevisionRef?
         var pending: String?, parent: String?, folder: String?, waitFor: String?
+        var stopped: Bool? = nil
     }
     static func insert(_ record: Record) throws {
         let stage = root.appendingPathComponent(UUID().uuidString)
@@ -87,6 +88,8 @@ extension Studio {
         @Published var resume = false { didSet { schedule() } }
         @Published var reference: RevisionRef? { didSet { schedule() } }
         @Published var pending: String?
+        /// The person stopped this request. It may only be checked for a receipt, never sent again.
+        @Published private(set) var stopped = false
         @Published var problem = ""
         @Published var invalid = Set<URL>()
         func checkFiles() {
@@ -120,6 +123,7 @@ extension Studio {
                 parent = r.parent
                 folder = r.folder
                 waitFor = r.waitFor
+                stopped = r.stopped == true && r.pending != nil
                 pasted.restore(files)
             }
         }
@@ -127,7 +131,7 @@ extension Studio {
             DraftShelf.Record(
                 key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
                 cursor: cursor, options: options, forkID: forkID, solo: solo, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
-                waitFor: waitFor)
+                waitFor: waitFor, stopped: stopped ? true : nil)
         }
         private var retired = false
         func retire() {
@@ -168,8 +172,15 @@ extension Studio {
                 }
             }
         }
+        func stopSending() {
+            guard let pending else { return }
+            stopped = true
+            save()
+            UploadControl.shared.cancel(pending)
+        }
         func cancelPending() {
             pending = nil
+            stopped = false
             waitFor = nil
             parent = nil
             folder = nil
@@ -191,6 +202,44 @@ extension Studio {
 }
 
 extension Studio {
+    private func receipt(_ key: String) async throws -> Submission.Receipt {
+        let post = post
+        return try await Task.detached {
+            try post(
+                Submission(
+                    text: "", profile: "balanced", format: "receipt", autoResume: false, files: [],
+                    preview: false, requestID: key), { _ in })
+        }.value
+    }
+    /// The request may have arrived just before the stop. Look for it, and never send it again.
+    private func settleStop(_ item: Draft, _ key: String) async -> String? {
+        do {
+            for last in [false, true] {
+                let result = try await receipt(key)
+                guard item.pending == key else { return nil }
+                if let id = result.id {
+                    item.clear()
+                    return id
+                }
+                guard result.state == "absent" else {
+                    item.problem = result.message
+                    return nil
+                }
+                if !last {
+                    // The last bytes may still be on their way.
+                    try? await Task.sleep(for: .seconds(1))
+                    guard item.pending == key else { return nil }
+                }
+            }
+            item.cancelPending()
+            item.checkFiles()
+            item.problem = tr("전송을 중지했습니다. 입력한 내용과 첨부는 그대로 있습니다.")
+        } catch {
+            guard item.pending == key else { return nil }
+            item.problem = error.localizedDescription
+        }
+        return nil
+    }
     func drain() async {
         guard !sending else { return }
         for item in Array(drafts.values) where item.pending != nil {
@@ -208,6 +257,7 @@ extension Studio {
     {
         guard let key = item.pending else { return nil }
         item.problem = ""
+        if item.stopped { return await settleStop(item, key) }
         if let mode = item.waitFor, mode != "files", let parent = item.parent {
             do {
                 var fields = [
@@ -263,12 +313,7 @@ extension Studio {
         }
         do {
             if probe {
-                let result = try await Task.detached {
-                    try Submission(
-                        text: "", profile: "balanced", format: "receipt", autoResume: false, files: [],
-                        preview: false, requestID: key
-                    ).send()
-                }.value
+                let result = try await receipt(key)
                 guard item.pending == key else { return nil }
                 if let id = result.id {
                     item.clear()
@@ -284,14 +329,21 @@ extension Studio {
                 text: item.text, profile: item.profile, format: item.solo == nil ? "auto" : "solo", autoResume: item.resume,
                 files: try Submission.read(item.files, stamps: item.stamps), preview: false, folderID: item.folder, parentID: item.parent,
                 requestID: key, reference: item.reference, permission: item.permission, options: item.options)
-            let result = try await Task.detached { try submission.send(progress: progress) }.value
+            if item.stopped { return await settleStop(item, key) }
+            uploading = item.key
+            defer { uploading = nil }
+            let post = post
+            let result = try await Task.detached { try post(submission, progress) }.value
             if let id = result.id {
                 item.clear()
                 return id
             }
+            guard item.pending == key else { return nil }
+            if item.stopped { return await settleStop(item, key) }
             if result.state != "pending" { item.cancelPending() }
             item.problem = result.message
         } catch {
+            if item.pending == key, item.stopped { return await settleStop(item, key) }
             item.checkFiles()
             item.problem = error.localizedDescription
         }

@@ -136,9 +136,10 @@ fn checked_sources(
         return Ok(Check::new("not run: isolated parser unavailable"));
     }
     if !tests.is_empty() && (s["source_index"].is_null() || pilot) {
-        let check = unit_tests(base, job, s, files, &tests, pilot)?;
+        let check = unit_tests(base, job, s, (files, original), &tests, pilot)?;
         // Functions for pytest are not unittest cases. Check at least the syntax then.
-        if check.verification != NO_TESTS {
+        // A pilot was asked for a unittest file, so nothing less counts there.
+        if pilot || check.verification != NO_TESTS {
             return Ok(check);
         }
     }
@@ -254,6 +255,40 @@ fn missing_package(files: &Files, output: &str) -> Option<String> {
     (!local(&first) && errors <= missing).then_some(first)
 }
 
+/// The project already used the package, or names it as a dependency.
+/// Anything else is more likely a module that was never written.
+fn declared(files: &Files, original: &Files, name: &str) -> bool {
+    let import = format!(r"(?m)^\s*(?:from|import)\s+{name}\b");
+    if original
+        .iter()
+        .any(|(p, body)| p.ends_with(".py") && matches_regex(&import, body))
+    {
+        return true;
+    }
+    let package = match name {
+        "bs4" => "beautifulsoup4",
+        "cv2" => "opencv",
+        "PIL" => "pillow",
+        "skimage" => "scikit-image",
+        "sklearn" => "scikit-learn",
+        _ => name,
+    };
+    let package = package.to_lowercase().replace('_', "-");
+    files.iter().any(|(p, body)| {
+        let file = leaf(p);
+        let lists = file.starts_with("requirements") && file.ends_with(".txt")
+            || matches!(
+                file,
+                "pyproject.toml" | "setup.cfg" | "setup.py" | "Pipfile"
+            );
+        lists
+            && body
+                .lines()
+                .map(|l| l.split('#').next().unwrap_or(""))
+                .any(|l| l.to_lowercase().replace('_', "-").contains(&package))
+    })
+}
+
 fn python_roots(base: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
     let venv = base.join("doc-runtime");
     let exe = venv.join("bin/python");
@@ -264,7 +299,7 @@ fn unit_tests(
     base: &Path,
     job: &Path,
     s: &Value,
-    files: &Files,
+    (files, original): (&Files, &Files),
     tests: &[&String],
     pilot: bool,
 ) -> Result<Check> {
@@ -348,9 +383,18 @@ fn unit_tests(
         }
         if output.code != Some(0) {
             if let Some(name) = missing_package(files, &joined) {
-                return Ok(Check::new(format!(
-                    "not run: Python package {name} is not installed"
-                )));
+                if declared(files, original, &name) {
+                    return Ok(Check::new(format!(
+                        "not run: Python package {name} is not installed"
+                    )));
+                }
+                return Ok(Check::failed(
+                    format!("failed: Python module {name} is missing"),
+                    json!([{"command":"unittest","exit":output.code,"excerpt":format!(
+                        "Create the module {name}, or list its package in requirements.txt if it is an outside package.\n{}",
+                        process::diagnostic(&joined)
+                    )}]),
+                ));
             }
             return Ok(Check::failed(
                 format!(
@@ -372,14 +416,15 @@ fn unit_tests(
         }
         count += total - skipped;
     }
-    if count == 0 && !pilot {
-        return Ok(Check::new(NO_TESTS));
+    Ok(Check::new(conclusion(count, pilot)))
+}
+
+fn conclusion(count: u64, pilot: bool) -> String {
+    match (count, pilot) {
+        (0, _) => NO_TESTS.into(),
+        (_, true) => "passed: 5/5 independent assertions plus candidate test suite".into(),
+        _ => format!("passed: Python unittest {count}건 통과 · 격리 실행"),
     }
-    Ok(Check::new(if pilot {
-        "passed: 5/5 independent assertions plus candidate test suite".into()
-    } else {
-        format!("passed: Python unittest {count}건 통과 · 격리 실행")
-    }))
 }
 
 /// A module that fails while it is set up also ran no tests, but that is a failure.
@@ -401,6 +446,53 @@ mod package_tests {
         assert!(nothing_to_run(Some(0), &format!("{ran}OK")));
         assert!(!nothing_to_run(Some(1), &format!("{ran}FAILED (errors=1)")));
         assert!(!nothing_to_run(Some(1), ran));
+    }
+
+    #[test]
+    fn a_pilot_without_unittest_cases_is_not_passed() {
+        assert_eq!(conclusion(0, true), NO_TESTS);
+        assert_eq!(conclusion(0, false), NO_TESTS);
+        assert!(conclusion(2, true).starts_with("passed:"));
+        assert!(conclusion(2, false).starts_with("passed:"));
+    }
+
+    #[test]
+    fn a_module_nobody_wrote_is_not_an_outside_package() {
+        let none = Files::new();
+        let row = |p: &str, body: &str| Files::from([(p.to_owned(), body.to_owned())]);
+        let new = row("app.py", "import helper\nimport numpy\n");
+        assert!(!declared(&new, &none, "helper"));
+        assert!(!declared(&new, &none, "numpy"));
+        assert!(declared(
+            &row("requirements.txt", "numpy>=2\n"),
+            &none,
+            "numpy"
+        ));
+        assert!(!declared(
+            &row("requirements.txt", "# helper\n"),
+            &none,
+            "helper"
+        ));
+        assert!(declared(
+            &row("pyproject.toml", "deps = ['Pillow']"),
+            &none,
+            "PIL"
+        ));
+        assert!(declared(
+            &row("requirements-dev.txt", "scikit-learn"),
+            &none,
+            "sklearn"
+        ));
+        assert!(declared(
+            &none,
+            &row("old.py", "from numpy import array"),
+            "numpy"
+        ));
+        assert!(!declared(
+            &none,
+            &row("old.py", "import numpy_extra"),
+            "numpy"
+        ));
     }
 
     #[test]

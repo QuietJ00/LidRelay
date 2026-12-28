@@ -232,6 +232,11 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     }
     @Published var loading = false
     @Published var sending = false
+    /// The draft whose request is being sent now. Checks for a receipt do not count.
+    @Published var uploading: String?
+    var post: @Sendable (Submission, @escaping @Sendable (Int) -> Void) throws -> Submission.Receipt = {
+        try $0.send(progress: $1)
+    }
     @Published var archived = false
     @Published var collapsed = Set<String>()
     @Published var search = ""

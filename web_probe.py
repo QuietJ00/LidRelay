@@ -71,7 +71,7 @@ LABEL = """e => (e.getAttribute('aria-label') || e.innerText || e.value || e.tit
   .trim().replace(/\\s+/g, ' ').slice(0, 40)"""
 FILL = """() => {
   let count = 0;
-  const samples = {email:'test' + '@example.com', url:'https://example.com', tel:'010-' + '0000-0000', date:'2026-01-15',
+  const samples = {email:'test@localhost', url:'https://example.com', tel:'202-555-0117', date:'2026-01-15',
                    time:'09:30', month:'2026-01', week:'2026-W03', 'datetime-local':'2026-01-15T09:30', color:'#336699'};
   for (const e of [...document.querySelectorAll('input, textarea, select')].slice(0, 40)) {
     if (e.disabled || e.readOnly || !e.getClientRects().length) continue;
@@ -383,7 +383,8 @@ def advance(context, page, step):
         exercise(page, [step])
     except TimeoutError:
         latest = context.pages[-1] if context.pages else page
-        if latest == page:
+        # An element that a new tab never had would count as hidden there.
+        if latest == page or "hidden" in step:
             raise
         # The step changed nothing on the old page, so it is safe to run it here.
         page = latest
@@ -464,7 +465,7 @@ def run(files, entry, steps, out, assets=None):
                             blocked.append(label)
                         served.append(label)
                         return route.fulfill(status=204)
-                    if local and route.request.method == "POST":
+                    if local and route.request.method == "POST" and route.request.is_navigation_request():
                         served.append(name)
                         # Needs a server. Keep the page as it is.
                         if "폼 전송(POST)" not in blocked:
@@ -472,6 +473,12 @@ def run(files, entry, steps, out, assets=None):
                         return route.fulfill(status=204)
                     if local and pages is not None and route.request.is_navigation_request():
                         pages.append(brief(name, 80))
+                    elif local and route.request.method != "GET":
+                        served.append(name)
+                        crippled = crippled or route.request.resource_type in ("script", "fetch", "xhr")
+                        label = f"서버 요청 {route.request.method} /{name[:60]}"
+                        if label not in blocked:
+                            blocked.append(label)
                     elif name != "favicon.ico":
                         missing.add(name[:80])
                         crippled = crippled or route.request.resource_type in ("script", "fetch", "xhr")
@@ -501,10 +508,17 @@ def run(files, entry, steps, out, assets=None):
                 route.fulfill(status=status, content_type=typ, body=data, headers=headers)
 
             context.route("**/*", serve)
+            def watch(page):
+                page.on("pageerror", lambda error: exceptions.append(brief(error)))
+                page.on("console", log)
+                page.set_default_timeout(STEP_TIMEOUT)
+
+            if pages is None:
+                # Steps can continue in a new tab, so its errors count too.
+                context.on("page", watch)
+                return context.new_page()
             page = context.new_page()
-            page.on("pageerror", lambda error: exceptions.append(brief(error)))
-            page.on("console", log)
-            page.set_default_timeout(STEP_TIMEOUT)
+            watch(page)
             return page
 
         for width, height in SCREENS:
@@ -526,7 +540,6 @@ def run(files, entry, steps, out, assets=None):
                 console_errors = []
                 page = connect(context, missing, console_errors, exceptions)
                 first = page
-                context.on("page", lambda extra: extra.set_default_timeout(STEP_TIMEOUT))
                 context.on("dialog", lambda dialog: dialog.accept("테스트" if dialog.type == "prompt" else None))
                 current_step = 0
                 WATCHDOG.progress(label)

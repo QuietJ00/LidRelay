@@ -948,3 +948,10 @@
 "저장하지 않은 변경 내용을 버릴까요?" = "Discard your unsaved changes?";
 "계속 편집" = "Keep Editing";
 "기존 소스 폴더 작업에서 누락된 자료만 보충합니다." = "Only files missing from the original source folder task are added.";
+"전송을 중지했습니다." = "Sending was stopped.";
+"전송을 중지했습니다. 입력한 내용과 첨부는 그대로 있습니다." = "Sending was stopped. Your text and attachments are still here.";
+"전송 중지 확인 중" = "Checking that sending stopped";
+"결과 폴더를 읽을 수 없습니다. 실행 Mac에서 이동 또는 삭제됐는지 확인하세요." = "The results folder cannot be read. Check whether it was moved or deleted on the worker Mac.";
+"결과 파일 %@개를 찾을 수 없습니다. 실행 Mac에서 이동 또는 삭제됐는지 확인하세요." = "Missing result files: %@. Check whether they were moved or deleted on the worker Mac.";
+"프로젝트 ZIP을 만들 수 없습니다. 결과 파일과 원본 기록을 확인하세요." = "The project ZIP could not be created. Check the result files and the original record.";
+"프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다." = "The project is over 1 GB, so a ZIP cannot be created.";

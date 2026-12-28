@@ -64,7 +64,8 @@ struct Submission: Encodable {
         header.append(try JSONEncoder().encode(self))
         header.append(10)
         let (data, problem) = fetch(
-            "submit", body: header,
+            // A receipt check must still run after the upload was stopped.
+            "submit", body: header, uploadKey: format == "receipt" ? nil : requestID,
             upload: { pipe in
                 let total = files.reduce(0) { $0 + $1.bytes }
                 var sent = 0
@@ -502,16 +503,16 @@ struct ComposeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             editor.disabled(draft.pending != nil || sending)
-            if sending && !files.isEmpty {
+            if model.uploading == draft.key && !files.isEmpty && !draft.stopped {
                 HStack {
                     Text("첨부 파일을 보내는 중입니다.").foregroundStyle(.secondary)
                     Spacer()
-                    Button("전송 중지") { UploadControl.shared.cancel() }
+                    Button("전송 중지") { draft.stopSending() }
                         .help("이미 접수된 작업은 목록에 남습니다.")
                 }.font(.caption).padding(.top, 6)
             } else if draft.pending != nil {
                 HStack {
-                    Text(draft.waitFor == "files" ? "작업 완료 후 연결 시 전송" : "접수 확인 대기 · 연결 시 재확인").foregroundStyle(
+                    Text(draft.stopped ? "전송 중지 확인 중" : draft.waitFor == "files" ? "작업 완료 후 연결 시 전송" : "접수 확인 대기 · 연결 시 재확인").foregroundStyle(
                         .secondary)
                     Spacer()
                     Button("대기 취소") { draft.cancelPending() }.help("이 기기의 재시도만 취소합니다. 이미 접수된 작업은 계속됩니다.")
