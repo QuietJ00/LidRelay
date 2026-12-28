@@ -365,6 +365,7 @@ func isolatedDraftRoot() throws -> URL {
     precondition(ok)
     print("PASS trash, draft move/discard, pending sends, conflicts and original files")
     try await checkStoppedUpload(attachment)
+    await checkSchedulesAndComparison()
 
     let stopped = Conversation(id: "job", thread: "thread", folder: "other", title: "Test",
         status: "interrupted", label: "", profile: "deep", pinned: false, archived: false, finished: false, time: 1)
@@ -485,4 +486,73 @@ private func reply(_ json: String) -> Submission.Receipt {
     precondition(Set(log.all) == ["receipt"] && reopened.pending == nil && reopened.text == "send this")
     reopened.clear()
     print("PASS stopped uploads are never sent again, also after a restart")
+}
+
+@MainActor func checkSchedulesAndComparison() async {
+    // Schedules: what the editor sends, and what it reads back.
+    func fields(_ rule: ScheduleRule) -> [String: Any] {
+        try! JSONSerialization.jsonObject(with: Data(try! rule.json().utf8)) as! [String: Any]
+    }
+    var rule = ScheduleRule()
+    rule.text = "Morning summary"
+    rule.date = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2027, month: 3, day: 4, hour: 7, minute: 5))!
+    precondition(fields(rule)["kind"] as? String == "days" && fields(rule)["days"] as? [Int] == Array(1...7))
+    precondition(fields(rule)["time"] as? String == "07:05" && fields(rule)["at"] == nil)
+    rule.rhythm = "once"
+    precondition(fields(rule)["at"] as? String == "2027-03-04T07:05" && fields(rule)["days"] == nil)
+    rule.rhythm = "hours"
+    rule.thread = "root"
+    rule.folder = "ignored"
+    precondition(fields(rule)["every"] as? Int == 6 && fields(rule)["folder"] as? String == "" && fields(rule)["thread"] as? String == "root")
+    rule.rhythm = "days"
+    rule.days = []
+    precondition(!rule.valid)
+    let reply = #"{"schedules":[{"id":"a","text":"T","profile":"deep","kind":"days","time":"09:30","days":[1,2,3,4,5],"next":1798504200,"enabled":true,"resume":false,"folder":"","now":null,"pending":null,"failures":0,"last":{"at":1798417800,"state":"skipped","detail":"x","run":null,"counted":null}}],"background":false,"offset":32400}"#
+    let parsed = try! JSONDecoder().decode(LibraryReply.self, from: Data(reply.utf8))
+    let restored = ScheduleRule(parsed.schedules![0])
+    precondition(restored.rhythm == "weekdays" && restored.id == "a" && restored.profile == "deep")
+    precondition(fields(restored)["time"] as? String == "09:30")
+    precondition(Schedule.moment(1798504200, offset: 32400).contains("30") && Schedule.moment(1798504200, offset: 0) != Schedule.moment(1798504200, offset: 32400))
+    let schedules = Schedules()
+    schedules.take(parsed)
+    precondition(schedules.items?.count == 1 && !schedules.background && schedules.error.isEmpty)
+    schedules.take(try! JSONDecoder().decode(LibraryReply.self, from: Data("{}".utf8)))
+    precondition(schedules.items?.count == 1 && !schedules.error.isEmpty, "An old runner must not look like an empty list")
+
+    // Comparison: one job per AI, a lost reply is looked up and never sent twice.
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let book = Comparisons(url), studio = Studio(), log = PostLog()
+    let draft = studio.draft
+    draft.text = "Which one?"
+    let choices = ["CLAUDE", "CODEX", "ANTIGRAVITY"].map { SoloChoice(provider: $0, model: "m", effort: "medium") }
+    precondition(studio.canCompare)
+    let one = await studio.compare([choices[0]], in: book)
+    precondition(one == nil)
+    studio.post = { submission, _ in
+        log.add(submission.format + (submission.options?.solo?.provider ?? ""))
+        precondition(submission.requestID != nil && submission.permission == .manual)
+        if submission.format == "receipt" { return try! JSONDecoder().decode(Submission.Receipt.self, from: Data(#"{"id":"job-CODEX","message":""}"#.utf8)) }
+        precondition(submission.parentID == nil && submission.options?.fork == false)
+        if submission.options?.solo?.provider == "CODEX" { throw Submission.Issue(detail: "lost") }
+        return try! JSONDecoder().decode(Submission.Receipt.self, from: Data("{\"id\":\"job-\(submission.options!.solo!.provider)\",\"message\":\"\"}".utf8))
+    }
+    let id = await studio.compare(choices, in: book)!
+    precondition(log.all == ["soloCLAUDE", "soloCODEX", "soloANTIGRAVITY"] && draft.text.isEmpty && !studio.sending)
+    var item = book.items.first { $0.id == id }!
+    precondition(item.entries.map(\.run) == ["job-CLAUDE", nil, "job-ANTIGRAVITY"] && item.entries[1].issue == "lost")
+    precondition(Set(item.entries.map(\.id)).count == 3)
+    await studio.recheck(item, in: book)
+    item = Comparisons(url).items.first { $0.id == id }!
+    precondition(item.entries[1].run == "job-CODEX" && item.entries[1].issue == nil && log.all.count == 4 && log.all.last == "receipt")
+    precondition(book.holding("job-CODEX")?.id == id && book.holding("other") == nil)
+    // Without a saved record nothing is sent, and the draft stays.
+    try! Data("{".utf8).write(to: url)
+    let damaged = Comparisons(url)
+    draft.text = "Keep me"
+    let refused = await studio.compare(choices, in: damaged)
+    precondition(refused == nil && log.all.count == 4 && draft.text == "Keep me" && !draft.problem.isEmpty)
+    precondition(try! Data(contentsOf: url) == Data("{".utf8))
+    draft.clear()
+    print("PASS schedules and answer comparison")
 }

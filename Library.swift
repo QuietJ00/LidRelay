@@ -151,6 +151,7 @@ struct EvidenceExcerpt: Decodable {
 }
 struct LibraryReply: Decodable {
     var history: ModelHistory?
+    var schedules: [Schedule]?, background: Bool?, offset: Int?
     var ok: Bool?
     var jobsPatch: RowPatch<Conversation>?
     var turnsPatch: RowPatch<Turn>?
@@ -242,6 +243,9 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     }
 
     @Published var queue: [WaitingItem] = []
+    @Published var scheduling: ScheduleSheet.Request?
+    /// The comparison on screen.
+    @Published var comparing: CompareSheet.Request?
     func cancelItem(_ item: WaitingItem) {
         guard let thread = selected else { return }
         Task {
@@ -830,6 +834,7 @@ struct StudioView: View {
     @PanelState private var searchBusy = false
     @PanelState private var onlyLook = false
     @ObservedObject private var solo = SoloCatalog.shared
+    @ObservedObject private var comparisons = Comparisons.shared
     @FocusState private var searching: Bool
     private func nameDialog(
         _ action: String, _ heading: String, _ key: String = "", _ thread: String = "", _ name: String = ""
@@ -912,6 +917,7 @@ struct StudioView: View {
         Divider()
         if c.finished { Button(c.archived ? "복원" : "보관") { model.archive(c, store: store) } }
         Button("작업 상세") { inspecting = c.job }
+        if let item = Comparisons.shared.holding(c.id) { Button("답변 비교 보기") { model.comparing = .init(id: item.id) } }
         Button("대화 내보내기…") { Task { await Transcript.export(c, model: model) } }
         if c.finished { Button("여기서 분기") { derive(c, branch: true) } }
         Button("요청 복제") { derive(c, branch: false) }
@@ -1080,6 +1086,15 @@ struct StudioView: View {
                     Spacer()
                     Text("⌘N").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 }.padding(.horizontal, 10).frame(height: 34).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button {
+                model.scheduling = .init(rule: nil)
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "clock").font(.system(size: 14)).frame(width: 17)
+                    Text("예약 작업").font(.system(size: 13, weight: .medium))
+                    Spacer()
+                }.padding(.horizontal, 10).frame(height: 30).contentShape(Rectangle())
             }.buttonStyle(.plain)
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13)).frame(width: 17)
@@ -1417,6 +1432,11 @@ struct StudioView: View {
                     Image(systemName: "slider.horizontal.3").frame(width: 24, height: 26)
                 }.named("프로젝트 지침, 자료 및 기억")
             }
+            if let run = model.current?.id, let item = comparisons.items.first(where: { $0.entries.contains { $0.run == run } }) {
+                Button { model.comparing = .init(id: item.id) } label: {
+                    Image(systemName: "rectangle.split.3x1").frame(width: 24, height: 26)
+                }.named("답변 비교 보기")
+            }
             if !left { UsageButton(store: store, compact: true) }
             if !preview.visible {
                 Button {
@@ -1611,6 +1631,8 @@ struct StudioView: View {
                     .onDisappear { Task { await model.refresh(quiet: true) } }
             }
             .sheet(item: $settings) { ProjectSpace(folder: $0) }
+            .sheet(item: $model.scheduling) { ScheduleSheet(model: model, start: $0.rule) }
+            .sheet(item: $model.comparing) { CompareSheet(id: $0.id, model: model, board: preview) }
             .sheet(item: $edit) { item in
                 RenameSheet(item: item) { name in
                     model.mutate(item.action, folder: item.key, thread: item.thread, name: name)

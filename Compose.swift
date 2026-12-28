@@ -264,6 +264,31 @@ struct ComposeView: View {
 
     private func submit() { _ = sendRequest(nil) }
 
+    @PanelState private var picking = false
+
+    private func scheduleRequest() {
+        var rule = ScheduleRule()
+        rule.text = text
+        rule.profile = draft.profile
+        rule.solo = draft.solo
+        rule.folder = model.folder
+        message = files.isEmpty ? "" : tr("첨부 파일은 예약에 포함되지 않습니다.")
+        model.scheduling = .init(rule: rule)
+    }
+
+    private func compareAnswers(_ choices: [SoloChoice]) {
+        picking = false
+        sending = true
+        message = ""
+        Task {
+            let id = await model.compare(choices)
+            sending = false
+            store.refreshAfterChange()
+            await model.refresh()
+            if let id { model.comparing = .init(id: id) }
+        }
+    }
+
     /// False keeps the reviewed plan open, because nothing was sent.
     private func sendRequest(_ reviewed: String?, options: WorkOptions? = nil) -> Bool {
         guard canSend else { return false }
@@ -427,6 +452,9 @@ struct ComposeView: View {
                         }
                         Divider()
                         TemplateMenu(templates: .shared, text: $draft.text) { message = $0 }
+                        Divider()
+                        Button("이 요청 예약…", action: scheduleRequest).disabled(text.isEmpty)
+                        Button("여러 AI 답변 비교…") { picking = true }.disabled(!model.canCompare)
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "paperclip").font(.system(size: 13, weight: .medium))
@@ -570,6 +598,15 @@ struct ComposeView: View {
                           (model.current?.id ?? "") == original.parent else { return false }
                     return sendRequest(request, options: config)
                 }
+            }
+            .sheet(isPresented: $picking) {
+                let providers = soloCatalog.providers
+                ComparePicker(providers: providers,
+                              initial: Dictionary(uniqueKeysWithValues: providers.compactMap { p in soloCatalog.initial(p).map { (p, $0) } }),
+                              choices: { soloCatalog.choices($0) }, title: { CompareSheet.title($0, soloCatalog) },
+                              files: files.count, cancel: { picking = false }, send: compareAnswers)
+                    .id(providers)
+                    .task { await soloCatalog.load() }
             }
             .onChange(of:soloCatalog.preferred, initial:true) { _, value in
                 if model.selected == nil, !draft.hasContent, draft.pending == nil, draft.solo != value {

@@ -82,6 +82,34 @@ extension View {
         }
         _ = render("history", ModelHistoryView(history: ModelHistory(days: 30, runs: 40, skipped: 1, truncated: false, models: rows))
             .frame(width: 624), width: 624, height: 220, keys: [])
+        let solo = [SoloChoice(provider: "CLAUDE", model: "opus", effort: "high"), SoloChoice(provider: "CODEX", model: "gpt-6-sol", effort: "medium"),
+                    SoloChoice(provider: "ANTIGRAVITY", model: "gemini-4-neon-high", effort: "high")]
+        let long = "Summarize yesterday's changes in every project and list the open questions that need a decision"
+        for rhythm in ["days", "hours", "once"] {
+            var rule = ScheduleRule()
+            rule.text = long
+            rule.rhythm = rhythm
+            let editor = ScheduleEditor(rule: rule, folders: [ProjectFolder(id: "f", name: "Project with a rather long name for a menu")],
+                                        thread: "t", threadTitle: long, otherZone: true, busy: false, error: "Example error", cancel: {}, save: { _ in })
+            _ = render("schedule-\(rhythm)", editor.padding(20).frame(width: 580), width: 580, height: 520, keys: [])
+        }
+        let stopped = Schedule.Last(at: 1798417800, state: "skipped", detail: "세 번 연속 실패해 예약을 멈췄습니다. 원인을 확인한 뒤 다시 켜세요.", run: "r")
+        let planned = [Schedule(id: "a", text: long, profile: "deep", kind: "days", time: "09:30", days: [1, 3, 5], next: 1798504200, enabled: true,
+                                folder: "", solo: solo[0], last: .init(at: 1798417800, state: "sent", detail: nil, run: "r")),
+                       Schedule(id: "b", text: "Short", profile: "smart", kind: "hours", every: 6, enabled: false, folder: "f", last: stopped)]
+        _ = render("schedules", ScheduleList(items: planned, offset: 32400, busy: false, folderName: { $0.isEmpty ? tr("일반") : "Project" }, act: { _, _ in })
+            .frame(width: 540, height: 240), width: 540, height: 240, keys: [])
+        _ = render("compare-pick", ComparePicker(providers: solo.map(\.provider), initial: Dictionary(uniqueKeysWithValues: solo.map { ($0.provider, $0) }),
+                                                 choices: { p in solo.filter { $0.provider == p } }, title: { SoloChoice.title($0.family) + " · " + $0.effort },
+                                                 files: 2, cancel: {}, send: { _ in }), width: 460, height: 360, keys: [])
+        let answers = zip(solo, ["A plain first answer that wraps over several lines in a narrow column.", "", ""]).enumerated().map { i, pair in
+            CompareColumns.Column(entry: .init(id: "\(i)", solo: pair.0, run: i == 2 ? nil : "r\(i)", issue: i == 2 ? "접수 상태를 확인하세요." : nil),
+                job: i == 2 ? nil : Conversation(id: "r\(i)", thread: "r\(i)", folder: "", title: long, status: i == 0 ? "agent_done" : "running",
+                    label: i == 0 ? "답변 완료" : "실행 중", profile: "deep", pinned: false, archived: false, finished: i == 0, time: 1),
+                turn: i == 0 ? Turn(tokens: 12000, id: "r0", request: "", answer: pair.1, attachments: [], files: []) : nil)
+        }
+        _ = render("compare", CompareColumns(request: long, columns: answers, title: { SoloChoice.title($0.family) + " · " + $0.effort },
+                                             board: PreviewBoard(), open: { _ in }).padding(18).frame(width: 980, height: 420), width: 980, height: 420, keys: [])
         let panel = render("usage", Panel(s: store), width: 356, height: 360, keys: settings + columns)
         precondition(abs(panel["refresh"]!.midY - panel["settings"]!.midY) <= 1, "Menu toolbar alignment")
         for window in windows {
@@ -159,6 +187,8 @@ extension View {
             let panel = WorkPanel(run:run,model:model,feed:board.feed,board:board).frame(width:340,height:450)
             _ = render("screens-\(reason)",panel,width:340,height:450,keys:[])
         }
+        precondition(ended.screensTitle(ended:true) == "전달본과 다른 버전" && ended.screensTitle(ended:false) == "이전 버전 화면")
+        precondition(WorkFrame(attempt:"one",cycle:1,pages:[],proofs:["a"],writing:nil).screensTitle(ended:true) == "검사 화면")
         let decoded = try! JSONDecoder().decode(WorkFrame.self,from:Data(#"{"attempt":"one","cycle":1,"pages":[],"proofs":["a"]}"#.utf8))
         precondition(decoded.stale == nil && decoded.screens == nil)
         let retired = WorkFrame(attempt:"one",cycle:2,pages:[],proofs:[],writing:nil)

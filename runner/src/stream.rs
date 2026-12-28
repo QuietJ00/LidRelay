@@ -398,7 +398,10 @@ pub fn watch(base: &Path, id: &str, live: bool) -> Result<(), String> {
             if state["info"]["run_id"] != id {
                 break;
             }
-            if state["info"]["status"] != "running" || state["finished"] == true {
+            if state["info"]["status"] != "running"
+                || state["finished"] == true
+                || crate::liveness::worker_exited(&state, &path)
+            {
                 // The app asks once more when a job ends, so its last screens are not missed.
                 let last = work::frame(base, &state);
                 if live && sent != last {

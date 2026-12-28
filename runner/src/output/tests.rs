@@ -155,8 +155,12 @@ fn a_recovered_page_does_not_pass_newer_screens_off_as_its_own() {
     let page = f.results("changes/index.html");
     assert_eq!(std::fs::read(page).unwrap(), first.as_bytes());
     assert_eq!(s["screens_stale"], true);
-    same["artifact"]["sha"] = json!(sha(first.as_bytes()));
+    // A publication that stops halfway keeps the mark for the resumed run.
+    let mut halfway = same.clone();
     let files = Files::from([("index.html".into(), first.into())]);
+    assert!(store(&f.0, &mut halfway, "Page".into(), &files, false, true).is_err());
+    assert_eq!(halfway["screens_stale"], true);
+    same["artifact"]["sha"] = json!(sha(first.as_bytes()));
     let _ = store(&f.0, &mut same, "Page".into(), &files, false, true);
     assert!(same["screens_stale"].is_null());
 }

@@ -339,7 +339,13 @@ fn python_json(value: &Value) -> String {
     }
 }
 
-fn submit(base: &Path, parent: &str, folder: &str, row: &Value, send: bool) -> Reply<String> {
+pub(super) fn submit(
+    base: &Path,
+    parent: &str,
+    folder: &str,
+    row: &Value,
+    send: bool,
+) -> Reply<String> {
     let request = string(&row["request"]);
     let message = "접수 상태를 확인하세요.";
     if !request.is_empty() && !hex(request, 32) {

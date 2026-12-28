@@ -407,6 +407,7 @@ fn stamps(base: &Path, db: &Value, ids: &[String]) -> Object {
 }
 
 pub(super) fn sync(base: &Path, req: &Value) -> Reply<Value> {
+    schedule::nudge(base);
     let ids = state::run_ids(base).map_err(|_| PROJECT_ERROR)?;
     let db = discover(base, &ids)?;
     let stamps = stamps(base, &db, &ids);
@@ -950,6 +951,8 @@ fn revoke(base: &Path, req: &Value) -> Reply<Value> {
 pub(super) fn dispatch(base: &Path, req: &Value) -> Reply<Value> {
     match string(&req["action"]) {
         "enqueue" | "enqueueSolo" | "cancel" => studio::manage_queue(base, req),
+        "schedules" | "scheduleSave" | "scheduleRemove" | "schedulePause" | "scheduleResume"
+        | "scheduleRun" => schedule::api(base, req),
         "rate" => {
             let s = state::snapshot(base, string(&req["run"]))?;
             crate::routing::rate(base, &s, string(&req["vote"]))?;

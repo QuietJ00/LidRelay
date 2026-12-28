@@ -18,6 +18,11 @@ struct WorkFrame: Decodable, Equatable {
     var stale: Bool? = nil
     // Why there are no web screens: "off" or "missing".
     var screens: String? = nil
+    /// During a run old screens wait for new ones. Afterwards they can only differ from the
+    /// delivered file, and may even be newer than it.
+    func screensTitle(ended: Bool) -> LocalizedStringKey {
+        stale != true ? "검사 화면" : ended ? "전달본과 다른 버전" : "이전 버전 화면"
+    }
     var present: Bool { !pages.isEmpty || !proofs.isEmpty }
     /// The frame a finished job sends when the app asks once more.
     static func final(_ data: Data) -> WorkFrame? {
@@ -152,7 +157,7 @@ struct WorkPanel: View {
         }.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth:.infinity,alignment:.leading)
     }
-    @ViewBuilder private func draft(_ f: WorkFrame) -> some View {
+    @ViewBuilder private func draft(_ f: WorkFrame, ended: Bool = false) -> some View {
         let pinned = f.pages.firstIndex { $0.key == pageKey }
         let pictures = !f.proofs.isEmpty && (showProof || f.pages.isEmpty) && pinned == nil
         let retained = f.writing == true ? nil : feed.latestImageIndex(in:f.pages)
@@ -169,7 +174,7 @@ struct WorkPanel: View {
                         .accessibilityLabel(pictures ? "내용 보기" : "검사 화면")
                 }.help(pictures ? "내용 보기" : "검사 화면")
             }
-            Text(pictures ? (f.stale == true ? "이전 버전 화면" : "검사 화면") : f.writing == true ? "작성 중" : "진행본")
+            Text(pictures ? f.screensTitle(ended: ended) : f.writing == true ? "작성 중" : "진행본")
                 .fontWeight(.medium)
             Spacer()
             if count > 1 {
@@ -235,7 +240,7 @@ struct WorkPanel: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(events.isEmpty)
                 if !history, let last {
-                    draft(last)
+                    draft(last, ended: true)
                     Divider()
                 }
                 if showingDraft && !history, let frame = feed.latest {
