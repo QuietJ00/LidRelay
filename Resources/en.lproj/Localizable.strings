@@ -984,3 +984,7 @@
 "남음" = "Left";
 "진행 중인 작업 없음 · ⌘N으로 새 작업" = "No active tasks · ⌘N for a new task";
 "사용량 조회 대기 중 · 연결되면 표시됩니다" = "Waiting for usage · shown once connected";
+"격리 브라우저가 꺼져 있어 웹 화면을 표시하지 않습니다. 켜면 다음 작업부터 표시합니다." = "Web screens are hidden because the isolated browser is off. Turn it on to see them from the next task.";
+"실행기에 격리 브라우저가 없어 웹 화면을 표시할 수 없습니다." = "The runner has no isolated browser, so web screens cannot be shown.";
+"스킬 및 도구 열기" = "Open Skills and Tools";
+"이전 버전 화면" = "Earlier version";

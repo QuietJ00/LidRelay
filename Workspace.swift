@@ -14,7 +14,16 @@ struct WorkFrame: Decodable, Equatable {
     let proofs: [String]
     let writing: Bool?
     var slide: Data? = nil
+    // The images show an earlier version of the page.
+    var stale: Bool? = nil
+    // Why there are no web screens: "off" or "missing".
+    var screens: String? = nil
     var present: Bool { !pages.isEmpty || !proofs.isEmpty }
+    /// The frame a finished job sends when the app asks once more.
+    static func final(_ data: Data) -> WorkFrame? {
+        struct Line: Decodable { let workspace: WorkFrame? }
+        return data.split(separator: 10).compactMap { try? JSONDecoder().decode(Line.self, from: Data($0)).workspace }.last
+    }
 }
 
 // Ephemeral. A partial draft is never a file, a revision target or an answer.
@@ -31,6 +40,11 @@ struct WorkFrame: Decodable, Equatable {
     func image(for page: WorkFrame.Page) -> NSImage? {
         guard let (saved,data) = slides[page.key], saved == page else { return nil }
         return NSImage(data: data)
+    }
+    /// After a job ends, only its screens stay. The files are listed below them.
+    func lastScreens(run id: String, attempt: String?) -> WorkFrame? {
+        guard run == id, let latest, !latest.proofs.isEmpty, attempt == nil || attempt == latest.attempt else { return nil }
+        return WorkFrame(attempt: latest.attempt, cycle: latest.cycle, pages: [], proofs: latest.proofs, writing: nil, stale: latest.stale)
     }
     func clear() {
         slides.removeAll()
@@ -155,7 +169,7 @@ struct WorkPanel: View {
                         .accessibilityLabel(pictures ? "내용 보기" : "검사 화면")
                 }.help(pictures ? "내용 보기" : "검사 화면")
             }
-            Text(pictures ? "검사 화면" : f.writing == true ? "작성 중" : "진행본")
+            Text(pictures ? (f.stale == true ? "이전 버전 화면" : "검사 화면") : f.writing == true ? "작성 중" : "진행본")
                 .fontWeight(.medium)
             Spacer()
             if count > 1 {
@@ -187,6 +201,14 @@ struct WorkPanel: View {
                 DisclosureGroup("내용 보기") { content(item) }
             } else { content(item) }
         }
+        if let reason = f.screens, f.proofs.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(reason == "off" ? "격리 브라우저가 꺼져 있어 웹 화면을 표시하지 않습니다. 켜면 다음 작업부터 표시합니다."
+                                     : "실행기에 격리 브라우저가 없어 웹 화면을 표시할 수 없습니다.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if reason == "off" { Button("스킬 및 도구 열기") { SkillPreferences.shared.show() } }
+            }
+        }
     }
     var body: some View {
         let job = model.byID[run]
@@ -200,6 +222,7 @@ struct WorkPanel: View {
         let visible = history ? events : active
         let showingDraft = running && feed.run == run && feed.latest?.present == true &&
             (job?.attemptID == nil || job?.attemptID == feed.latest?.attempt)
+        let last = running || turn?.approval != nil ? nil : feed.lastScreens(run: run, attempt: job?.attemptID)
         let title = [job?.phase,job?.label].compactMap { $0 }.first { !$0.isEmpty } ?? "작업 과정"
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
@@ -211,6 +234,10 @@ struct WorkPanel: View {
                         Image(systemName:history ? "chevron.up":"chevron.down").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(events.isEmpty)
+                if !history, let last {
+                    draft(last)
+                    Divider()
+                }
                 if showingDraft && !history, let frame = feed.latest {
                     draft(frame)
                     Divider()
@@ -230,6 +257,13 @@ struct WorkPanel: View {
                     draft(f)
                 }
             }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+        }
+        // The live connection can close before the delivered version arrives.
+        .task(id: "\(run)-\(running)") {
+            guard !running, job != nil else { return }
+            let data = await Task.detached { fetch("stream \(run) live").0 }.value
+            guard !Task.isCancelled, model.current?.id == run, let frame = data.flatMap(WorkFrame.final) else { return }
+            _ = feed.receive(frame, run: run)
         }
     }
 }

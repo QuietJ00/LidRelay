@@ -136,6 +136,32 @@ fn rejection_preserves_only_digest_bound_draft() {
 }
 
 #[test]
+fn a_recovered_page_does_not_pass_newer_screens_off_as_its_own() {
+    let f = Fixture::new();
+    let (first, second) = ("<p>first page</p>", "<p>second page</p>");
+    std::fs::write(f.work("index.html"), first).unwrap();
+    let mut s = state();
+    let action = json!({"summary":"Page","files":["index.html"]});
+    reply(
+        "CODEX",
+        json!({"review_ok":false,"remaining":["Add a title"]}),
+    );
+    assert!(finish(&f.0, &mut s, &action).is_err());
+    // The second version was captured, then the budget ran out.
+    std::fs::write(f.work("index.html"), second).unwrap();
+    s["artifact"] = json!({"name":"index.html","sha":sha(second.as_bytes())});
+    let mut same = s.clone();
+    assert!(recover(&f.0, &mut s).unwrap());
+    let page = f.results("changes/index.html");
+    assert_eq!(std::fs::read(page).unwrap(), first.as_bytes());
+    assert_eq!(s["screens_stale"], true);
+    same["artifact"]["sha"] = json!(sha(first.as_bytes()));
+    let files = Files::from([("index.html".into(), first.into())]);
+    let _ = store(&f.0, &mut same, "Page".into(), &files, false, true);
+    assert!(same["screens_stale"].is_null());
+}
+
+#[test]
 fn direct_answer_review_and_unavailable_paths() {
     let f = Fixture::new();
     let mut s = state();

@@ -117,12 +117,12 @@ import AppKit
 import WebKit
 
 @MainActor func checkSeenResults() {
-    let saved = UserDefaults.standard.object(forKey: Studio.seenKey)
-    defer { UserDefaults.standard.set(saved, forKey: Studio.seenKey) }
-    UserDefaults.standard.removeObject(forKey: Studio.seenKey)
-    func job(_ id: String, _ status: String) -> Conversation {
+    let keys = [Studio.seenKey, Studio.oldSeenKey], saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+    defer { for (key, value) in zip(keys, saved) { UserDefaults.standard.set(value, forKey: key) } }
+    keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+    func job(_ id: String, _ status: String, _ attempt: String = "one") -> Conversation {
         Conversation(id: id, thread: id, folder: "", title: id, status: status, label: "", profile: "balanced",
-                     pinned: false, archived: false, finished: status != "awaiting_action", time: 1)
+                     pinned: false, archived: false, finished: status != "awaiting_action", time: 1, attemptID: attempt)
     }
     let model = Studio()
     model.selected = nil
@@ -137,6 +137,18 @@ import WebKit
     model.selected = nil
     model.jobs[0] = job("new", "tests_failed")
     precondition(model.needsLook(model.jobs[0]), "A new outcome of the same run is new again")
+    model.open(model.jobs[0], refreshNow: false)
+    precondition(!model.needsLook(model.jobs[0]))
+    model.selected = nil
+    model.jobs[0] = job("new", "tests_failed", "two")
+    precondition(model.needsLook(model.jobs[0]), "The same failure after a retry is new again")
+    // The list saved by 16.2.0 has no attempts. Seen results stay seen and unseen ones stay new.
+    UserDefaults.standard.removeObject(forKey: Studio.seenKey)
+    UserDefaults.standard.set(["old:review_required"], forKey: Studio.oldSeenKey)
+    let updated = Studio()
+    updated.selected = nil
+    updated.jobs = [job("old", "review_required"), job("new", "failed")]
+    precondition(!updated.needsLook(updated.jobs[0]) && updated.needsLook(updated.jobs[1]))
 }
 
 @MainActor func checkOfflineArtifact() async throws {

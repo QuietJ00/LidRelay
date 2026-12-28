@@ -414,6 +414,32 @@ fn agent_drafts_track_success_failure_and_deletion() {
 }
 
 #[test]
+fn previous_screens_stay_until_the_page_is_deleted() {
+    let f = Fixture::new();
+    let mut s = f.state("test");
+    let work = f.job.join("work");
+    let page = vec!["index.html".to_string()];
+    fs::write(work.join("index.html"), "<p>one</p>").unwrap();
+    refresh_artifacts(&f.base, &mut s, &work, &page, true).unwrap();
+    let rows = json!([["layout-a", "web-390-light.png", "a".repeat(64)]]);
+    s["artifact"] = json!({"name":"index.html"});
+    s["visual_samples"] = rows.clone();
+    // The browser is off in this fixture, so no new capture follows the edit.
+    fs::write(work.join("index.html"), "<p>two</p>").unwrap();
+    refresh_artifacts(&f.base, &mut s, &work, &page, true).unwrap();
+    assert!(
+        s["visual_samples"].is_null(),
+        "Reviews must not use old screens"
+    );
+    assert_eq!(s["shown_samples"]["rows"], rows);
+    refresh_artifacts(&f.base, &mut s, &work, &[], true).unwrap();
+    assert_eq!(s["shown_samples"]["rows"], rows);
+    fs::remove_file(work.join("index.html")).unwrap();
+    refresh_artifacts(&f.base, &mut s, &work, &page, true).unwrap();
+    assert!(s["shown_samples"].is_null());
+}
+
+#[test]
 fn standalone_preview_matches_exact_run_file_and_revision() {
     let f = Fixture::new();
     let mut s = f.state("html");
@@ -435,7 +461,7 @@ fn standalone_preview_matches_exact_run_file_and_revision() {
     s["artifact"]["run"] = json!(ID);
     fs::write(dir.join("screen.png"), b"changed").unwrap();
     assert_eq!(matches(&s, "report.html", source), 0);
-    crate::pipeline::render_artifact(&f.base, &mut s, "other.html", "test", None).unwrap();
+    crate::pipeline::render_artifact(&f.base, &mut s, "other.html", "test", None, false).unwrap();
     assert!(s["render_count"].is_null());
 }
 

@@ -115,7 +115,22 @@ fn entry_order(path: &str) -> (bool, usize, &str) {
     (side, path.matches('/').count(), path)
 }
 
+/// Why web screens cannot be captured: the setting is off, or the runtime is missing.
+pub(crate) fn screens_unavailable(base: &Path, s: &Value) -> Option<&'static str> {
+    if !browser_allowed(base, s) {
+        Some("off")
+    } else if !executable(&base.join("browser-runtime/bin/python")) {
+        Some("missing")
+    } else {
+        None
+    }
+}
+
 pub(crate) fn browser(base: &Path, s: &Value) -> bool {
+    screens_unavailable(base, s).is_none()
+}
+
+fn browser_allowed(base: &Path, s: &Value) -> bool {
     let settings = read_file(&base.join("capabilities.json"), 524_288)
         .ok()
         .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
@@ -125,11 +140,11 @@ pub(crate) fn browser(base: &Path, s: &Value) -> bool {
     let bound = s["capability_run"].is_string()
         && s["capability_run"] == s["info"]["run_id"]
         && s["capabilities"].is_object();
-    (if bound {
+    if bound {
         yes(&s["capabilities"]["browser"])
     } else {
         policy.is_some_and(|p| yes(&p["browser"]))
-    }) && executable(&base.join("browser-runtime/bin/python"))
+    }
 }
 
 fn probe(
@@ -262,7 +277,9 @@ pub(crate) fn proof(base: &Path, id: &str, sha: &str) -> Result<()> {
     if s["info"]["run_id"] != id {
         return Err("Wrong checkpoint".into());
     }
-    for row in list(&s["visual_samples"]).iter().take(12) {
+    // The previous screens stay readable while a new version is captured.
+    let shown = list(&s["shown_samples"]["rows"]).iter().take(12);
+    for row in list(&s["visual_samples"]).iter().take(12).chain(shown) {
         if row[2] != sha {
             continue;
         }
@@ -499,8 +516,17 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// Keep the last screens for display only. Reviews never read them.
+pub(crate) fn keep_shown(s: &mut Value, name: &str) {
+    if !list(&s["visual_samples"]).is_empty() {
+        s["shown_samples"] = json!({"name":name,"rows":s["visual_samples"]});
+    }
+}
+
 pub(super) fn layout(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     remove(s, "visual_samples");
+    // Later edits change the files, not this digest, so the display can tell old screens.
+    s["sampled_files"] = json!(digest_json(&s["files"]));
     remove(&mut s["info"], "layout");
     let mut formats = Vec::new();
     let dir;
@@ -760,6 +786,21 @@ fn normalize_steps(raw: &str) -> Option<String> {
     Some(json!({"steps":steps}).to_string())
 }
 
+/// The first three versions are captured at once. Later ones wait, because each
+/// capture takes several seconds of the job. The delivered version never waits and has
+/// its own allowance, so the last screens match the result.
+fn capture_due(s: &Value, now: u64, delivery: bool) -> bool {
+    let count = s["render_count"].as_u64().unwrap_or(0);
+    let last = s["render_time"].as_u64().unwrap_or(0);
+    count < 3 || count < 12 && now.saturating_sub(last) >= 45 || delivery && count < 16
+}
+
+fn unix_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs())
+}
+
 // Only the dedicated, opted-in offline browser may open an agent artifact.
 pub(crate) fn render_artifact(
     base: &Path,
@@ -767,9 +808,10 @@ pub(crate) fn render_artifact(
     name: &str,
     source: &str,
     steps: Option<String>,
+    delivery: bool,
 ) -> Result<()> {
     let hash = digest(source.as_bytes());
-    if s["render_count"].as_u64().unwrap_or(0) >= 3
+    if !capture_due(s, unix_time(), delivery)
         || source.len() > 2 * 1024 * 1024
         || crate::stream::sensitive(source)
         || (s["artifact"]["run"] == s["info"]["run_id"]
@@ -785,6 +827,7 @@ pub(crate) fn render_artifact(
     }
     let job = base.join("runs").join(id);
     s["render_count"] = json!(s["render_count"].as_u64().unwrap_or(0) + 1);
+    s["render_time"] = json!(unix_time());
     crate::save(base, s)?;
     let dir = temp_dir(&job, "layout")?;
     let folder = folder_name(&dir)?;
@@ -849,6 +892,19 @@ pub(crate) fn artifact_images(job: &Path, s: &Value, name: &str, source: &[u8]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn later_versions_are_captured_with_a_pause_and_a_limit() {
+        let s = |count: u64| json!({"render_count":count,"render_time":1000});
+        assert!(capture_due(&json!({}), 0, false) && capture_due(&s(2), 1000, false));
+        assert!(!capture_due(&s(3), 1044, false) && capture_due(&s(3), 1045, false));
+        assert!(capture_due(&s(11), 2000, false) && !capture_due(&s(12), 9000, false));
+        // The delivered version is captured even right after an edit.
+        assert!(capture_due(&s(3), 1000, true) && capture_due(&s(12), 1000, true));
+        assert!(!capture_due(&s(16), 9000, true));
+        // A run resumed from 16.2.0 has a count and no time.
+        assert!(capture_due(&json!({"render_count":3}), 1000, false));
+    }
 
     #[test]
     fn wording_ideas_do_not_ask_for_another_round() {

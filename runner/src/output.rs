@@ -339,7 +339,7 @@ fn finish_candidate(base: &Path, s: &mut Value, action: &Value, mut summary: Str
     if s["kind"] == "agent" {
         if let Some((name, bytes)) = files.iter().find(|(name, _)| ext(name) == "html") {
             if let Ok(source) = std::str::from_utf8(bytes) {
-                let _ = crate::pipeline::render_artifact(base, s, name, source, None);
+                let _ = crate::pipeline::render_artifact(base, s, name, source, None, true);
                 crate::check(base, s)?;
             }
         }
@@ -470,6 +470,16 @@ fn store(
 ) -> Result<()> {
     let mut next = s.clone();
     next["finished"] = json!(true);
+    // A recovered draft can be older than the last captured page.
+    let pages: Vec<_> = files.iter().filter(|(n, _)| ext(n) == "html").collect();
+    let captured = pages
+        .iter()
+        .any(|(n, b)| s["artifact"]["name"] == **n && s["artifact"]["sha"] == sha(b));
+    if pages.is_empty() || captured {
+        remove(&mut next, "screens_stale");
+    } else {
+        next["screens_stale"] = json!(true);
+    }
     let display_count = rows(&next["steps"]).len();
     let info = &mut next["info"];
     if info["visual_review"]["state"] == "unavailable" {

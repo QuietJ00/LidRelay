@@ -23,7 +23,9 @@ pub(crate) fn patched_slide(files: &Value, answer: &Value) -> Option<Value> {
 pub(crate) use document::{slide_preview, working_folder};
 mod phase;
 mod platform;
-pub(crate) use platform::{artifact_images, browser, proof, render_artifact};
+pub(crate) use platform::{
+    artifact_images, browser, keep_shown, proof, render_artifact, screens_unavailable,
+};
 mod process;
 mod verify;
 mod web;
@@ -188,6 +190,7 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
         }
         next["verification_log"] = selected["verification_log"].clone();
     }
+    delivered_screens(&mut next, &selected, retained);
     let verification = str_at(&next["info"]["verification"]);
     let visual_delivered = list(&next["info"]["references"]["visuals"]).is_empty()
         || list(&next["info"]["stages"])
@@ -223,6 +226,29 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     publish(base, job, &mut next, selected)?;
     *s = next;
     Ok(())
+}
+
+/// An earlier candidate may be delivered. Show its screens, not those of the last attempt.
+/// `visual_samples` stays with the last attempt, because a resumed review reads it.
+fn delivered_screens(next: &mut Value, selected: &Value, retained: bool) {
+    if retained {
+        next["shown_samples"] =
+            json!({"name":"","delivered":true,"rows":list(&selected["visual_samples"])});
+    } else {
+        remove(next, "shown_samples");
+    }
+}
+
+#[test]
+fn a_retained_candidate_shows_its_own_screens() {
+    let mut next = json!({"visual_samples":["second"]});
+    delivered_screens(&mut next, &json!({"visual_samples":["first"]}), true);
+    assert_eq!(next["shown_samples"]["rows"], json!(["first"]));
+    assert_eq!(next["visual_samples"], json!(["second"]));
+    delivered_screens(&mut next, &json!({}), true);
+    assert_eq!(next["shown_samples"]["rows"], json!([]));
+    delivered_screens(&mut next, &json!({}), false);
+    assert!(next["shown_samples"].is_null());
 }
 
 fn initialize(s: &mut Value) -> Result<()> {
@@ -340,7 +366,7 @@ fn leaf(path: &str) -> &str {
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-fn digest_json(v: &Value) -> String {
+pub(crate) fn digest_json(v: &Value) -> String {
     digest(v.to_string().as_bytes())
 }
 fn utc() -> String {
