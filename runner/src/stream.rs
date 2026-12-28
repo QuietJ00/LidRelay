@@ -399,9 +399,9 @@ pub fn watch(base: &Path, id: &str, live: bool) -> Result<(), String> {
                 break;
             }
             if state["info"]["status"] != "running" || state["finished"] == true {
-                // The last screens may have arrived together with the end of the job.
+                // The app asks once more when a job ends, so its last screens are not missed.
                 let last = work::frame(base, &state);
-                if live && !sent.is_null() && sent != last {
+                if live && sent != last {
                     let _ = writeln!(out, "{}", json!({"workspace":last}));
                     let _ = out.flush();
                 }

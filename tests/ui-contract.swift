@@ -144,7 +144,15 @@ extension View {
             let panel = WorkPanel(run:run,model:model,feed:board.feed,board:board).frame(width:CGFloat(w),height:450)
             _ = render("proof-\(w)",panel,width:CGFloat(w),height:450,keys:[])
         }
-        // The reason for a missing web screen, and the last screens after the job ended.
+        // The last screens after the job ended, from the frame that a finished job sends.
+        let ended = WorkFrame.final(Data("{\"replace\":\"\"}\n{\"workspace\":{\"attempt\":\"one\",\"cycle\":2,\"pages\":[],\"proofs\":[\"a\"],\"stale\":true}}\n".utf8))!
+        _ = board.feed.receive(ended,run:run)
+        let last = board.feed.lastScreens(run:run,attempt:"one")
+        precondition(last?.proofs == ["a"] && last?.stale == true)
+        precondition(board.feed.lastScreens(run:"other",attempt:"one") == nil)
+        precondition(board.feed.lastScreens(run:run,attempt:"two") == nil, "A retry never shows old screens")
+        precondition(WorkFrame.final(Data()) == nil)
+        // The reason for a missing web screen.
         let page = WorkFrame.Page(key:"index.html",name:"index.html",body:"496 B")
         for reason in ["off","missing"] {
             _ = board.feed.receive(WorkFrame(attempt:"one",cycle:2,pages:[page],proofs:[],writing:nil,screens:reason),run:run)

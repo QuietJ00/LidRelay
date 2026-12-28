@@ -5,7 +5,7 @@
 
 ## English
 
-**16.2.1 live web screens** · While a page is being changed, its previous screens stay visible and are marked as an earlier version. Later versions are captured too, up to 12 per task. The last screens stay after the task ends. The work panel says why when web screens are off. A task that fails again after a retry returns to the attention list.
+**16.2.1 live web screens** · While a page is being changed, its previous screens stay visible and are marked as an earlier version. Later versions are captured too, up to 12 per task, and so is the delivered page. The last screens stay after the task ends. For general tasks, the work panel says why when web screens are off. A task that fails again after a retry returns to the attention list.
 
 **16.2.0 status and next steps** · The sidebar separates running, needs review, failed and finished tasks, and can list only the ones to look at. A running task shows its current step and elapsed time. Retry a failed task as a new draft or with another AI. Requests to Antigravity are no longer passed as process arguments, which other users of that Mac could read. Solo mode adds Claude Fable and Codex fast mode. Update the app and the execution Mac together.
 
@@ -79,7 +79,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**16.2.1 실시간 웹 화면** · 페이지를 고치는 동안 이전 화면을 남겨 두고 이전 버전이라고 표시합니다. 뒤에 고친 버전도 작업당 12번까지 촬영합니다. 작업이 끝나도 마지막 화면이 남습니다. 웹 화면을 표시할 수 없으면 작업 현황에 이유를 표시합니다. 다시 시도한 작업이 또 실패하면 확인 필요에 다시 나타납니다.
+**16.2.1 실시간 웹 화면** · 페이지를 고치는 동안 이전 화면을 남겨 두고 이전 버전이라고 표시합니다. 뒤에 고친 버전도 작업당 12번까지, 전달하는 페이지는 따로 촬영합니다. 작업이 끝나도 마지막 화면이 남습니다. 일반 작업에서 웹 화면을 표시할 수 없으면 작업 현황에 이유를 표시합니다. 다시 시도한 작업이 또 실패하면 확인 필요에 다시 나타납니다.
 
 **16.2.0 상태와 다음 행동** · 사이드바에서 진행 중, 확인 필요, 실패, 완료를 구분하고 확인할 작업만 모아 봅니다. 실행 중에는 현재 단계와 경과 시간을 표시합니다. 실패한 작업은 새 초안이나 다른 AI로 다시 시도할 수 있습니다. Antigravity에 보내는 요청은 더 이상 같은 Mac의 다른 사용자가 볼 수 있는 실행 인자로 전달하지 않습니다. 솔로 모드에 Claude Fable과 Codex 빠른 처리를 추가했습니다. 앱과 실행 Mac을 함께 업데이트하세요.
 

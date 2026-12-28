@@ -401,6 +401,11 @@ def test(binary, home, edition, key, index):
         final=snapshot()
         assert final['finished'] and final['attempt_id']!=attempt,final['info']
         assert '완료' in menu('projects',dict(action='timeline',thread=ident))['turns'][-1]['answer'],final['info']
+        with spawn('menu','stream',ident,'live') as ended:
+            out,err=ended.communicate(timeout=8)
+            assert ended.returncode==0,err
+            frame=json.loads(out.splitlines()[0])['workspace']
+            assert len(out.splitlines())==1 and frame['attempt']==final['attempt_id'],out
         with spawn('resume',ident,'--attempt',attempt) as stale:
             stale.communicate(timeout=5)
         assert (home/'calls').read_text().splitlines()==[key,key]

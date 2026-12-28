@@ -19,6 +19,11 @@ struct WorkFrame: Decodable, Equatable {
     // Why there are no web screens: "off" or "missing".
     var screens: String? = nil
     var present: Bool { !pages.isEmpty || !proofs.isEmpty }
+    /// The frame a finished job sends when the app asks once more.
+    static func final(_ data: Data) -> WorkFrame? {
+        struct Line: Decodable { let workspace: WorkFrame? }
+        return data.split(separator: 10).compactMap { try? JSONDecoder().decode(Line.self, from: Data($0)).workspace }.last
+    }
 }
 
 // Ephemeral. A partial draft is never a file, a revision target or an answer.
@@ -35,6 +40,11 @@ struct WorkFrame: Decodable, Equatable {
     func image(for page: WorkFrame.Page) -> NSImage? {
         guard let (saved,data) = slides[page.key], saved == page else { return nil }
         return NSImage(data: data)
+    }
+    /// After a job ends, only its screens stay. The files are listed below them.
+    func lastScreens(run id: String, attempt: String?) -> WorkFrame? {
+        guard run == id, let latest, !latest.proofs.isEmpty, attempt == nil || attempt == latest.attempt else { return nil }
+        return WorkFrame(attempt: latest.attempt, cycle: latest.cycle, pages: [], proofs: latest.proofs, writing: nil, stale: latest.stale)
     }
     func clear() {
         slides.removeAll()
@@ -212,9 +222,7 @@ struct WorkPanel: View {
         let visible = history ? events : active
         let showingDraft = running && feed.run == run && feed.latest?.present == true &&
             (job?.attemptID == nil || job?.attemptID == feed.latest?.attempt)
-        // After the job ends, its last screens stay next to the result files.
-        let lastScreens = !running && turn?.approval == nil && feed.run == run && feed.latest?.proofs.isEmpty == false &&
-            (job?.attemptID == nil || job?.attemptID == feed.latest?.attempt)
+        let last = running || turn?.approval != nil ? nil : feed.lastScreens(run: run, attempt: job?.attemptID)
         let title = [job?.phase,job?.label].compactMap { $0 }.first { !$0.isEmpty } ?? "작업 과정"
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
@@ -226,8 +234,8 @@ struct WorkPanel: View {
                         Image(systemName:history ? "chevron.up":"chevron.down").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(events.isEmpty)
-                if lastScreens && !history, let frame = feed.latest {
-                    draft(WorkFrame(attempt: frame.attempt, cycle: frame.cycle, pages: [], proofs: frame.proofs, writing: nil, stale: frame.stale))
+                if !history, let last {
+                    draft(last)
                     Divider()
                 }
                 if showingDraft && !history, let frame = feed.latest {
@@ -249,6 +257,13 @@ struct WorkPanel: View {
                     draft(f)
                 }
             }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+        }
+        // The live connection can close before the delivered version arrives.
+        .task(id: "\(run)-\(running)") {
+            guard !running, job != nil else { return }
+            let data = await Task.detached { fetch("stream \(run) live").0 }.value
+            guard !Task.isCancelled, model.current?.id == run, let frame = data.flatMap(WorkFrame.final) else { return }
+            _ = feed.receive(frame, run: run)
         }
     }
 }

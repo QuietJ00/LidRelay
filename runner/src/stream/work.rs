@@ -381,12 +381,18 @@ pub(super) fn snapshot(s: &Value) -> Value {
         }
     }
     // Until the new version is captured, the previous screens are shown as old.
-    let stale = s["visual_samples"].as_array().is_none_or(Vec::is_empty);
-    let samples = if stale {
+    let delivered = s["finished"] == true && s["shown_samples"]["delivered"] == true;
+    let missing = s["visual_samples"].as_array().is_none_or(Vec::is_empty);
+    let samples = if delivered || missing {
         &s["shown_samples"]["rows"]
     } else {
         &s["visual_samples"]
     };
+    // Project and document screens belong to the files that were checked.
+    let edited = s["sampled_files"]
+        .as_str()
+        .is_some_and(|d| d != crate::pipeline::digest_json(&s["files"]));
+    let stale = !delivered && (missing || edited || s["screens_stale"] == true);
     let proofs: Vec<_> = samples
         .as_array()
         .into_iter()
@@ -410,9 +416,10 @@ pub(super) fn frame(base: &Path, s: &Value) -> Value {
     let mut frame = snapshot(s);
     let web = frame["pages"].as_array().into_iter().flatten().any(|p| {
         let name = p["name"].as_str().unwrap_or_default().to_lowercase();
-        name.ends_with(".html") || name.ends_with(".htm")
+        name.ends_with(".html")
     });
-    if web && s["kind"] != "document" {
+    // A project run can show a static page without the browser and notes the rest itself.
+    if web && s["kind"] == "agent" {
         if let Some(reason) = crate::pipeline::screens_unavailable(base, s) {
             frame["screens"] = reason.into();
         }
@@ -515,6 +522,23 @@ mod tests {
         let v = snapshot(&s);
         assert_eq!((&v["proofs"], &v["stale"]), (&json!([b]), &Value::Null));
         assert!(snapshot(&json!({"kind":"agent"}))["stale"].is_null());
+        s["screens_stale"] = json!(true);
+        assert_eq!(snapshot(&s)["stale"], true);
+    }
+    #[test]
+    fn project_screens_follow_the_checked_and_delivered_files() {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let mut s = json!({"kind":"run","files":{"index.html":"one"},"original":{},
+            "visual_samples":[["d","n.png",a]]});
+        s["sampled_files"] = json!(crate::pipeline::digest_json(&s["files"]));
+        assert!(snapshot(&s)["stale"].is_null());
+        s["files"]["index.html"] = json!("two");
+        assert_eq!(snapshot(&s)["stale"], true);
+        // The earlier candidate is delivered, so its own screens are current.
+        s["shown_samples"] = json!({"name":"","delivered":true,"rows":[["d","n.png",b]]});
+        s["finished"] = json!(true);
+        let v = snapshot(&s);
+        assert_eq!((&v["proofs"], &v["stale"]), (&json!([b]), &Value::Null));
     }
     #[test]
     fn a_missing_web_screen_has_a_reason() {
@@ -525,6 +549,9 @@ mod tests {
         assert_eq!(frame(&base, &s)["screens"], "off");
         s["capabilities"]["browser"] = json!(true);
         assert_eq!(frame(&base, &s)["screens"], "missing");
+        s["kind"] = json!("run");
+        assert!(frame(&base, &s)["screens"].is_null());
+        s["kind"] = json!("agent");
         s["draft_files"][0]["name"] = json!("notes.md");
         assert!(frame(&base, &s)["screens"].is_null());
         fs::remove_dir_all(base).unwrap();

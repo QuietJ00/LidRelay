@@ -51,6 +51,7 @@ struct LiveAnswer: View {
                     guard !Task.isCancelled, line.utf8.count <= 400_000 else { return }
                     let frame = try JSONDecoder().decode(Frame.self, from: Data(line.utf8))
                     if let work = frame.workspace, model.current?.id == turn.id,
+                       model.current?.status == "running",
                        model.current?.attemptID == nil || model.current?.attemptID == work.attempt {
                         if board.feed.receive(work,run:turn.id), !board.visible,
                            !board.tabs.contains(where: { $0.liveRun == turn.id }) {

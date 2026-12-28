@@ -524,18 +524,9 @@ pub(crate) fn keep_shown(s: &mut Value, name: &str) {
 }
 
 pub(super) fn layout(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
-    if s["kind"] == "run" {
-        keep_shown(s, "");
-    }
-    let result = render_layout(base, job, s);
-    if result.is_ok() && list(&s["visual_samples"]).is_empty() {
-        remove(s, "shown_samples");
-    }
-    result
-}
-
-fn render_layout(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     remove(s, "visual_samples");
+    // Later edits change the files, not this digest, so the display can tell old screens.
+    s["sampled_files"] = json!(digest_json(&s["files"]));
     remove(&mut s["info"], "layout");
     let mut formats = Vec::new();
     let dir;

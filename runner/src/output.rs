@@ -470,6 +470,16 @@ fn store(
 ) -> Result<()> {
     let mut next = s.clone();
     next["finished"] = json!(true);
+    // A recovered draft can be older than the last captured page.
+    let pages: Vec<_> = files.iter().filter(|(n, _)| ext(n) == "html").collect();
+    let captured = pages
+        .iter()
+        .any(|(n, b)| s["artifact"]["name"] == **n && s["artifact"]["sha"] == sha(b));
+    if pages.is_empty() || captured {
+        remove(&mut next, "screens_stale");
+    } else {
+        next["screens_stale"] = json!(true);
+    }
     let display_count = rows(&next["steps"]).len();
     let info = &mut next["info"];
     if info["visual_review"]["state"] == "unavailable" {
