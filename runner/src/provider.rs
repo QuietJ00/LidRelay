@@ -934,8 +934,55 @@ printf '%s\n' "$$" > ../../child-pid
             .join(format!("lr-stream-test-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let s = json!({"attempt_id":"00000000000000000000000000000000"});
-        let result=Request{base:&root,state:&s,provider:&key,model:"default",effort:"low",prompt:r#"No tools. Respond only with this exact JSON: {"tool":"answer","summary":"OK"}"#,images:&[],tag:"agent-1",timeout:65,maximum:65,options:Options::default()}.send(&exe,&root,&mut Value::Null);
+        let send = |prompt: &str, images: &[String], tag: &str, options| {
+            Request {
+                base: &root,
+                state: &s,
+                provider: &key,
+                model: "default",
+                effort: "low",
+                prompt,
+                images,
+                tag,
+                timeout: 65,
+                maximum: 65,
+                options,
+            }
+            .send(&exe, &root, &mut Value::Null)
+        };
+        let plain = send(
+            r#"No tools. Respond only with this exact JSON: {"tool":"answer","summary":"OK"}"#,
+            &[],
+            "agent-1",
+            Options::default(),
+        );
+        let shape = schema(json!({"steps":{"type":"array","items":{"type":"string"}}}));
+        let options = Options {
+            schema: Some(&shape),
+            fast: key == "CODEX",
+            ..Default::default()
+        };
+        let shaped = send(
+            r#"No tools. Return JSON {"steps":["boil","pour"]}."#,
+            &[],
+            "plan-1",
+            options,
+        );
+        // An image whose color is not named in the request, from LIDRELAY_TEST_IMAGE.
+        let seen = std::env::var("LIDRELAY_TEST_IMAGE").ok().map(|image| {
+            send(
+                r#"Name the main color of the image in one English word. Return JSON {"summary":"color"}."#,
+                &[image],
+                "visual-1",
+                Options::default(),
+            )
+        });
         fs::remove_dir_all(root).unwrap();
-        assert_eq!(result.unwrap()["summary"], "OK");
+        assert_eq!(plain.unwrap()["summary"], "OK");
+        assert_eq!(shaped.unwrap()["steps"].as_array().unwrap().len(), 2);
+        if let Some(seen) = seen {
+            let color = seen.unwrap()["summary"].to_string().to_lowercase();
+            assert!(color.contains("green"), "{color}");
+        }
     }
 }
