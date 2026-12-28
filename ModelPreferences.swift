@@ -212,7 +212,7 @@ struct ModelEditor: View {
         let model = setting(key, path, 0)
         let effort = setting(key, path, 1)
         let options = models(key, path).map { id in
-            let title = key == "ANTIGRAVITY" ? solo.displayName(key, id) : id
+            let title = (key == "ANTIGRAVITY" || key == "CLAUDE") ? solo.displayName(key, id) : id
             return (id, id == "default" ? tr("CLI 기본 모델") : title)
         }
         let allowed = levels(key, model.wrappedValue)

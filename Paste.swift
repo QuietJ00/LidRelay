@@ -222,11 +222,14 @@ struct SourceFolder {
         let root = folder.resolvingSymlinksInPath().standardizedFileURL
         let keys: Set<URLResourceKey> = [.isPackageKey,.isDirectoryKey,.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey]
         var unreadable: String?
-        func path(_ url: URL) -> String {
-            String(url.standardizedFileURL.path.dropFirst(root.path.count+1)).precomposedStringWithCanonicalMapping
+        func path(_ url: URL) -> String? {
+            // The enumerator may spell a parent differently (/var and /private/var). Never resolve the item itself.
+            let full = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent(url.lastPathComponent).path
+            guard full.hasPrefix(root.path + "/") else { return nil }
+            return String(full.dropFirst(root.path.count+1)).precomposedStringWithCanonicalMapping
         }
         guard let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles], errorHandler: { url,_ in unreadable = path(url); return false })
+            options: [.skipsHiddenFiles], errorHandler: { url,_ in unreadable = path(url) ?? url.lastPathComponent; return false })
         else { throw SourceIssue.unreadable(folder.lastPathComponent) }
         var sources = [String:String](), size = 0, total = 0
         var omitted = [String](), media = [String:(url: URL, size: Int)]()
@@ -236,7 +239,7 @@ struct SourceFolder {
         for case let url as URL in items {
             let name = url.lastPathComponent
             let info = try url.resourceValues(forKeys: keys)
-            let relative = path(url)
+            guard let relative = path(url) else { throw SourceIssue.changed(name) }
             let ext = url.pathExtension.lowercased()
             func skip(_ reason: String) { omit(relative, reason); if info.isDirectory == true { items.skipDescendants() } }
             if info.isSymbolicLink == true { skip("링크"); continue }
@@ -277,7 +280,7 @@ struct SourceFolder {
             guard size <= 12*1024*1024 else { throw SourceIssue.sources }
             let text = String(decoding: bytes, as: UTF8.self)
             guard text.utf8.elementsEqual(bytes), !bytes.contains(0) else { omit(relative, "UTF-8 텍스트가 아님"); continue }
-            guard text.range(of:#"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?<![A-Za-z0-9])sk-(proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"#,options:.regularExpression) == nil else { throw SourceIssue.secret(relative) }
+            guard text.range(of:#"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?<![A-Za-z0-9])sk-|(?:\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"#,options:.regularExpression) == nil else { throw SourceIssue.secret(relative) }
             sources[relative] = text
         }
         if let unreadable { throw SourceIssue.unreadable(unreadable) }

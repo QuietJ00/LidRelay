@@ -629,6 +629,20 @@ fn job_that_never_started_can_be_resumed() {
     assert_eq!(row["status"], "interrupted");
     assert_eq!(row["resumable"], true);
     assert_eq!(row["attemptID"].as_str().unwrap().len(), 32);
+    f.job(SECOND, "agent_done", true);
+    f.project(json!({"action":"list"}));
+    for id in [ID, SECOND] {
+        assert_eq!(
+            f.project(json!({"action":"trash","thread":id,"head":id}))["ok"],
+            true
+        );
+    }
+    let list = f.project(json!({"action":"list"}));
+    assert_eq!(
+        f.project(json!({"action":"emptyTrash","stamp":list["trashStamp"]}))["ok"],
+        true
+    );
+    assert!(!f.dir(ID).exists() && !f.dir(SECOND).exists());
 }
 
 #[test]

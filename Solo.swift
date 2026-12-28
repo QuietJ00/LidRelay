@@ -25,6 +25,13 @@ struct SoloChoice: Codable, Equatable {
 
     static func title(_ id: String) -> String {
         if id == "default" { return tr("CLI 기본값") }
+        if id.hasPrefix("claude-") {
+            let parts = id.split(separator: "-")
+            if parts.count >= 3, ["opus","sonnet","haiku","fable"].contains(parts[1]), parts.dropFirst(2).allSatisfy({ Int($0) != nil }) {
+                let version = parts.dropFirst(2).prefix { $0.count < 8 }.joined(separator: ".")
+                if !version.isEmpty { return parts[1].capitalized + " " + version }
+            }
+        }
         if id.hasPrefix("gemini-") || id.hasPrefix("claude-") {
             return id.replacingOccurrences(of: "-", with: " ").capitalized
         }
@@ -46,6 +53,7 @@ struct SoloChoice: Codable, Equatable {
 @MainActor final class SoloCatalog: ObservableObject {
     static let shared = SoloCatalog()
     private struct Reply: Decodable {
+        let claudeAliases: [String:String]?
         let geminiTitles: [String:String]?
         let installed: [String]
         let catalog: [String:[String:[String]]]
@@ -60,6 +68,7 @@ struct SoloChoice: Codable, Equatable {
     var known: Bool { reply != nil }
     var models: [String:[String:[String]]] { reply?.catalog ?? [:] }
     func displayName(_ provider: String, _ family: String) -> String {
+        if provider == "CLAUDE" { return SoloChoice.title(reply?.claudeAliases?[family] ?? family) }
         if provider == "ANTIGRAVITY", let title = reply?.geminiTitles?[family] { return title }
         return SoloChoice.title(family)
     }
@@ -277,7 +286,10 @@ struct ExecutionPicker: View {
             }.frame(maxWidth:width >= 520 ? 230 : 116, minHeight:26, alignment:.trailing).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(draft.pending != nil)
             .accessibilityLabel(tr("실행 방식") + " · " + label)
-            .help(draft.solo.map { $0.model + " · " + $0.effort } ?? tr("AI 및 모델"))
+            .help(draft.solo.map { catalog.displayName($0.provider, $0.family) + " · " + $0.effort } ?? tr("AI 및 모델"))
+            .task(id: draft.solo?.provider) {
+                if draft.solo?.provider == "CLAUDE" { await catalog.load() }
+            }
             .popover(isPresented:$open,arrowEdge:.bottom) {
                 VStack(alignment:.leading,spacing:13) {
                     HStack(spacing:10) {

@@ -95,7 +95,7 @@ def web_project_bundle(path, request=''):
         if not any(k.rpartition('/')[2]=='index.html' for k in sources):
             return None
         header=json.dumps(dict(sources=sources,assets=[[k,m.file_size] for k,m in assets],
-                               excluded=[x[-160:] for x in excluded[:100]]),ensure_ascii=False).encode()
+                               excluded=[x[-160:] for x in excluded]),ensure_ascii=False).encode()
         if len(header)>32*1024*1024 or len(header)+sum(m.file_size for _,m in assets)+5>MAX_BYTES:
             raise ValueError('프로젝트 ZIP이 너무 큽니다. 필요한 폴더만 압축해 첨부하세요.')
         dest=path.parent/'project.mp-source.txt'

@@ -13,7 +13,7 @@ const LOCKS: &str = "package-lock.json pnpm-lock.yaml yarn.lock";
 // The boundary is ASCII so a key directly after Hangul is still found.
 macro_rules! secret {
     () => {
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?-u:\b)|_)sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:(?:(?-u:\b)|_|\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2})sk-|sk-(?:proj-|ant-))[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{30,}"
     };
 }
 pub(crate) static SECRET: LazyLock<Regex> = LazyLock::new(|| Regex::new(secret!()).unwrap());
@@ -172,6 +172,8 @@ fn secret_prefix_does_not_match_inside_words() {
         format!("키는{key}"),
         format!("KEY_{key}"),
         format!("x={key}"),
+        format!("\\n{key}"),
+        format!("%3D{key}"),
     ] {
         assert!(SECRET.is_match(&text) && SECRET_BYTES.is_match(text.as_bytes()));
     }
