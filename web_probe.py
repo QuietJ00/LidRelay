@@ -37,6 +37,8 @@ LAYOUT = """() => {
 }"""
 
 
+# Milliseconds a requested step may take. A step that never works still fails.
+STEP_TIMEOUT = 5000
 # Watches for any observable reaction. Copying, printing, dialogs, storage,
 # scrolling and downloads count, so quiet but working controls are not flagged.
 WATCH = """() => {
@@ -487,7 +489,7 @@ def run(files, entry, steps, out, assets=None):
             page = context.new_page()
             page.on("pageerror", lambda error: exceptions.append(brief(error)))
             page.on("console", log)
-            page.set_default_timeout(5000 if assets else 1600)
+            page.set_default_timeout(STEP_TIMEOUT)
             return page
 
         for width, height in SCREENS:
@@ -509,7 +511,7 @@ def run(files, entry, steps, out, assets=None):
                 console_errors = []
                 page = connect(context, missing, console_errors, exceptions)
                 first = page
-                context.on("page", lambda extra: extra.set_default_timeout(1600))
+                context.on("page", lambda extra: extra.set_default_timeout(STEP_TIMEOUT))
                 context.on("dialog", lambda dialog: dialog.accept("테스트" if dialog.type == "prompt" else None))
                 current_step = 0
                 WATCHDOG.progress(label)

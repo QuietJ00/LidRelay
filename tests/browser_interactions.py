@@ -22,6 +22,9 @@ CASES = {
     "missing anchor": ({"index.html": "<a href='#none'>가격</a>"}, "index.html", [], "failed", "‘가격’ 연결 위치 없음", ""),
     "covered control": ({"index.html": "<button onclick=\"this.textContent='k'\">아래</button><div style='position:fixed;inset:0'></div>"},
                         "index.html", [], "failed", "‘아래’ 누를 수 없음", ""),
+    # A busy Mac can need seconds for the first click in a new browser.
+    "slow first response": ({"index.html": "<button id=b disabled onclick=\"o.textContent='됨'\">시작</button><p id=o></p><script>setTimeout(()=>b.disabled=false,2500)</script>"},
+                            "index.html", [{"click": "#b"}, {"text": "됨"}], "passed", "", ""),
     "malformed link": ({"index.html": "<a href='http://[bad'>고장</a><button onclick=\"this.textContent='k'\">확인</button>"},
                        "index.html", [], "failed", "‘잘못된 링크’ 연결 위치 없음", "버튼 1개"),
     "dialog open at the start": ({"index.html": "<button onclick=\"this.textContent='k'\">아래</button><div role=dialog style='position:fixed;inset:0;background:#fff'>쿠키 안내</div>"},
