@@ -112,7 +112,7 @@ pub(crate) fn solo_policy(solo: &Value) -> Result<Value> {
     if solo["effort"] != "default" {
         effort(&solo["effort"]).ok_or(ERROR)?;
     }
-    if key == "CLAUDE" && !matches!(id, "sonnet" | "opus" | "haiku") {
+    if key == "CLAUDE" && !matches!(id, "sonnet" | "opus" | "haiku" | "fable") {
         return Err(ERROR.into());
     }
     if key == "ANTIGRAVITY"
@@ -124,6 +124,9 @@ pub(crate) fn solo_policy(solo: &Value) -> Result<Value> {
                 .unwrap_or("default")
                 != solo["effort"])
     {
+        return Err(ERROR.into());
+    }
+    if !solo["fast"].is_null() && (key != "CODEX" || !solo["fast"].is_boolean()) {
         return Err(ERROR.into());
     }
     if crate::provider::tool(key).is_none() {
@@ -174,7 +177,7 @@ fn claude_aliases(home: &Path) -> Value {
 pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
     if request == json!({"solo":true}) {
         let keys = installed();
-        let (mut rows, titles) = std::thread::scope(|scope| {
+        let (mut rows, titles, fast) = std::thread::scope(|scope| {
             let models =
                 scope.spawn(|| catalog(s, keys.contains(&"CODEX"), keys.contains(&"ANTIGRAVITY")));
             let codex = keys.contains(&"CODEX").then(|| {
@@ -198,14 +201,16 @@ pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
                         serde_json::from_slice::<Value>(&data).ok()
                     })
                     .is_some_and(|v| v["loggedIn"] == false);
-            let (mut rows, titles) = models.join().unwrap_or_else(|_| (json!({}), Map::new()));
+            let (mut rows, titles, fast) = models
+                .join()
+                .unwrap_or_else(|_| (json!({}), Map::new(), json!([])));
             if keys.contains(&"CLAUDE") && !claude_off {
-                rows["CLAUDE"] = json!({"opus":["low","medium","high","max"],"sonnet":["low","medium","high"],"haiku":[]});
+                rows["CLAUDE"] = json!({"opus":["low","medium","high","max"],"sonnet":["low","medium","high"],"haiku":[],"fable":["low","medium","high"]});
             }
             if codex.is_some_and(|check| check.join().unwrap_or(false)) {
                 rows["CODEX"] = json!({});
             }
-            (rows, titles)
+            (rows, titles, fast)
         });
         if let Some(models) = rows["ANTIGRAVITY"].as_object_mut() {
             models.retain(|name, _| name.starts_with("gemini-"));
@@ -220,7 +225,7 @@ pub(super) fn api(s: &Settings, request: Value) -> Result<Value> {
             json!({})
         };
         return Ok(
-            json!({"installed":usable,"catalog":rows,"geminiTitles":titles,"claudeAliases":aliases}),
+            json!({"installed":usable,"catalog":rows,"geminiTitles":titles,"claudeAliases":aliases,"fastModels":fast}),
         );
     }
     if request == json!({"catalog":true}) {
@@ -269,6 +274,22 @@ fn codex_catalog(value: &Value) -> Map<String, Value> {
     rows
 }
 
+/// Codex models that offer the faster, higher-usage service tier.
+fn codex_fast(value: &Value) -> Vec<&str> {
+    value["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(100)
+        .filter(|item| {
+            item["serviceTiers"]
+                .as_array()
+                .is_some_and(|tiers| tiers.iter().any(|t| t["id"] == "priority"))
+        })
+        .filter_map(|item| item["model"].as_str().filter(|id| ID.is_match(id)))
+        .collect()
+}
+
 type Titles = Map<String, Value>;
 
 fn agy_catalog(text: &str) -> (Map<String, Value>, Titles) {
@@ -307,13 +328,13 @@ fn agy_catalog(text: &str) -> (Map<String, Value>, Titles) {
     (rows, titles)
 }
 
-fn catalog(s: &Settings, codex: bool, agy: bool) -> (Value, Titles) {
+fn catalog(s: &Settings, codex: bool, agy: bool) -> (Value, Titles, Value) {
     std::thread::scope(|scope| {
         let codex = codex.then(|| {
             scope.spawn(|| {
-                codex_catalog(
-                    &process::codex(s, "model/list", json!({"limit":100})).unwrap_or_default(),
-                )
+                let list =
+                    process::codex(s, "model/list", json!({"limit":100})).unwrap_or_default();
+                (codex_catalog(&list), json!(codex_fast(&list)))
             })
         });
         let agy = agy.then(|| {
@@ -328,8 +349,11 @@ fn catalog(s: &Settings, codex: bool, agy: bool) -> (Value, Titles) {
             })
         });
         let mut result = json!({});
+        let mut fast = json!([]);
         if let Some(thread) = codex {
-            result["CODEX"] = json!(thread.join().unwrap_or_default());
+            let (rows, tiers) = thread.join().unwrap_or_else(|_| (Map::new(), json!([])));
+            result["CODEX"] = json!(rows);
+            fast = tiers;
         }
         let mut titles = Map::new();
         if let Some(thread) = agy {
@@ -337,7 +361,7 @@ fn catalog(s: &Settings, codex: bool, agy: bool) -> (Value, Titles) {
             result["ANTIGRAVITY"] = json!(rows);
             titles = names;
         }
-        (result, titles)
+        (result, titles, fast)
     })
 }
 
@@ -474,7 +498,7 @@ pub(super) fn profile(s: &Settings, name: &str) -> Result<Value> {
     if !(codex || agy || claude) {
         return Ok(adaptive(&initial[name], &Value::Null));
     }
-    let (rows, _) = catalog(s, codex, agy);
+    let (rows, _, _) = catalog(s, codex, agy);
     let update = || -> Result<Value> {
         let _lock =
             storage::lock(&s.base.join("models.json.lock"), libc::LOCK_EX).map_err(|_| ERROR)?;
@@ -611,6 +635,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn fable_and_the_fast_tier_are_accepted_only_where_they_apply() {
+        // Without the CLI only the last check fails, and its message differs from ERROR.
+        let refused = |v: Value| solo_policy(&v).is_err_and(|e| e == ERROR);
+        assert!(!refused(
+            json!({"provider":"CLAUDE","model":"fable","effort":"high"})
+        ));
+        assert!(refused(
+            json!({"provider":"CLAUDE","model":"other","effort":"high"})
+        ));
+        assert!(!refused(
+            json!({"provider":"CODEX","model":"gpt-6-sol","effort":"low","fast":true})
+        ));
+        assert!(refused(
+            json!({"provider":"CODEX","model":"gpt-6-sol","effort":"low","fast":"yes"})
+        ));
+        assert!(refused(
+            json!({"provider":"CLAUDE","model":"opus","effort":"low","fast":true})
+        ));
+        let list = json!({"data":[{"model":"gpt-6-sol","serviceTiers":[{"id":"priority"}]},
+            {"model":"gpt-6-luna","serviceTiers":[]},{"model":"gpt-5"}]});
+        assert_eq!(codex_fast(&list), ["gpt-6-sol"]);
+    }
     #[test]
     fn concurrent_edits_and_symlink_are_rejected() {
         use std::os::unix::fs::symlink;

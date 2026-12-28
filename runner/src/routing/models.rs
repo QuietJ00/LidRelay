@@ -16,6 +16,7 @@ fn metered(
     images: &[String],
     tag: &str,
     timeout: u64,
+    _schema: Option<&Value>,
     _row: &mut Value,
 ) -> Result<Value, String> {
     invoke(
@@ -253,8 +254,14 @@ pub fn invoke_adaptive(
         prompt.to_owned()
     };
     check(base, s)?;
+    // The other stages return tool requests or files, which a strict schema cannot describe.
+    let shape = (row["stage"] == "답변 비교").then(|| {
+        crate::provider::schema(json!({"winner":{"type":"string","enum":["A","B","tie"]},
+            "reason":{"type":"string"},"escalate":{"type":"boolean"}}))
+    });
+    let shape = shape.as_ref();
     let first = metered(
-        base, s, provider, model, effort, &request, images, tag, timeout, row,
+        base, s, provider, model, effort, &request, images, tag, timeout, shape, row,
     );
     check(base, s)?;
     let escalate = |answer: &Value| {
@@ -329,6 +336,7 @@ pub fn invoke_adaptive(
         images,
         &promoted_tag,
         timeout,
+        shape,
         row,
     );
     check(base, s)?;

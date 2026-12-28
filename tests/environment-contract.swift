@@ -52,6 +52,23 @@ func checkEnvironmentContract() throws {
     precondition(SoloChoice.title("claude-opus-5-6") == "Opus 5.6")
     precondition(SoloChoice.title("claude-haiku-4-5-20251001") == "Haiku 4.5")
     precondition(SoloChoice.title("sonnet") == "Sonnet")
+    // Choices saved before 16.2 have no speed. Reading and writing them must not change them.
+    let old = #"{"provider":"CODEX","model":"gpt-6-sol","effort":"low"}"#
+    var speed = try JSONDecoder().decode(SoloChoice.self, from: Data(old.utf8))
+    precondition(speed.fast == nil && speed == speed.standard)
+    let written = String(decoding: try JSONEncoder().encode(speed), as: UTF8.self)
+    precondition(!written.contains("fast"))
+    speed.fast = true
+    precondition(speed != speed.standard && speed.standard.fast == nil)
+    // Every status that raises a notification also has a mark in the sidebar.
+    for status in ["verified", "agent_done", "ai_reviewed", "awaiting_action", "needs_user", "review_incomplete",
+                   "review_required", "tests_failed", "needs_fix", "failed", "interrupted", "agent_denied",
+                   "paused_quota", "waiting_reset"] {
+        precondition(JobAlerts.notice(status) != nil && ConversationState.mark(status) != nil, status)
+    }
+    precondition(ConversationState.mark("review_required")!.needsLook && !ConversationState.mark("verified")!.needsLook)
+    precondition(ConversationState.mark("unknown") == nil)
+    precondition(RunProgress.clock(-5) == "0:00" && RunProgress.clock(95) == "1:35" && RunProgress.clock(3661) == "1:01:01")
     func decode(_ json: String) throws -> LibraryReply {
         try JSONDecoder().decode(LibraryReply.self, from: Data(json.utf8))
     }
@@ -98,6 +115,29 @@ func checkEnvironmentContract() throws {
 
 import AppKit
 import WebKit
+
+@MainActor func checkSeenResults() {
+    let saved = UserDefaults.standard.object(forKey: Studio.seenKey)
+    defer { UserDefaults.standard.set(saved, forKey: Studio.seenKey) }
+    UserDefaults.standard.removeObject(forKey: Studio.seenKey)
+    func job(_ id: String, _ status: String) -> Conversation {
+        Conversation(id: id, thread: id, folder: "", title: id, status: status, label: "", profile: "balanced",
+                     pinned: false, archived: false, finished: status != "awaiting_action", time: 1)
+    }
+    let model = Studio()
+    model.selected = nil
+    // Results from before the update stay quiet. An open approval always asks.
+    model.jobs = [job("old", "review_required"), job("ask", "awaiting_action")]
+    precondition(!model.needsLook(model.jobs[0]) && model.needsLook(model.jobs[1]))
+    model.jobs = [job("new", "failed"), job("old", "review_required"), job("ask", "awaiting_action")]
+    precondition(model.needsLook(model.jobs[0]))
+    model.open(model.jobs[0], refreshNow: false)
+    precondition(!model.needsLook(model.jobs[0]), "Opening a result marks it as seen")
+    precondition(!Studio().needsLook(model.jobs[0]), "Seen results survive a restart")
+    model.selected = nil
+    model.jobs[0] = job("new", "tests_failed")
+    precondition(model.needsLook(model.jobs[0]), "A new outcome of the same run is new again")
+}
 
 @MainActor func checkOfflineArtifact() async throws {
     for draft in [false, true] { try await checkPreview(draft) }

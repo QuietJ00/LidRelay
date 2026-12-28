@@ -313,7 +313,41 @@ pub struct Request<'a> {
     pub tag: &'a str,
     pub timeout: u64,
     pub maximum: u64,
+    pub options: Options<'a>,
 }
+/// Per-call features that a provider may support. The default uses none.
+#[derive(Default, Clone, Copy)]
+pub struct Options<'a> {
+    pub schema: Option<&'a Value>,
+    pub fallback: Option<&'a str>,
+    pub fast: bool,
+}
+
+/// A strict object schema. Codex requires every property and rejects unknown ones.
+pub fn schema(fields: Value) -> Value {
+    let names: Vec<_> = fields
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, _)| k.clone())
+        .collect();
+    json!({"type":"object","properties":fields,"required":names,"additionalProperties":false})
+}
+pub fn summary_schema() -> Value {
+    schema(json!({"summary":{"type":"string"}}))
+}
+
+/// Used only while Claude reports the requested model as busy or unavailable.
+/// The CLI reports the model that answered, and the stage record shows that one.
+pub fn fallback(provider: &str, model: &str, solo: &Value) -> Option<&'static str> {
+    match (provider, model) {
+        _ if !solo.is_null() => None,
+        ("CLAUDE", "fable") => Some("opus"),
+        ("CLAUDE", "opus") => Some("sonnet"),
+        _ => None,
+    }
+}
+
 impl Request<'_> {
     pub fn send(&self, exe: &Path, job: &Path, receipt: &mut Value) -> Result<Value, String> {
         let Self {
@@ -327,6 +361,7 @@ impl Request<'_> {
             tag,
             timeout,
             maximum,
+            options,
         } = *self;
         if !tag
             .bytes()
@@ -373,6 +408,12 @@ impl Request<'_> {
                     "--verbose",
                     "--include-partial-messages",
                 ]);
+                if let Some(schema) = options.schema {
+                    cmd.args(["--json-schema", &schema.to_string()]);
+                }
+                if let Some(other) = options.fallback {
+                    cmd.args(["--fallback-model", other]);
+                }
             }
             "ANTIGRAVITY" => {
                 let policy = if images.is_empty() {
@@ -391,7 +432,18 @@ impl Request<'_> {
                     "--disable-slash-commands",
                     "--print-timeout",
                     "585s",
+                    "--input-format",
+                    "stream-json",
                 ]);
+                // agy repeats the whole turn for --json-schema, even after a valid reply.
+                // Its replies are checked on receipt instead.
+                let mut line = serde_json::to_vec(
+                    &json!({"event":"user","message":{"role":"user","content":request}}),
+                )
+                .map_err(|e| e.to_string())?;
+                line.push(b'\n');
+                message = Some(line);
+                cmd.stdin(Stdio::piped());
             }
             _ => return Err("지원하지 않는 제공자".into()),
         }
@@ -402,9 +454,9 @@ impl Request<'_> {
             if effort != "default" {
                 cmd.args(["--effort", effort]);
             }
-            cmd.args(["--output-format", "stream-json", "-p"]);
-            if message.is_none() {
-                cmd.arg(&request);
+            cmd.args(["--output-format", "stream-json"]);
+            if provider == "CLAUDE" {
+                cmd.arg("-p");
             }
         }
         crate::check(base, state)?;
@@ -503,7 +555,7 @@ impl Request<'_> {
             if let Some(stdin) = &mut input {
                 frame.clear();
                 decoder
-                    .rpc(&e, &mut frame, model, effort, &parts, &dir)
+                    .rpc(&e, &mut frame, model, effort, &parts, &dir, options)
                     .map_err(|e| classify(&e))?;
                 write_codex(stdin, &frame, base, state, deadline)?;
             }
@@ -628,6 +680,7 @@ mod tests {
             tag: "phase-1",
             timeout: seconds,
             maximum: seconds,
+            options: Options::default(),
         }
         .send(&exe, &job, &mut Value::Null);
         let time = start.elapsed();
@@ -657,6 +710,42 @@ mod tests {
         assert!(result.is_err());
         let (result, _) = call("cut", "CLAUDE", "printf '{\"type\":\"result\"'", 20);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn antigravity_reads_the_request_from_its_input_only() {
+        let event =
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"{\"summary\":\"ok\"}"}}"#;
+        // Fail when an argument holds the request, or the input is not one user message.
+        let script = format!(
+            "case \"$*\" in *xxxxxxxx*) echo 'leaked' >&2; exit 1 ;; esac\n\
+             case \"$*\" in *'--input-format stream-json'*) ;; *) exit 1 ;; esac\n\
+             IFS= read -r line\n\
+             case \"$line\" in *'\"event\":\"user\"'*) ;; *) exit 1 ;; esac\n\
+             [ ${{#line}} -gt 200000 ] || exit 1\n\
+             echo '{event}'"
+        );
+        let (result, _) = call("agy-input", "ANTIGRAVITY", &script, 20);
+        assert_eq!(result.unwrap()["summary"], "ok");
+    }
+
+    #[test]
+    fn a_structured_reply_is_used_and_strict_schemas_require_every_field() {
+        let event = r#"{"type":"result","is_error":false,"result":"done","structured_output":{"summary":"ok"}}"#;
+        let (result, _) = call("structured", "CLAUDE", &format!("echo '{event}'"), 20);
+        assert_eq!(result.unwrap()["summary"], "ok");
+        let s = schema(json!({"b":{"type":"string"},"a":{"type":"boolean"}}));
+        assert_eq!(s["required"].as_array().unwrap().len(), 2);
+        assert_eq!(s["additionalProperties"], false);
+    }
+
+    #[test]
+    fn a_fixed_model_never_falls_back() {
+        assert_eq!(fallback("CLAUDE", "opus", &Value::Null), Some("sonnet"));
+        assert_eq!(fallback("CLAUDE", "fable", &Value::Null), Some("opus"));
+        assert_eq!(fallback("CLAUDE", "sonnet", &Value::Null), None);
+        assert_eq!(fallback("CODEX", "opus", &Value::Null), None);
+        assert_eq!(fallback("CLAUDE", "opus", &json!({"model":"opus"})), None);
     }
 
     #[test]
@@ -795,6 +884,7 @@ printf '%s\n' "$$" > ../../child-pid
             tag: "agent-1",
             maximum: if stop { 30 } else { 10 },
             timeout: if stop { 30 } else { 10 },
+            options: Options::default(),
         }
         .send(&exe, &root.0, &mut Value::Null);
         let elapsed = start.elapsed();
@@ -844,8 +934,55 @@ printf '%s\n' "$$" > ../../child-pid
             .join(format!("lr-stream-test-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let s = json!({"attempt_id":"00000000000000000000000000000000"});
-        let result=Request{base:&root,state:&s,provider:&key,model:"default",effort:"low",prompt:r#"No tools. Respond only with this exact JSON: {"tool":"answer","summary":"OK"}"#,images:&[],tag:"agent-1",timeout:65,maximum:65}.send(&exe,&root,&mut Value::Null);
+        let send = |prompt: &str, images: &[String], tag: &str, options| {
+            Request {
+                base: &root,
+                state: &s,
+                provider: &key,
+                model: "default",
+                effort: "low",
+                prompt,
+                images,
+                tag,
+                timeout: 65,
+                maximum: 65,
+                options,
+            }
+            .send(&exe, &root, &mut Value::Null)
+        };
+        let plain = send(
+            r#"No tools. Respond only with this exact JSON: {"tool":"answer","summary":"OK"}"#,
+            &[],
+            "agent-1",
+            Options::default(),
+        );
+        let shape = schema(json!({"steps":{"type":"array","items":{"type":"string"}}}));
+        let options = Options {
+            schema: Some(&shape),
+            fast: key == "CODEX",
+            ..Default::default()
+        };
+        let shaped = send(
+            r#"No tools. Return JSON {"steps":["boil","pour"]}."#,
+            &[],
+            "plan-1",
+            options,
+        );
+        // An image whose color is not named in the request, from LIDRELAY_TEST_IMAGE.
+        let seen = std::env::var("LIDRELAY_TEST_IMAGE").ok().map(|image| {
+            send(
+                r#"Name the main color of the image in one English word. Return JSON {"summary":"color"}."#,
+                &[image],
+                "visual-1",
+                Options::default(),
+            )
+        });
         fs::remove_dir_all(root).unwrap();
-        assert_eq!(result.unwrap()["summary"], "OK");
+        assert_eq!(plain.unwrap()["summary"], "OK");
+        assert_eq!(shaped.unwrap()["steps"].as_array().unwrap().len(), 2);
+        if let Some(seen) = seen {
+            let color = seen.unwrap()["summary"].to_string().to_lowercase();
+            assert!(color.contains("green"), "{color}");
+        }
     }
 }

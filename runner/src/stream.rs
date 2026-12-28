@@ -189,6 +189,7 @@ impl Decoder {
             json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"lidrelay","version":env!("CARGO_PKG_VERSION")}}})
         )
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn rpc(
         &mut self,
         event: &Value,
@@ -197,6 +198,7 @@ impl Decoder {
         effort: &str,
         input: &Value,
         cwd: &Path,
+        options: crate::provider::Options,
     ) -> Result<(), String> {
         let send = |out: &mut dyn Write, v: Value| writeln!(out, "{v}").map_err(|e| e.to_string());
         if let Some(id) = event.get("id") {
@@ -220,6 +222,9 @@ impl Decoder {
                     if model != "default" {
                         p["model"] = model.into()
                     }
+                    if options.fast {
+                        p["serviceTier"] = "priority".into()
+                    }
                     send(out, json!({"id":2,"method":"thread/start","params":p}))?
                 }
                 Some(2) if self.thread.is_empty() => {
@@ -234,14 +239,14 @@ impl Decoder {
                         .filter(|s| !s.is_empty())
                         .ok_or("Missing thread")?
                         .to_owned();
-                    send(
-                        out,
-                        if effort == "default" {
-                            json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"input":input}})
-                        } else {
-                            json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"effort":effort,"input":input}})
-                        },
-                    )?
+                    let mut p = json!({"threadId":self.thread,"input":input});
+                    if effort != "default" {
+                        p["effort"] = effort.into()
+                    }
+                    if let Some(schema) = options.schema {
+                        p["outputSchema"] = schema.clone()
+                    }
+                    send(out, json!({"id":3,"method":"turn/start","params":p}))?
                 }
                 Some(3) => {
                     self.turn = result["turn"]["id"]
@@ -260,9 +265,18 @@ impl Decoder {
                 "stream_event" if e["event"]["delta"]["type"] == "text_delta" => {
                     Some((e["event"]["delta"]["text"].as_str()?, false))
                 }
+                // With a schema, Claude writes the reply as the input of its only tool.
+                "stream_event" if e["event"]["content_block"]["name"] == "StructuredOutput" => {
+                    Some(("", true))
+                }
+                "stream_event" if e["event"]["delta"]["type"] == "input_json_delta" => {
+                    Some((e["event"]["delta"]["partial_json"].as_str()?, false))
+                }
                 "result" => {
                     if e["is_error"] == true {
                         self.failure = Some(e["result"].to_string())
+                    } else if e["structured_output"].is_object() {
+                        self.done = Some(e["structured_output"].to_string())
                     } else {
                         self.done = e["result"].as_str().map(str::to_owned)
                     }
@@ -478,6 +492,50 @@ mod tests {
         }
     }
     #[test]
+    fn codex_receives_the_schema_and_tier_only_when_asked() {
+        let shape = json!({"type":"object"});
+        for on in [false, true] {
+            let options = crate::provider::Options {
+                schema: on.then_some(&shape),
+                fast: on,
+                ..Default::default()
+            };
+            let mut d = Decoder::default();
+            let mut out = Vec::new();
+            let ready = json!({"id":2,"result":{"sandbox":{"type":"readOnly","networkAccess":false},
+                "approvalPolicy":"never","thread":{"id":"t"}}});
+            for e in [json!({"id":1,"result":{}}), ready] {
+                d.rpc(
+                    &e,
+                    &mut out,
+                    "default",
+                    "low",
+                    &json!([]),
+                    Path::new("/"),
+                    options,
+                )
+                .unwrap();
+            }
+            let sent: Vec<Value> = std::str::from_utf8(&out)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(sent[1]["params"].get("serviceTier").is_some(), on);
+            assert_eq!(sent[1]["params"]["sandbox"], "read-only");
+            assert_eq!(sent[2]["params"].get("outputSchema").is_some(), on);
+            assert_eq!(sent[2]["params"]["effort"], "low");
+        }
+    }
+    #[test]
+    fn claude_structured_output_streams_like_text() {
+        let mut d = Decoder::default();
+        let start = json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"StructuredOutput"}}});
+        let part = json!({"type":"stream_event","event":{"delta":{"type":"input_json_delta","partial_json":"{\"summary\":\"안"}}});
+        assert_eq!(d.feed("CLAUDE", &start), Some(("", true)));
+        assert_eq!(d.feed("CLAUDE", &part), Some(("{\"summary\":\"안", false)));
+    }
+    #[test]
     fn work_units_from_three_cli_streams() {
         let cases: Vec<Value> =
             serde_json::from_str(include_str!("../tests/streams.json")).unwrap();
@@ -562,6 +620,7 @@ mod tests {
             "medium",
             &json!([]),
             Path::new("/"),
+            Default::default(),
         );
         assert!(result.is_err() && out.is_empty());
     }

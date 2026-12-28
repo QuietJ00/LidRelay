@@ -178,10 +178,10 @@ struct UsageButton:View {
             } else {
                 VStack(alignment:.leading,spacing:8){
                     HStack(spacing:6) {
-                        Text("사용량").font(.system(size:12,weight:.semibold))
+                        Text("남은 사용량").font(.system(size:12,weight:.semibold))
                         if store.busy.contains("usage") {ProgressView().controlSize(.mini)}
                         Spacer()
-                        Text(tr(keys.isEmpty ? "표시 설정" : stale ? "이전 기록":"잔여")).font(.system(size:11))
+                        if keys.isEmpty || stale {Text(tr(keys.isEmpty ? "표시 설정":"이전 기록")).font(.system(size:11))}
                         Image(systemName:"chevron.right").font(.system(size:9,weight:.semibold))
                     }.foregroundStyle(stale ? Color.orange:Color.secondary)
                     if !keys.isEmpty {figures}
@@ -233,7 +233,7 @@ struct UsageInspector:View {
             } else {
                 HStack(spacing:Col.gap) {
                     Text("서비스").frame(maxWidth:.infinity,alignment:.leading)
-                    Text("잔여").fixedSize()
+                    Text("남음").fixedSize()
                     Text("초기화").frame(width:Col.reset,alignment:.trailing)
                 }.font(.system(size:11,weight:.medium)).foregroundStyle(.secondary)
                 ForEach(groups.indices,id:\.self){i in UsageBlock(group:groups[i],compact:true)}

@@ -194,7 +194,7 @@ struct Panel: View {
                             Text(since("usage")).foregroundStyle(
                                 s.errors["usage"] != nil ? Color.orange : Color.secondary)
                             Spacer(minLength: 0)
-                            Text("잔여").fixedSize().accessibilityHidden(true)
+                            Text("남음").fixedSize().accessibilityHidden(true)
                                 #if ENVIRONMENT_CONTRACT
                                 .measureControl("remaining")
                                 #endif
@@ -204,7 +204,7 @@ struct Panel: View {
                                 #endif
                         }.font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
                         if usageGroups.isEmpty {
-                            Text("사용량 조회 대기 중").font(.system(size: 12)).foregroundStyle(.secondary)
+                            Text("사용량 조회 대기 중 · 연결되면 표시됩니다").font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         ForEach(usageGroups, id: \.title) { g in UsageBlock(group: g) }
                     }.fixedSize(horizontal: false, vertical: true)
@@ -248,7 +248,7 @@ struct Panel: View {
                 HStack(spacing: Col.gap) {
                     Image(systemName: "tray").font(.system(size: 11)).frame(width: Col.mark, height: 16)
                         .accessibilityHidden(true)
-                    Text(tr(s.last["jobs"] == nil ? "작업 조회 대기 중" : "진행 중인 작업 없음"))
+                    Text(tr(s.last["jobs"] == nil ? "작업 조회 대기 중" : "진행 중인 작업 없음 · ⌘N으로 새 작업"))
                 }.font(.system(size: 12)).foregroundStyle(.secondary)
             }
             if !ordered.isEmpty {

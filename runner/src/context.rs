@@ -75,6 +75,7 @@ fn debate(base: &Path, s: &mut Value) -> Result<(), String> {
                 &[],
                 &format!("{mode}-{key}"),
                 120,
+                Some(&crate::provider::summary_schema()),
                 &mut usage,
             );
             crate::meter::helper(s, &usage);

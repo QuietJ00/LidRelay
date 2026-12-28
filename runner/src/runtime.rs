@@ -20,6 +20,7 @@ pub fn metered(
     images: &[String],
     tag: &str,
     timeout: impl Into<routing::Budget>,
+    schema: Option<&Value>,
     row: &mut Value,
 ) -> Result<Value, String> {
     let solo = &s["model_policy"]["solo"];
@@ -52,6 +53,11 @@ pub fn metered(
         tag,
         timeout: budget.initial.min(maximum),
         maximum,
+        options: provider::Options {
+            schema,
+            fallback: provider::fallback(provider, model, solo),
+            fast: provider == "CODEX" && solo["fast"] == true,
+        },
     }
     .send(&exe, &job, &mut receipt);
     crate::meter::record(row, receipt);

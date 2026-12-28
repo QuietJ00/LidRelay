@@ -64,6 +64,12 @@ pub fn run(base: &Path) -> Result<(), String> {
     let first = policy["providers"][0].as_str().unwrap_or("AUTO");
     let mut providers = ["CLAUDE", "CODEX", "ANTIGRAVITY"];
     providers.sort_by_key(|k| *k != first);
+    let schema = if intent == "plan" {
+        let list = json!({"type":"array","items":{"type":"string"}});
+        provider::schema(json!({"steps":list,"questions":list}))
+    } else {
+        provider::summary_schema()
+    };
     req["preview_live"] = req["live"].clone();
     let dir = base.join(format!("plan-{}", nonce()?));
     fs::create_dir(&dir).map_err(|e| e.to_string())?;
@@ -87,6 +93,13 @@ pub fn run(base: &Path) -> Result<(), String> {
                 tag: key,
                 timeout: 600,
                 maximum: 600,
+                options: provider::Options {
+                    schema: Some(&schema),
+                    fallback: pair[0]
+                        .as_str()
+                        .and_then(|model| provider::fallback(key, model, &req["solo"])),
+                    fast: key == "CODEX" && req["solo"]["fast"] == true,
+                },
             };
             let Ok(reply) = query.send(&exe, &dir, &mut serde_json::Value::Null) else {
                 crate::check(base, &req)?;
