@@ -14,6 +14,10 @@ struct WorkFrame: Decodable, Equatable {
     let proofs: [String]
     let writing: Bool?
     var slide: Data? = nil
+    // The images show an earlier version of the page.
+    var stale: Bool? = nil
+    // Why there are no web screens: "off" or "missing".
+    var screens: String? = nil
     var present: Bool { !pages.isEmpty || !proofs.isEmpty }
 }
 
@@ -155,7 +159,7 @@ struct WorkPanel: View {
                         .accessibilityLabel(pictures ? "내용 보기" : "검사 화면")
                 }.help(pictures ? "내용 보기" : "검사 화면")
             }
-            Text(pictures ? "검사 화면" : f.writing == true ? "작성 중" : "진행본")
+            Text(pictures ? (f.stale == true ? "이전 버전 화면" : "검사 화면") : f.writing == true ? "작성 중" : "진행본")
                 .fontWeight(.medium)
             Spacer()
             if count > 1 {
@@ -187,6 +191,14 @@ struct WorkPanel: View {
                 DisclosureGroup("내용 보기") { content(item) }
             } else { content(item) }
         }
+        if let reason = f.screens, f.proofs.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(reason == "off" ? "격리 브라우저가 꺼져 있어 웹 화면을 표시하지 않습니다. 켜면 다음 작업부터 표시합니다."
+                                     : "실행기에 격리 브라우저가 없어 웹 화면을 표시할 수 없습니다.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if reason == "off" { Button("스킬 및 도구 열기") { SkillPreferences.shared.show() } }
+            }
+        }
     }
     var body: some View {
         let job = model.byID[run]
@@ -200,6 +212,9 @@ struct WorkPanel: View {
         let visible = history ? events : active
         let showingDraft = running && feed.run == run && feed.latest?.present == true &&
             (job?.attemptID == nil || job?.attemptID == feed.latest?.attempt)
+        // After the job ends, its last screens stay next to the result files.
+        let lastScreens = !running && turn?.approval == nil && feed.run == run && feed.latest?.proofs.isEmpty == false &&
+            (job?.attemptID == nil || job?.attemptID == feed.latest?.attempt)
         let title = [job?.phase,job?.label].compactMap { $0 }.first { !$0.isEmpty } ?? "작업 과정"
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
@@ -211,6 +226,10 @@ struct WorkPanel: View {
                         Image(systemName:history ? "chevron.up":"chevron.down").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(events.isEmpty)
+                if lastScreens && !history, let frame = feed.latest {
+                    draft(WorkFrame(attempt: frame.attempt, cycle: frame.cycle, pages: [], proofs: frame.proofs, writing: nil, stale: frame.stale))
+                    Divider()
+                }
                 if showingDraft && !history, let frame = feed.latest {
                     draft(frame)
                     Divider()

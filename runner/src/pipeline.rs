@@ -23,7 +23,9 @@ pub(crate) fn patched_slide(files: &Value, answer: &Value) -> Option<Value> {
 pub(crate) use document::{slide_preview, working_folder};
 mod phase;
 mod platform;
-pub(crate) use platform::{artifact_images, browser, proof, render_artifact};
+pub(crate) use platform::{
+    artifact_images, browser, keep_shown, proof, render_artifact, screens_unavailable,
+};
 mod process;
 mod verify;
 mod web;

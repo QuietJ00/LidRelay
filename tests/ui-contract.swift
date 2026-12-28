@@ -144,6 +144,15 @@ extension View {
             let panel = WorkPanel(run:run,model:model,feed:board.feed,board:board).frame(width:CGFloat(w),height:450)
             _ = render("proof-\(w)",panel,width:CGFloat(w),height:450,keys:[])
         }
+        // The reason for a missing web screen, and the last screens after the job ended.
+        let page = WorkFrame.Page(key:"index.html",name:"index.html",body:"496 B")
+        for reason in ["off","missing"] {
+            _ = board.feed.receive(WorkFrame(attempt:"one",cycle:2,pages:[page],proofs:[],writing:nil,screens:reason),run:run)
+            let panel = WorkPanel(run:run,model:model,feed:board.feed,board:board).frame(width:340,height:450)
+            _ = render("screens-\(reason)",panel,width:340,height:450,keys:[])
+        }
+        let decoded = try! JSONDecoder().decode(WorkFrame.self,from:Data(#"{"attempt":"one","cycle":1,"pages":[],"proofs":["a"]}"#.utf8))
+        precondition(decoded.stale == nil && decoded.screens == nil)
         let retired = WorkFrame(attempt:"one",cycle:2,pages:[],proofs:[],writing:nil)
         _ = board.feed.receive(retired,run:run)
         precondition(board.feed.latest == nil && board.feed.latestImageIndex(in:next.pages) == nil)

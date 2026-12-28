@@ -1027,8 +1027,15 @@ fn refresh_artifacts(
             && quality::recoverable_file(work, name).is_some()
     });
     if !pages.iter().any(|p| p["name"] == s["artifact"]["name"]) {
+        let name = text(&s["artifact"]["name"]).to_string();
+        crate::pipeline::keep_shown(s, &name);
         remove(s, "artifact");
         remove(s, "visual_samples");
+    }
+    // Never keep showing the screens of a deleted page.
+    let shown = text(&s["shown_samples"]["name"]).to_string();
+    if !output_path(&shown) || quality::recoverable_file(work, &shown).is_none() {
+        remove(s, "shown_samples");
     }
     let mut html = None;
     if ok {
@@ -1088,7 +1095,7 @@ fn refresh_artifacts(
             .then(|| read_bytes(&work.join(sidecar), 16384, true).ok())
             .flatten()
             .and_then(|b| String::from_utf8(b).ok());
-        let _ = crate::pipeline::render_artifact(base, s, name, &source, steps);
+        let _ = crate::pipeline::render_artifact(base, s, name, &source, steps, false);
         crate::check(base, s)?;
     }
     Ok(())

@@ -380,7 +380,14 @@ pub(super) fn snapshot(s: &Value) -> Value {
             }
         }
     }
-    let proofs: Vec<_> = s["visual_samples"]
+    // Until the new version is captured, the previous screens are shown as old.
+    let stale = s["visual_samples"].as_array().is_none_or(Vec::is_empty);
+    let samples = if stale {
+        &s["shown_samples"]["rows"]
+    } else {
+        &s["visual_samples"]
+    };
+    let proofs: Vec<_> = samples
         .as_array()
         .into_iter()
         .flatten()
@@ -390,7 +397,27 @@ pub(super) fn snapshot(s: &Value) -> Value {
                 .filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()))
         })
         .collect();
-    json!({"pages":rows,"proofs":proofs,"cycle":s["info"]["cycle"].as_u64().unwrap_or(1),"attempt":text(&s["attempt_id"],80)})
+    let stale = stale && !proofs.is_empty();
+    let mut frame = json!({"pages":rows,"proofs":proofs,"cycle":s["info"]["cycle"].as_u64().unwrap_or(1),"attempt":text(&s["attempt_id"],80)});
+    if stale {
+        frame["stale"] = true.into();
+    }
+    frame
+}
+
+/// The snapshot, plus the reason when a web page cannot be shown as a screen.
+pub(super) fn frame(base: &Path, s: &Value) -> Value {
+    let mut frame = snapshot(s);
+    let web = frame["pages"].as_array().into_iter().flatten().any(|p| {
+        let name = p["name"].as_str().unwrap_or_default().to_lowercase();
+        name.ends_with(".html") || name.ends_with(".htm")
+    });
+    if web && s["kind"] != "document" {
+        if let Some(reason) = crate::pipeline::screens_unavailable(base, s) {
+            frame["screens"] = reason.into();
+        }
+    }
+    frame
 }
 
 #[cfg(test)]
@@ -476,6 +503,31 @@ mod tests {
         assert!(
             sample.contains("fn new") && !sample.contains("unchanged") && !sample.contains("ghp_")
         );
+    }
+    #[test]
+    fn old_screens_are_marked_and_replaced() {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let mut s =
+            json!({"kind":"agent","shown_samples":{"name":"i.html","rows":[["d","n.png",a]]}});
+        let v = snapshot(&s);
+        assert_eq!((&v["proofs"], &v["stale"]), (&json!([a]), &json!(true)));
+        s["visual_samples"] = json!([["d", "n.png", b]]);
+        let v = snapshot(&s);
+        assert_eq!((&v["proofs"], &v["stale"]), (&json!([b]), &Value::Null));
+        assert!(snapshot(&json!({"kind":"agent"}))["stale"].is_null());
+    }
+    #[test]
+    fn a_missing_web_screen_has_a_reason() {
+        let base = std::env::temp_dir().join(format!("screens-{}", crate::nonce().unwrap()));
+        fs::create_dir(&base).unwrap();
+        let mut s = json!({"kind":"agent","info":{"run_id":"r"},"capability_run":"r","capabilities":{"browser":false},
+            "draft_run":"r","draft_files":[{"name":"index.html","body":"1 B"}]});
+        assert_eq!(frame(&base, &s)["screens"], "off");
+        s["capabilities"]["browser"] = json!(true);
+        assert_eq!(frame(&base, &s)["screens"], "missing");
+        s["draft_files"][0]["name"] = json!("notes.md");
+        assert!(frame(&base, &s)["screens"].is_null());
+        fs::remove_dir_all(base).unwrap();
     }
     #[test]
     fn bounded_rows() {

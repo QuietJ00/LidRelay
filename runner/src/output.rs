@@ -339,7 +339,7 @@ fn finish_candidate(base: &Path, s: &mut Value, action: &Value, mut summary: Str
     if s["kind"] == "agent" {
         if let Some((name, bytes)) = files.iter().find(|(name, _)| ext(name) == "html") {
             if let Ok(source) = std::str::from_utf8(bytes) {
-                let _ = crate::pipeline::render_artifact(base, s, name, source, None);
+                let _ = crate::pipeline::render_artifact(base, s, name, source, None, true);
                 crate::check(base, s)?;
             }
         }

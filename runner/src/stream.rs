@@ -395,14 +395,20 @@ pub fn watch(base: &Path, id: &str, live: bool) -> Result<(), String> {
         if last != Some(rev) {
             state = serde_json::from_slice(&fs::read(&path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
-            if state["info"]["run_id"] != id
-                || state["info"]["status"] != "running"
-                || state["finished"] == true
-            {
+            if state["info"]["run_id"] != id {
+                break;
+            }
+            if state["info"]["status"] != "running" || state["finished"] == true {
+                // The last screens may have arrived together with the end of the job.
+                let last = work::frame(base, &state);
+                if live && !sent.is_null() && sent != last {
+                    let _ = writeln!(out, "{}", json!({"workspace":last}));
+                    let _ = out.flush();
+                }
                 break;
             }
             if live {
-                saved = work::snapshot(&state);
+                saved = work::frame(base, &state);
                 sampled = None;
             }
             last = Some(rev);

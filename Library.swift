@@ -196,10 +196,12 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
     }
     // Results the user has already opened. A new status of the same run is new again.
     // Unlike a pending approval, a finished result stops asking for attention once seen.
-    static let seenKey = "studio.seen.v1." + Endpoint.storage
+    static let seenKey = "studio.seen.v2." + Endpoint.storage
+    // 16.2.0 did not record the attempt, so a repeated failure looked already seen.
+    static let oldSeenKey = "studio.seen.v1." + Endpoint.storage
     @Published private(set) var seen = Set(UserDefaults.standard.stringArray(forKey: Studio.seenKey) ?? [])
     private var seenKnown = UserDefaults.standard.stringArray(forKey: Studio.seenKey) != nil
-    private static func stamp(_ c: Conversation) -> String { c.id + ":" + c.status }
+    private static func stamp(_ c: Conversation) -> String { c.id + ":" + c.status + ":" + (c.attemptID ?? "") }
     func needsLook(_ c: Conversation) -> Bool {
         guard !c.archived, ConversationState.mark(c.status)?.needsLook == true else { return false }
         return c.status == "awaiting_action" || !seen.contains(Self.stamp(c))
@@ -209,7 +211,8 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         guard !latest.isEmpty else { return }
         var next = seen
         if !seenKnown {
-            next.formUnion(latest.map(Self.stamp))
+            let old = UserDefaults.standard.stringArray(forKey: Self.oldSeenKey).map(Set.init)
+            next.formUnion(latest.filter { old?.contains($0.id + ":" + $0.status) ?? true }.map(Self.stamp))
         } else if active, let current {
             next.insert(Self.stamp(current))
         }
