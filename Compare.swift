@@ -118,7 +118,7 @@ extension Studio {
             }
         }
         if !accepted {
-            await recheck(item, in: store)
+            await recheck(item, in: store, final: true)
             let entries = store.items.first { $0.id == item.id }?.entries ?? []
             accepted = entries.contains { $0.run != nil }
             // Free the draft only when it is certain that nobody has the request.
@@ -132,17 +132,18 @@ extension Studio {
     }
 
     /// A lost reply does not mean a lost request. Look it up, but never send it again.
-    func recheck(_ item: AnswerSet, in book: Comparisons? = nil) async {
+    /// `final` also refuses a request that is still on its way, so that it cannot start later.
+    func recheck(_ item: AnswerSet, in book: Comparisons? = nil, final: Bool = false) async {
         let store = book ?? .shared
         for entry in (store.items.first { $0.id == item.id } ?? item).entries where entry.run == nil {
             let post = post
             let reply = try? await Task.detached {
                 try post(Submission(text: "", profile: "balanced", format: "receipt", autoResume: false, files: [], preview: false,
-                                    requestID: entry.id), { _ in })
+                                    requestID: entry.id, cancel: final ? true : nil), { _ in })
             }.value
             if let id = reply?.id {
                 store.update(item.id, entry.id, run: id, issue: nil)
-            } else if reply?.state == "absent" {
+            } else if reply?.state == "cancelled" || !final && reply?.state == "absent" {
                 store.update(item.id, entry.id, run: nil, issue: entry.issue ?? "보내지 않았습니다.", unsent: true)
             }
         }

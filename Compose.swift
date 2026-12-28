@@ -573,6 +573,8 @@ struct ComposeView: View {
                     Button("이 초안 계속 사용") {
                         draft.comparing = nil
                         draft.save()
+                        guard let item = Comparisons.shared.items.first(where: { $0.id == id }) else { return }
+                        Task { await model.recheck(item, final: true) }
                     }
                 }.font(.caption).buttonStyle(.link)
             }

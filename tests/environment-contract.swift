@@ -544,6 +544,11 @@ private func reply(_ json: String) -> Submission.Receipt {
     var item = book.items.first { $0.id == id }!
     precondition(item.entries.map(\.run) == ["job-CLAUDE", nil, "job-ANTIGRAVITY"] && item.entries[1].issue == "lost")
     precondition(Set(item.entries.map(\.id)).count == 3)
+    let normal = studio.post
+    studio.post = { submission, progress in
+        precondition(submission.cancel == nil, "Looking must not refuse a request that is still being sent")
+        return try normal(submission, progress)
+    }
     await studio.recheck(item, in: book)
     item = Comparisons(url).items.first { $0.id == id }!
     precondition(item.entries[1].run == "job-CODEX" && item.entries[1].issue == nil && log.all.count == 4 && log.all.last == "receipt")
@@ -562,9 +567,20 @@ private func reply(_ json: String) -> Submission.Receipt {
     let uncertain = await studio.compare(choices, in: book)!
     precondition(draft.text == "Again" && draft.comparing == uncertain && !studio.canCompare)
     draft.comparing = nil
-    // Every AI confirmed that it has nothing: the draft is free again and the reason stays visible.
+    // An older runner cannot refuse a late arrival. "Not there yet" is no proof.
     studio.post = { submission, _ in
         if submission.format == "receipt" { return try! JSONDecoder().decode(Submission.Receipt.self, from: Data(#"{"id":null,"message":"","state":"absent"}"#.utf8)) }
+        throw Submission.Issue(detail: "refused")
+    }
+    let late = await studio.compare(choices, in: book)!
+    precondition(draft.text == "Again" && draft.comparing == late)
+    draft.comparing = nil
+    // Every AI confirmed that it has nothing: the draft is free again and the reason stays visible.
+    studio.post = { submission, _ in
+        if submission.format == "receipt" {
+            precondition(submission.cancel == true, "The last lookup must refuse a late arrival")
+            return try! JSONDecoder().decode(Submission.Receipt.self, from: Data(#"{"id":null,"message":"","state":"cancelled"}"#.utf8))
+        }
         throw Submission.Issue(detail: "refused")
     }
     let nobody = await studio.compare(choices, in: book)!

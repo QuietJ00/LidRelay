@@ -298,7 +298,7 @@ fn fire<Z: TimeZone>(base: &Path, id: &str, now: &DateTime<Z>) -> Reply<()> {
             return Ok(Step::Done);
         };
         if truth(&row["pending"]) {
-            // An earlier check ended while sending. Look it up, but never send it twice.
+            // An earlier check ended while sending. Look it up. Send it only if it never got a receipt.
             let send = unsent(base, &row["pending"], stamp);
             return Ok(Step::Send(
                 row.clone(),

@@ -453,3 +453,57 @@ fn clock_changes_neither_drop_nor_repeat_a_daily_request() {
     let run = after(&daily("01:30"), &run);
     assert_eq!(run.to_rfc3339(), "2027-11-08T01:30:00-05:00");
 }
+
+#[test]
+fn its_own_failed_run_counts_once_and_a_click_ignores_the_limit() {
+    let f = Fixture::new();
+    accept(&f);
+    f.job(ID, "agent_done", true);
+    f.project(json!({"action":"list"}));
+    let reply = f.project(rule(json!({"thread":ID})));
+    let row = &reply["schedules"][0];
+    let next = Local
+        .timestamp_opt(row["next"].as_i64().unwrap(), 0)
+        .unwrap();
+    assert_eq!(row["nextOffset"], next.offset().local_minus_utc());
+    // The last run of the schedule is also the conversation it continues.
+    f.job(ID, "failed", false);
+    edit(&f.base, |rows| {
+        rows[0]["last"] = json!({"at":1,"state":"sent","run":ID});
+        Ok(())
+    })
+    .unwrap();
+    for n in 1..=3 {
+        let row = due(&f, 60 + n);
+        assert_eq!(
+            (&row["failures"], &row["enabled"]),
+            (&json!(n), &json!(n < 3)),
+            "{row}"
+        );
+    }
+    f.job(ID, "tests_failed", true);
+    edit(&f.base, |rows| {
+        rows[0]["now"] = json!(true);
+        Ok(())
+    })
+    .unwrap();
+    tick(&f.base).unwrap();
+    assert_eq!(sent(&f), 1);
+}
+
+#[test]
+fn pausing_also_holds_an_interrupted_send() {
+    let f = Fixture::new();
+    accept(&f);
+    f.project(rule(json!({})));
+    let id = read(&f.base).unwrap()[0]["id"].clone();
+    edit(&f.base, |rows| {
+        rows[0]["pending"] = json!({"request":"f".repeat(32),"parent":"","folder":"",
+            "at":Local::now().timestamp()});
+        Ok(())
+    })
+    .unwrap();
+    f.project(json!({"action":"schedulePause","item":id}));
+    tick(&f.base).unwrap();
+    assert_eq!(sent(&f), 0);
+}
