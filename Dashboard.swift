@@ -81,6 +81,14 @@ final class UploadControl: @unchecked Sendable {
     }
 }
 
+/// Reasons the runner gives for a download. Any other diagnostics stay out of the interface.
+func runnerIssue(_ mode: String, _ diagnostics: String) -> String? {
+    guard mode == "download" else { return nil }
+    let known = ["프로젝트 ZIP을 만들 수 없습니다. 결과 파일과 원본 기록을 확인하세요.",
+                 "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다."]
+    let lines = diagnostics.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    return known.first { lines.contains($0) }
+}
 func fetch(_ mode:String, body:Data?=nil, uploadKey:String?=nil, preview:PreviewPipe?=nil, upload:((FileHandle) throws -> Void)?=nil, receive:((Data) throws -> Void)?=nil)->(Data?,String?) {
     if let data = RelaySession.shared.read(mode, body: body) { return (data,nil) }
     if let uploadKey, UploadControl.shared.isStopped(uploadKey) { return (nil, tr("전송을 중지했습니다.")) }
@@ -145,6 +153,7 @@ func fetch(_ mode:String, body:Data?=nil, uploadKey:String?=nil, preview:Preview
         return (nil, "전송이 중단됐습니다. 작업 목록과 첨부 파일을 확인하세요.")
     }
     if p.terminationStatus==0 {return(data,nil)}
+    if let reason = runnerIssue(mode, String(decoding: streams.diagnostics, as: UTF8.self)) { return (nil, reason) }
     #if LOCAL_ONLY
     return (nil, "로컬 실행기 응답 오류")
     #else

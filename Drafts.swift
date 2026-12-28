@@ -202,38 +202,45 @@ extension Studio {
 }
 
 extension Studio {
-    private func receipt(_ key: String) async throws -> Submission.Receipt {
+    private func receipt(_ key: String, cancel: Bool = false) async throws -> Submission.Receipt {
         let post = post
         return try await Task.detached {
             try post(
                 Submission(
                     text: "", profile: "balanced", format: "receipt", autoResume: false, files: [],
-                    preview: false, requestID: key), { _ in })
+                    preview: false, requestID: key, cancel: cancel ? true : nil), { _ in })
         }.value
     }
-    /// The request may have arrived just before the stop. Look for it, and never send it again.
+    /// The request may have arrived just before the stop. The worker refuses it from now on,
+    /// or names the job it became. It is never sent again.
     private func settleStop(_ item: Draft, _ key: String) async -> String? {
         do {
             for last in [false, true] {
-                let result = try await receipt(key)
+                let result = try await receipt(key, cancel: true)
                 guard item.pending == key else { return nil }
                 if let id = result.id {
                     item.clear()
                     return id
+                }
+                if result.state == "cancelled" {
+                    item.cancelPending()
+                    item.checkFiles()
+                    item.problem = tr("전송을 중지했습니다. 입력한 내용과 첨부는 그대로 있습니다.")
+                    return nil
                 }
                 guard result.state == "absent" else {
                     item.problem = result.message
                     return nil
                 }
                 if !last {
-                    // The last bytes may still be on their way.
+                    // An older worker cannot refuse a request. The last bytes may still be on their way.
                     try? await Task.sleep(for: .seconds(1))
                     guard item.pending == key else { return nil }
                 }
             }
             item.cancelPending()
             item.checkFiles()
-            item.problem = tr("전송을 중지했습니다. 입력한 내용과 첨부는 그대로 있습니다.")
+            item.problem = tr("전송을 중지했습니다. 다시 보내기 전에 작업 목록을 확인하세요.")
         } catch {
             guard item.pending == key else { return nil }
             item.problem = error.localizedDescription

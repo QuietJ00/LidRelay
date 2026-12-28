@@ -379,12 +379,18 @@ def exercise(page, steps):
 def advance(context, page, step):
     """Run one step. A new tab can open late, so look there before calling it a failure."""
     from playwright.sync_api import TimeoutError
+    if isinstance(step, dict) and isinstance(step.get("hidden"), str):
+        # A page that never had the element says nothing about it. Ask the tab that has it.
+        page.wait_for_load_state("domcontentloaded")
+        for tab in [page, *reversed(context.pages)]:
+            if tab.locator(step["hidden"]).count():
+                exercise(tab, [step])
+                return page
     try:
         exercise(page, [step])
     except TimeoutError:
         latest = context.pages[-1] if context.pages else page
-        # An element that a new tab never had would count as hidden there.
-        if latest == page or "hidden" in step:
+        if latest == page:
             raise
         # The step changed nothing on the old page, so it is safe to run it here.
         page = latest

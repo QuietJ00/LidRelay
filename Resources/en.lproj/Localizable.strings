@@ -955,3 +955,4 @@
 "결과 파일 %@개를 찾을 수 없습니다. 실행 Mac에서 이동 또는 삭제됐는지 확인하세요." = "Missing result files: %@. Check whether they were moved or deleted on the worker Mac.";
 "프로젝트 ZIP을 만들 수 없습니다. 결과 파일과 원본 기록을 확인하세요." = "The project ZIP could not be created. Check the result files and the original record.";
 "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다." = "The project is over 1 GB, so a ZIP cannot be created.";
+"전송을 중지했습니다. 다시 보내기 전에 작업 목록을 확인하세요." = "Sending was stopped. Check the task list before sending again.";

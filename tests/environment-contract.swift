@@ -28,6 +28,9 @@ func checkEnvironmentContract() throws {
         precondition(shown.range(of: "[가-힣]", options: .regularExpression) == nil, text)
         precondition(!text.contains("12") || shown.contains("12"))
     }
+    precondition(runnerIssue("download", "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.\n") == "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.")
+    precondition(runnerIssue("download", "/private/path: failure") == nil)
+    precondition(runnerIssue("library", "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.") == nil)
     precondition(GitHubRepo.name("깃허브에 비공개 레포 my-test 만들어줘") == "my-test")
     precondition(GitHubRepo.name("깃허브에 공개 레포 my-test 만들어줘") == nil)
     precondition(GitHubRepo.name("깃허브에 비공개 레포 ../foo 생성") == nil)
@@ -384,12 +387,18 @@ private func reply(_ json: String) -> Submission.Receipt {
         item.pending = "request-" + key
         return item
     }
-    for (name, receipt) in [("lost", absent), ("arrived", #"{"id":"job-1","message":"","state":"accepted"}"#)] {
+    let refused = #"{"id":null,"message":"","state":"cancelled"}"#
+    for (name, receipt) in [("lost", refused), ("old-worker", absent), ("arrived", #"{"id":"job-1","message":"","state":"accepted"}"#)] {
         let studio = Studio(), log = PostLog(), item = sample("stop-" + name)
         studio.drafts = [item.key: item]
         studio.post = { submission, _ in
             log.add(submission.format)
-            if submission.format == "receipt" { return reply(receipt) }
+            if submission.format == "receipt" {
+                let body = try! JSONEncoder().encode(submission)
+                precondition(String(decoding: body, as: UTF8.self).contains(#""cancel":true"#))
+                return reply(receipt)
+            }
+            precondition(submission.cancel == nil)
             DispatchQueue.main.sync { MainActor.assumeIsolated { item.stopSending() } }
             precondition(UploadControl.shared.isStopped("request-" + item.key))
             throw Submission.Issue(detail: "terminated")
@@ -398,7 +407,8 @@ private func reply(_ json: String) -> Submission.Receipt {
         await studio.drain()
         precondition(log.all.filter { $0 != "receipt" }.count == 1, "A stopped request was sent again")
         precondition(item.pending == nil && !item.stopped && studio.uploading == nil)
-        if name == "lost" {
+        if name != "arrived" {
+            precondition(log.all.count == (name == "lost" ? 2 : 3))
             precondition(id == nil && item.text == "send this" && item.files == [attachment] && !item.problem.isEmpty)
         } else {
             precondition(id == "job-1" && item.text.isEmpty)

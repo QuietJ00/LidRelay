@@ -20,4 +20,22 @@ with tempfile.TemporaryDirectory() as td:
  assert 'id' not in send(req,b'xyz') and 'id' not in send(dict(req,text='다른 작업'),b'abc')
  assert 'id' not in send(dict(probe,requestID='../invalid'))
  assert (p/'launches').read_text()=='1\n'
+ # A stop while the worker still prepares the files must win over the registration.
+ stop=dict(probe,cancel=True)
+ assert send(stop)['id']==replies[0]['id']
+ late=dict(req,requestID='b'*32)
+ body=b'MP2 '+json.dumps(late).encode()+b'\n'
+ slow=subprocess.Popen([sys.executable,'-I','-B',str(p/'menu-submit.py')],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+ slow.stdin.write(body+b'ab');slow.stdin.flush()
+ assert send(dict(probe,requestID='b'*32))['state']=='absent'
+ assert send(dict(stop,requestID='b'*32))['state']=='cancelled'
+ answer=json.loads(slow.communicate(b'c')[0])
+ assert answer['state']=='cancelled' and 'id' not in answer
+ assert send(late,b'abc')['state']==send(dict(probe,requestID='b'*32))['state']=='cancelled'
+ # During the registration the stop waits, then reports the job.
+ with concurrent.futures.ThreadPoolExecutor(2) as pool:
+    job=pool.submit(send,dict(req,requestID='c'*32),b'abc')
+    while not (p/'launches').read_text().count('1')==2:pass
+    assert send(dict(stop,requestID='c'*32))['id']==job.result()['id']
+ assert (p/'launches').read_text()=='1\n1\n'
  print('PASS: 5 deliveries = 1 launch, probe after lost response, changed payload, traversal')

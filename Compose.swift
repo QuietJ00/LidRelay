@@ -42,6 +42,8 @@ struct Submission: Encodable {
     var reference: RevisionRef? = nil
     var permission: PermissionMode = .manual
     var options: WorkOptions? = nil
+    /// With a receipt check: refuse the request unless it already became a job.
+    var cancel: Bool? = nil
 
     private func createRepository() throws -> Receipt {
         guard files.isEmpty, format == "auto" else {

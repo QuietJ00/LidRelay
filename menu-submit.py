@@ -126,7 +126,7 @@ def submit(data, stream=None):
     key = data.get("requestID")
     if data.get("format") == "receipt":
         with receipts.journal(key) as path:
-            return receipts.previous(path)
+            return receipts.cancel(path) if data.get("cancel") is True else receipts.previous(path)
     digest = hashlib.sha256(json.dumps(data,sort_keys=True).encode())
     request = data['text'].strip()
     profile = data['profile']

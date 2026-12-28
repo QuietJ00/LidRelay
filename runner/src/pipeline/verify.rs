@@ -265,28 +265,129 @@ fn declared(files: &Files, original: &Files, name: &str) -> bool {
     {
         return true;
     }
-    let package = match name {
-        "bs4" => "beautifulsoup4",
-        "cv2" => "opencv",
-        "PIL" => "pillow",
-        "skimage" => "scikit-image",
-        "sklearn" => "scikit-learn",
-        _ => name,
+    let plain = |s: &str| s.to_lowercase().replace(['_', '.'], "-");
+    let own = plain(name);
+    let mut accepted = vec![
+        own.clone(),
+        format!("python-{own}"),
+        format!("py{own}"),
+        format!("{own}-python"),
+    ];
+    accepted.extend(
+        match name {
+            "Crypto" => &["pycryptodome"][..],
+            "MySQLdb" => &["mysqlclient"],
+            "OpenSSL" => &["pyopenssl"],
+            "PIL" => &["pillow"],
+            "attr" => &["attrs"],
+            "bs4" => &["beautifulsoup4"],
+            "cv2" => &[
+                "opencv-python",
+                "opencv-python-headless",
+                "opencv-contrib-python",
+            ],
+            "fitz" => &["pymupdf"],
+            "git" => &["gitpython"],
+            "pkg_resources" => &["setuptools"],
+            "psycopg2" => &["psycopg2-binary"],
+            "skimage" => &["scikit-image"],
+            "sklearn" => &["scikit-learn"],
+            "zmq" => &["pyzmq"],
+            _ => &[],
+        }
+        .iter()
+        .map(|s| s.to_string()),
+    );
+    files
+        .iter()
+        .flat_map(|(p, body)| dependencies(leaf(p), body))
+        .any(|package| accepted.contains(&plain(&package)))
+}
+
+/// Distribution names in the usual dependency lists. The project's own name, scripts and
+/// description do not count.
+fn dependencies(file: &str, body: &str) -> Vec<String> {
+    let find = |pattern: &str, text: &str| -> Vec<String> {
+        regex::Regex::new(pattern)
+            .unwrap()
+            .captures_iter(text)
+            .map(|m| m[1].to_owned())
+            .collect()
     };
-    let package = package.to_lowercase().replace('_', "-");
-    files.iter().any(|(p, body)| {
-        let file = leaf(p);
-        let lists = file.starts_with("requirements") && file.ends_with(".txt")
+    const NAME: &str = r"([A-Za-z0-9][A-Za-z0-9._-]*)";
+    let quoted = format!(r#"["']{NAME}[^"']*["']"#);
+    let start = format!(r#"(?m)^\s*["']?{NAME}"#);
+    if file.starts_with("requirements") && file.ends_with(".txt") {
+        let mut found = find(&start, body);
+        found.extend(find(&format!("[#&]egg={NAME}"), body));
+        return found;
+    }
+    if matches!(file, "environment.yml" | "environment.yaml") {
+        return find(&format!(r"(?m)^\s*-\s*{NAME}"), body);
+    }
+    if file == "setup.py" {
+        let lists = regex::Regex::new(
+            r"(?s)(?:install_requires|extras_require|tests_require)\s*=\s*(\[.*?\]\s*[,)]|\{.*?\})",
+        )
+        .unwrap();
+        return lists
+            .captures_iter(body)
+            .flat_map(|m| find(&quoted, &m[1]))
+            .collect();
+    }
+    if !matches!(file, "pyproject.toml" | "setup.cfg" | "Pipfile") {
+        return vec![];
+    }
+    let strings = regex::Regex::new(r#""[^"]*"|'[^']*'"#).unwrap();
+    let mut found = vec![];
+    let (mut section, mut key, mut open) = (String::new(), String::new(), false);
+    for line in body.lines() {
+        let bare = strings.replace_all(line, "").into_owned();
+        if bare.trim_start().starts_with('#') {
+            continue;
+        }
+        if !open && line.starts_with('[') {
+            section = line.trim_matches(|c| "[] \t".contains(c)).to_owned();
+            key.clear();
+            continue;
+        }
+        let mut value = line;
+        if !open && !line.starts_with([' ', '\t']) {
+            let Some((left, right)) = line.split_once('=') else {
+                continue;
+            };
+            key = left.trim().trim_matches(['"', '\'']).to_owned();
+            value = right;
+        }
+        if file == "setup.cfg" {
+            let lists = section == "options.extras_require"
+                || section == "options"
+                    && matches!(key.as_str(), "install_requires" | "tests_require");
+            if lists {
+                found.extend(value.split(';').next().map(|v| find(&start, v)).unwrap());
+            }
+            continue;
+        }
+        // A table such as [tool.poetry.dependencies] or [packages] has one package per key.
+        if matches!(section.as_str(), "packages" | "dev-packages")
+            || section.starts_with("tool.") && section.ends_with("dependencies")
+        {
+            found.push(key.clone());
+            continue;
+        }
+        let lists = section == "project" && key == "dependencies"
             || matches!(
-                file,
-                "pyproject.toml" | "setup.cfg" | "setup.py" | "Pipfile"
-            );
-        lists
-            && body
-                .lines()
-                .map(|l| l.split('#').next().unwrap_or(""))
-                .any(|l| l.to_lowercase().replace('_', "-").contains(&package))
-    })
+                section.as_str(),
+                "project.optional-dependencies" | "dependency-groups"
+            )
+            || section == "tool.uv" && key == "dev-dependencies";
+        if lists {
+            found.extend(find(&quoted, value));
+        }
+        let ends = bare.split('#').next().unwrap_or("");
+        open = (open || ends.contains('[')) && !ends.contains(']');
+    }
+    found
 }
 
 fn python_roots(base: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
@@ -460,29 +561,75 @@ mod package_tests {
     fn a_module_nobody_wrote_is_not_an_outside_package() {
         let none = Files::new();
         let row = |p: &str, body: &str| Files::from([(p.to_owned(), body.to_owned())]);
-        let new = row("app.py", "import helper\nimport numpy\n");
-        assert!(!declared(&new, &none, "helper"));
-        assert!(!declared(&new, &none, "numpy"));
-        assert!(declared(
-            &row("requirements.txt", "numpy>=2\n"),
-            &none,
-            "numpy"
-        ));
-        assert!(!declared(
-            &row("requirements.txt", "# helper\n"),
-            &none,
-            "helper"
-        ));
-        assert!(declared(
-            &row("pyproject.toml", "deps = ['Pillow']"),
-            &none,
-            "PIL"
-        ));
-        assert!(declared(
-            &row("requirements-dev.txt", "scikit-learn"),
-            &none,
-            "sklearn"
-        ));
+        let project = r#"[project]
+name = "calc"
+description = "a helper for numpy"
+dependencies = [
+  "Pillow>=10",  # images
+  "uvicorn[standard]>=0.3",
+  "PyYAML",
+]
+keywords = ["orders"]
+
+[project.scripts]
+todo = "app:main"
+
+[project.optional-dependencies]
+dev = ["pytest", "python-docx ~= 1.1"]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+scikit-learn = {version = "1.5", extras = ["x"]}
+
+[tool.other]
+store = "ok"
+"#;
+        let setup = "from setuptools import setup\nsetup(name='calc', install_requires=['requests>=2', 'uvicorn[standard]'], entry_points={'a': ['tool=app:main']})";
+        let cfg = "[metadata]\nname = calc\n[options]\npackages = find:\ninstall_requires =\n    requests>=2\n    mysqlclient; python_version > '3'\nzip_safe = no\n[options.extras_require]\ndev = pytest\n";
+        for (file, body, listed, unlisted) in [
+            (
+                "requirements.txt",
+                "# helper\nfastapi>=0.1\nnumpy\nPyMuPDF==1.24\ngit+https://example.com/x.git#egg=widget\n",
+                vec!["fastapi", "numpy", "fitz", "widget"],
+                vec!["api", "helper", "num", "example"],
+            ),
+            (
+                "pyproject.toml",
+                project,
+                vec!["PIL", "uvicorn", "yaml", "pytest", "docx", "sklearn"],
+                vec!["calc", "helper", "numpy", "orders", "todo", "app", "standard", "store", "x"],
+            ),
+            ("setup.py", setup, vec!["requests", "uvicorn"], vec!["calc", "app", "tool", "a"]),
+            (
+                "setup.cfg",
+                cfg,
+                vec!["requests", "MySQLdb", "pytest"],
+                vec!["calc", "find", "no", "dev", "packages"],
+            ),
+            (
+                "Pipfile",
+                "[[source]]\nname = \"pypi\"\n[packages]\nopencv-python = \"*\"\n[requires]\npython_version = \"3.12\"\n",
+                vec!["cv2"],
+                vec!["pypi", "name", "python_version"],
+            ),
+            (
+                "environment.yml",
+                "name: calc\ndependencies:\n  - numpy=2.0\n  - pip:\n    - bs4\n",
+                vec!["numpy", "bs4"],
+                vec!["calc", "dependencies"],
+            ),
+            ("notes.md", "numpy", vec![], vec!["numpy"]),
+        ] {
+            let files = row(file, body);
+            for name in listed {
+                assert!(declared(&files, &none, name), "{file} lists {name}");
+            }
+            for name in unlisted {
+                assert!(!declared(&files, &none, name), "{file} does not list {name}");
+            }
+        }
+        // The candidate alone does not prove it, the original project does.
+        assert!(!declared(&row("app.py", "import numpy"), &none, "numpy"));
         assert!(declared(
             &none,
             &row("old.py", "from numpy import array"),
@@ -493,6 +640,31 @@ mod package_tests {
             &row("old.py", "import numpy_extra"),
             "numpy"
         ));
+    }
+
+    #[test]
+    fn isolated_check_smoke_pilot() {
+        let Some(path) = std::env::var_os("LIDRELAY_TEST_SANDBOX") else {
+            return;
+        };
+        let base = PathBuf::from(path);
+        let job = base.join("runs/dev-20261215-000000-abc123");
+        let state = json!({"kind":"pilot","info":{"run_id":"dev-20261215-000000-abc123"}});
+        let greet =
+            "def greet(name):\n    return 'Hello, ' + ((name or '').strip() or 'World') + '!'\n";
+        let check = |test: &str| {
+            let files = Files::from([
+                ("greet.py".to_owned(), greet.to_owned()),
+                ("test_greet.py".to_owned(), test.to_owned()),
+            ]);
+            checked_sources(&base, &job, &state, &files, &Files::new())
+                .unwrap()
+                .verification
+        };
+        assert_eq!(check("def test_greet():\n    assert True\n"), NO_TESTS);
+        let real = "import unittest\nfrom greet import greet\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertEqual(greet('Li'), 'Hello, Li!')\n";
+        assert!(check(real).starts_with("passed: 5/5"));
+        assert!(check(&format!("import helper\n{real}")).starts_with("failed:"));
     }
 
     #[test]
