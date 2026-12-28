@@ -44,6 +44,7 @@ enum DraftShelf {
         var reference: RevisionRef?
         var pending: String?, parent: String?, folder: String?, waitFor: String?
         var stopped: Bool? = nil
+        var comparing: UUID? = nil
     }
     static func insert(_ record: Record) throws {
         let stage = root.appendingPathComponent(UUID().uuidString)
@@ -103,12 +104,16 @@ extension Studio {
         var hasContent: Bool {
             ConversationState.hasDraft(text, hasFiles: !files.isEmpty, hasReference: reference != nil, hasFork: forkID != nil)
         }
+        /// Set while a comparison is being sent. After an interruption some AIs may already have the request.
+        @Published var comparing: UUID?
         var onFirstSave: (() -> Void)?
         private var work: DispatchWorkItem?
         init(key: String = "", profile: String = "balanced", record: DraftShelf.Record? = nil) {
             self.key = key
             self.profile = record?.profile ?? profile
             if let r = record {
+                restoring = true
+                defer { restoring = false }
                 solo = r.solo
                 options = r.options
                 forkID = r.forkID
@@ -124,6 +129,7 @@ extension Studio {
                 folder = r.folder
                 waitFor = r.waitFor
                 stopped = r.stopped == true && r.pending != nil
+                comparing = r.comparing
                 pasted.restore(files)
             }
         }
@@ -131,8 +137,10 @@ extension Studio {
             DraftShelf.Record(
                 key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
                 cursor: cursor, options: options, forkID: forkID, solo: solo, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
-                waitFor: waitFor, stopped: stopped ? true : nil)
+                waitFor: waitFor, stopped: stopped ? true : nil, comparing: comparing)
         }
+        /// A half-loaded draft must not replace its own file. It would lose the marks of a request being sent.
+        private var restoring = false
         private var retired = false
         func retire() {
             retired = true
@@ -146,7 +154,7 @@ extension Studio {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
         }
         @discardableResult func save() -> Bool {
-            guard !retired else { return false }
+            guard !retired, !restoring else { return false }
             work?.cancel()
             let url = DraftShelf.path(key)
             do {
@@ -188,6 +196,7 @@ extension Studio {
             save()
         }
         func clear() {
+            comparing = nil
             cancelPending()
             options = nil
             forkID = nil

@@ -5,6 +5,8 @@
 
 ## English
 
+**16.3.0 schedules and comparison** · Schedule a request daily, on chosen days, at an interval or once. Each run starts a new conversation or continues one, always with manual approval, and uses AI quota. The execution Mac must be on and logged in. While a schedule is enabled, a background item is registered there. Compare the answers of two or three AIs side by side and continue with one of them. Update the app and the execution Mac together.
+
 **16.2.1 live web screens** · While a page is being changed, its previous screens stay visible and are marked as an earlier version. Later versions are captured too, up to 12 per task, and so is the delivered page. The last screens stay after the task ends. For general tasks, the work panel says why when web screens are off. A task that fails again after a retry returns to the attention list.
 
 **16.2.0 status and next steps** · The sidebar separates running, needs review, failed and finished tasks, and can list only the ones to look at. A running task shows its current step and elapsed time. Retry a failed task as a new draft or with another AI. Requests to Antigravity are no longer passed as process arguments, which other users of that Mac could read. Solo mode adds Claude Fable and Codex fast mode. Update the app and the execution Mac together.
@@ -78,6 +80,8 @@ The interface is available in Korean and English. The [English guide](docs/engli
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**16.3.0 예약과 비교** · 요청을 매일, 정한 요일, 일정한 간격 또는 한 번 자동으로 보냅니다. 매번 새 대화로 시작하거나 기존 대화에 이어가며, 승인은 항상 수동이고 AI 사용량이 듭니다. 실행 Mac이 켜져 있고 로그인되어 있어야 하며, 켜 둔 예약이 있는 동안 그 Mac에 백그라운드 항목을 등록합니다. 같은 요청에 대한 AI 두세 개의 답변을 나란히 비교하고 하나를 골라 계속할 수도 있습니다. 앱과 실행 Mac을 함께 업데이트하세요.
 
 **16.2.1 실시간 웹 화면** · 페이지를 고치는 동안 이전 화면을 남겨 두고 이전 버전이라고 표시합니다. 뒤에 고친 버전도 작업당 12번까지, 전달하는 페이지는 따로 촬영합니다. 작업이 끝나도 마지막 화면이 남습니다. 일반 작업에서 웹 화면을 표시할 수 없으면 작업 현황에 이유를 표시합니다. 다시 시도한 작업이 또 실패하면 확인 필요에 다시 나타납니다.
 

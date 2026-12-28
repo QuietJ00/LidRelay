@@ -386,6 +386,10 @@ def test(binary, home, edition, key, index):
             proc.kill()
             proc.wait(timeout=8)
             assert snapshot()['info']['status'] == 'running'
+            # The record still says running. The last request of the app must not wait for the dead worker.
+            with spawn('menu','stream',ident,'live') as dead:
+                dead.communicate(timeout=8)
+                assert dead.returncode == 0
             (home/'release').touch()
             assert menu('projects', dict(action='resumeRun', thread=ident, name=attempt)) == {}
             wait(lambda: snapshot()['finished'] and 'worker_pid' not in snapshot())
@@ -409,6 +413,23 @@ def test(binary, home, edition, key, index):
         with spawn('resume',ident,'--attempt',attempt) as stale:
             stale.communicate(timeout=5)
         assert (home/'calls').read_text().splitlines()==[key,key]
+        # A scheduled request becomes a normal job. This HOME is not the account's, so nothing is registered with macOS.
+        rule=dict(text='Say hello',profile='economy',kind='hours',every=1,folder='')
+        made=menu('projects',dict(action='scheduleSave',rule=json.dumps(rule)))
+        assert made['background'] is False,made
+        item=made['schedules'][0]['id']
+        assert 'error' not in menu('projects',dict(action='scheduleRun',item=item))
+        def ran():
+            last=menu('projects',dict(action='schedules'))['schedules'][0].get('last') or {}
+            if not last.get('run'):
+                assert last.get('state')!='error',last
+                return False
+            return json.loads((base/'runs'/last['run']/'checkpoint.json').read_text())['finished']
+        wait(ran)
+        last=menu('projects',dict(action='schedules'))['schedules'][0]
+        assert last['enabled'] and last['last']['state']=='sent',last
+        assert json.loads((base/'runs'/last['last']['run']/'checkpoint.json').read_text())['permission']['mode']=='manual'
+        assert menu('projects',dict(action='scheduleRemove',item=item))['schedules']==[]
         print('PASS',edition,key,'stream, crash' if crashed else 'stream, stop',
               'resume, final answer, stale request')
     finally:

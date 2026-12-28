@@ -264,6 +264,31 @@ struct ComposeView: View {
 
     private func submit() { _ = sendRequest(nil) }
 
+    @PanelState private var picking = false
+
+    private func scheduleRequest() {
+        var rule = ScheduleRule()
+        rule.text = text
+        rule.profile = draft.profile
+        rule.solo = draft.solo
+        rule.folder = model.folder
+        message = files.isEmpty ? "" : tr("첨부 파일은 예약에 포함되지 않습니다.")
+        model.scheduling = .init(rule: rule)
+    }
+
+    private func compareAnswers(_ choices: [SoloChoice]) {
+        picking = false
+        sending = true
+        message = ""
+        Task {
+            let id = await model.compare(choices)
+            sending = false
+            store.refreshAfterChange()
+            await model.refresh()
+            if let id { model.comparing = .init(id: id) }
+        }
+    }
+
     /// False keeps the reviewed plan open, because nothing was sent.
     private func sendRequest(_ reviewed: String?, options: WorkOptions? = nil) -> Bool {
         guard canSend else { return false }
@@ -319,7 +344,7 @@ struct ComposeView: View {
 
     private var canSend: Bool {
         model.current?.stopped != true && (draft.reference == nil || !queuing) && !sending && !model.sending && draft.invalid.isEmpty
-            && draft.pending == nil
+            && draft.pending == nil && draft.comparing == nil
             && requestBytes <= (queuing && files.isEmpty ? 12000 : 30000)
             && (model.selected == nil || model.current != nil)
             && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -427,6 +452,9 @@ struct ComposeView: View {
                         }
                         Divider()
                         TemplateMenu(templates: .shared, text: $draft.text) { message = $0 }
+                        Divider()
+                        Button("이 요청 예약…", action: scheduleRequest).disabled(text.isEmpty)
+                        Button("여러 AI 답변 비교…") { picking = true }.disabled(!model.canCompare)
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "paperclip").font(.system(size: 13, weight: .medium))
@@ -538,6 +566,18 @@ struct ComposeView: View {
                 Text("대기 요청은 첨부 없이 텍스트 12KB까지 가능합니다.").font(.caption).foregroundStyle(.orange)
             }
 
+            if let id = draft.comparing, !sending {
+                HStack(spacing: 10) {
+                    Text("비교를 보내다가 중단되었습니다. 이미 받은 AI가 있을 수 있습니다.").foregroundStyle(.orange)
+                    Button("비교 보기") { model.comparing = .init(id: id) }
+                    Button("이 초안 계속 사용") {
+                        draft.comparing = nil
+                        draft.save()
+                        guard let item = Comparisons.shared.items.first(where: { $0.id == id }) else { return }
+                        Task { await model.recheck(item, final: true) }
+                    }
+                }.font(.caption).buttonStyle(.link)
+            }
             if blockedByReference {
                 Text("현재 작업이 끝난 후 이 버전으로 이어갈 수 있습니다.").font(.caption).foregroundStyle(.secondary)
             }
@@ -570,6 +610,15 @@ struct ComposeView: View {
                           (model.current?.id ?? "") == original.parent else { return false }
                     return sendRequest(request, options: config)
                 }
+            }
+            .sheet(isPresented: $picking) {
+                let providers = soloCatalog.providers
+                ComparePicker(providers: providers,
+                              initial: Dictionary(uniqueKeysWithValues: providers.compactMap { p in soloCatalog.initial(p).map { (p, $0) } }),
+                              choices: { soloCatalog.choices($0) }, title: { CompareSheet.title($0, soloCatalog) },
+                              files: files.count, cancel: { picking = false }, send: compareAnswers)
+                    .id(providers)
+                    .task { await soloCatalog.load() }
             }
             .onChange(of:soloCatalog.preferred, initial:true) { _, value in
                 if model.selected == nil, !draft.hasContent, draft.pending == nil, draft.solo != value {

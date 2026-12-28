@@ -8,6 +8,7 @@ mod files;
 mod history;
 mod projects;
 mod review;
+mod schedule;
 mod session;
 mod state;
 mod studio;
@@ -69,6 +70,7 @@ fn dispatch(
             write_json(output, &value)
         }
         "projects" if arg(1) == "--queue-worker" => studio::worker(base, arg(2)),
+        "projects" if arg(1) == "--schedule-tick" => schedule::tick(base),
         "projects" => {
             let value = request(input, 65_536)
                 .map_err(|_| PROJECT_ERROR.to_owned())

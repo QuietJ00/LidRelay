@@ -7,13 +7,13 @@ const ID: &str = "dev-20000101-000000-abcdef";
 const SECOND: &str = "dev-20000102-000000-abcdef";
 const THIRD: &str = "dev-20000103-000000-abcdef";
 
-struct Fixture {
+pub(super) struct Fixture {
     home: PathBuf,
-    base: PathBuf,
+    pub(super) base: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
             .canonicalize()
             .unwrap();
@@ -26,7 +26,7 @@ impl Fixture {
         Self { home, base }
     }
 
-    fn job(&self, id: &str, status: &str, finished: bool) -> Value {
+    pub(super) fn job(&self, id: &str, status: &str, finished: bool) -> Value {
         let dir = self.dir(id);
         fs::create_dir_all(&dir).unwrap();
         let s = json!({"version":1,"kind":"agent","profile":"balanced","finished":finished,"automatic":true,
@@ -59,11 +59,11 @@ impl Fixture {
         Ok(out)
     }
 
-    fn project(&self, input: Value) -> Value {
+    pub(super) fn project(&self, input: Value) -> Value {
         self.reply(&["projects"], input)
     }
 
-    fn binary(&self, body: &str) {
+    pub(super) fn binary(&self, body: &str) {
         let binary = self.base.join("lidrelay-runner");
         fs::write(&binary, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(binary, fs::Permissions::from_mode(0o700)).unwrap();
@@ -447,7 +447,8 @@ fn review_revision_and_run_controls_preserve_versions_and_runner_arguments() {
         child
     );
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    // The commands run detached. A busy hosted Mac once needed more than two seconds.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let commands = fs::read_to_string(f.base.join("commands")).unwrap();
         assert!(commands
