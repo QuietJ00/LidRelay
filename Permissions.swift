@@ -95,7 +95,7 @@ struct RequestSummary {
             title = tr("격리 브라우저에서 확인할까요?")
             target = (data["url"] ?? data["file"]) as? String ?? ""
             context = tr("화면 캡처 · 로그인 및 추가 네트워크 요청 차단")
-            isRead = true
+            isRead = method == "GET"
             canAuto = false
             if let steps = data["steps"] as? [[String: String]] {
                 fields = steps.map { item in item.keys.sorted().map { key in key + " " + (item[key] ?? "") }.joined(separator: " · ") }

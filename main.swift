@@ -21,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let w = NSMenuItem(title: tr("프로젝트 열기"), action: #selector(openProjects), keyEquivalent: "")
         w.target = self
         m.addItem(w)
+        let desktop = NSMenuItem(title:tr("컴퓨터 사용"),action:#selector(openDesktop),keyEquivalent:"")
+        desktop.target = self
+        m.addItem(desktop)
         m.addItem(r)
         m.addItem(.separator())
         m.addItem(q)
@@ -83,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.online = online
         }
         network.start(queue: .main)
+        if CommandLine.arguments.contains("--computer-use") { openDesktop() }
     }
     private let network = NWPathMonitor()
     private var online = true
@@ -306,6 +310,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let t = store.last[m], Date().timeIntervalSince(t) < limit { continue }
             store.refresh(m)
         }
+    }
+    @MainActor @objc func openDesktop() {
+        let draft = Composer.shared.studio.draft
+        ComputerUse.show(QuickQuestion(profile:draft.profile,solo:draft.solo))
     }
     @MainActor @objc func openProjects() { Composer.shared.show(store) }
     @objc func refreshUsage() { store.refresh("usage") }

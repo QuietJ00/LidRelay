@@ -217,8 +217,9 @@ struct QuickQuestion: Encodable {
     var solo: SoloChoice?
     var intent = "aside", text = "", context = ""
     let live = true
-    private struct Response: Decodable { let summary: String }
-    func answer() async throws -> String {
+    private struct Response: Decodable { let summary: String; let provider: String? }
+    func answer() async throws -> String { try await answerWithProvider().0 }
+    func answerWithProvider() async throws -> (String,String?) {
         guard !profile.isEmpty else { throw CocoaError(.fileReadUnknown) }
         let payload = try JSONEncoder().encode(self)
         guard context.utf8.count <= 24000, text.utf8.count <= 30000 else { throw CocoaError(.fileReadTooLarge) }
@@ -229,7 +230,8 @@ struct QuickQuestion: Encodable {
         } onCancel: { pipe.close() }
         try Task.checkCancellation()
         guard let data else { throw CocoaError(.fileReadUnknown) }
-        return try JSONDecoder().decode(Response.self, from: data).summary
+        let response = try JSONDecoder().decode(Response.self, from: data)
+        return (response.summary,response.provider)
     }
     init(profile: String = "balanced", solo: SoloChoice? = nil) {
         self.profile = solo == nil ? profile : "solo"

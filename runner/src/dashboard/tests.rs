@@ -863,3 +863,30 @@ fn optional_review_notes_reach_the_user() {
         .to_string();
     assert!(timeline.contains("검토 참고 의견") && timeline.contains("Shorten the last line"));
 }
+
+#[test]
+fn result_approval_preserves_verification_and_does_not_start_a_worker() {
+    for action in ["blocked", "needs_user"] {
+        let f = Fixture::new();
+        let mut s = f.job(ID, "review_required", true);
+        s["info"]["final_action"] = json!(action);
+        s["info"]["stop_reason"] = json!("사용자 결정 또는 환경 확인 필요");
+        s["info"]["verification"] = json!("passed: syntax only");
+        f.put(ID, &s);
+        f.project(json!({"action":"list"}));
+        let d = f.reply(&["detail", ID], Value::Null);
+        assert_eq!(d["archived"], false);
+        assert_eq!(
+            string(&d["reason"]).ends_with("작업을 계속하려면 사용자 결정이 필요합니다."),
+            action == "needs_user"
+        );
+        let approve = json!({"action":"approve","id":ID,"version":d["version"]});
+        assert_eq!(f.reply(&["action"], approve.clone())["ok"], true);
+        assert!(f.reply(&["action"], approve).get("error").is_some());
+        let after = f.reply(&["detail", ID], Value::Null);
+        assert!(after["approvedAt"].is_string() && after["child"].is_null());
+        assert_eq!(after["archived"], true);
+        assert_eq!(d["verification"], after["verification"]);
+        assert_eq!(fs::read_dir(f.base.join("runs")).unwrap().count(), 1);
+    }
+}

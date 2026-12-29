@@ -45,6 +45,8 @@ enum DraftShelf {
         var pending: String?, parent: String?, folder: String?, waitFor: String?
         var stopped: Bool? = nil
         var comparing: UUID? = nil
+        /// Exact receipt keys in submission order. Older drafts have no copy.
+        var comparisonRequestIDs: [String]? = nil
     }
     static func insert(_ record: Record) throws {
         let stage = root.appendingPathComponent(UUID().uuidString)
@@ -105,7 +107,13 @@ extension Studio {
             ConversationState.hasDraft(text, hasFiles: !files.isEmpty, hasReference: reference != nil, hasFork: forkID != nil)
         }
         /// Set while a comparison is being sent. After an interruption some AIs may already have the request.
-        @Published var comparing: UUID?
+        @Published var comparing: UUID? {
+            didSet {
+                if comparing != oldValue { comparisonRequestIDs = nil }
+            }
+        }
+        private(set) var comparisonRequestIDs: [String]?
+        @Published private(set) var checkingComparison = false
         var onFirstSave: (() -> Void)?
         private var work: DispatchWorkItem?
         init(key: String = "", profile: String = "balanced", record: DraftShelf.Record? = nil) {
@@ -130,6 +138,7 @@ extension Studio {
                 waitFor = r.waitFor
                 stopped = r.stopped == true && r.pending != nil
                 comparing = r.comparing
+                comparisonRequestIDs = r.comparing == nil ? nil : r.comparisonRequestIDs
                 pasted.restore(files)
             }
         }
@@ -137,7 +146,8 @@ extension Studio {
             DraftShelf.Record(
                 key: key, text: text, files: files, stamps: stamps, profile: profile, resume: resume,
                 cursor: cursor, options: options, forkID: forkID, solo: solo, permission: permission, reference: reference, pending: pending, parent: parent, folder: folder,
-                waitFor: waitFor, stopped: stopped ? true : nil, comparing: comparing)
+                waitFor: waitFor, stopped: stopped ? true : nil, comparing: comparing,
+                comparisonRequestIDs: comparing == nil ? nil : comparisonRequestIDs)
         }
         /// A half-loaded draft must not replace its own file. It would lose the marks of a request being sent.
         private var restoring = false
@@ -158,7 +168,7 @@ extension Studio {
             work?.cancel()
             let url = DraftShelf.path(key)
             do {
-                if !hasContent && pending == nil {
+                if !hasContent && pending == nil && comparing == nil {
                     if FileManager.default.fileExists(atPath: url.path) {
                         try FileManager.default.removeItem(at: url)
                     }
@@ -185,6 +195,38 @@ extension Studio {
             stopped = true
             save()
             UploadControl.shared.cancel(pending)
+        }
+        /// Persist the comparison and its receipt keys together before the first upload.
+        func beginComparison(_ id: UUID, requestIDs: [String]) -> Bool {
+            guard comparing == nil, requestIDs.count > 1,
+                  Set(requestIDs).count == requestIDs.count,
+                  !requestIDs.contains(where: { $0.isEmpty }) else { return false }
+            comparing = id
+            comparisonRequestIDs = requestIDs
+            guard save() else {
+                comparing = nil
+                return false
+            }
+            return true
+        }
+        func beginComparisonCheck(_ id: UUID) -> Bool {
+            guard comparing == id, !checkingComparison else { return false }
+            checkingComparison = true
+            return true
+        }
+        func endComparisonCheck() { checkingComparison = false }
+        /// Keep both the lock and its receipt keys if the unlocked draft cannot be persisted.
+        @discardableResult func releaseComparison(_ id: UUID) -> Bool {
+            guard comparing == id else { return false }
+            let keys = comparisonRequestIDs
+            comparing = nil
+            guard save() else {
+                comparing = id
+                comparisonRequestIDs = keys
+                return false
+            }
+            if problem == "초안을 저장할 수 없습니다." { problem = "" }
+            return true
         }
         func cancelPending() {
             pending = nil
@@ -219,6 +261,21 @@ extension Studio {
                     text: "", profile: "balanced", format: "receipt", autoResume: false, files: [],
                     preview: false, requestID: key, cancel: cancel ? true : nil), { _ in })
         }.value
+    }
+    /// Check every original key even when a previous lookup failed. Never submit the draft here.
+    func settleComparisonRequests(_ keys: [String]) async -> Bool {
+        guard keys.count > 1, Set(keys).count == keys.count,
+              !keys.contains(where: { $0.isEmpty }) else { return false }
+        var settled = true
+        for key in keys {
+            do {
+                let result = try await receipt(key, cancel: true)
+                if result.id?.isEmpty != false && result.state != "cancelled" { settled = false }
+            } catch {
+                settled = false
+            }
+        }
+        return settled
     }
     /// The request may have arrived just before the stop. The worker refuses it from now on,
     /// or names the job it became. It is never sent again.

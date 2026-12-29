@@ -129,13 +129,10 @@ def browser(request, path):
         page.set_default_timeout(4000)
         policy = "default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src data:;form-action 'none';base-uri 'none';frame-src 'none'"
         page.set_content(f'<!doctype html><meta http-equiv="Content-Security-Policy" content="{policy}">' + html)
-        for step in request["steps"]:
-            if "fill" in step:
-                page.locator(step["fill"]).fill(step["value"])
-            elif "click" in step:
-                page.locator(step["click"]).click()
-            else:
-                page.locator(step["wait"]).wait_for()
+        spec = importlib.util.spec_from_file_location("browser_live", BASE / "browser_live.py")
+        live = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(live)
+        live.execute(page, request["steps"], path.parent)
         page.screenshot(path=str(path) + ".png", animations="disabled", timeout=5000)
         result = {"title": page.title()[:180], "overflow": page.evaluate(
             "document.documentElement.scrollWidth > innerWidth"),

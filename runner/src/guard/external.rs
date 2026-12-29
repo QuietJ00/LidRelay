@@ -238,7 +238,13 @@ pub(super) fn extension_request(
     }) {
         return Err("잘못된 브라우저 동작입니다.".into());
     }
-    let mut request = json!({"tool": "browser", "steps": steps, "method": "GET"});
+    let interactive = steps
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|step| step.get("wait").is_none());
+    let method = if interactive { "INTERACT" } else { "GET" };
+    let mut request = json!({"tool": "browser", "steps": steps, "method": method});
     if let Some(file) = action.get("file") {
         let name = file.as_str().ok_or("잘못된 HTML 경로입니다.")?;
         if name.len() > 180

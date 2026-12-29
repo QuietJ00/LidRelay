@@ -1,7 +1,35 @@
+import ApplicationServices
 import Foundation
 
 // Exercise the same payload boundary as libraryCall, including older runners.
 func checkEnvironmentContract() throws {
+    #if !LOCAL_ONLY
+    let testVideoFrame = Data([0,1,103,0,1,104,0,0,0,1,101])
+    precondition(VideoPacket(testVideoFrame) != nil)
+    for length in 0..<testVideoFrame.count { precondition(VideoPacket(testVideoFrame.prefix(length)) == nil) }
+    precondition(VideoPacket(testVideoFrame + Data([255,255,255,255])) == nil)
+    #endif
+    do {
+        let allowed: Set<Int> = [1,2,3]
+        for v in ["2"," 2\n",#"{"summary":"2"}"#] {
+            precondition(DesktopAX.selection(v,allowed:allowed) == 2)
+        }
+        for v in ["", "0", "-1", "02", "12", "1;2", "press 2", #"{"summary":"2","other":true}"#] {
+            precondition(DesktopAX.selection(v,allowed:allowed) == nil)
+        }
+        let request = try DesktopAX.request(QuickQuestion(),goal:"search",labels:["1 AXButton Search"],previous:[])
+        precondition(request.context == #"["1 AXButton Search"]"#)
+        let el = AXUIElementCreateApplication(getpid())
+        let c = DesktopAX.Control(id:1,element:el,role:"AXButton",title:"Search",box:.zero,edit:false)
+        let changed = DesktopAX.Control(id:1,element:el,role:"AXButton",title:"Remove",box:.zero,edit:false)
+        precondition(DesktopAX.unchanged(c,c) && !DesktopAX.unchanged(c,changed))
+        let events = [RunEvent(title:"작업 분배",detail:"Claude → Codex",state:"running",time:""),
+                      RunEvent(title:"Claude",detail:"",state:"ok",time:""),
+                      RunEvent(title:"구현",detail:"CODEX · model",state:"running",time:""),
+                      RunEvent(title:"재검토",detail:"CLAUDE · model",state:"running",time:"")]
+        precondition(AgentTrace.lanes(events) == ["CLAUDE","CODEX"])
+        print("PASS desktop selection, malformed responses, stale targets and agent attribution")
+    }
     do {
         let row = #"{"id":"demo","request":"","answer":"","status":"failed","label":"기록 손상","issue":"기록 손상","attachments":[],"files":[],"events":[],"steering":[],"permission":"manual"}"#
         let decoded = try JSONDecoder().decode(Turn.self,from:Data(row.utf8))
@@ -31,6 +59,32 @@ func checkEnvironmentContract() throws {
     precondition(runnerIssue("download", "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.\n") == "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.")
     precondition(runnerIssue("download", "/private/path: failure") == nil)
     precondition(runnerIssue("library", "프로젝트가 1GB를 넘어 ZIP으로 만들 수 없습니다.") == nil)
+    // New comparison messages must also exist in the Korean application bundle.
+    let korean = NSDictionary(contentsOfFile: "Resources/ko.lproj/Localizable.strings") as! [String: String]
+    for text in ["비교 기록이 없거나 손상되어 AI가 요청을 받았는지 확인할 수 없습니다.",
+                 "비교 기록이 없거나 손상되어 답변을 함께 볼 수 없습니다. 접수된 대화는 작업 목록에서 열 수 있습니다.",
+                 "접수 여부를 확인하지 못해 기록을 남겼습니다. 실행 Mac 연결과 실행기 버전을 확인하세요. 확인 없이 삭제하면 늦게 도착한 요청이 실행될 수 있습니다.",
+                 "확인 없이 삭제",
+                 "비교 기록을 지우지 못했습니다. 이 Mac의 저장 공간과 권한을 확인하세요.",
+                 "비교 기록이 없거나 손상되었습니다. 이 초안을 계속 사용하기 전에 저장된 요청 ID로 접수 여부를 확인합니다.",
+                 "접수 여부를 확인하지 못했습니다. 실행 Mac에 연결한 뒤 다시 시도하세요.",
+                 "비교 기록은 지웠지만 초안을 저장하지 못했습니다. 저장 공간과 권한을 확인한 뒤 해당 초안에서 ‘이 초안 계속 사용’을 다시 누르세요."] {
+        precondition(korean[text] == text, text)
+    }
+    // Every text of the comparison screens needs an English translation.
+    for text in ["비교 기록이 없거나 손상되어 AI가 요청을 받았는지 확인할 수 없습니다.",
+                 "비교 기록이 없거나 손상되어 답변을 함께 볼 수 없습니다. 접수된 대화는 작업 목록에서 열 수 있습니다.",
+                 "접수 여부를 확인하지 못해 기록을 남겼습니다. 실행 Mac 연결과 실행기 버전을 확인하세요. 확인 없이 삭제하면 늦게 도착한 요청이 실행될 수 있습니다.",
+                 "확인 없이 삭제",
+                 "비교 기록을 지우지 못했습니다. 이 Mac의 저장 공간과 권한을 확인하세요.",
+                 "비교 기록이 없거나 손상되었습니다. 이 초안을 계속 사용하기 전에 저장된 요청 ID로 접수 여부를 확인합니다.",
+                 "접수 여부를 확인하지 못했습니다. 실행 Mac에 연결한 뒤 다시 시도하세요.",
+                 "비교 기록은 지웠지만 초안을 저장하지 못했습니다. 저장 공간과 권한을 확인한 뒤 해당 초안에서 ‘이 초안 계속 사용’을 다시 누르세요.",
+                 "실행기의 모델 목록을 확인할 수 없습니다.",
+                 "여러 AI 답변 비교"] {
+        let shown = english[text] ?? ""
+        precondition(!shown.isEmpty && shown.range(of: "[가-힣]", options: .regularExpression) == nil, text)
+    }
     precondition(GitHubRepo.name("깃허브에 비공개 레포 my-test 만들어줘") == "my-test")
     precondition(GitHubRepo.name("깃허브에 공개 레포 my-test 만들어줘") == nil)
     precondition(GitHubRepo.name("깃허브에 비공개 레포 ../foo 생성") == nil)
@@ -366,6 +420,48 @@ func isolatedDraftRoot() throws -> URL {
     print("PASS trash, draft move/discard, pending sends, conflicts and original files")
     try await checkStoppedUpload(attachment)
     await checkSchedulesAndComparison()
+    await checkComparisonRemoval()
+    do {
+        let s = Studio()
+        let job = Conversation(id: "decision", thread: "decision", folder: "other", title: "Test",
+            status: "needs_user", label: "", profile: "deep", pinned: false, archived: false, finished: true, time: 1)
+        s.jobs = [job]
+        s.open(job, refreshNow: false)
+        var turn = Turn(issue: "사용자 결정 또는 환경 확인 필요", id: job.id, request: "Test", answer: "Result", attachments: [], files: [])
+        s.turns = [turn]
+        let d = s.draft
+        precondition(s.canDecide(job.id) && !s.canDecide("older"))
+        s.didSync("offline")
+        precondition(!s.canDecide(job.id))
+        s.didSync()
+        d.text = "unsent"
+        precondition(!s.beginContinuation(job.id, item: d, retry: false) && d.text == "unsent")
+        d.text = ""
+        d.files = [attachment]
+        precondition(!s.beginContinuation(job.id, item: d, retry: false) && d.files == [attachment])
+        d.files = []
+        turn.check = "검증 환경 확인 필요"
+        s.turns = [turn]
+        precondition(!s.beginContinuation(job.id, item: d, retry: false))
+        for retry in [true, false] {
+            if !retry { turn.check = nil; s.turns = [turn] }
+            d.permission = .turbo
+            precondition(s.beginContinuation(job.id, item: d, retry: retry))
+            precondition(!s.beginContinuation(job.id, item: d, retry: retry))
+            s.post = { submission, _ in
+                precondition(submission.parentID == "decision" && submission.permission == .manual)
+                precondition(submission.files.isEmpty && submission.requestID != nil)
+                precondition(submission.text == tr(retry ? "실행 환경과 검증 조건을 다시 확인하고 가능한 작업을 이어서 진행해 주세요." : "제안한 다음 단계를 승인합니다. 검증 조건을 유지하고 필요한 실행 권한은 별도로 요청하세요."))
+                return reply(#"{"id":"next","message":"","state":"accepted"}"#)
+            }
+            let result = await s.deliver(d, probe: false)
+            precondition(result == "next" && !d.hasContent && d.pending == nil)
+            s.sending = false
+        }
+        s.turns = []
+        precondition(!s.canDecide(job.id))
+    }
+
 
     let stopped = Conversation(id: "job", thread: "thread", folder: "other", title: "Test",
         status: "interrupted", label: "", profile: "deep", pinned: false, archived: false, finished: false, time: 1)
@@ -599,4 +695,979 @@ private func reply(_ json: String) -> Submission.Receipt {
     precondition(try! Data(contentsOf: url) == Data("{".utf8))
     draft.clear()
     print("PASS schedules and answer comparison")
+}
+
+/// Remembers refused requests like the real runner, and counts what it would start.
+private final class LateRunner: @unchecked Sendable {
+    private let lock = NSLock()
+    private var refusedKeys = Set<String>()
+    private var startedKeys: [String] = []
+    var refused: Set<String> { lock.withLock { refusedKeys } }
+    var started: [String] { lock.withLock { startedKeys } }
+    func post(_ submission: Submission) -> Submission.Receipt {
+        lock.withLock { () -> Submission.Receipt in
+            let key = submission.requestID!
+            if submission.format == "receipt" {
+                guard submission.cancel == true else { return reply(#"{"id":null,"message":"","state":"absent"}"#) }
+                refusedKeys.insert(key)
+            }
+            if refusedKeys.contains(key) { return reply(#"{"id":null,"message":"","state":"cancelled"}"#) }
+            startedKeys.append(key)
+            return reply(#"{"id":"late-job","message":"","state":"accepted"}"#)
+        }
+    }
+}
+
+/// Deleting a comparison must first settle every request that may still arrive.
+@MainActor private func checkComparisonRemoval() async {
+    let manager = FileManager.default
+    let url = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+    let file = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+    defer { try? manager.removeItem(at: url); try? manager.removeItem(at: file) }
+    try! Data("original".utf8).write(to: file)
+    let cancelled = #"{"id":null,"message":"","state":"cancelled"}"#
+    let absent = #"{"id":null,"message":"","state":"absent"}"#
+    let arrived = #"{"id":"job-1","message":"","state":"accepted"}"#
+    let choices = ["CLAUDE", "CODEX"].map { SoloChoice(provider: $0, model: "m", effort: "medium") }
+    // The app ended while it was sending: no receipt is known and the draft points to the record.
+    @MainActor func interrupted(_ book: Comparisons, _ draft: Studio.Draft) -> AnswerSet {
+        let item = AnswerSet(request: "Keep me", date: Date(), entries: choices.map { .init(id: AnswerSet.key(), solo: $0) })
+        let recorded = book.save(item)
+        draft.text = "Keep me"
+        draft.files = [file]
+        draft.comparing = item.id
+        let saved = draft.save()
+        precondition(recorded && saved)
+        return item
+    }
+
+    // The first final lookup finds a job. Losing the history during the next
+    // lookup must not make that cached job sufficient to clear the draft.
+    for damaged in [false, true] {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        let backup = path.appendingPathExtension("backup")
+        defer { try? manager.removeItem(at: path); try? manager.removeItem(at: backup) }
+        let book = Comparisons(path), studio = Studio(), log = PostLog()
+        let draft = studio.draft
+        draft.text = "Keep the interrupted comparison"
+        let broken = Data("{".utf8)
+        studio.post = { submission, _ in
+            let key = submission.requestID!
+            if submission.format == "solo" {
+                log.add(key)
+                throw Submission.Issue(detail: "lost reply")
+            }
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            precondition(log.all.count == 2)
+            if key == log.all[0] { return reply(arrived) }
+            precondition(key == log.all[1])
+            let original = try Data(contentsOf: path)
+            try original.write(to: backup, options: .atomic)
+            if damaged {
+                try broken.write(to: path, options: .atomic)
+            } else {
+                try FileManager.default.removeItem(at: path)
+            }
+            return reply(cancelled)
+        }
+        let result = await studio.compare(choices, in: book)
+        guard let id = result else { preconditionFailure("Missing interrupted comparison") }
+        let keys = log.all
+        precondition(keys.count == 2 && Set(keys).count == 2)
+        precondition(book.items.first { $0.id == id }?.entries.first?.run == "job-1")
+        precondition(draft.text == "Keep the interrupted comparison" && draft.comparing == id)
+        precondition(draft.comparisonRequestIDs == keys && !studio.canCompare && !studio.sending)
+        let saved = DraftShelf.records().first { $0.key == draft.key }
+        precondition(saved?.text == draft.text && saved?.comparing == id && saved?.comparisonRequestIDs == keys)
+        if damaged {
+            precondition(try! Data(contentsOf: path) == broken)
+        } else {
+            precondition(!manager.fileExists(atPath: path.path))
+        }
+        let valid = try! Data(contentsOf: backup)
+        try! valid.write(to: path, options: .atomic)
+        let retryLog = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            retryLog.add(submission.requestID!)
+            return reply(cancelled)
+        }
+        let removed = await studio.removeComparison(id, in: book)
+        precondition(removed == .removed && retryLog.all == [keys[1]])
+        precondition(!Comparisons(path).items.contains { $0.id == id })
+        precondition(draft.comparing == nil && draft.comparisonRequestIDs == nil)
+        precondition(draft.text == "Keep the interrupted comparison" && studio.canCompare)
+        let recovered = DraftShelf.records().first { $0.key == draft.key }
+        precondition(recovered?.text == draft.text && recovered?.comparing == nil && recovered?.comparisonRequestIDs == nil)
+        draft.clear()
+    }
+
+    // Recovering one accepted job must not clear a draft while another receipt is unknown.
+    for (name, response) in [("offline", nil as String?), ("absent", Optional(absent))] {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? manager.removeItem(at: path) }
+        let book = Comparisons(path), studio = Studio()
+        let draft = studio.draft
+        let sent = PostLog(), checked = PostLog()
+        draft.text = "Keep after partial receipt recovery"
+        draft.files = [file]
+        studio.post = { submission, _ in
+            let key = submission.requestID!
+            if submission.format == "solo" {
+                sent.add(key)
+                throw Submission.Issue(detail: "lost submission reply")
+            }
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            precondition(sent.all.count == 2)
+            checked.add(key)
+            if key == sent.all[0] { return reply(arrived) }
+            precondition(key == sent.all[1])
+            guard let response else { throw Submission.Issue(detail: "offline") }
+            return reply(response)
+        }
+        guard let id = await studio.compare(choices, in: book) else {
+            preconditionFailure("Missing partially recovered comparison")
+        }
+        let keys = sent.all
+        precondition(keys.count == 2 && Set(keys).count == 2 && checked.all == keys, name)
+        let reopened = Comparisons(path)
+        let item = reopened.items.first { $0.id == id }!
+        precondition(item.entries.map(\.run) == ["job-1", nil] && item.unsettled, name)
+        precondition(item.entries.map(\.id) == keys, name)
+        precondition(draft.comparing == id && draft.comparisonRequestIDs == keys, name)
+        precondition(draft.text == "Keep after partial receipt recovery" && draft.files == [file], name)
+        precondition(!studio.sending && !studio.canCompare, name)
+        let locked = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(locked.comparing == id && locked.comparisonRequestIDs == keys, name)
+        precondition(locked.text == draft.text && locked.files == [file], name)
+        let kept = await studio.removeComparison(id, in: reopened)
+        precondition(kept == .unsettled && checked.all == keys + [keys[1]], name)
+        precondition(Comparisons(path).items.first { $0.id == id }?.unsettled == true, name)
+        precondition(draft.comparing == id && draft.comparisonRequestIDs == keys, name)
+        let runner = LateRunner(), retry = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            precondition(submission.requestID == keys[1])
+            retry.add(submission.requestID!)
+            return runner.post(submission)
+        }
+        let removed = await studio.removeComparison(id, in: reopened)
+        precondition(removed == .removed && retry.all == [keys[1]], name)
+        precondition(sent.all == keys && Comparisons(path).items.isEmpty, name)
+        precondition(draft.comparing == nil && draft.comparisonRequestIDs == nil, name)
+        precondition(draft.text == locked.text && draft.files == [file] && studio.canCompare, name)
+        let saved = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(saved.comparing == nil && saved.comparisonRequestIDs == nil, name)
+        precondition(saved.text == locked.text && saved.files == locked.files, name)
+        let late = runner.post(Submission(text: saved.text, profile: saved.profile, format: "solo",
+            autoResume: saved.resume, files: try! Submission.read(saved.files, stamps: saved.stamps),
+            preview: false, requestID: keys[1]))
+        precondition(late.id == nil && late.state == "cancelled" && runner.started.isEmpty, name)
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+        draft.clear()
+    }
+
+    // Switching conversations must not expose an in-flight comparison to either deletion action.
+    do {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? manager.removeItem(at: path) }
+        let book = Comparisons(path), studio = Studio(), log = PostLog()
+        let active = studio.draft
+        let background = Studio.Draft(key: "sending-" + UUID().uuidString)
+        studio.drafts[background.key] = background
+        let item = AnswerSet(request: "Keep the background draft", date: Date(), entries: choices.map {
+            .init(id: AnswerSet.key(), solo: $0)
+        })
+        let keys = item.entries.map(\.id)
+        precondition(book.save(item))
+        background.text = item.request
+        background.files = [file]
+        precondition(background.beginComparison(item.id, requestIDs: keys))
+        precondition(studio.draft === active && active !== background && active.comparing != item.id)
+        let original = try! Data(contentsOf: path)
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            log.add(submission.requestID!)
+            return reply(cancelled)
+        }
+        studio.sending = true
+        for force in [false, true] {
+            let result = await studio.removeComparison(item.id, in: book, force: force)
+            precondition(result == .unsettled && log.all.isEmpty)
+            precondition(try! Data(contentsOf: path) == original)
+            precondition(book.items == [item])
+            precondition(background.comparing == item.id && background.comparisonRequestIDs == keys)
+            precondition(background.text == item.request && background.files == [file])
+            let saved = DraftShelf.records().first { $0.key == background.key }!
+            precondition(saved.comparing == item.id && saved.comparisonRequestIDs == keys)
+            precondition(saved.text == item.request && saved.files == [file])
+        }
+        studio.sending = false
+        let removed = await studio.removeComparison(item.id, in: book)
+        precondition(removed == .removed && log.all == keys)
+        precondition(Comparisons(path).items.isEmpty)
+        precondition(background.comparing == nil && background.comparisonRequestIDs == nil)
+        precondition(background.text == item.request && background.files == [file])
+        let recovered = DraftShelf.records().first { $0.key == background.key }!
+        precondition(recovered.comparing == nil && recovered.comparisonRequestIDs == nil)
+        precondition(recovered.text == item.request && recovered.files == [file])
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+        background.clear()
+    }
+
+    // Everything refused, or one AI already has it: settled, and never sent again.
+    for (name, first) in [("refused", cancelled), ("arrived", arrived)] {
+        let book = Comparisons(url), studio = Studio(), log = PostLog()
+        let draft = studio.draft
+        let item = interrupted(book, draft)
+        let other = Studio.Draft(key: "other-" + name)
+        studio.drafts[other.key] = other
+        other.text = "Other"
+        other.comparing = item.id
+        let key = item.entries[0].id
+        studio.post = { submission, _ in
+            log.add(submission.format)
+            precondition(submission.format == "receipt" && submission.cancel == true, "Deleting must refuse a late arrival")
+            return reply(submission.requestID == key ? first : cancelled)
+        }
+        let result = await studio.removeComparison(item.id, in: book)
+        precondition(result == .removed && log.all == ["receipt", "receipt"], name)
+        precondition(!Comparisons(url).items.contains { $0.id == item.id }, name)
+        precondition(draft.comparing == nil && draft.text == "Keep me" && draft.files == [file], name)
+        precondition(other.comparing == nil && other.text == "Other", name)
+        let saved = DraftShelf.records().first { $0.key == draft.key }
+        precondition(saved?.text == "Keep me" && saved?.files == [file] && saved?.comparing == nil, name)
+        other.clear()
+        draft.clear()
+    }
+
+    // Offline or an older runner: nothing is certain, so the record and the lock stay.
+    let uncertain: [(String, String?)] = [("offline", nil), ("absent", absent)]
+    for (name, answer) in uncertain {
+        let book = Comparisons(url), studio = Studio(), log = PostLog()
+        let draft = studio.draft
+        let item = interrupted(book, draft)
+        studio.post = { submission, _ in
+            log.add(submission.format)
+            guard let answer else { throw Submission.Issue(detail: "offline") }
+            return reply(answer)
+        }
+        let kept = await studio.removeComparison(item.id, in: book)
+        precondition(kept == .unsettled && Comparisons(url).items.contains { $0.id == item.id }, name)
+        precondition(draft.comparing == item.id && draft.text == "Keep me", name)
+        // Opening the comparison looks it up without refusing. "Not there yet" is no proof afterwards either.
+        await studio.recheck(item, in: book)
+        let again = await studio.removeComparison(item.id, in: book)
+        precondition(again == .unsettled && Comparisons(url).items.contains { $0.id == item.id }, name)
+        precondition(draft.comparing == item.id && Set(log.all) == ["receipt"], name)
+        // Deleting without the check removes only the record.
+        let before = log.all.count
+        let forced = await studio.removeComparison(item.id, in: book, force: true)
+        precondition(forced == .removed && log.all.count == before, name)
+        precondition(!Comparisons(url).items.contains { $0.id == item.id }, name)
+        precondition(draft.comparing == item.id && draft.text == "Keep me" && draft.files == [file], name)
+        draft.clear()
+    }
+
+    // The runner refused the requests, but both replies were lost in transit.
+    // A retry must use the original keys and must never resubmit the draft.
+    do {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? manager.removeItem(at: path) }
+        let book = Comparisons(path), studio = Studio(), runner = LateRunner()
+        let draft = studio.draft
+        let item = AnswerSet(request: "Keep after lost cancellation replies", date: Date(), entries: choices.map {
+            .init(id: AnswerSet.key(), solo: $0)
+        })
+        let keys = item.entries.map(\.id)
+        precondition(book.save(item))
+        draft.text = item.request
+        draft.files = [file]
+        precondition(draft.beginComparison(item.id, requestIDs: keys))
+        let lost = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            lost.add(submission.requestID!)
+            let receipt = runner.post(submission)
+            precondition(receipt.state == "cancelled" && receipt.id == nil)
+            throw Submission.Issue(detail: "lost cancellation reply")
+        }
+        let kept = await studio.removeComparison(item.id, in: book)
+        precondition(kept == .unsettled && lost.all == keys)
+        precondition(runner.refused == Set(keys) && runner.started.isEmpty)
+        let reopened = Comparisons(path)
+        let pending = reopened.items.first { $0.id == item.id }!
+        precondition(pending.unsettled && pending.entries.map(\.id) == keys)
+        precondition(draft.comparing == item.id && draft.comparisonRequestIDs == keys)
+        precondition(draft.text == item.request && draft.files == [file])
+        let locked = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(locked.comparing == item.id && locked.comparisonRequestIDs == keys)
+        precondition(locked.text == item.request && locked.files == [file])
+        let retry = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            retry.add(submission.requestID!)
+            return runner.post(submission)
+        }
+        let removed = await studio.removeComparison(item.id, in: reopened)
+        precondition(removed == .removed && retry.all == keys)
+        precondition(Comparisons(path).items.isEmpty)
+        precondition(draft.comparing == nil && draft.comparisonRequestIDs == nil)
+        precondition(draft.text == item.request && draft.files == [file])
+        let saved = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(saved.comparing == nil && saved.comparisonRequestIDs == nil)
+        precondition(saved.text == item.request && saved.files == [file])
+        for key in keys {
+            let late = runner.post(Submission(text: saved.text, profile: saved.profile, format: "solo",
+                autoResume: saved.resume, files: try! Submission.read(saved.files, stamps: saved.stamps),
+                preview: false, requestID: key))
+            precondition(late.id == nil && late.state == "cancelled")
+        }
+        precondition(runner.started.isEmpty)
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+        draft.clear()
+    }
+
+    // A record that may still be needed outlives the limit. A settled one does not.
+    do {
+        let book = Comparisons(url), studio = Studio()
+        let draft = studio.draft
+        let item = interrupted(book, draft)
+        func finished() -> AnswerSet {
+            AnswerSet(request: "Done", date: Date(), entries: choices.map { .init(id: AnswerSet.key(), solo: $0, run: "job") })
+        }
+        for _ in 0..<Comparisons.limit { book.save(finished()) }
+        precondition(book.items.contains { $0.id == item.id }, "An unsettled record was dropped")
+        for entry in item.entries { book.update(item.id, entry.id, run: nil, issue: nil, unsent: true) }
+        precondition(book.items.contains { $0.id == item.id })
+        book.save(finished())
+        precondition(!book.items.contains { $0.id == item.id } && book.items.count == Comparisons.limit)
+        draft.clear()
+    }
+
+    // A legacy absent receipt must not lose its request key during automatic pruning.
+    do {
+        let legacy = AnswerSet(request: "Legacy", date: Date(), entries: choices.map {
+            .init(id: AnswerSet.key(), solo: $0, unsent: true)
+        })
+        try! JSONEncoder().encode([legacy]).write(to: url, options: .atomic)
+        let book = Comparisons(url)
+        func completed() -> AnswerSet {
+            AnswerSet(request: "Done", date: Date(), entries: choices.map {
+                .init(id: AnswerSet.key(), solo: $0, run: "job")
+            })
+        }
+        for _ in 0..<Comparisons.limit { precondition(book.save(completed())) }
+        let reopened = Comparisons(url)
+        precondition(reopened.items.first { $0.id == legacy.id }?.entries.map(\.id) == legacy.entries.map(\.id))
+        let studio = Studio(), runner = LateRunner()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            return runner.post(submission)
+        }
+        let settled = await studio.recheck(legacy, in: reopened, final: true)
+        precondition(settled && runner.refused == Set(legacy.entries.map(\.id)))
+        let confirmed = Comparisons(url)
+        precondition(confirmed.items.first { $0.id == legacy.id }?.unsettled == false)
+        precondition(confirmed.save(completed()))
+        precondition(!Comparisons(url).items.contains { $0.id == legacy.id })
+        precondition(runner.started.isEmpty)
+    }
+
+    // After a restart the original requests may still be on their way. 16.3.0 also saved `unsent` after a plain
+    // lookup, so its records must be refused again instead of being trusted.
+    for (name, legacy) in [("restarted", false), ("16.3.0", true)] {
+        let id = UUID(), keys = ["K1", "K2"], runner = LateRunner()
+        let tail = legacy ? #","issue":"보내지 않았습니다.","unsent":true}"# : "}"
+        let entries: [String] = zip(keys, choices).map { key, solo in
+            let head = #"{"id":"\#(key)","solo":{"provider":"\#(solo.provider)","model":"m","effort":"medium"}"#
+            return head + tail
+        }
+        let list = entries.joined(separator: ",")
+        let json = #"[{"id":"\#(id.uuidString)","request":"보존할 초안","date":0,"entries":[\#(list)]}]"#
+        try! Data(json.utf8).write(to: url)
+        let closed = Studio.Draft(key: "late-" + name)
+        closed.text = "보존할 초안"
+        closed.files = [file]
+        closed.comparing = id
+        let stored = closed.save()
+        precondition(stored, name)
+        closed.retire()
+
+        // Everything below knows only what was on disk.
+        let book = Comparisons(url), studio = Studio()
+        let record = DraftShelf.records().first { $0.key == closed.key }!
+        let draft = Studio.Draft(key: closed.key, record: record)
+        studio.drafts[draft.key] = draft
+        precondition(!book.damaged && book.items.first?.entries.map(\.id) == keys && draft.comparing == id, name)
+        studio.post = { _, _ in throw Submission.Issue(detail: "offline") }
+        let kept = await studio.removeComparison(id, in: book)
+        precondition(kept == .unsettled && Comparisons(url).items.contains { $0.id == id }, name)
+        precondition(draft.comparing == id && draft.text == "보존할 초안", name)
+
+        studio.post = { submission, _ in runner.post(submission) }
+        let result = await studio.removeComparison(id, in: book)
+        precondition(result == .removed && !Comparisons(url).items.contains { $0.id == id }, name)
+        precondition(runner.refused == Set(keys), name)
+        for key in keys {
+            let late = runner.post(Submission(text: "보존할 초안", profile: "balanced", format: "solo", autoResume: false,
+                                              files: [], preview: false, requestID: key))
+            precondition(late.id == nil && late.state == "cancelled", name)
+        }
+        precondition(runner.started.isEmpty, "A late request was started after the record was deleted")
+        let saved = DraftShelf.records().first { $0.key == draft.key }
+        precondition(draft.text == "보존할 초안" && draft.files == [file] && draft.comparing == nil, name)
+        precondition(saved?.text == "보존할 초안" && saved?.files == [file] && saved?.comparing == nil, name)
+        draft.clear()
+    }
+
+    // Keep the same store and draft alive. The continue action must check the file
+    // even when the editor has not refreshed its cached comparison yet.
+    for damaged in [false, true] {
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("Comparisons.json")
+        let book = Comparisons(path), studio = Studio()
+        let draft = studio.draft
+        let item = AnswerSet(request: "보존할 초안", date: Date(), entries: choices.map {
+            .init(id: AnswerSet.key(), solo: $0)
+        })
+        let keys = item.entries.map(\.id)
+        precondition(book.save(item))
+        draft.text = item.request
+        draft.files = [file]
+        precondition(draft.beginComparison(item.id, requestIDs: keys))
+        let valid = try! Data(contentsOf: path)
+        let broken = Data("{".utf8)
+        func loseFile() {
+            if damaged { try! broken.write(to: path, options: .atomic) }
+            else { try! manager.removeItem(at: path) }
+        }
+        loseFile()
+        precondition(book.items.contains { $0.id == item.id } && !book.damaged)
+        let offline = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            offline.add(submission.requestID!)
+            throw Submission.Issue(detail: "offline")
+        }
+        let released = await studio.continueComparison(item.id, draft: draft, in: book)
+        precondition(!released && offline.all == keys && !draft.checkingComparison)
+        precondition(book.items.isEmpty && book.damaged == damaged)
+        precondition(draft.comparing == item.id && draft.comparisonRequestIDs == keys)
+        precondition(!draft.problem.isEmpty && draft.text == item.request && draft.files == [file])
+        let locked = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(locked.comparing == item.id && locked.comparisonRequestIDs == keys)
+        precondition(locked.text == item.request && locked.files == [file])
+        if damaged { precondition(try! Data(contentsOf: path) == broken) }
+        else { precondition(!manager.fileExists(atPath: path.path)) }
+
+        // The editor's refresh must also notice a repaired file and a second loss.
+        try! valid.write(to: path, options: .atomic)
+        book.reload()
+        precondition(!book.damaged && book.items.first?.id == item.id)
+        precondition(book.items.first?.entries.map(\.id) == keys)
+        loseFile()
+        book.reload()
+        precondition(book.items.isEmpty && book.damaged == damaged)
+        precondition(draft.comparing == item.id && draft.comparisonRequestIDs == keys)
+
+        let runner = LateRunner(), checked = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            checked.add(submission.requestID!)
+            return runner.post(submission)
+        }
+        let recovered = await studio.continueComparison(item.id, draft: draft, in: book)
+        precondition(recovered && checked.all == keys && runner.refused == Set(keys))
+        precondition(draft.comparing == nil && draft.comparisonRequestIDs == nil)
+        precondition(draft.problem.isEmpty && !draft.checkingComparison)
+        let saved = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(saved.comparing == nil && saved.comparisonRequestIDs == nil)
+        precondition(saved.text == item.request && saved.files == [file])
+        for key in keys {
+            let late = runner.post(Submission(text: saved.text, profile: saved.profile, format: "solo",
+                autoResume: saved.resume, files: try! Submission.read(saved.files, stamps: saved.stamps),
+                preview: false, requestID: key))
+            precondition(late.id == nil && late.state == "cancelled")
+        }
+        precondition(runner.started.isEmpty)
+        if damaged { precondition(try! Data(contentsOf: path) == broken) }
+        else { precondition(!manager.fileExists(atPath: path.path)) }
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+        draft.clear()
+    }
+
+    // Lose the actual comparison file after two submissions, then restart using only the draft.
+    for damaged in [false, true] {
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("Comparisons.json")
+        let book = Comparisons(path), sender = Studio(), sent = PostLog()
+        let original = sender.draft
+        original.text = "보존할 초안"
+        original.files = [file]
+        let draftKey = original.key
+        sender.post = { submission, _ in
+            if submission.format == "solo" {
+                let key = submission.requestID!
+                DispatchQueue.main.sync { MainActor.assumeIsolated {
+                    let saved = DraftShelf.records().first { $0.key == draftKey }!
+                    let entries = Comparisons(path).items.first { $0.id == saved.comparing }!.entries
+                    precondition(saved.comparisonRequestIDs == entries.map(\.id))
+                    precondition(entries.count == 2 && entries[sent.all.count].id == key)
+                } }
+                sent.add(key)
+            } else {
+                precondition(submission.format == "receipt" && submission.cancel == true)
+            }
+            throw Submission.Issue(detail: "offline")
+        }
+        let id = await sender.compare(choices, in: book)!
+        let keys = sent.all
+        precondition(keys.count == 2 && Set(keys).count == 2)
+        precondition(original.comparing == id && original.comparisonRequestIDs == keys)
+        original.retire()
+        let broken = Data("{".utf8)
+        if damaged { try! broken.write(to: path, options: .atomic) }
+        else { try! manager.removeItem(at: path) }
+        let reopened = Comparisons(path), studio = Studio()
+        precondition(reopened.damaged == damaged && reopened.items.isEmpty)
+        let record = DraftShelf.records().first { $0.key == draftKey }!
+        let draft = Studio.Draft(key: draftKey, record: record)
+        studio.drafts[draftKey] = draft
+        precondition(record.comparisonRequestIDs == keys && draft.comparisonRequestIDs == keys)
+        precondition(draft.comparing == id && draft.text == "보존할 초안" && draft.files == [file])
+        let failed = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            let key = submission.requestID!
+            failed.add(key)
+            if key == keys[0] { throw Submission.Issue(detail: "offline") }
+            return reply(cancelled)
+        }
+        let partial = await studio.continueComparison(id, draft: draft, in: reopened)
+        precondition(!partial && failed.all == keys && !draft.checkingComparison)
+        precondition(draft.comparing == id && draft.comparisonRequestIDs == keys && !draft.problem.isEmpty)
+        let kept = DraftShelf.records().first { $0.key == draftKey }!
+        precondition(kept.comparing == id && kept.comparisonRequestIDs == keys)
+        let oldWorker = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            oldWorker.add(submission.requestID!)
+            return reply(absent)
+        }
+        let unknown = await studio.continueComparison(id, draft: draft, in: reopened)
+        precondition(!unknown && oldWorker.all == keys && draft.comparing == id)
+        let runner = LateRunner(), checked = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            checked.add(submission.requestID!)
+            return runner.post(submission)
+        }
+        let complete = await studio.continueComparison(id, draft: draft, in: reopened)
+        precondition(complete && checked.all == keys && runner.refused == Set(keys))
+        precondition(draft.comparing == nil && draft.comparisonRequestIDs == nil && !draft.checkingComparison)
+        precondition(draft.problem.isEmpty && draft.text == "보존할 초안" && draft.files == [file])
+        let unlocked = DraftShelf.records().first { $0.key == draftKey }!
+        precondition(unlocked.comparing == nil && unlocked.comparisonRequestIDs == nil)
+        precondition(unlocked.text == "보존할 초안" && unlocked.files == [file])
+        for (key, choice) in zip(keys, choices) {
+            var options = WorkOptions()
+            options.solo = choice
+            let late = runner.post(Submission(text: unlocked.text, profile: unlocked.profile, format: "solo",
+                autoResume: unlocked.resume, files: try! Submission.read(unlocked.files, stamps: unlocked.stamps),
+                preview: false, requestID: key, options: options))
+            precondition(late.id == nil && late.state == "cancelled")
+        }
+        precondition(runner.started.isEmpty)
+        if damaged { precondition(try! Data(contentsOf: path) == broken) }
+        else { precondition(!manager.fileExists(atPath: path.path)) }
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+        draft.clear()
+        draft.retire()
+    }
+
+    // If the draft cannot store the backup keys, no submission may leave the app.
+    do {
+        let studio = Studio(), book = Comparisons(url), log = PostLog()
+        let draft = studio.draft
+        draft.text = "보존할 초안"
+        draft.files = [file]
+        let path = DraftShelf.path(draft.key)
+        let backup = path.appendingPathExtension(UUID().uuidString)
+        try! manager.moveItem(at: path, to: backup)
+        try! manager.createDirectory(at: path, withIntermediateDirectories: false)
+        let marker = path.appendingPathComponent("occupied")
+        try! Data("keep".utf8).write(to: marker)
+        let before = book.items
+        studio.post = { submission, _ in log.add(submission.format); return reply(cancelled) }
+        let result = await studio.compare(choices, in: book)
+        precondition(result == nil && log.all.isEmpty && book.items == before)
+        precondition(draft.comparing == nil && draft.comparisonRequestIDs == nil && !draft.problem.isEmpty)
+        precondition(draft.text == "보존할 초안" && draft.files == [file])
+        precondition(try! Data(contentsOf: marker) == Data("keep".utf8))
+        try! manager.removeItem(at: path)
+        try! manager.moveItem(at: backup, to: path)
+        draft.clear()
+    }
+
+    // A legacy draft with no backup keys must not manufacture receipt IDs.
+    do {
+        let studio = Studio(), draft = Studio.Draft(key: "legacy-missing-" + UUID().uuidString)
+        let id = UUID(), log = PostLog()
+        draft.text = "Legacy"
+        draft.files = [file]
+        draft.comparing = id
+        precondition(draft.save())
+        draft.retire()
+        let saved = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(saved.comparisonRequestIDs == nil)
+        let legacy = Studio.Draft(key: draft.key, record: saved)
+        studio.post = { submission, _ in log.add(submission.format); return reply(cancelled) }
+        let missing = Comparisons(manager.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let released = await studio.continueComparison(id, draft: legacy, in: missing)
+        precondition(released && log.all.isEmpty && legacy.comparing == nil)
+        precondition(legacy.text == "Legacy" && legacy.files == [file])
+        legacy.clear()
+    }
+
+    // Keep the comparison window's original store alive while the file changes.
+    // A receipt must not repair a damaged file by overwriting it with cached data.
+    for (name, force, duringLookup, response) in [
+        ("before-normal", false, false, cancelled),
+        ("before-force", true, false, cancelled),
+        ("during-cancelled", false, true, cancelled),
+        ("during-absent", false, true, absent)
+    ] {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? manager.removeItem(at: path) }
+        let book = Comparisons(path), studio = Studio(), log = PostLog()
+        let draft = studio.draft
+        let item = AnswerSet(request: "보존할 초안", date: Date(), entries: choices.map {
+            .init(id: AnswerSet.key(), solo: $0)
+        })
+        let keys = item.entries.map(\.id)
+        precondition(book.save(item), name)
+        draft.text = item.request
+        draft.files = [file]
+        precondition(draft.beginComparison(item.id, requestIDs: keys), name)
+        let valid = try! Data(contentsOf: path)
+        let broken = Data("{\"incomplete\":".utf8)
+        let draftBytes = try! Data(contentsOf: DraftShelf.path(draft.key))
+        book.reload()
+        precondition(!book.damaged && book.items.first?.id == item.id, name)
+        if !duringLookup { try! broken.write(to: path, options: .atomic) }
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true, name)
+            let key = submission.requestID!
+            log.add(key)
+            if duringLookup && key == keys[0] {
+                try broken.write(to: path, options: .atomic)
+            }
+            return reply(response)
+        }
+        let result = await studio.removeComparison(item.id, in: book, force: force)
+        precondition(result == .unsaved, name)
+        if duringLookup { precondition(log.all.first == keys[0], name) }
+        else { precondition(log.all.isEmpty, name) }
+        precondition(try! Data(contentsOf: path) == broken)
+        precondition(draft.text == item.request && draft.files == [file], name)
+        precondition(draft.comparing == item.id && draft.comparisonRequestIDs == keys, name)
+        precondition(try! Data(contentsOf: DraftShelf.path(draft.key)) == draftBytes)
+        let saved = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(saved.comparing == item.id && saved.comparisonRequestIDs == keys)
+        precondition(saved.text == item.request && saved.files == [file], name)
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+
+        // Restore the exact file and retry without replacing the store or the draft.
+        try! valid.write(to: path, options: .atomic)
+        let runner = LateRunner()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true, name)
+            return runner.post(submission)
+        }
+        let retried = await studio.removeComparison(item.id, in: book)
+        precondition(retried == .removed && runner.refused == Set(keys))
+        precondition(runner.started.isEmpty && book.items.isEmpty, name)
+        precondition(!Comparisons(path).items.contains { $0.id == item.id }, name)
+        precondition(draft.comparing == nil && draft.comparisonRequestIDs == nil, name)
+        precondition(draft.text == item.request && draft.files == [file], name)
+        let unlocked = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(unlocked.comparing == nil && unlocked.comparisonRequestIDs == nil, name)
+        precondition(unlocked.text == item.request && unlocked.files == [file], name)
+        draft.clear()
+    }
+
+    // A cached store must not recreate a lost history or overwrite damaged bytes.
+    for damaged in [false, true] {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? manager.removeItem(at: path) }
+        let book = Comparisons(path)
+        let item = AnswerSet(request: "Keep me", date: Date(), entries: choices.map {
+            .init(id: AnswerSet.key(), solo: $0)
+        })
+        precondition(book.save(item))
+        let valid = try! Data(contentsOf: path)
+        let broken = Data("{".utf8)
+        if damaged { try! broken.write(to: path, options: .atomic) }
+        else { try! manager.removeItem(at: path) }
+        let next = AnswerSet(request: "Next", date: Date(), entries: item.entries)
+        precondition(!book.save(next))
+        precondition(!book.update(item.id, item.entries[0].id, run: "job", issue: nil))
+        precondition(book.items == [item])
+        if damaged { precondition(try! Data(contentsOf: path) == broken) }
+        else { precondition(!manager.fileExists(atPath: path.path)) }
+        try! valid.write(to: path, options: .atomic)
+        precondition(book.save(next))
+        precondition(Comparisons(path).items.map(\.id) == [next.id, item.id])
+    }
+
+    // A legacy unsent flag is not a refusal. Lost replies must leave a recoverable draft.
+    do {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? manager.removeItem(at: path) }
+        let studio = Studio(), book = Comparisons(path)
+        let draft = studio.draft
+        let item = AnswerSet(request: "보존할 초안", date: Date(), entries: choices.map {
+            .init(id: AnswerSet.key(), solo: $0, unsent: true)
+        })
+        let keys = item.entries.map(\.id)
+        precondition(item.unsettled && book.save(item))
+        draft.text = item.request
+        draft.files = [file]
+        precondition(draft.beginComparison(item.id, requestIDs: keys))
+        let original = try! Data(contentsOf: path)
+        let offline = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            offline.add(submission.requestID!)
+            throw Submission.Issue(detail: "offline")
+        }
+        let result = await studio.removeComparison(item.id, in: book)
+        precondition(result == .unsettled && offline.all == keys)
+        precondition(try! Data(contentsOf: path) == original)
+        precondition(Comparisons(path).items.first?.unsettled == true)
+        precondition(draft.comparing == item.id && draft.comparisonRequestIDs == keys)
+        precondition(draft.text == item.request && draft.files == [file])
+        let locked = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(locked.comparing == item.id && locked.comparisonRequestIDs == keys)
+        precondition(locked.text == item.request && locked.files == [file])
+        let recovered = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            recovered.add(submission.requestID!)
+            return reply(cancelled)
+        }
+        let retry = await studio.removeComparison(item.id, in: book)
+        precondition(retry == .removed && recovered.all == keys)
+        precondition(book.items.isEmpty && Comparisons(path).items.isEmpty)
+        precondition(draft.comparing == nil && draft.comparisonRequestIDs == nil)
+        precondition(draft.text == item.request && draft.files == [file])
+        let saved = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(saved.comparing == nil && saved.comparisonRequestIDs == nil)
+        precondition(saved.text == item.request && saved.files == [file])
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+        draft.clear()
+    }
+
+    // A confirmed refusal survives ordinary lookups and an offline deletion.
+    do {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? manager.removeItem(at: path) }
+        let book = Comparisons(path), studio = Studio(), log = PostLog()
+        let draft = studio.draft
+        let item = interrupted(book, draft)
+        for entry in item.entries {
+            precondition(book.update(item.id, entry.id, run: nil, issue: nil, unsent: true))
+        }
+        studio.post = { submission, _ in
+            log.add(submission.format)
+            throw Submission.Issue(detail: "offline")
+        }
+        let ordinary = await studio.recheck(item, in: book)
+        let final = await studio.recheck(item, in: book, final: true)
+        precondition(ordinary && final && log.all.isEmpty)
+        precondition(book.update(item.id, item.entries[0].id, run: nil, issue: "late absent"))
+        precondition(Comparisons(path).items.first?.entries.allSatisfy { $0.refusalConfirmed == true } == true)
+        let removed = await studio.removeComparison(item.id, in: book)
+        precondition(removed == .removed && log.all.isEmpty && book.items.isEmpty)
+        precondition(draft.comparing == nil && draft.text == "Keep me" && draft.files == [file])
+        draft.clear()
+    }
+
+    // A receipt arriving after file damage must not erase the recovery draft.
+    do {
+        let path = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? manager.removeItem(at: path) }
+        let book = Comparisons(path), studio = Studio(), log = PostLog()
+        let draft = studio.draft
+        draft.text = "보존할 초안"
+        draft.files = [file]
+        let broken = Data("{".utf8)
+        studio.post = { submission, _ in
+            precondition(submission.format == "solo" && submission.permission == .manual)
+            log.add(submission.requestID!)
+            try broken.write(to: path, options: .atomic)
+            return reply(arrived)
+        }
+        let id = await studio.compare(choices, in: book)
+        precondition(id != nil && draft.comparing == id && !studio.sending)
+        let keys = draft.comparisonRequestIDs!
+        precondition(keys.count == choices.count && log.all == [keys[0]])
+        precondition(try! Data(contentsOf: path) == broken)
+        let saved = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(saved.comparing == id && saved.comparisonRequestIDs == keys)
+        precondition(saved.text == "보존할 초안" && saved.files == [file])
+        precondition(draft.text == saved.text && draft.files == saved.files)
+        let receipts = PostLog()
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            let key = submission.requestID!
+            receipts.add(key)
+            return reply(key == keys[0] ? arrived : cancelled)
+        }
+        let released = await studio.continueComparison(id!, draft: draft, in: book)
+        precondition(released && receipts.all == keys && draft.comparing == nil)
+        precondition(draft.comparisonRequestIDs == nil && draft.text == saved.text && draft.files == [file])
+        precondition(try! Data(contentsOf: path) == broken)
+        draft.clear()
+    }
+
+    // A damaged file is neither changed nor reported as deleted.
+    do {
+        let studio = Studio(), log = PostLog()
+        let draft = studio.draft
+        let item = interrupted(Comparisons(url), draft)
+        let original = try! Data(contentsOf: url)
+        defer { try! original.write(to: url, options: .atomic) }
+        try! Data("{".utf8).write(to: url)
+        let damaged = Comparisons(url)
+        studio.post = { submission, _ in log.add(submission.format); return reply(cancelled) }
+        for force in [false, true] {
+            let result = await studio.removeComparison(item.id, in: damaged, force: force)
+            precondition(result == .unsaved)
+        }
+        precondition(try! Data(contentsOf: url) == Data("{".utf8))
+        precondition(log.all.isEmpty && draft.comparing == item.id && draft.text == "Keep me")
+        draft.clear()
+    }
+
+    // The requests were refused, but the deletion could not be saved.
+    do {
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        let book = Comparisons(folder.appendingPathComponent("Comparisons.json")), studio = Studio()
+        let draft = studio.draft
+        let item = interrupted(book, draft)
+        studio.post = { _, _ in reply(cancelled) }
+        try! manager.removeItem(at: folder)
+        let result = await studio.removeComparison(item.id, in: book)
+        precondition(result == .unsaved && book.items.contains { $0.id == item.id })
+        precondition(draft.comparing == item.id && draft.text == "Keep me")
+        draft.clear()
+    }
+    // An empty editor must not erase the only persisted comparison lock.
+    do {
+        let key = "comparison-empty-" + UUID().uuidString
+        let id = UUID()
+        let draft = Studio.Draft(key: key)
+        draft.comparing = id
+        precondition(draft.save())
+        draft.retire()
+        let record = DraftShelf.records().first { $0.key == key }
+        precondition(record?.comparing == id)
+        let reopened = Studio.Draft(key: key, record: record)
+        precondition(reopened.comparing == id && reopened.text.isEmpty && reopened.files.isEmpty)
+        precondition(!reopened.releaseComparison(UUID()) && reopened.comparing == id)
+        precondition(reopened.releaseComparison(id))
+        precondition(reopened.comparing == nil && !manager.fileExists(atPath: DraftShelf.path(key).path))
+        reopened.retire()
+    }
+
+    // A failed unlock must preserve the draft and allow a later retry.
+    do {
+        let key = "comparison-save-" + UUID().uuidString
+        let id = UUID()
+        let draft = Studio.Draft(key: key)
+        let path = DraftShelf.path(key)
+        let backup = path.appendingPathExtension("backup")
+        defer {
+            draft.retire()
+            try? manager.removeItem(at: path)
+            try? manager.removeItem(at: backup)
+        }
+        draft.text = "보존할 초안"
+        draft.files = [file]
+        draft.comparing = id
+        precondition(draft.save())
+        let original = try! Data(contentsOf: path)
+        try! manager.moveItem(at: path, to: backup)
+        try! manager.createDirectory(at: path, withIntermediateDirectories: false)
+        let marker = path.appendingPathComponent("occupied")
+        try! Data("keep".utf8).write(to: marker)
+        precondition(!draft.releaseComparison(id))
+        precondition(draft.comparing == id && !draft.problem.isEmpty)
+        precondition(draft.text == "보존할 초안" && draft.files == [file])
+        precondition(try! Data(contentsOf: marker) == Data("keep".utf8))
+        precondition(try! Data(contentsOf: backup) == original)
+        try! manager.removeItem(at: path)
+        try! manager.moveItem(at: backup, to: path)
+        precondition(DraftShelf.records().first { $0.key == key }?.comparing == id)
+        precondition(draft.releaseComparison(id))
+        let saved = DraftShelf.records().first { $0.key == key }
+        precondition(saved?.comparing == nil && saved?.text == "보존할 초안" && saved?.files == [file])
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+    }
+    // The comparison was deleted, but one draft could not persist its unlock.
+    do {
+        let studio = Studio(), book = Comparisons(url), runner = LateRunner()
+        let draft = studio.draft
+        let item = AnswerSet(request: "보존할 초안", date: Date(), entries: choices.map {
+            .init(id: AnswerSet.key(), solo: $0)
+        })
+        let keys = item.entries.map(\.id)
+        precondition(book.save(item))
+        draft.text = item.request
+        draft.files = [file]
+        precondition(draft.beginComparison(item.id, requestIDs: keys))
+        let other = Studio.Draft(key: "other-save-" + UUID().uuidString)
+        other.text = "Other"
+        precondition(other.beginComparison(item.id, requestIDs: keys))
+        studio.drafts[other.key] = other
+        let path = DraftShelf.path(draft.key)
+        let backup = path.appendingPathExtension(UUID().uuidString)
+        let bytes = try! Data(contentsOf: path)
+        try! manager.moveItem(at: path, to: backup)
+        try! manager.createDirectory(at: path, withIntermediateDirectories: false)
+        let marker = path.appendingPathComponent("occupied")
+        try! Data("keep".utf8).write(to: marker)
+        studio.post = { submission, _ in
+            precondition(submission.format == "receipt" && submission.cancel == true)
+            return runner.post(submission)
+        }
+        let result = await studio.removeComparison(item.id, in: book)
+        precondition(result == .draftUnsaved && !Comparisons(url).items.contains { $0.id == item.id })
+        precondition(runner.refused == Set(keys) && runner.started.isEmpty)
+        precondition(draft.comparing == item.id && draft.comparisonRequestIDs == keys && !draft.problem.isEmpty)
+        precondition(draft.text == item.request && draft.files == [file])
+        precondition(other.comparing == nil && other.comparisonRequestIDs == nil && other.text == "Other")
+        precondition(try! Data(contentsOf: backup) == bytes)
+        precondition(try! Data(contentsOf: marker) == Data("keep".utf8))
+        try! manager.removeItem(at: path)
+        try! manager.moveItem(at: backup, to: path)
+        let locked = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(locked.comparing == item.id && locked.comparisonRequestIDs == keys)
+        let retried = await studio.continueComparison(item.id, draft: draft, in: book)
+        precondition(retried && draft.problem.isEmpty && draft.comparing == nil && draft.comparisonRequestIDs == nil)
+        let saved = DraftShelf.records().first { $0.key == draft.key }!
+        precondition(saved.comparing == nil && saved.comparisonRequestIDs == nil)
+        precondition(saved.text == item.request && saved.files == [file] && runner.started.isEmpty)
+        precondition(try! Data(contentsOf: file) == Data("original".utf8))
+        other.clear()
+        draft.clear()
+    }
+    print("PASS deleting a comparison settles late requests and keeps the draft")
 }

@@ -239,6 +239,10 @@ struct WorkPanel: View {
                         Image(systemName:history ? "chevron.up":"chevron.down").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(events.isEmpty)
+                if running { LiveBrowserPanel(run:run).id(run) }
+                if !AgentTrace.lanes(events).isEmpty {
+                    AgentTrace(events:events,live:running)
+                }
                 if !history, let last {
                     draft(last, ended: true)
                     Divider()

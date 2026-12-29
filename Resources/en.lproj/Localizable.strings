@@ -1064,3 +1064,72 @@
 "이 초안 계속 사용" = "Keep Using This Draft";
 "예약할 요청은 12KB까지 입력할 수 있습니다." = "A scheduled request can be up to 12 KB.";
 "이어갈 대화의 마지막 작업이 실패해 실행하지 못했습니다." = "Not run because the last task in this conversation failed.";
+
+"비교 기록이 없거나 손상되어 AI가 요청을 받았는지 확인할 수 없습니다." = "The comparison record is missing or damaged, so it is not possible to check whether any AI received the request.";
+"비교 기록이 없거나 손상되어 답변을 함께 볼 수 없습니다. 접수된 대화는 작업 목록에서 열 수 있습니다." = "The comparison record is missing or damaged, so the answers cannot be shown together. Conversations that were started are in the task list.";
+"접수 여부를 확인하지 못해 기록을 남겼습니다. 실행 Mac 연결과 실행기 버전을 확인하세요. 확인 없이 삭제하면 늦게 도착한 요청이 실행될 수 있습니다." = "The record was kept because it could not be confirmed who received the request. Check the connection to the execution Mac and its runner version. If you delete without checking, a request that arrives late may still run.";
+"확인 없이 삭제" = "Delete Without Checking";
+"비교 기록을 지우지 못했습니다. 이 Mac의 저장 공간과 권한을 확인하세요." = "The comparison could not be deleted. Check the storage space and permissions on this Mac.";
+"비교 기록이 없거나 손상되었습니다. 이 초안을 계속 사용하기 전에 저장된 요청 ID로 접수 여부를 확인합니다." = "The comparison record is missing or damaged. Before you continue using this draft, the saved request IDs will be checked to see which requests were received.";
+"접수 여부를 확인하지 못했습니다. 실행 Mac에 연결한 뒤 다시 시도하세요." = "Could not confirm whether the requests were received. Connect to the execution Mac and try again.";
+"비교 기록은 지웠지만 초안을 저장하지 못했습니다. 저장 공간과 권한을 확인한 뒤 해당 초안에서 ‘이 초안 계속 사용’을 다시 누르세요." = "The comparison record was deleted, but a draft could not be saved. Check storage space and permissions, then choose “Keep Using This Draft” again in the affected draft.";
+"결과 승인" = "Approve Result";
+"결과를 승인하고 보관할까요?" = "Approve and archive this result?";
+"승인 후 보관" = "Approve and Archive";
+"추가 실행 없이 보관합니다. 검증 기록은 그대로 유지됩니다." = "No new AI run will start. Verification history stays unchanged.";
+"작성 중인 요청이 있습니다." = "You have an unsent draft.";
+"환경 다시 확인" = "Recheck Environment";
+"승인하고 계속" = "Approve and Continue";
+"이 대화에서 AI 작업을 한 번 더 실행합니다." = "Start another AI run in this conversation.";
+"실행 환경과 검증 조건을 다시 확인하고 가능한 작업을 이어서 진행해 주세요." = "Recheck the environment and verification requirements, then continue where possible.";
+"제안한 다음 단계를 승인합니다. 검증 조건을 유지하고 필요한 실행 권한은 별도로 요청하세요." = "I approve the proposed next step. Keep the verification requirements and request execution permissions separately.";
+"컴퓨터 사용" = "Computer Use";
+"이 Mac의 앱 선택" = "Choose an app on this Mac";
+"창 확인 중" = "Inspecting window";
+"일부 항목만 표시됨" = "Showing a subset of controls";
+"선택한 창에서 제어할 항목을 찾지 못했습니다." = "No accessible controls found in this window.";
+"다음 동작 선택 중" = "Selecting next action";
+"추천할 동작이 없습니다." = "No action suggested.";
+"AI 응답을 확인하지 못했습니다." = "Couldn’t read the AI response.";
+"동작을 확인할 수 없습니다. 창을 새로고침하세요." = "Couldn’t confirm the action. Refresh the window.";
+"이 Mac의 앱을 조작하려면 손쉬운 사용 권한이 필요합니다." = "Allow Accessibility access to control apps on this Mac.";
+"손쉬운 사용 설정 열기" = "Open Accessibility Settings";
+"권한 다시 확인" = "Check Access Again";
+"앱을 선택하세요" = "Choose an app";
+"하고 싶은 작업" = "What would you like to do?";
+"AI 추천" = "Suggest";
+"다음 동작을 추천받을까요?" = "Suggest the next action?";
+"추천받기" = "Suggest";
+"요청과 현재 창의 항목 이름, 최근 동작 이름을 전송합니다." = "Sends your goal, the window’s control labels and recent action labels.";
+"항목 검색" = "Find controls";
+"바꿀 내용" = "Replacement text";
+"내용 교체" = "Replace Text";
+"클릭" = "Click";
+"한 번 추천" = "Suggest Once";
+"같은 창에서 최대 5회 추천" = "Up to 5 Suggestions in This Window";
+"다음 동작 추천 %d회 남음" = "%d more suggestions";
+"추천 중지" = "Stop Suggestions";
+"앱 선택" = "Choose App";
+"원격 Mac 연결 중" = "Connecting to Remote Mac";
+"원격 Mac에 로그인된 데스크톱이 없습니다." = "No desktop session is available on the remote Mac.";
+"원격 Mac에서 LidRelay Control의 화면 기록을 허용한 뒤 다시 연결하세요." = "Allow screen recording for LidRelay Control on the remote Mac, then reconnect.";
+"원격 Mac에서 LidRelay Control의 손쉬운 사용을 허용하세요." = "Allow Accessibility for LidRelay Control on the remote Mac.";
+"다른 제어 세션이 열려 있습니다." = "Another control session is active.";
+"원격 Mac 연결을 확인하고 다시 시도하세요." = "Check the remote connection and try again.";
+"제어 중" = "Controlling";
+"보기 전용" = "View Only";
+"제어 중지" = "Stop Control";
+"제어 시작" = "Start Control";
+"원격 Mac 잠김 · 잠금 해제 대기 중" = "Remote Mac locked · Waiting for unlock";
+"원격 Mac 화면 변경 중" = "Remote display changing";
+"원격 제어 앱을 확인할 수 없습니다." = "Could not verify the remote control app.";
+
+"직접 제어" = "Take control";
+
+"제어 대기" = "Paused";
+
+"AI 재개" = "Resume AI";
+
+"웹 조작 중지" = "Stop browser actions";
+
+"실시간 웹 화면" = "Live web view";

@@ -81,6 +81,8 @@ for source in *.py; do
   case "$source" in *test*.py) continue ;; esac
   install -m 600 "$source" "$stage/$source"
 done
+swiftc -O -parse-as-library ControlHost/Encoder.swift WebEncoder.swift -o "$stage/web-encoder"
+chmod 700 "$stage/web-encoder"
 install -m 600 LayoutProbe.swift "$stage/"
 install -m 600 doc-fonts/* "$stage/doc-fonts/"
 install -m 700 "$target/release/lidrelay-runner" "$stage/lidrelay-runner"

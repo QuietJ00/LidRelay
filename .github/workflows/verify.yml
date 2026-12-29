@@ -89,6 +89,8 @@ jobs:
           "$browser" -I -B tests/browser_recording.py
           "$browser" -B tests/browser_interactions.py
           "$browser" -B tests/browser_hang.py
+          swiftc -parse-as-library ControlHost/Encoder.swift WebEncoder.swift -o "$RUNNER_TEMP/web-encoder"
+          "$browser" -I -B tests/browser_live.py
       - name: Exercise single-provider routing, sandbox and result delivery
         run: |
           python3 -m venv "$RUNNER_TEMP/worker"

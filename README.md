@@ -5,6 +5,12 @@
 
 ## English
 
+**16.4.4 · Computer Use** — Open from the attachment menu or right-click the menu bar icon. Remote streams the signed-in Mac’s primary display over SSH (H.264, no audio). On that Mac allow Screen Recording for LidRelay Control, reconnect, then allow Accessibility for control. Start Control enables clicks, vertical scrolling and basic keys. Close the window to disconnect. Local uses Accessibility directly on this Mac.
+
+Apple Screen Sharing can be closed if the remote Mac has an unlocked desktop and an active display. If macOS locks the desktop, LidRelay waits for unlock. Remote control starts in view-only mode after reconnecting. Compatible app updates retain the installed control helper. Replacing that helper may require macOS permission again.
+
+AI suggestions are optional. The active model or routing profile receives your goal, control labels and recent action labels via the configured runner. Labels may contain private data. The app omits field values and screenshots. Choose one suggestion or up to five in the same window. Each action requires a click. Cancel stops pending suggestions and does not undo a completed action. The activity rows in chat show recorded steps for each provider in event order, not elapsed time or percentage complete.
+
 **16.3.0 schedules and comparison** · Schedule a request daily, on chosen days, at an interval or once. Each run starts a new conversation or continues one, always with manual approval, and uses AI quota. The execution Mac must be on and logged in. While a schedule is enabled, a background item is registered there. Compare the answers of two or three AIs side by side and continue with one of them. Update the app and the execution Mac together.
 
 **16.2.1 live web screens** · While a page is being changed, its previous screens stay visible and are marked as an earlier version. Later versions are captured too, up to 12 per task, and so is the delivered page. The last screens stay after the task ends. For general tasks, the work panel says why when web screens are off. A task that fails again after a retry returns to the attention list.
@@ -80,6 +86,12 @@ The interface is available in Korean and English. The [English guide](docs/engli
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**16.4.4 · 컴퓨터 사용** — 채팅 첨부 메뉴나 메뉴 막대 아이콘 우클릭으로 여세요. 원격판은 로그인된 원격 Mac의 주 화면을 SSH로 전송합니다(H.264, 소리 제외). 원격 Mac에서 LidRelay Control의 화면 기록을 허용하고 다시 연결하세요. 손쉬운 사용을 허용한 뒤 제어 시작을 누르면 클릭, 세로 스크롤, 기본 키 입력이 가능합니다. 창을 닫으면 연결이 종료됩니다. 로컬판은 이 Mac의 손쉬운 사용을 이용합니다.
+
+원격 Mac에 사용 가능한 화면이 있고 잠금이 풀려 있으면 Apple 화면 공유를 종료해도 됩니다. macOS가 잠기면 LidRelay가 잠금 해제를 기다리고 다시 연결되면 보기 전용으로 시작합니다. 호환되는 업데이트에서는 기존 제어 앱을 유지합니다. 제어 앱 자체가 교체되면 macOS가 권한을 다시 요청할 수 있습니다.
+
+AI 추천을 요청하면 설정된 실행기를 통해 현재 모델 또는 프로필에 목표, 현재 창의 항목 이름, 최근 동작 이름을 보냅니다. 이름에 개인정보가 포함될 수 있습니다. 입력값과 화면 이미지는 보내지 않습니다. 한 번 또는 같은 창에서 최대 5회까지 추천받고, 매 동작은 직접 클릭해 실행합니다. 중지는 이미 끝난 동작을 되돌리지 않습니다. 대화의 AI별 활동 막대는 기록된 단계 순서이며 소요 시간이나 완료율을 나타내지 않습니다.
 
 **16.3.0 예약과 비교** · 요청을 매일, 정한 요일, 일정한 간격 또는 한 번 자동으로 보냅니다. 매번 새 대화로 시작하거나 기존 대화에 이어가며, 승인은 항상 수동이고 AI 사용량이 듭니다. 실행 Mac이 켜져 있고 로그인되어 있어야 하며, 켜 둔 예약이 있는 동안 그 Mac에 백그라운드 항목을 등록합니다. 같은 요청에 대한 AI 두세 개의 답변을 나란히 비교하고 하나를 골라 계속할 수도 있습니다. 앱과 실행 Mac을 함께 업데이트하세요.
 
