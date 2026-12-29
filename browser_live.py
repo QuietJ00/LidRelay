@@ -33,6 +33,18 @@ def packet(data):
     return struct.pack(">I", len(data)) + data
 
 
+def complete_frames(buffer, data):
+    buffer.extend(data)
+    while len(buffer) >= 4:
+        size = int.from_bytes(buffer[:4], "big")
+        if not 1 <= size <= 4001024:
+            raise ConnectionError()
+        if len(buffer) < size + 4:
+            return
+        yield bytes(buffer[:size+4])
+        del buffer[:size+4]
+
+
 def relay(run):
     if not re.fullmatch(r"dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", run):
         return
@@ -50,6 +62,7 @@ def relay(run):
                 peer.settimeout(2)
                 peer.connect(str(directory(job) / "link"))
                 linked = True
+                buffer = bytearray()
                 while True:
                     ready = select.select([0, peer], [], [], 8)[0]
                     if not ready:
@@ -63,8 +76,9 @@ def relay(run):
                         data = peer.recv(65536)
                         if not data:
                             break
-                        sys.stdout.buffer.write(data)
-                        sys.stdout.buffer.flush()
+                        for record in complete_frames(buffer, data):
+                            sys.stdout.buffer.write(record)
+                            sys.stdout.buffer.flush()
             except (ConnectionError, FileNotFoundError, TimeoutError):
                 pass
             if not linked:
@@ -124,7 +138,7 @@ class Live:
         if self.peer or not select.select([self.server], [], [], 0)[0]:
             return
         self.peer, _ = self.server.accept()
-        self.peer.settimeout(.25)
+        self.peer.settimeout(.8)
         self.pending = b""
         self.session = secrets.token_hex(12)
         self.frame = 0

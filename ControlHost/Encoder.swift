@@ -9,7 +9,12 @@ final class Encoder {
     func ack() { gate.signal() }
     init?(_ ch:Channel, width:Int,height:Int) {
         channel = ch
+        #if DESKTOP_HOST
         let spec = [kVTVideoEncoderSpecification_EnableLowLatencyRateControl:true,kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder:true] as CFDictionary
+        #else
+        // Permit the software codec when no hardware acceleration is exposed.
+        let spec: CFDictionary? = nil
+        #endif
         guard VTCompressionSessionCreate(allocator:nil,width:Int32(width),height:Int32(height),codecType:kCMVideoCodecType_H264,
             encoderSpecification:spec,imageBufferAttributes:nil,compressedDataAllocator:nil,outputCallback:nil,
             refcon:nil,compressionSessionOut:&session) == noErr, let session else { return nil }
@@ -52,6 +57,9 @@ final class Encoder {
             self.channel.send(1,data)
         }
         if code != 0 { ack();return false }
+        #if !DESKTOP_HOST
+        VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp:time)
+        #endif
         return true
     }
 }

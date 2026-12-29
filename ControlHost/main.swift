@@ -58,18 +58,35 @@ struct QuickQuestion: Encodable {
     }
 }
 
+import LocalAuthentication
+
 final class Host: NSObject, NSApplicationDelegate {
     var capture:Capture?
     let activity = ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.latencyCritical],reason:"LidRelay desktop stream")
     func applicationDidFinishLaunching(_ note:Notification) {
         guard CommandLine.arguments.count == 3, let ch = Channel(CommandLine.arguments[1]) else { exit(1) }
         let c = Capture(ch)
-        capture = c
-        c.listen()
-        if CommandLine.arguments[2] == "test" { c.benchmark();return }
-        ch.status("starting")
-        present()
-        Task { await c.start() }
+        if CommandLine.arguments[2] == "test" {
+            c.listen()
+            c.benchmark()
+            return
+        }
+        guard CommandLine.arguments[2] == "desktop", activeConsole() else { ch.status("locked"); exit(1) }
+        ch.status("consent")
+        NSApp.activate(ignoringOtherApps:true)
+        Task { @MainActor in
+            let auth = LAContext()
+            auth.touchIDAuthenticationAllowableReuseDuration = 0
+            let reason = tr("이번 세션에서 이 Mac의 화면 공유와 원격 제어를 허용합니다.")
+            guard (try? await auth.evaluatePolicy(.deviceOwnerAuthentication,localizedReason:reason)) == true,
+                  activeConsole() else { ch.status("denied"); exit(1) }
+            // Never transfer consent to another connection or a later login.
+            capture = c
+            c.listen()
+            ch.status("starting")
+            present()
+            await c.start()
+        }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
         if capture != nil { present() }

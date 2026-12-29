@@ -24,7 +24,7 @@ def run(*cmd):
     subprocess.run(cmd,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 # Version of the permission-bearing component, independent of client builds.
-CONTROL_REVISION = 1
+CONTROL_REVISION = 2
 
 def retained(app):
     if not app.exists(): return False
@@ -34,8 +34,7 @@ def retained(app):
     if meta.get('CFBundleIdentifier') != 'org.lidrelay.maccontrol': stop('install')
     revision = meta.get('LidRelayControlRevision')
     if revision is None:
-        # Last pre-versioned helper, with the menu dismissal fix.
-        return (meta.get('CFBundleShortVersionString'),meta.get('CFBundleVersion')) == ('16.4.3','117')
+        return False
     if type(revision) is not int or revision > CONTROL_REVISION: stop('install')
     return revision == CONTROL_REVISION
 

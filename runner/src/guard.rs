@@ -794,7 +794,11 @@ pub fn execute(base: &Path, state: &mut Value, action: &Value) -> Result<Value, 
             "needs_user",
             "웹 제어 시간이 끝났습니다. 현재 상태를 확인하세요.",
         );
-    } else if result["exit"] != 0 && !truth(&result["not_started"]) && mutating(&request) {
+    } else if tool != "browser"
+        && result["exit"] != 0
+        && !truth(&result["not_started"])
+        && mutating(&request)
+    {
         finish(
             state,
             "needs_user",

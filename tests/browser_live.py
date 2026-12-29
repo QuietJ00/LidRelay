@@ -54,6 +54,13 @@ def frame(peer, action=""):
     return mode
 
 
+sample = live.packet(b"frame")
+for cut in range(1,len(sample)):
+    partial = bytearray()
+    assert not list(live.complete_frames(partial, sample[:cut]))
+    assert list(live.complete_frames(partial, sample[cut:] + sample)) == [sample, sample]
+    assert not partial
+
 with tempfile.TemporaryDirectory() as folder:
     base = Path(folder).resolve()
     for source in ["browser_live.py", "extension_tools.py"]:

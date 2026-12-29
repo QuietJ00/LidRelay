@@ -5,7 +5,9 @@
 
 ## English
 
-**16.4.4 · Computer Use** — Open from the attachment menu or right-click the menu bar icon. Remote streams the signed-in Mac’s primary display over SSH (H.264, no audio). On that Mac allow Screen Recording for LidRelay Control, reconnect, then allow Accessibility for control. Start Control enables clicks, vertical scrolling and basic keys. Close the window to disconnect. Local uses Accessibility directly on this Mac.
+**17.0 · Live web** — Watch the isolated browser from the work panel even on a locked execution Mac. [Setup and limits](docs/tools.md). Controlling the physical desktop requires authentication on that Mac for each session. The updated helper may prompt again for macOS permissions.
+
+**Computer Use** — Open from the attachment menu or right-click the menu bar icon. Remote streams the signed-in Mac’s primary display over SSH (H.264, no audio). On that Mac allow Screen Recording for LidRelay Control, reconnect, then allow Accessibility for control. Start Control enables clicks, vertical scrolling and basic keys. Close the window to disconnect. Local uses Accessibility directly on this Mac.
 
 Apple Screen Sharing can be closed if the remote Mac has an unlocked desktop and an active display. If macOS locks the desktop, LidRelay waits for unlock. Remote control starts in view-only mode after reconnecting. Compatible app updates retain the installed control helper. Replacing that helper may require macOS permission again.
 
@@ -87,7 +89,9 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**16.4.4 · 컴퓨터 사용** — 채팅 첨부 메뉴나 메뉴 막대 아이콘 우클릭으로 여세요. 원격판은 로그인된 원격 Mac의 주 화면을 SSH로 전송합니다(H.264, 소리 제외). 원격 Mac에서 LidRelay Control의 화면 기록을 허용하고 다시 연결하세요. 손쉬운 사용을 허용한 뒤 제어 시작을 누르면 클릭, 세로 스크롤, 기본 키 입력이 가능합니다. 창을 닫으면 연결이 종료됩니다. 로컬판은 이 Mac의 손쉬운 사용을 이용합니다.
+**17.0 · 실시간 웹** — 실행 Mac이 잠겨 있어도 작업 과정 패널에서 독립 브라우저를 볼 수 있습니다. [설정과 지원 범위](docs/tools.md). 실제 데스크톱을 제어할 때는 세션마다 해당 Mac에서 인증해야 합니다. 새 도우미 앱에 macOS 권한을 다시 허용해야 할 수 있습니다.
+
+**컴퓨터 사용** — 채팅 첨부 메뉴나 메뉴 막대 아이콘 우클릭으로 여세요. 원격판은 로그인된 원격 Mac의 주 화면을 SSH로 전송합니다(H.264, 소리 제외). 원격 Mac에서 LidRelay Control의 화면 기록을 허용하고 다시 연결하세요. 손쉬운 사용을 허용한 뒤 제어 시작을 누르면 클릭, 세로 스크롤, 기본 키 입력이 가능합니다. 창을 닫으면 연결이 종료됩니다. 로컬판은 이 Mac의 손쉬운 사용을 이용합니다.
 
 원격 Mac에 사용 가능한 화면이 있고 잠금이 풀려 있으면 Apple 화면 공유를 종료해도 됩니다. macOS가 잠기면 LidRelay가 잠금 해제를 기다리고 다시 연결되면 보기 전용으로 시작합니다. 호환되는 업데이트에서는 기존 제어 앱을 유지합니다. 제어 앱 자체가 교체되면 macOS가 권한을 다시 요청할 수 있습니다.
 

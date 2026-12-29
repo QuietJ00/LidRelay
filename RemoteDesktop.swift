@@ -60,6 +60,9 @@ final class DesktopPipe: @unchecked Sendable {
     private let sendQueue = DispatchQueue(label:"LidRelay.control")
     private let lock = NSLock()
     private var stopped = false
+    init() {
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+    }
     func close() {
         lock.lock()
         stopped = true
@@ -314,6 +317,8 @@ struct LiveBrowserPanel: View {
     @Published var interactive = false
     var message:String {
         switch state {
+        case "consent":return tr("원격 Mac에서 화면 제어를 승인하세요.")
+        case "denied":return tr("원격 Mac에서 승인하지 않았습니다.")
         case "starting":return tr("원격 Mac 연결 중")
         case "locked":return tr("원격 Mac 잠김 · 잠금 해제 대기 중")
         case "console":return tr("원격 Mac에 로그인된 데스크톱이 없습니다.")

@@ -37,6 +37,16 @@ final class Channel {
     func status(_ msg:String) { send(0,Data(msg.utf8)) }
 }
 
+// Check inside the TCC-bearing process, independently of the SSH transport.
+func activeConsole() -> Bool {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String:Any],
+          session["kCGSSessionOnConsoleKey"] as? Bool == true,
+          session["kCGSessionLoginDoneKey"] as? Bool == true,
+          session["kCGSSessionUserIDKey"] as? UInt32 == getuid(),
+          (session["CGSSessionScreenIsLocked"] as? Bool) != true else { return false }
+    return true
+}
+
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     let channel:Channel
     var stream:SCStream?
@@ -53,6 +63,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         sendLatest()
     }
     func sendLatest() {
+        guard activeConsole() else { exit(0) }
         if let latest, encoder?.push(latest) == true { self.latest = nil }
     }
     @MainActor func start() async {
@@ -103,6 +114,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
     @MainActor func control(_ line:String) {
+        guard activeConsole() else { exit(0) }
         guard stream != nil,display == CGMainDisplayID(),bounds == CGDisplayBounds(display) else { return }
         if line == "access" { channel.status(AXIsProcessTrusted() ? "ready" : "access");return }
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabledForRelay() else { return }

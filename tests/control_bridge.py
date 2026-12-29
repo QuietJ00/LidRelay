@@ -17,11 +17,11 @@ class ControlTests(unittest.TestCase):
             info = app/'Contents/Info.plist'
             meta = dict(CFBundleIdentifier='org.lidrelay.maccontrol',
                         CFBundleShortVersionString='16.4.3',CFBundleVersion='117')
-            for version,expected in [(None,True),(0,False),(1,True)]:
+            for version,expected in [(None,False),(0,False),(1,False),(2,True)]:
                 if version is not None: meta['LidRelayControlRevision'] = version
                 info.write_bytes(plistlib.dumps(meta))
                 self.assertEqual(scope['retained'](app),expected)
-            self.assertEqual(verify.call_count,3)
+            self.assertEqual(verify.call_count,4)
             verify.side_effect = OSError()
             with self.assertRaises(OSError): scope['retained'](app)
 

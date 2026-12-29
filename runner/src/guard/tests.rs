@@ -530,3 +530,34 @@ fn lost_reply_does_not_resend_after_restart() {
         );
     }
 }
+
+#[test]
+fn offline_browser_selector_error_does_not_end_the_job() {
+    let f = Fixture::new();
+    f.script(
+        "browser-runtime/bin/python",
+        "echo 'missing selector' >&2; exit 1",
+    );
+    let mut state = f.state();
+    state["capability_run"] = json!(ID);
+    state["capabilities"] =
+        json!({"enabled":[],"automatic":true,"team":"manual","browser":true,"servers":[]});
+    fs::write(f.job().join("work/case.html"), "<button>ok</button>").unwrap();
+    let proposal = json!({"tool":"browser","file":"case.html","steps":[{"click":"#missing"}]});
+    let s = f.approval(&mut state, &proposal);
+    decision(
+        f.base(),
+        ID,
+        s["pending"]["nonce"].as_str().unwrap(),
+        "allow",
+        None,
+        || Ok(()),
+    )
+    .unwrap();
+    let (mut restored, _) = snapshot(&f.job()).unwrap().unwrap();
+    let request = restored["authorized"].clone();
+    let result = execute(f.base(), &mut restored, &request).unwrap();
+    assert_eq!(result["exit"], 1);
+    assert!(!truth(&restored["finished"]));
+    assert!(!truth(&restored["authorized"]));
+}

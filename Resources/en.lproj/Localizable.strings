@@ -1133,3 +1133,6 @@
 "웹 조작 중지" = "Stop browser actions";
 
 "실시간 웹 화면" = "Live web view";
+"이번 세션에서 이 Mac의 화면 공유와 원격 제어를 허용합니다." = "Allow screen sharing and remote control of this Mac for this session.";
+"원격 Mac에서 화면 제어를 승인하세요." = "Approve screen control on the remote Mac.";
+"원격 Mac에서 승인하지 않았습니다." = "Remote control was not approved.";
