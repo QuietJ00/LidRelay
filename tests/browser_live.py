@@ -48,7 +48,16 @@ def frame(peer, action=""):
         return b
     meta, video = read(int.from_bytes(read(4), "big")).split(b"\n", 1)
     sid, count, mode, *_ = meta.decode().split()
-    assert video[2] & 31 == 7 and len(video) > 100
+    # Even a valid inter frame for a static page can be only a few bytes.
+    for kind in (7, 8):
+        length = int.from_bytes(video[:2], "big")
+        assert 0 < length <= len(video)-2 and video[2] & 31 == kind
+        video = video[2+length:]
+    assert video
+    while video:
+        length = int.from_bytes(video[:4], "big")
+        assert 0 < length <= len(video)-4
+        video = video[4+length:]
     prefix = f"{sid} {count} "
     peer.sendall(((prefix + action + "\n" if action else "") + prefix + "ack\n").encode())
     return mode
