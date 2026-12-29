@@ -118,6 +118,16 @@ impl<'a> Brew<'a> {
         origin(&raw, token)
     }
 
+    fn require_formula(&self, token: &str) -> Result<()> {
+        // On a private, empty Homebrew cache, formulae can return success with
+        // zero names. The qualified lookup loads the catalog before membership checks.
+        self.origin(token)?;
+        if !self.names("formula")?.iter().any(|v| v == token) {
+            return Err("Homebrew 목록을 다시 확인하세요.".into());
+        }
+        Ok(())
+    }
+
     fn outdated(&self) -> Result<Value> {
         let mut excluded = self.external("formula")?;
         excluded.extend(self.external("cask")?);
@@ -356,9 +366,7 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
     let brew = Brew::new(s, exe, true)?;
     let target = format!("homebrew/core/{}", op.token);
     let key = format!("formula:{}", op.token);
-    if !brew.names("formula")?.iter().any(|v| v == op.token) {
-        return Err("Homebrew 목록을 다시 확인하세요.".into());
-    }
+    brew.require_formula(op.token)?;
     let excluded = brew.external("formula")?;
     let initial = brew.installed("formula")?;
     let before = initial.get(&key);
@@ -441,6 +449,43 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cold_install_cache_requires_official_metadata_and_membership() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let (_root, settings) = super::super::tests::fixture();
+        let exe = settings.base.join("brew");
+        fs::write(
+            &exe,
+            r#"#!/bin/sh
+set -eu
+case "$1" in
+info)
+    test "$2 $3 $4" = "--json=v2 --formula homebrew/core/numpy"
+    mkdir -p "$HOMEBREW_CACHE"
+    echo numpy > "$HOMEBREW_CACHE/catalog"
+    echo '{"formulae":[{"full_name":"numpy","tap":"homebrew/core"}]}'
+    ;;
+formulae) if test -f "$HOMEBREW_CACHE/catalog"; then cat "$HOMEBREW_CACHE/catalog"; fi ;;
+*) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        let brew = Brew::new(&settings, &exe, true).unwrap();
+        assert!(brew.names("formula").unwrap().is_empty());
+        brew.require_formula("numpy").unwrap();
+        assert!(brew.require_formula("unknown").is_err());
+        let script = fs::read_to_string(&exe).unwrap();
+        for bad in [
+            script.replace("echo numpy", "echo other"),
+            script.replace("homebrew/core\"", "third/tap\""),
+        ] {
+            fs::write(&exe, bad).unwrap();
+            assert!(brew.require_formula("numpy").is_err());
+        }
+    }
 
     #[test]
     fn enforce_package_boundary() {

@@ -45,12 +45,13 @@ impl Catalog for FakeBrew {
     fn command(&self, args: &[&str]) -> Result<String, String> {
         self.operations.borrow_mut().push(args.join(" "));
         Ok(match args {
+            ["formulae"] if self.operations.borrow().len() == 1 => String::new(),
             ["formulae"] => "tree\n".into(),
             ["list", "--full-name", "--formula"] => "".into(),
             ["list", "--versions", "--formula"] if self.installed.get() => "tree 2.0\n".into(),
             ["list", "--versions", "--formula"] if self.outdated => "tree 1.0\n".into(),
             ["list", "--versions", "--formula"] => "".into(),
-            ["info", "--json=v2", "--formula", "homebrew/core/sample-alias" | "tree"] => json!({"formulae":[{
+            ["info", "--json=v2", "--formula", "homebrew/core/sample-alias" | "homebrew/core/tree" | "tree"] => json!({"formulae":[{
                 "tap": if self.official { "homebrew/core" } else { "third/party" },
                 "full_name":"tree", "versions":{"stable":"2.0"}, "bottle":{"stable":{"files":{
                     "arm64_test": {"sha256": self.sha, "url":"https://ghcr.io/v2/homebrew/core/tree/blobs/sha256:fixture"},
