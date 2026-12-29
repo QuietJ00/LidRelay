@@ -197,9 +197,10 @@ fn late_busy_and_failing_requests_do_not_pile_up() {
     // Three failed runs in a row stop it. Each run counts once.
     f.job(NEW, "failed", false);
     // Different due times: the same request in the same second is sent only once.
-    assert_eq!(due(&f, 61)["failures"], 1);
-    assert_eq!(due(&f, 62)["failures"], 2);
-    let row = due(&f, 63);
+    // Whole minutes apart, so a clock tick between two checks cannot make them equal.
+    assert_eq!(due(&f, 120)["failures"], 1);
+    assert_eq!(due(&f, 180)["failures"], 2);
+    let row = due(&f, 240);
     assert_eq!((&row["enabled"], sent(&f)), (&json!(false), 3), "{row}");
     tick(&f.base).unwrap();
     assert_eq!(sent(&f), 3);
@@ -273,7 +274,7 @@ fn failures_stop_a_schedule_after_an_earlier_success_too() {
     f.job(NEW, "agent_done", true);
     f.binary("exit 3");
     for n in 1..=3 {
-        let row = due(&f, 60 + n);
+        let row = due(&f, 60 + 60 * n);
         assert_eq!(
             (&row["failures"], &row["enabled"]),
             (&json!(n), &json!(n < 3)),
@@ -291,7 +292,7 @@ fn a_failed_conversation_stops_its_schedule() {
     f.project(rule(json!({"thread":ID})));
     f.job(ID, "failed", false);
     for n in 1..=3 {
-        let row = due(&f, 60 + n);
+        let row = due(&f, 60 + 60 * n);
         assert_eq!(
             (&row["failures"], &row["enabled"]),
             (&json!(n), &json!(n < 3)),
@@ -324,7 +325,7 @@ fn run_now_works_while_paused_and_a_resumed_run_still_blocks() {
     // The failure was counted. Then someone continued the same run.
     let reply = f.project(json!({"action":"scheduleResume","item":id}));
     assert_eq!(reply["schedules"][0]["enabled"], true);
-    due(&f, 61);
+    due(&f, 120);
     let before = sent(&f);
     edit(&f.base, |rows| {
         rows[0]["last"]["counted"] = json!("failed");
@@ -332,7 +333,7 @@ fn run_now_works_while_paused_and_a_resumed_run_still_blocks() {
     })
     .unwrap();
     f.job(NEW, "running", false);
-    assert_eq!(due(&f, 62)["last"]["state"], "skipped");
+    assert_eq!(due(&f, 180)["last"]["state"], "skipped");
     assert_eq!(sent(&f), before);
 }
 
@@ -474,7 +475,7 @@ fn its_own_failed_run_counts_once_and_a_click_ignores_the_limit() {
     })
     .unwrap();
     for n in 1..=3 {
-        let row = due(&f, 60 + n);
+        let row = due(&f, 60 + 60 * n);
         assert_eq!(
             (&row["failures"], &row["enabled"]),
             (&json!(n), &json!(n < 3)),

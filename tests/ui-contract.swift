@@ -1,3 +1,4 @@
+import ApplicationServices
 import AppKit
 import SwiftUI
 
@@ -59,6 +60,31 @@ extension View {
     }
 
     func check(_ store: Store, _ model: Studio) {
+        let desktop = DesktopSession()
+        _ = render("computer-access", DesktopPanel(session:DesktopSession()).frame(width:364,height:510),width:364,height:510,keys:[])
+        desktop.trusted = true
+        desktop.target = DesktopAX.Target(.current)
+        let element = AXUIElementCreateApplication(getpid())
+        let items = ["Open","Search","Next"].enumerated().map {
+            DesktopAX.Control(id:$0.offset+1,element:element,role:"AXButton",title:$0.element,box:.zero,edit:false)
+        }
+        desktop.snapshot = DesktopAX.Snapshot(target:desktop.target!,window:element,controls:items,clipped:false)
+        desktop.goal = "Search"
+        desktop.busy = true // no live request
+        desktop.beginSeries()
+        precondition(desktop.mayFollow(desktop.snapshot!))
+        desktop.goal = "Another goal"
+        precondition(!desktop.mayFollow(desktop.snapshot!))
+        desktop.cancelActions()
+        precondition(!desktop.mayFollow(desktop.snapshot!) && desktop.remaining == 0)
+        desktop.selected = items[1]
+        desktop.actualProvider = "CLAUDE"
+        desktop.goal = "Search"
+        _ = render("computer", DesktopPanel(session:desktop).frame(width:364,height:510),width:364,height:510,keys:[])
+        let steps = [RunEvent(title:"Claude",detail:"",state:"ok",time:""),
+                     RunEvent(title:"구현",detail:"CODEX · model",state:"running",time:""),
+                     RunEvent(title:"Antigravity",detail:"",state:"running",time:"")]
+        _ = render("agents", AgentTrace(events:steps,live:true).padding(10).frame(width:320),width:320,height:110,keys:[])
         let general = render("settings", settingsFixture(store), width: 672, height: 480,
                              keys: ["appearance-label", "language-label", "appearance", "language", "update"])
         for pair in [("appearance", "language"), ("appearance-label", "language-label")] {
@@ -99,9 +125,42 @@ extension View {
                        Schedule(id: "b", text: "Short", profile: "smart", kind: "hours", every: 6, enabled: false, folder: "f", last: stopped)]
         _ = render("schedules", ScheduleList(items: planned, offset: 32400, busy: false, folderName: { $0.isEmpty ? tr("일반") : "Project" }, act: { _, _ in })
             .frame(width: 540, height: 240), width: 540, height: 240, keys: [])
+        let decision = Studio()
+        let job = Conversation(id: "choice", thread: "choice", folder: "", title: "Test",
+            status: "needs_user", label: "", profile: "balanced", pinned: false, archived: false, finished: true, time: 1)
+        decision.jobs = [job]
+        decision.open(job, refreshNow: false)
+        decision.turns = [Turn(issue: "사용자 결정 또는 환경 확인 필요", id: job.id, request: "", answer: "Test", attachments: [], files: [])]
+        for blocked in [false, true] {
+            let row = render(blocked ? "decision-recheck" : "decision",
+                ResultDecision(model: decision, item: decision.draft, store: store, job: job, blocked: blocked)
+                    .padding(8).frame(width: 340, alignment: .leading),
+                width: 340, height: 48, keys: ["approve", "continue"])
+            precondition(abs(row["approve"]!.midY - row["continue"]!.midY) <= 1)
+        }
         _ = render("compare-pick", ComparePicker(providers: solo.map(\.provider), initial: Dictionary(uniqueKeysWithValues: solo.map { ($0.provider, $0) }),
                                                  choices: { p in solo.filter { $0.provider == p } }, title: { SoloChoice.title($0.family) + " · " + $0.effort },
-                                                 files: 2, cancel: {}, send: { _ in }), width: 460, height: 360, keys: [])
+                                                 files: 2, listing: .ready, retry: {}, cancel: {}, send: { _ in }), width: 460, height: 360, keys: [])
+        // A picker opened before the first reply has no saved selection yet.
+        let alternate = SoloChoice(provider: solo[0].provider, model: "alternate", effort: "medium")
+        let available = [solo[0], alternate]
+        precondition(ComparePicker.selection(nil, initial: alternate, available: available) == alternate)
+        precondition(ComparePicker.selection(solo[0], initial: alternate, available: available) == solo[0])
+        precondition(ComparePicker.selection(alternate, initial: nil, available: [solo[0]]) == solo[0])
+        precondition(ComparePicker.selection(nil, initial: nil, available: []) == nil)
+        // Before the first list arrives, an empty list is not a missing AI.
+        precondition(ComparePicker.Listing(known: false, failed: false, reading: false) == .loading)
+        precondition(ComparePicker.Listing(known: false, failed: true, reading: false) == .failed)
+        precondition(ComparePicker.Listing(known: false, failed: true, reading: true) == .loading)
+        precondition(ComparePicker.Listing(known: true, failed: true, reading: false) == .ready)
+        let listings: [(String, ComparePicker.Listing, Int)] = [("loading", .loading, 0), ("failed", .failed, 0), ("single", .ready, 1)]
+        for (name, listing, count) in listings {
+            let some = Array(solo.prefix(count))
+            let picker = ComparePicker(providers: some.map(\.provider), initial: Dictionary(uniqueKeysWithValues: some.map { ($0.provider, $0) }),
+                                       choices: { p in some.filter { $0.provider == p } }, title: { SoloChoice.title($0.family) + " · " + $0.effort },
+                                       files: 0, listing: listing, retry: {}, cancel: {}, send: { _ in })
+            _ = render("compare-pick-\(name)", picker, width: 460, height: 360, keys: [])
+        }
         let answers = zip(solo, ["A plain first answer that wraps over several lines in a narrow column.", "", ""]).enumerated().map { i, pair in
             CompareColumns.Column(entry: .init(id: "\(i)", solo: pair.0, run: i == 2 ? nil : "r\(i)", issue: i == 2 ? "접수 상태를 확인하세요." : nil),
                 job: i == 2 ? nil : Conversation(id: "r\(i)", thread: "r\(i)", folder: "", title: long, status: i == 0 ? "agent_done" : "running",

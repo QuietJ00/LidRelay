@@ -20,6 +20,7 @@ python3 receipt_test.py
 python3 -I -B tests/project_design.py
 python3 -I -B tests/project_bundle.py
 python3 -I -B tests/install_files.py
+python3 -I -B tests/control_bridge.py
 # Missing SF Symbols silently render as empty controls.
 swift - <<'SWIFT'
 import AppKit

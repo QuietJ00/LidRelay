@@ -75,14 +75,34 @@ fn finish(state: &mut Value, status: &str, reason: &str) {
     state["info"]["finished_utc"] = json!(utc());
 }
 
+fn web_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn valid_web_time(value: &Value) -> bool {
+    value.as_u64().is_some_and(|at| {
+        at > 0
+            && web_time()
+                .checked_sub(at)
+                .is_some_and(|elapsed| elapsed <= 300)
+    })
+}
+
 fn pending(request: &Value, message: &str, bytes: usize) -> Result<Value, String> {
     let serialized = request.to_string();
     let description = ruby_pretty(&serialized);
     check_description(&description)?;
-    Ok(json!({
+    let mut prompt = json!({
         "action": request, "digest": sha(&serialized), "description": description,
         "impact": message, "nonce": nonce(bytes)?,
-    }))
+    });
+    if request["tool"] == "browser" && mutating(request) {
+        prompt["web_created"] = json!(web_time());
+    }
+    Ok(prompt)
 }
 
 fn check_disk_fence(job: &Path, state: &Value) -> Result<(), String> {
@@ -225,6 +245,9 @@ fn automatic(base: &Path, state: &Value, request: &Value) -> Option<&'static str
     if !matches!(tool, Some("web" | "github" | "browser")) || mode == "manual" {
         return None;
     }
+    if tool == Some("browser") && mutating(request) {
+        return None;
+    }
     if mode == "turbo" || (tool == Some("browser") && request.get("file").is_some()) {
         return Some(mode);
     }
@@ -307,6 +330,21 @@ fn decision(
                     Some("shell") => validate_shell(&approved).map(|_| approved.clone()),
                     _ => Err("허용되지 않은 요청입니다.".into()),
                 }?;
+                if approved["tool"] == "browser" && mutating(&expected) {
+                    // Older clients classified clicks as GET. Reissue only if
+                    // the method is the sole change; never silently rebind files.
+                    let mut canonical = approved.clone();
+                    canonical["method"] = expected["method"].clone();
+                    if canonical == expected
+                        && (approved != expected || !valid_web_time(&pending["web_created"]))
+                    {
+                        state["pending"] = self::pending(&expected, impact(&expected), 8)?;
+                        checkpoint(&job, &mut state)?;
+                        return Err(
+                            "승인 시간이 지나 새 요청을 만들었습니다. 다시 확인하세요.".into()
+                        );
+                    }
+                }
                 if approved != expected {
                     return Err("변경된 요청입니다.".into());
                 }
@@ -746,7 +784,27 @@ pub fn execute(base: &Path, state: &mut Value, action: &Value) -> Result<Value, 
     remove(state, "inflight");
     step["request"] = request.clone();
     record_result(state, step, &mut result)?;
-    if result["exit"] != 0 && !truth(&result["not_started"]) && mutating(&request) {
+    if tool == "browser" && result["exit"] == 81 {
+        remove(state, "agent_dispatch");
+        interrupt(state);
+        state["info"]["agent_summary"] = json!("웹 조작을 중지했습니다.");
+    } else if tool == "browser" && result["exit"] == 82 {
+        finish(
+            state,
+            "needs_user",
+            "로그인이 필요해 웹 조작을 멈췄습니다. 암호를 채팅에 입력하지 마세요.",
+        );
+    } else if tool == "browser" && result["exit"] == 83 {
+        finish(
+            state,
+            "needs_user",
+            "웹 제어 시간이 끝났습니다. 현재 상태를 확인하세요.",
+        );
+    } else if tool != "browser"
+        && result["exit"] != 0
+        && !truth(&result["not_started"])
+        && mutating(&request)
+    {
         finish(
             state,
             "needs_user",

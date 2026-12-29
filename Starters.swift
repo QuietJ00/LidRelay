@@ -60,7 +60,9 @@ struct RunProgress: View {
                 }.accessibilityHidden(true)
                 Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption)
             }
-            if let last = finished.last {
+            if !open && !AgentTrace.lanes(events).isEmpty {
+                AgentTrace(events:events, live:!waiting)
+            } else if let last = finished.last {
                 HStack(spacing: 6) {
                     Image(systemName: last.symbol).frame(width: 16)
                     Text(String(format: tr("완료한 단계 %d개 · 최근: %@"), finished.count, tr(last.title))).lineLimit(1)

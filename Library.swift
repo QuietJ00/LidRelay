@@ -208,7 +208,8 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         return c.status == "awaiting_action" || !seen.contains(Self.stamp(c))
     }
     /// The first list after an update is the baseline, so old results do not all light up.
-    func noteSeen(active: Bool = NSApp?.isActive == true) {
+    func noteSeen() { noteSeen(active: NSApp?.isActive == true) }
+    func noteSeen(active: Bool) {
         guard !latest.isEmpty else { return }
         var next = seen
         if !seenKnown {
@@ -462,31 +463,40 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
         else { return }
         await refresh(quiet: true)
     }
-    func archive(_ c: Conversation, store: Store) {
+    func archive(_ c: Conversation, store: Store, approve: Bool = false) {
+        if approve {
+            guard canDecide(c.id), current == c else { return }
+            sending = true
+        }
         Task {
             do {
                 let newValue = !c.archived
                 try await Task.detached(priority: .userInitiated) {
                     let (info, issue) = readDetail(c.id)
-                    guard let info, let version = info.version, info.finished == true, info.archived == c.archived
+                    guard let info, let version = info.version, info.finished == true, info.archived == c.archived,
+                          !approve || (info.approvedAt == nil && info.approval == nil && info.child == nil)
                     else {
                         throw Submission.Issue(detail: issue ?? "상태가 변경되었습니다. 새로고침해 주세요.")
                     }
                     let request = try JSONSerialization.data(withJSONObject: [
-                        "id": c.id, "version": version, "action": newValue ? "archive" : "restore",
+                        "id": c.id, "version": version, "action": approve ? "approve" : (newValue ? "archive" : "restore"),
                     ])
                     let (data, problem) = fetch("action", body: request)
                     guard let data else { throw Submission.Issue(detail: problem ?? "연결을 확인하세요.") }
                     let result = try JSONDecoder().decode(DetailScreen.Reply.self, from: data)
                     guard result.ok == true else { throw Submission.Issue(detail: result.error ?? "작업 상태를 확인하세요.") }
                 }.value
+                if approve { sending = false }
                 if selected == c.thread {
                     fresh()
                     archived = c.archived
                 }
                 store.refreshAfterChange()
                 await refresh()
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                if approve { sending = false }
+                self.error = error.localizedDescription
+            }
         }
     }
     func emptyTrash(store:Store) {
@@ -1352,7 +1362,12 @@ struct StudioView: View {
                 Text(check).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            if let issue = t.issue {
+            if let c, c.id == model.current?.id, model.turns.last?.id == t.id,
+               c.status == "needs_user", c.finished, !c.archived, c.label != "승인 완료",
+               t.approval == nil, t.issue == "사용자 결정 또는 환경 확인 필요" {
+                ResultDecision(model: model, item: model.draft, store: store, job: c,
+                               blocked: t.check == "검증 환경 확인 필요" ? true : nil).id(t.id)
+            } else if let issue = t.issue, issue != "사용자 결정 또는 환경 확인 필요" || (c?.label != "승인 완료" && model.turns.last?.id == t.id) {
                 Label(issue, systemImage: "exclamationmark.circle")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
@@ -1804,5 +1819,98 @@ struct SideDiscussion: View {
         }.padding(18).frame(width: 530, height: 420)
             .onAppear { rating = turn.rating == 1 ? "up" : turn.rating == -1 ? "down" : "" }
             .onDisappear { job?.cancel() }
+    }
+}
+
+extension Studio {
+    func canDecide(_ id: String) -> Bool {
+        guard let c = current, c.id == id, c.thread == selected, c.finished, !c.archived,
+              c.status == "needs_user", c.label != "승인 완료",
+              let t = turns.last, t.id == id, t.approval == nil,
+              t.issue == "사용자 결정 또는 환경 확인 필요",
+              !loadingThread, !sending, syncError.isEmpty, queue.isEmpty else { return false }
+        return true
+    }
+
+    func beginContinuation(_ id: String, item: Draft, retry: Bool) -> Bool {
+        guard canDecide(id), item === draft, item.text.isEmpty, !item.hasContent,
+              item.pending == nil, item.comparing == nil, !item.stopped, item.invalid.isEmpty,
+              retry || turns.last?.check != "검증 환경 확인 필요" else { return false }
+        if let choice = item.solo, SoloCatalog.shared.known && !SoloCatalog.shared.supports(choice) {
+            error = tr("선택한 모델을 사용할 수 없습니다. 모델 목록을 새로고침하세요.")
+            return false
+        }
+        item.text = retry ? tr("실행 환경과 검증 조건을 다시 확인하고 가능한 작업을 이어서 진행해 주세요.")
+            : tr("제안한 다음 단계를 승인합니다. 검증 조건을 유지하고 필요한 실행 권한은 별도로 요청하세요.")
+        item.permission = .manual
+        item.parent = id
+        item.folder = folder.isEmpty ? nil : folder
+        item.waitFor = nil
+        item.options = item.solo.map { choice in
+            var config = WorkOptions()
+            config.solo = choice
+            return config
+        }
+        item.pending = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        guard item.save() else { item.pending = nil; return false }
+        sending = true
+        return true
+    }
+}
+
+struct ResultDecision: View {
+    @ObservedObject var model: Studio
+    @ObservedObject var item: Studio.Draft
+    let store: Store
+    let job: Conversation
+    @PanelState var blocked: Bool?
+    @PanelState private var confirming = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button("결과 승인") { confirming = true }
+                .buttonStyle(.borderedProminent)
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("approve")
+                #endif
+                .alert("결과를 승인하고 보관할까요?", isPresented: $confirming) {
+                    Button("취소", role: .cancel) {}
+                    Button("승인 후 보관") {
+                        guard model.canDecide(job.id), model.current == job else { return }
+                        model.archive(job, store: store, approve: true)
+                    }
+                } message: {
+                    Text("추가 실행 없이 보관합니다. 검증 기록은 그대로 유지됩니다.")
+                }
+            if item.hasContent || !item.text.isEmpty {
+                Text("작성 중인 요청이 있습니다.").foregroundStyle(.secondary)
+            } else if let blocked {
+                Button(blocked ? "환경 다시 확인" : "승인하고 계속") {
+                    guard model.current == job, model.beginContinuation(job.id, item: item, retry: blocked) else { return }
+                    Task {
+                        defer { model.sending = false }
+                        if let child = await model.deliver(item, probe: false) {
+                            store.refreshAfterChange()
+                            await model.refresh(show: child.isEmpty ? nil : child)
+                        }
+                    }
+                }.help("이 대화에서 AI 작업을 한 번 더 실행합니다.")
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("continue")
+                #endif
+            }
+        }
+        .controlSize(.regular)
+        .task(id: model.syncError) {
+            // Legacy runners share one issue title for blocked checks and user decisions.
+            guard blocked == nil, model.syncError.isEmpty else { return }
+            let id = job.id
+            let (detail, _) = await Task.detached { readDetail(id) }.value
+            guard !Task.isCancelled, let detail, detail.finished == true,
+                  detail.approvedAt == nil, detail.archived != true, detail.approval == nil,
+                  detail.child == nil else { return }
+            blocked = !detail.reason.hasSuffix("작업을 계속하려면 사용자 결정이 필요합니다.")
+        }
+        .disabled(!model.canDecide(job.id) || item.pending != nil || item.comparing != nil)
     }
 }

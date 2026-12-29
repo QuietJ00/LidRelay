@@ -125,6 +125,7 @@ struct ComposeView: View {
     @ObservedObject var model: Studio
     @ObservedObject var draft: Studio.Draft
     @ObservedObject private var soloCatalog = SoloCatalog.shared
+    @ObservedObject private var comparisons = Comparisons.shared
     var previewFile: ((URL) -> Void)? = nil
     private var text: String {
         get { draft.text }
@@ -446,6 +447,9 @@ struct ComposeView: View {
                 } else {
                     Menu {
                         Button("파일 첨부", action: choose)
+                        Button {
+                            ComputerUse.show(QuickQuestion(profile:draft.profile,solo:draft.solo))
+                        } label: { Label("컴퓨터 사용",systemImage:"cursorarrow.rays") }
                         Button("화면 캡처", action: capture).disabled(capturing)
                         Button("받아쓰기") {
                             if !draft.pasted.dictate() { message = String(localized: "시스템 설정에서 받아쓰기를 확인하세요") }
@@ -461,9 +465,14 @@ struct ComposeView: View {
                             if inputWidth > 410 { Text(files.isEmpty ? tr("파일 첨부") : String(format: tr("첨부 %d개"), files.count)) }
                         }.contentShape(Rectangle())
                     } primaryAction: { choose() }
-                    .keyboardShortcut("o", modifiers: .command)
                     .menuStyle(.borderlessButton).fixedSize().disabled(capturing || draft.pending != nil || sending)
                         .help("파일 선택 (⌘O)").accessibilityLabel("파일 첨부")
+                        .background {
+                            // On the menu itself, the shortcut would show up beside every item.
+                            Button(action: choose) { EmptyView() }
+                                .keyboardShortcut("o", modifiers: .command).frame(width: 0, height: 0)
+                                .accessibilityHidden(true).disabled(capturing || draft.pending != nil || sending)
+                        }
                 }
                 if !queuing && !sending && requestBytes <= 27000 {
                     Divider().frame(height: 14)
@@ -567,16 +576,39 @@ struct ComposeView: View {
             }
 
             if let id = draft.comparing, !sending {
+                let recorded = comparisons.items.contains { $0.id == id }
                 HStack(spacing: 10) {
-                    Text("비교를 보내다가 중단되었습니다. 이미 받은 AI가 있을 수 있습니다.").foregroundStyle(.orange)
-                    Button("비교 보기") { model.comparing = .init(id: id) }
-                    Button("이 초안 계속 사용") {
-                        draft.comparing = nil
-                        draft.save()
-                        guard let item = Comparisons.shared.items.first(where: { $0.id == id }) else { return }
-                        Task { await model.recheck(item, final: true) }
+                    SwiftUI.Group {
+                        if recorded {
+                            Text("비교를 보내다가 중단되었습니다. 이미 받은 AI가 있을 수 있습니다.")
+                        } else if draft.comparisonRequestIDs != nil {
+                            Text("비교 기록이 없거나 손상되었습니다. 이 초안을 계속 사용하기 전에 저장된 요청 ID로 접수 여부를 확인합니다.")
+                        } else {
+                            Text("비교 기록이 없거나 손상되어 AI가 요청을 받았는지 확인할 수 없습니다.")
+                        }
+                    }.foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    if recorded {
+                        Button("비교 보기") {
+                            comparisons.reload()
+                            guard comparisons.items.contains(where: { $0.id == id }) else { return }
+                            model.comparing = .init(id: id)
+                        }
                     }
-                }.font(.caption).buttonStyle(.link)
+                    if draft.checkingComparison {
+                        ProgressView().controlSize(.small).accessibilityLabel(tr("접수 확인 중"))
+                    }
+                    Button("이 초안 계속 사용") {
+                        let item = draft
+                        Task { await model.continueComparison(id, draft: item, in: comparisons) }
+                    }.disabled(draft.checkingComparison || model.sending)
+                }.font(.caption).buttonStyle(.link).padding(.top, 6)
+                    .task(id: id) {
+                        while !Task.isCancelled {
+                            comparisons.reload()
+                            do { try await Task.sleep(for: .seconds(2)) }
+                            catch { return }
+                        }
+                    }
             }
             if blockedByReference {
                 Text("현재 작업이 끝난 후 이 버전으로 이어갈 수 있습니다.").font(.caption).foregroundStyle(.secondary)
@@ -616,7 +648,10 @@ struct ComposeView: View {
                 ComparePicker(providers: providers,
                               initial: Dictionary(uniqueKeysWithValues: providers.compactMap { p in soloCatalog.initial(p).map { (p, $0) } }),
                               choices: { soloCatalog.choices($0) }, title: { CompareSheet.title($0, soloCatalog) },
-                              files: files.count, cancel: { picking = false }, send: compareAnswers)
+                              files: files.count,
+                              listing: .init(known: soloCatalog.known, failed: soloCatalog.failed, reading: soloCatalog.reading),
+                              retry: { Task { await soloCatalog.load(force: true) } },
+                              cancel: { picking = false }, send: compareAnswers)
                     .id(providers)
                     .task { await soloCatalog.load() }
             }

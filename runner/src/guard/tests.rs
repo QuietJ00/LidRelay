@@ -492,3 +492,97 @@ fn shell_run_never_falls_back_if_seatbelt_cannot_start() {
     }
     assert!(state.get("active_command").is_none());
 }
+
+#[test]
+fn browser_interactions_need_fresh_consent_even_in_turbo() {
+    let f = Fixture::new();
+    f.script("browser-runtime/bin/python", "touch called");
+    let mut state = f.state();
+    set_mode(&mut state, "turbo", &Value::Null).unwrap();
+    state["capability_run"] = json!(ID);
+    state["capabilities"] =
+        json!({"enabled":[],"automatic":true,"team":"manual","browser":true,"servers":[]});
+    let proposal = json!({"tool":"browser","url":"https://example.org/","method":"GET","steps":[{"click":"button"}]});
+    let mut s = f.approval(&mut state, &proposal);
+    assert_eq!(s["pending"]["action"]["method"], "INTERACT");
+    let code = s["pending"]["nonce"].as_str().unwrap().to_owned();
+    s["pending"]["web_created"] = json!(web_time() - 301);
+    checkpoint(&f.job(), &mut s).unwrap();
+    assert!(decision(f.base(), ID, &code, "allow", None, no_launch).is_err());
+    let (fresh, _) = snapshot(&f.job()).unwrap().unwrap();
+    let new_code = fresh["pending"]["nonce"].as_str().unwrap();
+    assert_ne!(new_code, code);
+    assert!(valid_web_time(&fresh["pending"]["web_created"]));
+    assert!(decision(f.base(), ID, &code, "allow", None, no_launch).is_err());
+    decision(f.base(), ID, new_code, "deny", None, no_launch).unwrap();
+    assert!(!f.job().join("called").exists());
+}
+
+#[test]
+fn lost_reply_does_not_resend_after_restart() {
+    for _ in 0..30 {
+        let f = Fixture::new();
+        f.script("doc-runtime/bin/python", "echo sent >> receipts; exit 1");
+        let mut s = f.state();
+        set_mode(&mut s, "turbo", &Value::Null).unwrap();
+        let request = json!({"tool":"github","method":"POST","path":"repos/user/repo/issues","body":{"title":"fixture"}});
+        assert_eq!(execute(f.base(), &mut s, &request).unwrap()["exit"], 1);
+        let (mut restored, _) = snapshot(&f.job()).unwrap().unwrap();
+        assert!(execute(f.base(), &mut restored, &request).is_err());
+        assert_eq!(
+            fs::read_to_string(f.job().join("receipts")).unwrap(),
+            "sent\n"
+        );
+    }
+}
+
+#[test]
+fn offline_browser_selector_error_does_not_end_the_job() {
+    let f = Fixture::new();
+    f.script(
+        "browser-runtime/bin/python",
+        "echo 'missing selector' >&2; exit 1",
+    );
+    let mut state = f.state();
+    state["capability_run"] = json!(ID);
+    state["capabilities"] =
+        json!({"enabled":[],"automatic":true,"team":"manual","browser":true,"servers":[]});
+    fs::write(f.job().join("work/case.html"), "<button>ok</button>").unwrap();
+    let proposal = json!({"tool":"browser","file":"case.html","steps":[{"click":"#missing"}]});
+    let s = f.approval(&mut state, &proposal);
+    decision(
+        f.base(),
+        ID,
+        s["pending"]["nonce"].as_str().unwrap(),
+        "allow",
+        None,
+        || Ok(()),
+    )
+    .unwrap();
+    let (mut restored, _) = snapshot(&f.job()).unwrap().unwrap();
+    let request = restored["authorized"].clone();
+    let result = execute(f.base(), &mut restored, &request).unwrap();
+    assert_eq!(result["exit"], 1);
+    assert!(!truth(&restored["finished"]));
+    assert!(!truth(&restored["authorized"]));
+}
+
+#[test]
+fn auto_workspace_observation_needs_no_interaction_timestamp() {
+    let f = Fixture::new();
+    f.script(
+        "browser-runtime/bin/python",
+        r#"echo called > called; printf image > "$4.png"; echo checked"#,
+    );
+    let mut state = f.state();
+    set_mode(&mut state, "auto", &Value::Null).unwrap();
+    state["capability_run"] = json!(ID);
+    state["capabilities"] =
+        json!({"enabled":[],"automatic":true,"team":"manual","browser":true,"servers":[]});
+    fs::write(f.job().join("work/case.html"), "<p>ok</p>").unwrap();
+    let proposal = json!({"tool":"browser","file":"case.html","steps":[{"wait":"p"}]});
+    let result = execute(f.base(), &mut state, &proposal).unwrap();
+    assert_eq!(result["exit"], 0);
+    assert!(f.job().join("called").exists());
+    assert!(!truth(&state["pending"]));
+}

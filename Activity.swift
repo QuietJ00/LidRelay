@@ -40,6 +40,7 @@ struct ActivityList: View {
                 }.frame(height: 21).contentShape(Rectangle())
             }.buttonStyle(.plain)
             if expanded {
+                if !AgentTrace.lanes(events).isEmpty { AgentTrace(events:events,live:current != nil) }
                 ForEach(events.indices, id: \.self) { i in
                     let item = events[i]
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -219,5 +220,62 @@ final class JobAlerts: NSObject, UNUserNotificationCenterDelegate {
             NotificationCenter.default.post(name: .init("LidRelay.openAlert"), object: id)
             completion()
         }
+    }
+}
+
+// Every segment corresponds to a reported event. Missing stages stay missing.
+struct AgentTrace: View {
+    let events: [RunEvent]
+    let live: Bool
+    static func key(_ e: RunEvent) -> String? {
+        switch e.title {
+        case "Claude": return "CLAUDE"
+        case "Codex": return "CODEX"
+        case "Antigravity": return "ANTIGRAVITY"
+        case "작업 분배": return nil
+        default: return e.detail.components(separatedBy:" · ").first { SoloChoice.keys.contains($0) }
+        }
+    }
+    static func lanes(_ events: [RunEvent]) -> [String] {
+        var result = [String]()
+        for event in events {
+            if let k = key(event), !result.contains(k) { result.append(k) }
+        }
+        return result
+    }
+    func color(_ event: RunEvent) -> Color {
+        switch event.state {
+        case "running": return live ? .accentColor : .secondary
+        case "failed","interrupted","quota","timeout","invalid": return .orange
+        case "ok","passed": return .green
+        default: return .secondary
+        }
+    }
+    var body: some View {
+        let steps = events.filter { Self.key($0) != nil }
+        VStack(spacing:7) {
+            ForEach(Self.lanes(steps),id:\.self) { key in
+                let mine = steps.filter { Self.key($0) == key }
+                let running = live && mine.contains { $0.state == "running" }
+                HStack(spacing:7) {
+                    BrandMark(key:key == "ANTIGRAVITY" ? "GEMINI" : key)
+                    Text(SoloChoice.label(key)).lineLimit(1).frame(width:52,alignment:.leading)
+                    HStack(spacing:2) {
+                        ForEach(steps.indices,id:\.self) { i in
+                            let e = steps[i]
+                            Capsule().fill(Self.key(e) == key ? color(e) : Color.secondary.opacity(0.12))
+                                .frame(maxWidth:.infinity).frame(height:6)
+                                .help(tr(e.title) + " · " + e.displayDetail)
+                        }
+                    }
+                    if running { ProgressView().controlSize(.mini).frame(width:16) }
+                    else if let last = mine.last {
+                        Image(systemName:last.state == "running" ? "pause" : last.symbol)
+                            .foregroundStyle(color(last)).frame(width:16)
+                    }
+                }.frame(height:18).accessibilityElement(children:.ignore)
+                    .accessibilityLabel(SoloChoice.label(key) + " · " + (running ? tr("실행 중") : tr(mine.last?.title ?? "")))
+            }
+        }.font(.caption)
     }
 }
