@@ -396,6 +396,11 @@ fn python_roots(base: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
     let root = crate::host::python_root(base)?;
     Ok((exe, vec![root, venv]))
 }
+// Both paths are inside the disposable sandbox snapshot. Do not run package
+// installers or execute project build hooks just to discover a src-layout module.
+const UNITTEST_DRIVER: &str =
+    "import sys, unittest; sys.path[:0] = ['.', 'src']; unittest.main(module=None)";
+
 fn unit_tests(
     base: &Path,
     job: &Path,
@@ -463,7 +468,7 @@ fn unit_tests(
             "-I",
             "-B",
             "-c",
-            "import sys, unittest; sys.path.insert(0, '.'); unittest.main(module=None)",
+            UNITTEST_DRIVER,
             "discover",
             "-s",
             folder,
@@ -539,6 +544,28 @@ fn nothing_to_run(code: Option<i32>, output: &str) -> bool {
 #[cfg(test)]
 mod package_tests {
     use super::*;
+
+    #[test]
+    fn unittest_imports_project_root_and_src_without_installing() {
+        let root = temp_dir(&std::env::temp_dir().canonicalize().unwrap(), "src-layout").unwrap();
+        fs::create_dir_all(root.join("src/demo")).unwrap();
+        fs::create_dir(root.join("tests")).unwrap();
+        fs::write(root.join("src/demo/__init__.py"), "answer = 42").unwrap();
+        fs::write(root.join("local_example.py"), "answer = 1").unwrap();
+        fs::write(root.join("tests/test_import.py"), "import unittest, demo, local_example\nclass Case(unittest.TestCase):\n    def test_sum(self): self.assertEqual(demo.answer + local_example.answer, 43)\n").unwrap();
+        let result = std::process::Command::new("/usr/bin/python3")
+            .args(["-I", "-B", "-c", UNITTEST_DRIVER, "discover", "-s", "tests"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Ran 1 test"));
+    }
 
     #[test]
     fn a_failed_setup_is_not_an_empty_suite() {

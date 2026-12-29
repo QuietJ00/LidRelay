@@ -204,15 +204,17 @@ fn requested_names(state: &mut Value) -> Vec<String> {
 }
 
 fn resolve(brew: &impl Catalog, requested: &[String]) -> Result<Vec<Value>, String> {
-    let known = names(brew)?;
+    let mut known = names(brew)?;
     let mut items = Vec::new();
     for name in requested {
         let resolved = if known.contains(name) {
             Some(name.clone())
         } else {
-            origin(brew, name, true)
-                .ok()
-                .and_then(|row| row["full_name"].as_str().map(str::to_owned))
+            let info = origin(brew, name, true).ok();
+            if known.is_empty() && info.is_some() {
+                known = names(brew)?;
+            }
+            info.and_then(|row| row["full_name"].as_str().map(str::to_owned))
                 .filter(|name| known.contains(name))
         };
         if let Some(name) = resolved {
@@ -373,7 +375,12 @@ fn apply(
     name: &str,
     approved: &Value,
 ) -> Result<(BTreeMap<String, Bottle>, String), InstallError> {
-    if !names(brew)?.contains(name) {
+    let mut known = names(brew)?;
+    if known.is_empty() {
+        origin(brew, name, true)?;
+        known = names(brew)?;
+    }
+    if !known.contains(name) {
         return Err("Homebrew 목록을 다시 확인하세요.".to_owned().into());
     }
     let qualified = format!("homebrew/core/{name}");

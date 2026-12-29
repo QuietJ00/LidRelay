@@ -437,11 +437,55 @@ def test(binary, home, edition, key, index):
             proc.terminate()
             proc.wait(timeout=5)
 
+def test_plan_handoff(binary, home, edition):
+    """Reject a mixed proposal atomically and proceed without another planning call."""
+    home.mkdir(parents=True)
+    for name in ("LidRelay-Results","LidRelay-Local-Results"):(home/name).mkdir(mode=0o700)
+    base=home/'.local/share'/edition
+    base.mkdir(parents=True)
+    shutil.copy2(binary,base/'lidrelay-runner')
+    tools=home/'.local/bin'
+    tools.mkdir()
+    cli=tools/'claude'
+    cli.write_text('#!'+sys.executable+'''
+import json,sys
+payload=sys.stdin.read()
+
+
+if "Implement the requested change" in payload:
+    a={"summary":"Implementation","files":{"result.py":"print(42)"}}
+elif "Give a final decision" in payload:
+    a={"summary":"Testing","approve":True,"action":"accept","fixes":[],"remaining":[],"files":{}}
+else:
+    a={"summary":"Plan","files":{"bad.ipynb":"NO","also.py":"NO"}}
+print(json.dumps({"type":"result","result":json.dumps(a)}))
+''')
+    cli.chmod(0o700)
+    ident='dev-20250101-120000-abcdef'
+    job=base/'runs'/ident
+    job.mkdir(parents=True)
+    files={'data/input.csv':'0,1,2\n'*15000,'main.py':'print(1)'}
+    state={'version':1,'automatic':True,'profile':'balanced','model_policy':{'CLAUDE':[['default','low']]*4,'providers':['CLAUDE']*4},'kind':'run','project':'fixture','available_providers':['CLAUDE'],
+    'task':'Write result.py to print 42','files':files,'original':files,'next':0,'steps':[],'history':[],'quota':{},'finished':False,'scopes':[],
+    'info':{'run_id':ident,'status':'queued','stages':[],'started_utc':'2025-01-01T00:00:00Z','mode':'run','cycle':1,'max_cycles':1,'verification':'not run','model_profile':'balanced'}}
+    cp=job/'checkpoint.json'
+    cp.write_text(json.dumps(state))
+    env={'HOME':str(home),'LANG':'en_US.UTF-8','PATH':str(tools)+':/usr/bin:/bin'}
+    r=subprocess.run([base/'lidrelay-runner','resume',ident],env=env,cwd=base,text=True,capture_output=True,timeout=55)
+    j=json.loads(cp.read_text())
+    names=[a['stage'] for a in j['info']['stages']]
+    assert r.returncode==0,(r.returncode,r.stderr[:150],names)
+    assert j['files'].get('result.py')=='print(42)' and 'also.py' not in j['files'] and 'bad.ipynb' not in j['files']
+    assert all(j['files'].get(k)==v for k,v in files.items())
+    assert names[:2]==['claude-plan-code','codex-implement'] and names.count('claude-plan-code')==1
+
+
 if __name__=='__main__':
     binary = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as td:
         root = Path(td).resolve()
         for variant in ['lidrelay','lidrelay-local']:
+            test_plan_handoff(binary,root/variant/'handoff',variant)
             test_cli_update(binary,root/variant/'update',variant)
             for i,name in enumerate(['CLAUDE','CODEX','ANTIGRAVITY']):
                 test(binary,root/variant/name,variant,name,i)
