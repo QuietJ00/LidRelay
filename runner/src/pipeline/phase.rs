@@ -220,7 +220,7 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         _ => write,
     };
     let role = [
-        "Supervise. Plan scope and acceptance criteria. Implement a small initial patch when useful.",
+        "Give a brief handoff to implementation. Prioritize the latest user clarification over earlier plans. For large workspaces use files:{} and no edits. Do not generate the implementation in this phase.",
         "Implement the requested change and focused tests. Use the accepted plan. Repair only the listed defects on revision.",
         "Independently review correctness, regressions and tests.",
         "Give a final decision for human review. Use the recorded verification result and unresolved risks.",
@@ -237,6 +237,9 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
     {
         instructions.push_str(r#"
 For localized corrections prefer files:{} plus a top-level "repair":{"base":"copy current_file_digest exactly","items":[{"group":"slides","number":2,"set":{"title":"revised title"}}]}. Group is slides, sections or sheets. One edit per existing 1-based item. Set only changed fields, null removes a field. Never combine with full replacement. Use full replacement for structural changes."#);
+    }
+    if s["kind"] == "run" && ix < 3 {
+        instructions.push_str(&format!("\nWrite only relative project paths (up to 180 bytes, no ./ prefix, no hidden or protected components). Supported extensions: {}. Use .py instead of .ipynb. Generate binary outputs at runtime only.", crate::rules::SOURCE));
     }
     if ix == 3 && !s["mission"]["items"].is_null() {
         instructions.push_str("\nInclude goalEvidence, an array of exact excerpts from candidate files, in mission-goal order.");
@@ -346,6 +349,24 @@ fn reuse_only_current_complete_screen_review() {
     assert!(!reviewed(&s, 2));
 }
 
+// A planning patch is optional. Drop the entire proposal before merging any
+// bytes if it names a forbidden path. Implementation still uses strict checks.
+fn discard_invalid_plan(s: &Value, ix: usize, a: &mut Value) {
+    if ix != 0 || s["kind"] != "run" {
+        return;
+    }
+    let invalid = a["files"]
+        .as_object()
+        .is_some_and(|files| files.keys().any(|p| !safe_path(p)))
+        || list(&a["edits"])
+            .iter()
+            .any(|e| !safe_path(str_at(&e["path"])));
+    if invalid {
+        *a = json!({"files": {}, "summary": "허용되지 않은 경로가 포함된 계획 단계 변경을 폐기했습니다. 원본에서 구현을 시작합니다.",
+            "remaining": ["No changes applied. Implement the latest user request from the current source. Use supported project paths only."]});
+    }
+}
+
 pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str) -> Result<()> {
     let refs = workspace::manifest(s, job)?;
     let mut exclude = if ix == 2 { exclusions(s) } else { Vec::new() };
@@ -436,6 +457,7 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
         }
         crate::save(base, s)?;
     };
+    discard_invalid_plan(s, ix, &mut a);
     let mut candidate = file_map(&s["files"])?;
     let mut original = file_map(&s["original"])?;
     let mut changed = Vec::new();
@@ -575,6 +597,29 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
 mod tests {
     use super::*;
 
+    #[test]
+    fn planning_handoff_never_applies_invalid_or_partial_writes() {
+        for bad in [
+            json!({"files":{"ok.py":"foo","../bad.py":"x"}}),
+            json!({"files":{"demo.ipynb":"x"}}),
+            json!({"files":{},"edits":[{"path":"/x.py"}]}),
+        ] {
+            for (kind, ix) in [("run", 0), ("run", 1), ("run", 2), ("document", 0)] {
+                let mut a = bad.clone();
+                discard_invalid_plan(&json!({"kind":kind}), ix, &mut a);
+                if ix == 0 && kind == "run" {
+                    assert_eq!(a["files"], json!({}));
+                    assert!(a.get("edits").is_none());
+                    assert!(!list(&a["remaining"]).is_empty());
+                } else {
+                    assert_eq!(bad, a);
+                }
+            }
+        }
+        let mut good = json!({"files":{"src/test.py":"pass"}});
+        discard_invalid_plan(&json!({"kind":"run"}), 0, &mut good);
+        assert_eq!(good["files"]["src/test.py"], "pass");
+    }
     #[test]
     fn rejected_answers_are_asked_again_with_the_reason_and_a_limit() {
         let mut s = json!({"info":{"cycle":1,"stages":[{"status":"completed"}]}});
