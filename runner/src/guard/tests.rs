@@ -509,7 +509,12 @@ fn browser_interactions_need_fresh_consent_even_in_turbo() {
     s["pending"]["web_created"] = json!(web_time() - 301);
     checkpoint(&f.job(), &mut s).unwrap();
     assert!(decision(f.base(), ID, &code, "allow", None, no_launch).is_err());
-    decision(f.base(), ID, &code, "deny", None, no_launch).unwrap();
+    let (fresh, _) = snapshot(&f.job()).unwrap().unwrap();
+    let new_code = fresh["pending"]["nonce"].as_str().unwrap();
+    assert_ne!(new_code, code);
+    assert!(valid_web_time(&fresh["pending"]["web_created"]));
+    assert!(decision(f.base(), ID, &code, "allow", None, no_launch).is_err());
+    decision(f.base(), ID, new_code, "deny", None, no_launch).unwrap();
     assert!(!f.job().join("called").exists());
 }
 
@@ -560,4 +565,24 @@ fn offline_browser_selector_error_does_not_end_the_job() {
     assert_eq!(result["exit"], 1);
     assert!(!truth(&restored["finished"]));
     assert!(!truth(&restored["authorized"]));
+}
+
+#[test]
+fn auto_workspace_observation_needs_no_interaction_timestamp() {
+    let f = Fixture::new();
+    f.script(
+        "browser-runtime/bin/python",
+        r#"echo called > called; printf image > "$4.png"; echo checked"#,
+    );
+    let mut state = f.state();
+    set_mode(&mut state, "auto", &Value::Null).unwrap();
+    state["capability_run"] = json!(ID);
+    state["capabilities"] =
+        json!({"enabled":[],"automatic":true,"team":"manual","browser":true,"servers":[]});
+    fs::write(f.job().join("work/case.html"), "<p>ok</p>").unwrap();
+    let proposal = json!({"tool":"browser","file":"case.html","steps":[{"wait":"p"}]});
+    let result = execute(f.base(), &mut state, &proposal).unwrap();
+    assert_eq!(result["exit"], 0);
+    assert!(f.job().join("called").exists());
+    assert!(!truth(&state["pending"]));
 }

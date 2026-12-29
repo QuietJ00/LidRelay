@@ -99,7 +99,7 @@ fn pending(request: &Value, message: &str, bytes: usize) -> Result<Value, String
         "action": request, "digest": sha(&serialized), "description": description,
         "impact": message, "nonce": nonce(bytes)?,
     });
-    if request["tool"] == "browser" {
+    if request["tool"] == "browser" && mutating(request) {
         prompt["web_created"] = json!(web_time());
     }
     Ok(prompt)
@@ -131,9 +131,6 @@ fn check_disk_fence(job: &Path, state: &Value) -> Result<(), String> {
 }
 
 fn verify_authorized(job: &Path, state: &Value, request: &Value) -> Result<bool, String> {
-    if request["tool"] == "browser" && !valid_web_time(&state["web_created"]) {
-        return Ok(false);
-    }
     let digest = state["authorized_digest"].as_str();
     if !hex(digest, 64) || (truth(&state["authorized"]) && state["authorized"] != *request) {
         return Ok(false);
@@ -306,12 +303,6 @@ fn decision(
         }
         let sorted_digest = sha(approved.to_string());
         let audit_digest = if answer == "allow" {
-            if approved["tool"] == "browser" {
-                if !valid_web_time(&pending["web_created"]) {
-                    return Err("만료된 승인 요청입니다.".into());
-                }
-                state["web_created"] = pending["web_created"].clone();
-            }
             if is_install && mode.is_some() {
                 return Err("설치는 매번 승인이 필요합니다.".into());
             }
@@ -339,6 +330,21 @@ fn decision(
                     Some("shell") => validate_shell(&approved).map(|_| approved.clone()),
                     _ => Err("허용되지 않은 요청입니다.".into()),
                 }?;
+                if approved["tool"] == "browser" && mutating(&expected) {
+                    // Older clients classified clicks as GET. Reissue only if
+                    // the method is the sole change; never silently rebind files.
+                    let mut canonical = approved.clone();
+                    canonical["method"] = expected["method"].clone();
+                    if canonical == expected
+                        && (approved != expected || !valid_web_time(&pending["web_created"]))
+                    {
+                        state["pending"] = self::pending(&expected, impact(&expected), 8)?;
+                        checkpoint(&job, &mut state)?;
+                        return Err(
+                            "승인 시간이 지나 새 요청을 만들었습니다. 다시 확인하세요.".into()
+                        );
+                    }
+                }
                 if approved != expected {
                     return Err("변경된 요청입니다.".into());
                 }

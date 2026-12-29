@@ -25,6 +25,16 @@ class ControlTests(unittest.TestCase):
             verify.side_effect = OSError()
             with self.assertRaises(OSError): scope['retained'](app)
 
+    def test_lock_drops_partial_picture(self):
+        out = io.BytesIO()
+        frame = bytes.fromhex("0000000401123456")
+        with patch("sys.stdout",SimpleNamespace(buffer=out)), self.assertRaises(SystemExit):
+            buffer = bytearray()
+            scope["forward"](buffer,frame[:3])
+            scope["forward"](buffer,frame[3:]+frame[:6])
+            scope["stop"]("locked")
+        self.assertEqual(out.getvalue(),frame+bytes.fromhex("0000000700")+b"locked")
+
     def test_console(self):
         for console, locked, expected in [(True,True,True),(True,False,False),(False,True,False)]:
             data = plistlib.dumps({'IOConsoleUsers':[{

@@ -43,6 +43,19 @@ def display_key():
     d = cg.CGMainDisplayID()
     return d, cg.CGDisplayPixelsWide(d), cg.CGDisplayPixelsHigh(d)
 
+def forward(buffer, chunk):
+    # A lock/display event may arrive between arbitrary socket fragments.
+    buffer.extend(chunk)
+    while len(buffer) >= 4:
+        size = int.from_bytes(buffer[:4], "big")
+        if not 1 <= size <= 8388608:
+            stop("invalid")
+        if len(buffer) < size+4:
+            return
+        sys.stdout.buffer.write(buffer[:size+4])
+        sys.stdout.buffer.flush()
+        del buffer[:size+4]
+
 def main():
     if os.stat('/dev/console').st_uid != os.getuid():
         stop('console')
@@ -99,6 +112,7 @@ def main():
         run('/usr/bin/open','-n',app,'--args',link,'test' if info.get('test') is True else 'desktop')
         with server.accept()[0] as conn:
             check = time.monotonic()+2
+            buffer = bytearray()
             while True:
                 if time.monotonic() >= check and not info.get('test'):
                     if locked(): stop('locked')
@@ -112,8 +126,7 @@ def main():
                 if conn not in readable: continue
                 chunk = conn.recv(65536)
                 if not chunk: return
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.buffer.flush()
+                forward(buffer, chunk)
 
 if __name__ == '__main__':
     os.umask(0o077)

@@ -79,7 +79,7 @@ def relay(run):
                         for record in complete_frames(buffer, data):
                             sys.stdout.buffer.write(record)
                             sys.stdout.buffer.flush()
-            except (ConnectionError, FileNotFoundError, TimeoutError):
+            except (ConnectionError, FileNotFoundError, TimeoutError, socket.timeout):
                 pass
             if not linked:
                 continue

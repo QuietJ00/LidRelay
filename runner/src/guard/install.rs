@@ -520,7 +520,6 @@ fn perform_install(
 pub(super) fn clear_grant(state: &mut Value) {
     remove(state, "authorized");
     remove(state, "authorized_digest");
-    remove(state, "web_created");
     remove(state, "install_grant");
 }
 

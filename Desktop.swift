@@ -23,7 +23,7 @@ enum DesktopAX {
         static func allowed(_ app: NSRunningApplication) -> Bool {
             guard app.activationPolicy == .regular, app.processIdentifier != getpid(),
                   let id = app.bundleIdentifier?.lowercased() else { return false }
-            return !["terminal","iterm","keychain","password","securityagent","systempreferences","wallet","loginwindow"].contains { id.contains($0) }
+            return !["terminal","iterm","ghostty","warp","kitty","wezterm","alacritty","keychain","password","securityagent","systempreferences","wallet","loginwindow"].contains { id.contains($0) }
         }
     }
     struct Control: Identifiable {
