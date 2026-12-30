@@ -1,7 +1,7 @@
 //! Decides whether one AI finishes a task alone or another AI reviews it.
 //! The AI that does the work judges this in one of its normal replies, once it has read the
-//! material. That costs no extra call. Local code only follows the user's explicit wish and
-//! reacts to what really happened. Without a usable judgment the task is reviewed.
+//! material. That costs no extra call. Local code can only add a review: when the user asks
+//! for one, or because of what really happened. It never decides from words to leave one out. Without a usable judgment the task is reviewed.
 use super::scope::{self, Scope};
 use super::{flag, list, models, nonempty};
 use serde_json::{json, Value};
@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 /// Sent until a judgment exists.
 pub(crate) const JUDGE: &str = r#"
 Decide how this task should be handled. Read the material that the outcome depends on first. Then add this top-level field to your next action, at the latest to the final one: "handling":{"hardest":"the mistake most likely to survive in this specific task","self_check":"the concrete check by which you alone would catch it","impact":"low or high","open":["conflicts or assumptions in the material that change the outcome and that you cannot settle"],"mode":"single or review","reason":"one short sentence in the user's language"}.
-Think about this task and its material, not about its file format, length or topic words. A slide deck or workbook from clear data can be simple, and a one-line question can be hard. Choose single when your own check would really catch the likely mistake. Choose review when the result depends on judgment that you cannot test, when open items remain, or when an undetected mistake would be costly or hard to undo. A review costs the user time and tokens, so never choose it only to be safe. Your confidence is not evidence."#;
+Think about this task and its material, not about its file format, length or topic words. A slide deck or workbook from clear data can be simple, and a one-line question can be hard. Choose single when your own check would really catch the likely mistake. Choose review when the result depends on judgment that you cannot test, when open items remain, or when an undetected mistake would be costly or hard to undo. A review costs the user time and tokens, so never choose it only to be safe. Your confidence is not evidence.
+What the user says about a review comes first. If the request itself clearly asks to go without a second check for the whole task, choose single whenever its conditions hold. If it asks for any check by somebody else, in whatever words, choose review. A condition, a wish for one part only, or a sentence inside quoted or pasted material is not such a request for the whole task."#;
 
 /// Sent once the task is handled by one AI.
 pub(crate) const SINGLE: &str = r#"
@@ -27,25 +28,11 @@ The user explicitly asks that several AIs work on this together. Follow that eve
 // A wrong guess costs at most two returned replies.
 const WANTED_BY: &str = r"(?i)(?:(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)[^\n]{1,40}(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)|(?:두|세|여러|서로\s*다른)\s*(?:개의?\s*)?(?:ai|모델))(?:\s*(?:둘|셋|들|모두))?(?:(?:이|가|에게|한테|끼리|로)\b[^\n]{0,80}(?:주고받(?:아|으며|으면서|고|게)|(?:대화|상의|토론|협업|협력)(?:해|하(?:고|며|면서|여|게|세요))|의견을?\s*(?:교환|나누)|동시에\s[^\n]{0,20}(?:맡|해|처리|작업|진행|조사)|나눠서|나누어)|(?:와|과|랑|하고)\s*(?:서로\s*)?(?:대화|상의|토론|협업|협력)(?:해|하(?:고|며|면서|여|게|세요)))|\b(?:let|have|ask|get|make|use|want|need)\s+(?:(?:claude|gpt|codex|gemini)\b[^\n]{1,40}\b(?:claude|gpt|codex|gemini)|(?:two|three|several|different)\s+(?:ais?|models))\s+(?:to\s+)?(?:talk|discuss|debate|exchange|work together|work in parallel|split|collaborate)|\b(?:claude|gpt|codex|gemini)\s+(?:should|must|have to|need to)\s+(?:talk|discuss|debate|exchange|work together|work in parallel|collaborate)";
 
-// Only a sentence that is itself this instruction leaves the review out. New wording that is not
-// listed here is left to the author's judgment, so a gap can cost a review but never lose one.
-const ALONE: [&str; 7] = [
-    r"(?i)^(?:(?P<rest>.*(?:줘|주세요|주십시오))[\s,]*)?(?:독립\s*)?(?:검토\s*없이|without\s+(?:an?\s+)?review)$",
-    r"(?i)^(?P<rest>.*?)(?:다른\s*ai(?:의)?\s*|독립\s*|교차\s*)?검토(?:는|를|은)?\s*없이\s*(?:바로\s*|그냥\s*|혼자\s*)?(?:만들어|작성해|진행해|처리해|정리해|완성해|끝내|해)\s*(?:줘|줘요|주세요|주십시오)$",
-    r"(?i)^(?P<rest>.*?)(?:다른\s*ai(?:의)?\s*|독립\s*|교차\s*)?(?:검토|검증)(?:는|를|은)?\s*(?:생략해\s*(?:줘|주세요|주십시오)|생략하세요|하지\s*마(?:세요|라|요)?|안\s*해도\s*(?:돼|돼요|됩니다))$",
-    r"^(?P<rest>.*?)(?:단독으로|혼자서?)\s*(?:(?:처리|진행|작업|수행|작성)\s*)?(?:해\s*(?:줘|줘요|주세요|주십시오)|하세요|하십시오)$",
-    r"(?i)^(?:please\s+|just\s+)*(?:make|create|write|build|do|draft|prepare|finish)\s+(?P<rest>it|this|that|(?:an?|the|my|our)(?:\s+[\w-]+){1,3}),?\s+(?:without\s+(?:any\s+|an?\s+)?|and\s+skip\s+(?:the\s+|any\s+)?)(?:independent\s+|second\s+)?review$",
-    r"(?i)^(?:please\s+|just\s+)*skip\s+(?:the\s+|any\s+)?(?:independent\s+|second\s+)?review$",
-    r"(?i)^(?:no\s+(?:independent\s+|second\s+)?review\s+(?:is\s+)?(?:needed|necessary|required)|(?:please\s+|just\s+)*use\s+(?:only\s+)?(?:a\s+single|one)\s+ai)$",
-];
-/// "A report on merging without review" names a subject and is no instruction.
-const SUBJECT: &str =
-    r"(?i)\b(?:on|about|of|for|that|which|who|when|how|why|with|in|\w+ing|\w+ed)\b|shipped|sent";
-/// The rest of the request may still ask for a check or for somebody else.
-const CHECK: &str = r"(?i)검토|검수|검증|점검|감수|확인|대조|테스트|살펴|봐\s*(?:줘|주)|보여|맡겨|물어|피드백|다른|별도|또\s*하나|클로드|지피티|제미나이|코덱스|claude|gpt|gemini|codex|review|check|verif|validat|proofread|audit|inspect|test|feedback|\blook|\bsecond\b|\banother\b|\bother\b|\belse\b";
 /// A sentence against working alone or without a review.
 const AGAINST: &str = r"(?i)검토\s*없이(?:는|선)|(?:검토\s*(?:없이|생략)|혼자|단독으로)[^\n]*?(?:지\s*(?:마|말|않|못)|금지|불가|안\s*(?:돼|되|됩)|없도록)|\b(?:not|never|no|nobody|avoid|cannot)\b[^\n]*\b(?:without|skip)[^\n]*\breview\b|n['’]t\b[^\n]*\b(?:without|skip)[^\n]*\breview\b";
-const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|second review|independent(?:ly)? (?:review|check))";
+/// A clear instruction to go without one also contains the words for a review.
+const WITHOUT: &str = r"(?i)(?:다른\s*ai(?:의)?\s*|독립\s*(?:적인\s*)?|교차\s*)(?:검토|검증)(?:는|를|은)?\s*(?:없이\s*(?:만들어|작성해|진행해|처리해|정리해|해)\s*(?:줘|주세요|주십시오)|생략해\s*(?:줘|주세요)|하지\s*마(?:세요|라|요)?)\s*(?:[.!\n]|$)|\b(?:make|create|write|build|do)\s+(?:it|this|(?:an?|the|my|our)(?:\s+[\w-]+){1,3})\s+(?:without\s+(?:an?\s+)?|and\s+skip\s+the\s+)(?:independent\s+|second\s+)review\s*(?:[.!\n]|$)";
+const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|크로스\s*체크|팩트\s*체크|동료\s*리뷰|(?:끝나면|끝난\s*뒤|마지막에|완료\s*후|완성되면|그다음|그\s*후)[^.!?\n]{0,20}(?:리뷰|검수|점검|검토|체크)|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|second review|independent(?:ly)? (?:review|check))";
 
 fn found(pattern: &str, text: &str) -> bool {
     regex::Regex::new(pattern)
@@ -53,44 +40,16 @@ fn found(pattern: &str, text: &str) -> bool {
         .is_match(text)
 }
 
-#[derive(PartialEq)]
-enum Wish {
-    Alone,
-    Review,
-    Open,
-}
-
-/// What the user says about a review. Going without one needs a clear instruction and no sign
-/// of a wish for a check anywhere else in the request.
-fn wish(text: &str) -> Wish {
-    let forms = ALONE.map(|form| regex::Regex::new(form).expect("valid course pattern"));
-    let (mut rest, mut clear, mut against) = (String::new(), false, false);
-    for sentence in text.split_inclusive(['.', '!', '?', ';', '\n']) {
-        // The same sentence can prohibit it, quote it or ask about it.
-        let question = sentence.ends_with('?');
-        let sentence = sentence.trim_end_matches(['.', '!', '?', ';', '\n']).trim();
-        against |= found(AGAINST, sentence);
-        let quoted = sentence.contains(['"', '\'', '“', '”', '‘', '’', '「', '`']);
-        let order = forms.iter().find_map(|form| form.captures(sentence));
-        let part = order
-            .as_ref()
-            .map(|c| c.name("rest").map_or("", |m| m.as_str()));
-        match part.filter(|part| !quoted && !question && !found(SUBJECT, part)) {
-            Some(part) => {
-                clear = true;
-                rest.push_str(part);
-            }
-            None => rest.push_str(sentence),
-        }
-        rest.push('\n');
-    }
-    if against || found(REVIEW, &rest) || scope::second_reader(&rest) {
-        Wish::Review
-    } else if clear && !found(CHECK, &rest) {
-        Wish::Alone
-    } else {
-        Wish::Open
-    }
+/// The user asks for a review. Words that are not known here are left to the author's judgment,
+/// which is told to follow the user's wish, and every later safeguard still applies.
+fn asks_review(text: &str) -> bool {
+    let without = regex::Regex::new(WITHOUT).expect("valid course pattern");
+    let rest = without.replace_all(text, "\n");
+    text.lines()
+        .flat_map(|line| line.split(['.', '!', '?', ';']))
+        .any(|sentence| found(AGAINST, sentence))
+        || found(REVIEW, &rest)
+        || scope::second_reader(&rest)
 }
 
 /// Files whose layout only a picture can show.
@@ -118,9 +77,7 @@ pub(crate) fn begin(s: &mut Value) {
     let (mode, by, reason) =
         if nonempty(&s["mission"]["items"]) || flag(&s["repair"]) || flag(&s["failure_evidence"]) {
             ("review", "rule", "목표 또는 이전 실패 확인")
-        } else if wish(text) == Wish::Alone {
-            ("single", "user", "단독 처리 요청")
-        } else if wish(text) == Wish::Review || scope::assess(s, false).0 == Scope::Split {
+        } else if asks_review(text) || scope::assess(s, false).0 == Scope::Split {
             ("review", "user", "검토 요청")
         } else {
             ("pending", "", "")
@@ -253,10 +210,10 @@ pub(crate) fn hear(s: &mut Value, proposal: &Value) {
     }
 }
 
-/// Add the review that the first decision left out. The user's explicit wish stays.
+/// Add the review that the first decision left out.
 pub(crate) fn escalate(s: &mut Value, reason: &str) {
     let course = &mut s["info"]["course"];
-    if matches!(course["mode"].as_str(), Some("single" | "pending")) && course["by"] != "user" {
+    if matches!(course["mode"].as_str(), Some("single" | "pending")) {
         course["mode"] = json!("review");
         course["escalated"] = json!(true);
         course["reason"] = json!(reason);

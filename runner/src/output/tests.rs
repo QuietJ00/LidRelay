@@ -561,6 +561,12 @@ fn a_single_run_gets_one_look_at_the_layout_and_one_correction() {
     let mut s = state();
     s["task"] = json!("PPT를 검토 없이 만들어줘");
     crate::routing::course::begin(&mut s);
+    crate::routing::course::hear(
+        &mut s,
+        &json!({"tool":"shell","handling":{"mode":"single","impact":"low","open":[],
+            "hardest":"합계 누락","self_check":"원본과 대조","reason":"값이 분명함"}}),
+    );
+    assert!(crate::routing::course::single(&s));
     let page = |fix: &str| json!({"pages":[{"id":"file0.pptx.slides1","observation":"One readable title","fix":fix,"impact":if fix.is_empty() {""} else {"clipped"},"suggestion":""}]});
     let look = |s: &mut Value, fix: &str| {
         let mut seen = inspect::Inspection::default();

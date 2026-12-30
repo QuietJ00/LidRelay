@@ -92,6 +92,89 @@ fn closing(text: &str) -> Option<usize> {
     })
 }
 
+/// Text of a TOML string in double quotes.
+fn unescape(raw: &str) -> String {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        let kind = rest[at + 1..].chars().next().unwrap_or('\\');
+        let after = at + 1 + kind.len_utf8();
+        let digits = match kind {
+            'u' => 4,
+            'U' => 8,
+            _ => 0,
+        };
+        let code = rest.get(after..after + digits).unwrap_or_default();
+        let wide = u32::from_str_radix(code, 16).ok().and_then(char::from_u32);
+        out.push(match kind {
+            'u' | 'U' => wide.unwrap_or('\u{fffd}'),
+            'n' => '\n',
+            't' => '\t',
+            'r' => '\r',
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            'e' => '\u{1b}',
+            other => other,
+        });
+        rest = rest.get(after + digits..).unwrap_or_default();
+    }
+    out + rest
+}
+
+/// The configuration without comments and with every multi-line string emptied, so that each
+/// remaining line can be read alone.
+fn plain_toml(config: &str) -> String {
+    let mut out = String::new();
+    let mut rest = config.trim_start_matches('\u{feff}');
+    while let Some(c) = rest.chars().next() {
+        let quote = &rest[..c.len_utf8()];
+        if c == '#' {
+            rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
+            continue;
+        }
+        if !matches!(c, '"' | '\'') {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let long = rest.starts_with(&quote.repeat(3));
+        let width = if long { 3 } else { 1 };
+        let mark = quote.repeat(width);
+        let body = &rest[width..];
+        let (mut at, mut end) = (0, body.len());
+        while let Some(next) = body[at..].chars().next() {
+            if body[at..].starts_with(&mark) {
+                end = at;
+                break;
+            }
+            // A text on one line ends with the line even when its quote is missing.
+            if !long && next == '\n' {
+                end = at;
+                break;
+            }
+            at += next.len_utf8();
+            if c == '"' && next == '\\' {
+                at += body[at..].chars().next().map_or(0, char::len_utf8);
+            }
+        }
+        let close = body[end..].starts_with(&mark);
+        if long {
+            out.push_str("\"\"");
+        } else {
+            out.push_str(&rest[..1 + end + usize::from(close)]);
+        }
+        rest = &body[end + if close { width } else { 0 }..];
+        // Up to two quotes may stand directly before the closing mark.
+        for _ in 0..2 {
+            if long && close {
+                rest = rest.strip_prefix(c).unwrap_or(rest);
+            }
+        }
+    }
+    out
+}
+
 /// Read a TOML key such as a."b.c".d and return its parts and the text after it.
 fn toml_key(text: &str) -> (Vec<String>, &str) {
     let mut parts = Vec::new();
@@ -111,11 +194,10 @@ fn toml_key(text: &str) -> (Vec<String>, &str) {
         };
         let from = usize::from(quote.is_some());
         let raw = &rest[from..end];
-        // Names in double quotes can hold escapes, which JSON writes the same way.
-        let plain = (quote == Some('"') && raw.contains('\\'))
-            .then(|| serde_json::from_str(&rest[..=end]).ok())
-            .flatten();
-        parts.push(plain.unwrap_or_else(|| raw.to_owned()));
+        parts.push(match quote {
+            Some('"') => unescape(raw),
+            _ => raw.to_owned(),
+        });
         rest = rest[end + from..].trim_start();
         match rest.strip_prefix('.') {
             Some(next) => rest = next.trim_start(),
@@ -152,24 +234,7 @@ fn inline_keys(table: &str) -> Vec<String> {
 pub fn codex_servers(config: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut table: Vec<String> = Vec::new();
-    let mut text: Option<&str> = None;
-    let config = config.trim_start_matches('\u{feff}');
-    for line in config.lines().map(str::trim_start) {
-        // Skip the lines of a string that spans several lines.
-        if let Some(mark) = text {
-            if line.contains(mark) {
-                text = None;
-            }
-            continue;
-        }
-        if !line.starts_with('#') {
-            text = ["\"\"\"", "'''"]
-                .into_iter()
-                .filter_map(|mark| line.find(mark).map(|at| (at, mark)))
-                .min()
-                .filter(|(at, mark)| !line[at + 3..].contains(mark))
-                .map(|(_, mark)| mark);
-        }
+    for line in plain_toml(config).lines().map(str::trim_start) {
         if let Some(header) = line.strip_prefix('[') {
             table = toml_key(header.trim_start_matches('[')).0;
             if table.first().is_some_and(|t| t == "mcp_servers") {
@@ -536,6 +601,26 @@ args = ['''one''']
 "#;
         let odd = format!("\u{feff}{}", odd.replace('\n', "\r\n"));
         assert_eq!(codex_servers(&odd), ["ab", "q\"x", "y\"z"]);
+        for (config, names) in [
+            ("a = 1 # \"\"\" note\n[mcp_servers.foo]\n", "foo"),
+            ("a = \"'''\"\n[mcp_servers.foo]\n", "foo"),
+            (
+                "a = \"\"\"\n\\\"\"\"\n[mcp_servers.ghost]\n\"\"\"\n[mcp_servers.foo]\n",
+                "foo",
+            ),
+            (
+                "a = ['''x''', '''\n[mcp_servers.ghost]\n''']\n[mcp_servers.foo]\n",
+                "foo",
+            ),
+            (
+                "a = \"\"\"x\"\"\"\"\n[mcp_servers.foo] # [mcp_servers.ghost]\n",
+                "foo",
+            ),
+            ("a = \"unfinished\n[mcp_servers.foo]\n", "foo"),
+            ("[mcp_servers.\"\\U0001F600\"]\n", "\u{1f600}"),
+        ] {
+            assert_eq!(codex_servers(config), [names], "{config}");
+        }
         let inline = r#"mcp_servers = { "a\"b" = { command = "x\", ghost = {" }, c = {} }"#;
         assert_eq!(codex_servers(inline), ["a\"b", "c"]);
         assert_eq!(codex_servers(config), ["a.b", "c-d", "node_repl"]);

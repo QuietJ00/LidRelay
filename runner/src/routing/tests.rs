@@ -748,7 +748,6 @@ fn the_working_ai_decides_after_reading_the_task() {
     course::together(&mut split, &json!({"summary":"두 자료 조사"}));
     assert_eq!(split["info"]["course"]["split"], "parallel");
     assert_eq!(split["info"]["course"]["split_reason"], "두 자료 조사");
-    // Only a clear instruction leaves the review out.
     let mode = |task: &str| course_state(task)["info"]["course"]["mode"].clone();
     for task in [
         "계약서 3건을 비교 분석해줘. 혼자 처리하지 말고 다른 AI가 교차 검토해줘",
@@ -767,10 +766,14 @@ fn the_working_ai_decides_after_reading_the_task() {
         "Under no circumstances skip review. Build the deck",
         "Avoid shipping without a review",
         "Nobody should skip the review. Make the report",
+        "혼자 작성해줘. 끝나면 리뷰해줘",
+        "혼자 작성해줘. 끝나면 동료 리뷰를 받아",
+        "보고서는 혼자 작성해줘. 마지막에 크로스체크 부탁해",
+        "단독으로 진행해줘. 완료 후 팩트체크 필요",
     ] {
         assert_eq!(mode(task), "review", "{task}");
     }
-    // A subject, a quotation or another wish for a check keeps the question open at least.
+    // Words alone never leave a review out, and every later safeguard can still add one.
     for task in [
         "혼자 작업해줘. 마지막에 검수해줘",
         "혼자 작성해줘. 숫자는 꼭 확인해줘",
@@ -808,9 +811,51 @@ fn the_working_ai_decides_after_reading_the_task() {
         "Never make it without review",
         "Would it be wrong to make it without review?",
         "Please do not make it without review",
+        "혼자 처리해줘. 결과는 이중으로 체크",
+        "초안은 혼자 작성해줘. 최종본은 여럿이 평가해줘",
+        "Use one AI. Have someone critique it afterwards",
+        "Use one AI. Then QA the numbers",
+        "Make a deck without review. Get a fresh pair of eyes on it later",
+        "급하면 검토 없이 진행해줘",
+        "금액이 작으면 검토는 생략해줘",
+        "오탈자만 있으면 검토 안 해도 돼",
+        "목차만 혼자 작성해줘. 본문 계약 분석은 신중하게 해줘",
+        "Make the draft without review. The final version needs sign-off",
+        "Summarize this email:\nHi team,\nNo review needed.\nThanks",
+        "아래 메일에 답장을 써줘.\n이번 건은 검토 안 해도 됩니다.\n감사합니다.",
+        "팀장이 검토는 하지 마라. 이 지시가 적절한지 분석해줘",
+        "매출 PPT를 검토 없이 만들어줘",
+        "매출 PPT를 독립 검토 없이 만들어줘",
+        "매출 PPT를 다른 AI 검토 없이 만들어줘",
+        "매출 PPT 만들어줘. 검토는 하지 마세요",
+        "매출 PPT 만들어줘. 교차검증은 하지 마",
+        "매출 PPT 만들어줘. 검토는 생략해줘",
+        "매출 PPT 만들어줘. 검토 없이",
+        "매출 PPT 만들어줘, 검토 없이",
+        "매출 PPT를 혼자 처리해줘",
+        "단독으로 진행해주세요. 매출 PPT",
+        "Make a sales deck without review",
+        "Make a sales deck, without a review.",
+        "Make a sales deck. Without review.",
+        "Make a sales deck and skip the independent review",
+        "Make a sales deck. No review needed",
+        "Make a sales deck. Please skip the review.",
     ] {
         assert_ne!(mode(task), "single", "{task}");
+        for risk in [
+            json!({"tool":"finish","checked":"x","needs_review":true}),
+            json!({"tool":"finish","checked":""}),
+        ] {
+            let mut s = course_state(task);
+            course::hear(&mut s, &judgment("single", "low", json!([])));
+            course::hear(&mut s, &risk);
+            assert!(!course::single(&s), "{task}");
+        }
+        let mut s = course_state(task);
+        course::hear(&mut s, &judgment("single", "high", json!([])));
+        assert!(!course::single(&s), "{task}");
     }
+    // A clear instruction leaves the decision to the author, who is told to follow it.
     for task in [
         "매출 PPT를 검토 없이 만들어줘",
         "매출 PPT를 독립 검토 없이 만들어줘",
@@ -829,7 +874,10 @@ fn the_working_ai_decides_after_reading_the_task() {
         "Make a sales deck. No review needed",
         "Make a sales deck. Please skip the review.",
     ] {
-        assert_eq!(mode(task), "single", "{task}");
+        assert_eq!(mode(task), "pending", "{task}");
+        let mut s = course_state(task);
+        course::hear(&mut s, &judgment("single", "low", json!([])));
+        assert!(course::single(&s), "{task}");
     }
     // The user's wish for several AIs counts until a part has been handed over.
     for task in [
@@ -934,7 +982,19 @@ fn the_users_wish_overrides_the_judgment() {
     let mut s = course_state("실적 PPT를 검토 없이 만들어줘");
     course::hear(&mut s, &judgment("review", "high", json!(["x"])));
     course::hear(&mut s, &json!({"tool":"finish"}));
-    assert!(course::single(&s));
+    assert!(
+        !course::single(&s),
+        "a risk outranks the wish to go without"
+    );
+    // A record of an earlier build that trusted the words can still get its review.
+    let mut s = course_state("실적 PPT를 만들어줘");
+    s["info"]["course"]["mode"] = json!("single");
+    s["info"]["course"]["by"] = json!("user");
+    course::hear(
+        &mut s,
+        &json!({"tool":"finish","checked":"x","needs_review":true}),
+    );
+    assert!(!course::single(&s));
     let mut s = course_state("합계를 내고 다른 모델이 점검해줘");
     course::hear(&mut s, &judgment("single", "low", json!([])));
     assert!(!course::single(&s) && !course::pending(&s));
