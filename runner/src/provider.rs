@@ -46,6 +46,14 @@ impl Group {
         }
     }
 }
+/// The changed model list of one Codex process. Codex reads it again for every request, so it
+/// stays until the process has ended.
+struct Listed(PathBuf);
+impl Drop for Listed {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 impl Drop for Group {
     fn drop(&mut self) {
         // Helpers can outlive the CLI itself. Signal the whole private group while
@@ -400,6 +408,7 @@ const THREAD_LIMIT: usize = 400_000;
 struct Live {
     key: String,
     group: Group,
+    _listed: Option<Listed>,
     _marker: crate::liveness::Marker,
     input: ChildStdin,
     events: mpsc::Receiver<Value>,
@@ -579,11 +588,18 @@ impl Request<'_> {
         let Some(models) = models else {
             return self.start(exe, job, receipt, keep, None, &mut false);
         };
-        let mut opened = false;
-        let result = self.start(exe, job, receipt, keep.clone(), Some(&models), &mut opened);
+        let mut answered = false;
+        let result = self.start(
+            exe,
+            job,
+            receipt,
+            keep.clone(),
+            Some(&models),
+            &mut answered,
+        );
         match result {
-            // A version of Codex that refuses the changed list still works with its own one.
-            Err(e) if !opened && !matches!(e.as_str(), "quota" | "timeout") => {
+            // A version of Codex that cannot use the changed list still works with its own one.
+            Err(e) if !answered && !matches!(e.as_str(), "quota" | "timeout") => {
                 crate::check(self.base, self.state)?;
                 self.start(exe, job, receipt, keep, None, &mut false)
             }
@@ -598,7 +614,7 @@ impl Request<'_> {
         receipt: &mut Value,
         keep: Option<String>,
         models: Option<&Value>,
-        opened: &mut bool,
+        answered: &mut bool,
     ) -> Result<Value, String> {
         let Self {
             base,
@@ -630,6 +646,8 @@ impl Request<'_> {
         if dir.canonicalize().ok().as_ref() != Some(&dir) {
             return Err("작업 경로 오류".into());
         }
+        // Dropped after the process group below.
+        let mut listed = None;
         let mut cmd = Command::new(exe);
         let place = options.folder.unwrap_or(&dir);
         cmd.current_dir(place)
@@ -654,8 +672,9 @@ impl Request<'_> {
                 }
                 if let Some(models) = models {
                     let path = dir.join(".models.json");
-                    crate::atomic(&path, models).map_err(|e| e.to_string())?;
                     cmd.args(["-c", &format!("model_catalog_json={}", json!(path))]);
+                    let file = &listed.insert(Listed(path)).0;
+                    crate::atomic(file, models).map_err(|e| e.to_string())?;
                 }
                 let closed: Vec<_> = user_servers()
                     .iter()
@@ -865,11 +884,6 @@ impl Request<'_> {
                 decoder
                     .rpc(&e, &mut frame, model, effort, &parts, place, options)
                     .map_err(|e| classify(&e))?;
-                if !*opened && !decoder.thread().is_empty() {
-                    *opened = true;
-                    // Codex has read the list. Many steps would leave many copies.
-                    let _ = fs::remove_file(dir.join(".models.json"));
-                }
                 write_codex(stdin, &frame, base, state, deadline)?;
             }
             workspace.observe(&e)?;
@@ -877,8 +891,10 @@ impl Request<'_> {
                 crate::peer::watch(&e)?;
             }
             crate::meter::observe(receipt, provider, &e);
+            *answered |= receipt["input"].is_u64() || e["method"] == "item/agentMessage/delta";
             roster.observe(decoder.thread(), &e);
             if let Some((delta, reset)) = decoder.feed(provider, &e) {
+                *answered = true;
                 if let Some(p) = &mut preview {
                     p.append(delta, reset)
                 }
@@ -925,6 +941,7 @@ impl Request<'_> {
             let live = Live {
                 key,
                 group,
+                _listed: listed,
                 _marker: marker,
                 input,
                 events: rx,
