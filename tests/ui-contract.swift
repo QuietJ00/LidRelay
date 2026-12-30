@@ -85,6 +85,25 @@ extension View {
                      RunEvent(title:"구현",detail:"CODEX · model",state:"running",time:""),
                      RunEvent(title:"Antigravity",detail:"",state:"running",time:"")]
         _ = render("agents", AgentTrace(events:steps,live:true).padding(10).frame(width:320),width:320,height:110,keys:[])
+        let work = [RunEvent(title:"명령 실행",detail:"파일 읽기 · CODEX · model",state:"ok",time:""),
+                    RunEvent(title:"독립 검토",detail:"CLAUDE · model",state:"running",time:"")]
+        for (name,events,phase,live) in [("network-review",work,"독립 검토",true),
+                                         ("network-team",steps + work,"작업 분배",true),
+                                         ("network-command",[work[0]],"격리 명령 실행",true),
+                                         ("network-agents",[steps[1]],"구현",true),
+                                         ("network-crowd",steps,"구현",true),
+                                         ("network-talk",steps + work,"세부 작업",true),
+                                         ("network-done",[work[0]],"종료",false)] {
+            let sub = [SubAgent(id:"1",provider:"CODEX",state:"ok",name:"reader",task:"원본 표 읽기"),
+                       SubAgent(id:"2",provider:"CODEX",state:"running",name:"checker",task:"합계 검산"),
+                       SubAgent(id:"3",provider:"CODEX",state:"running",task:"표현 확인")]
+            let more = sub + (4...8).map { SubAgent(id:"\($0)",provider:"CODEX",state:"ok") }
+            let talk = name == "network-talk" ? [PeerMessage(from:"CLAUDE",to:["CODEX"],text:"내 계산으로는 합계가 41입니다. 맞나요?"),
+                                                 PeerMessage(from:"CODEX",to:["CLAUDE","ANTIGRAVITY"],text:"아닙니다. 빠진 행을 더하면 42입니다."),
+                                                 PeerMessage(from:"ANTIGRAVITY",to:["CLAUDE"],text:"저도 42로 확인했습니다.")] : []
+            let graph = AgentGraph(events:events,agents:name == "network-agents" ? sub : name == "network-crowd" ? more : [],talk:talk,phase:phase,live:live,finished:!live,succeeded:true)
+            _ = render(name, AgentNetwork(graph:graph,events:events).padding(10).frame(width:340),width:340,height:560,keys:[])
+        }
         let general = render("settings", settingsFixture(store), width: 672, height: 480,
                              keys: ["appearance-label", "language-label", "appearance", "language", "update"])
         for pair in [("appearance", "language"), ("appearance-label", "language-label")] {

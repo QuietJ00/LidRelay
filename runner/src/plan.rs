@@ -94,11 +94,13 @@ pub fn run(base: &Path) -> Result<(), String> {
                 timeout: 600,
                 maximum: 600,
                 options: provider::Options {
+                    thread: false,
                     schema: Some(&schema),
                     fallback: pair[0]
                         .as_str()
                         .and_then(|model| provider::fallback(key, model, &req["solo"])),
                     fast: key == "CODEX" && req["solo"]["fast"] == true,
+                    ..Default::default()
                 },
             };
             let Ok(reply) = query.send(&exe, &dir, &mut serde_json::Value::Null) else {

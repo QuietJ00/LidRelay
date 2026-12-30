@@ -28,6 +28,40 @@ func checkEnvironmentContract() throws {
                       RunEvent(title:"구현",detail:"CODEX · model",state:"running",time:""),
                       RunEvent(title:"재검토",detail:"CLAUDE · model",state:"running",time:"")]
         precondition(AgentTrace.lanes(events) == ["CLAUDE","CODEX"])
+        // Light only on links that the runner reports as working.
+        let done = RunEvent(title:"명령 실행",detail:"합계 · CODEX · model",state:"ok",time:"")
+        let review = RunEvent(title:"독립 검토",detail:"CLAUDE · model",state:"running",time:"")
+        func lit(_ events:[RunEvent],_ phase:String,_ live:Bool) -> [String] {
+            AgentGraph(events:events,phase:phase,live:live,finished:!live,succeeded:false).links
+                .filter { $0.state == .active }.map(\.to)
+        }
+        precondition(lit([done,review],"독립 검토",true) == ["CLAUDE"])
+        precondition(lit([done],"격리 명령 실행",true) == ["shell"])
+        precondition(lit([done],"외부 요청 확인",true).isEmpty)
+        precondition(lit([done,review],"독립 검토",false).isEmpty)
+        let choosing = RunEvent(title:"명령 실행",detail:"CODEX · model",state:"running",time:"")
+        precondition(!AgentGraph(events:[choosing],phase:"도구 선택",live:true,finished:false,succeeded:false).nodes.contains { $0.id == "shell" })
+        let agents = (1...8).map { SubAgent(id:"\($0)",provider:$0 == 8 ? "ANTIGRAVITY" : "CODEX",state:$0 == 1 ? "running" : "ok") }
+        let both = AgentGraph(events:[choosing,choosing],phase:"세부 작업",live:true,finished:false,succeeded:false)
+        precondition(both.nodes.contains { $0.kind == .ai && $0.note.contains("2") }, "parts at the same time are counted")
+        let nested = AgentGraph(events:[choosing],agents:agents,phase:"도구 선택",live:true,finished:false,succeeded:false)
+        let inner = nested.links.filter { $0.to.hasPrefix("agent-") }
+        precondition(inner.count == 6 && nested.hidden == 1 && inner.allSatisfy { $0.from == "CODEX" })
+        precondition(inner.filter { $0.state == .active }.map(\.to) == ["agent-1"])
+        precondition(!AgentGraph(events:[done],agents:agents,phase:"종료",live:false,finished:true,succeeded:true).moving)
+        let pair = [RunEvent(title:"세부 작업",detail:"CLAUDE · model",state:"running",time:""),
+                    RunEvent(title:"세부 작업",detail:"CODEX · model",state:"running",time:""),
+                    RunEvent(title:"세부 작업",detail:"ANTIGRAVITY · model",state:"ok",time:"")]
+        let said = [PeerMessage(from:"CLAUDE",to:["CODEX","ANTIGRAVITY"],text:"합계는 42"),PeerMessage(from:"CODEX",to:["CLAUDE"],text:"같음")]
+        func talking(_ talk:[PeerMessage],_ live:Bool) -> [AgentGraph.Peers] {
+            AgentGraph(events:pair,talk:talk,phase:"세부 작업",live:live,finished:!live,succeeded:true).peers
+        }
+        precondition(talking([],true).isEmpty, "AIs that work without messages are not connected")
+        precondition(talking(said,true) == [.init(a:"CLAUDE",b:"CODEX",out:true,back:true,state:.active),
+                                            .init(a:"CLAUDE",b:"ANTIGRAVITY",out:true,back:false,state:.done)])
+        precondition(talking(said,false).allSatisfy { $0.state == .done }, "no light after the run")
+        let failed = AgentGraph(events:[done],phase:"종료",live:false,finished:true,succeeded:false)
+        precondition(failed.nodes.last?.state == .warning && !failed.moving)
         print("PASS desktop selection, malformed responses, stale targets and agent attribution")
     }
     do {

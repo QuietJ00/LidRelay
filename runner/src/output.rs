@@ -36,6 +36,24 @@ use crate::rules::{SECRET_BYTES as SECRET, SENSITIVE};
 static REF: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\AR[0-9]+\.txt\z"));
 static DRAFT: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\Acandidate-[A-Za-z0-9-]+\z"));
 
+pub(crate) fn secret(text: &str) -> bool {
+    SECRET.is_match(text.as_bytes())
+}
+
+pub(crate) fn redact(text: &str, limit: usize) -> String {
+    let text = SECRET.replace_all(text.as_bytes(), &b"[redacted]"[..]);
+    clean(&String::from_utf8_lossy(&text), limit)
+}
+
+/// One short line of model text for the task record.
+pub(crate) fn plain(text: &str, limit: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if SECRET.is_match(text.as_bytes()) {
+        return String::new();
+    }
+    clean(&text, limit)
+}
+
 fn re(pattern: &str) -> regex::Regex {
     regex::Regex::new(pattern).expect("valid output regex")
 }
@@ -429,7 +447,14 @@ fn finalize(
             }
             // For chat the status and prior findings are separate metadata.
             // Never append diagnostics to a validated user payload.
-            if !direct {
+            if s["info"]["course"]["layout_open"] == true {
+                summary.push_str("\n\n화면 확인에서 나온 문제가 남아 있습니다.\n");
+                summary.push_str(
+                    &strings(&s["info"]["review_fixes"])
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            } else if !direct {
                 summary.push_str("\n\n독립 검토를 완료하지 못했습니다.");
                 let fixes: Vec<_> = strings(&s["info"]["review_fixes"]).collect();
                 if !fixes.is_empty() {
@@ -484,7 +509,15 @@ fn store(
     let display_count = rows(&next["steps"]).len();
     let info = &mut next["info"];
     if info["visual_review"]["state"] == "unavailable" {
-        summary.push_str("\n\n파일 열기는 확인했지만 화면 배치는 검토하지 못했습니다.");
+        let content = !partial
+            && !rows(&info["review_checks"]).is_empty()
+            && rows(&info["review_fixes"]).is_empty()
+            && info["review_note"].is_null();
+        summary.push_str(if content {
+            "\n\n다른 AI가 내용을 검토했습니다. 화면 배치는 검토하지 못했습니다."
+        } else {
+            "\n\n파일 열기는 확인했지만 화면 배치는 검토하지 못했습니다."
+        });
         info["independent_review"] = json!(false);
     }
     info["delivery"] = json!(if partial {
@@ -495,7 +528,10 @@ fn store(
         "files"
     });
     let solo = !partial
-        && matches!(info["review_mode"].as_str(), Some("solo" | "direct"))
+        && matches!(
+            info["review_mode"].as_str(),
+            Some("solo" | "direct" | "single")
+        )
         && info["independent_review"].is_null();
     info["status"] = json!(if info["independent_review"] == true || solo {
         "agent_done"

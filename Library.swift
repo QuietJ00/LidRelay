@@ -128,6 +128,8 @@ struct Turn: Equatable, Decodable, Identifiable {
     var approval: PendingRequest? = nil, permission: String? = nil
     var parent: String? = nil
     var check: String? = nil, issue: String? = nil
+    var agents: [SubAgent]? = nil
+    var talk: [PeerMessage]? = nil
     var events: [RunEvent]? = nil, steering: [String]? = nil
     let id: String, request: String, answer: String, attachments: [String], files: [PublishedFile]
 }

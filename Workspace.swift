@@ -241,7 +241,9 @@ struct WorkPanel: View {
                 }.buttonStyle(.plain).disabled(events.isEmpty)
                 if running { LiveBrowserPanel(run:run).id(run) }
                 if !AgentTrace.lanes(events).isEmpty {
-                    AgentTrace(events:events,live:running)
+                    AgentNetwork(graph:AgentGraph(events:events,agents:turn?.agents ?? [],talk:turn?.talk ?? [],phase:job?.phase,live:running,finished:job?.finished == true,
+                                                  succeeded:JobAlerts.notice(job?.status ?? "") == "작업 완료"),events:events).id(run)
+                    if history { AgentTrace(events:events,live:running) }
                 }
                 if !history, let last {
                     draft(last, ended: true)

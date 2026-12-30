@@ -396,6 +396,11 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
         .any(|s| s.eq_ignore_ascii_case("/team"));
     let (scope, kind) = scope::assess(s, !images.is_empty());
     match mode(base, s).as_deref() {
+        Ok("auto") if !explicit && scope != Scope::Direct && super::course::single(s) => {
+            let decision = json!({"run":run,"route":"single","kind":kind});
+            s["info"]["dispatch"] = decision;
+            return save(base, s);
+        }
         Ok("auto") if !explicit && matches!(scope, Scope::Direct | Scope::Review) => {
             let route = if scope == Scope::Direct {
                 "direct"

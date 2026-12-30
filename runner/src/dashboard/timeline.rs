@@ -209,7 +209,7 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
         let data = json!({"wholeProject":bundle::offered(&s,&files),"rating":rating,"matches":i["matches"],"tokens":crate::meter::total(i),"webSources":crate::research::ledger(&s,&answer),"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
             "approval":state::approval(base,&s),"requestedTools":i["requested_tools"],
             "permission":if s["kind"]=="agent" { state::permission(base,&s) } else { "manual" },
-            "parent":s["parent_run"],"events":events(&s),"steering":steering,"id":id,"request":clean_str(prompt,30_000),
+            "parent":s["parent_run"],"events":events(&s),"agents":crate::stream::agents(&base.join("runs").join(id)),"talk":crate::peer::talk(&base.join("runs").join(id)),"steering":steering,"id":id,"request":clean_str(prompt,30_000),
             "answer":clean_str(&answer,48_000),"attachments":either(&s["turn_files"],&json!([])),
             "files":files});
         if let Value::Object(data) = data {
@@ -247,8 +247,20 @@ fn events(s: &Value) -> Vec<Value> {
     let i = &s["info"];
     let steps = array(&s["steps"]);
     let stages = array(&i["stages"]);
-    let mut rows: Vec<_> = stages[stages.len().saturating_sub(16)..]
+    // Keep the last call of every AI, so that a long run does not lose one from the picture.
+    let recent = stages.len().saturating_sub(16);
+    let mut rows: Vec<_> = stages
         .iter()
+        .enumerate()
+        .filter(|(at, r)| {
+            let who = &r["provider_attempted"];
+            *at >= recent
+                || (truth(who)
+                    && !stages[at + 1..]
+                        .iter()
+                        .any(|x| &x["provider_attempted"] == who))
+        })
+        .map(|(_, r)| r)
         .map(|r| {
             let stage = match string(&r["stage"]) {
                 "independent-recheck" => "재검토",
@@ -574,4 +586,9 @@ fn events(s: &Value) -> Vec<Value> {
         ));
     }
     rows
+}
+
+#[cfg(test)]
+pub(super) fn events_for_test(s: &Value) -> Vec<Value> {
+    events(s)
 }

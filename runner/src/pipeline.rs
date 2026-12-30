@@ -25,7 +25,8 @@ mod lean;
 mod phase;
 mod platform;
 pub(crate) use platform::{
-    artifact_images, browser, keep_shown, proof, render_artifact, screens_unavailable,
+    artifact_images, browser, keep_shown, office_images, proof, render_artifact,
+    screens_unavailable,
 };
 mod process;
 mod verify;

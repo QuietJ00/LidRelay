@@ -24,6 +24,79 @@ fn has_inputs(s: &Value) -> bool {
         || refs["omitted"] != 0
 }
 
+/// The user asks for another reader. The text has no spaces or punctuation.
+fn asks_second_reader(compact: &str) -> bool {
+    [
+        "twoais",
+        "2ais",
+        "twomodels",
+        "2models",
+        "twoproviders",
+        "twoagents",
+        "bothmodels",
+        "bothais",
+        "multipleais",
+        "multiplemodels",
+        "두모델",
+        "2개모델",
+        "모델두개",
+        "두개의모델",
+        "두개의ai",
+        "ai두개",
+        "ai2개",
+        "secondprovider",
+        "differentai",
+        "differentmodel",
+        "separateai",
+        "separatemodel",
+        "다른인공지능",
+        "다른제공자",
+        "별도ai",
+        "독립된ai",
+        "secondai",
+        "secondopinion",
+        "secondreader",
+        "secondmodel",
+        "anotherai",
+        "anothermodel",
+        "othermodel",
+        "independentcheck",
+        "doublecheck",
+        "factcheck",
+        "peercheck",
+        "peerreview",
+        "independentlycheck",
+        "checkit",
+        "검수",
+        "교차확인",
+        "교차점검",
+        "재확인",
+        "다른ai",
+        "다른모델",
+        "재검",
+        "더블체크",
+        "두번째ai",
+        "별도확인",
+        "다시확인",
+        "독립확인",
+        "테스트해",
+        "검산",
+        "점검해",
+        "독립적으로확인",
+    ]
+    .iter()
+    .any(|phrase| compact.contains(phrase))
+}
+
+pub(super) fn second_reader(text: &str) -> bool {
+    let compact: String = text
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    asks_second_reader(&compact) || compact.contains("crosscheck") || compact.contains("교차검증")
+}
+
 pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
     use Scope::*;
     let raw = models::task(s).trim().to_lowercase();
@@ -266,67 +339,7 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
             "두 명",
             "전문가",
         ]);
-    if [
-        "twoais",
-        "2ais",
-        "twomodels",
-        "2models",
-        "twoproviders",
-        "twoagents",
-        "bothmodels",
-        "bothais",
-        "multipleais",
-        "multiplemodels",
-        "두모델",
-        "2개모델",
-        "모델두개",
-        "두개의모델",
-        "두개의ai",
-        "ai두개",
-        "ai2개",
-        "secondprovider",
-        "differentai",
-        "differentmodel",
-        "separateai",
-        "separatemodel",
-        "다른인공지능",
-        "다른제공자",
-        "별도ai",
-        "독립된ai",
-        "secondai",
-        "secondopinion",
-        "secondreader",
-        "secondmodel",
-        "anotherai",
-        "anothermodel",
-        "othermodel",
-        "independentcheck",
-        "doublecheck",
-        "factcheck",
-        "peercheck",
-        "peerreview",
-        "independentlycheck",
-        "checkit",
-        "검수",
-        "교차확인",
-        "교차점검",
-        "재확인",
-        "다른ai",
-        "다른모델",
-        "재검",
-        "더블체크",
-        "두번째ai",
-        "별도확인",
-        "다시확인",
-        "독립확인",
-        "테스트해",
-        "검산",
-        "점검해",
-        "독립적으로확인",
-    ]
-    .iter()
-    .any(|phrase| compact.contains(phrase))
-    {
+    if asks_second_reader(&compact) {
         return (Review, kind);
     }
     if !inline_methods && (compact.contains("crosscheck") || compact.contains("교차검증")) {

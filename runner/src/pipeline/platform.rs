@@ -868,6 +868,74 @@ pub(crate) fn render_artifact(
     Ok(())
 }
 
+#[derive(Default)]
+pub(crate) struct OfficePreview {
+    /// Sample suffix and PNG bytes.
+    pub images: Vec<(String, Vec<u8>)>,
+    pub note: String,
+}
+
+/// Pictures of a finished Office file for the reviewer. Slides are drawn without network or
+/// host access, because a model wrote the program that made them.
+pub(crate) fn office_images(
+    base: &Path,
+    job: &Path,
+    s: &Value,
+    format: &str,
+    bytes: &[u8],
+) -> Result<OfficePreview> {
+    const SCRIPT: &str = include_str!("office_preview.py");
+    let dir = temp_dir(job, "office")?;
+    let result = (|| {
+        let name = format!("document.{format}");
+        write_new(&dir.join(&name), bytes)?;
+        if format != "pptx" {
+            let mut cmd = Command::new("/usr/bin/qlmanage");
+            cmd.args(["-t", "-s", "1200", "-o", ".", &name]);
+            process::capture(cmd, &dir, "preview", 15, || crate::check(base, s))?;
+            let image = media(&dir.join(format!("{name}.png")), 3_000_000, PNG)?;
+            return Ok(OfficePreview {
+                images: vec![("first".into(), image)],
+                note: "first screen only".into(),
+            });
+        }
+        write_new(&dir.join("preview.py"), SCRIPT.as_bytes())?;
+        let (exe, roots) = verify::python_roots(base)?;
+        let roots: Vec<_> = roots.iter().map(PathBuf::as_path).collect();
+        let args = ["-I", "-B", "preview.py"].map(Into::into);
+        let cmd = process::sandbox(&dir, &roots, &exe, &args)?;
+        let out = process::capture(cmd, &dir, "preview", 35, || crate::check(base, s))?;
+        if out.code != Some(0) {
+            return Err("Slide preview unavailable".into());
+        }
+        let report: Value =
+            serde_json::from_str(&out.out).map_err(|_| "Invalid slide preview report")?;
+        let mut images = Vec::new();
+        for (i, sheet) in list(&report["sheets"]).iter().take(4).enumerate() {
+            let slides: Vec<_> = list(&sheet["slides"])
+                .iter()
+                .filter_map(Value::as_u64)
+                .map(|n| n.to_string())
+                .collect();
+            let image = media(&dir.join(format!("sheet-{}.png", i + 1)), 3_000_000, PNG)?;
+            images.push((format!("slides{}", slides.join("-")), image));
+        }
+        if images.is_empty() {
+            return Err("Slide preview is empty".into());
+        }
+        let note = clean_note(
+            &json!({"slides":report["slides"],"possible_problems":report["notes"],
+                "simplified":report["simplified"],"not_drawn":report["failed"]})
+            .to_string(),
+            2400,
+        );
+        Ok(OfficePreview { images, note })
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    crate::check(base, s)?;
+    result
+}
+
 pub(crate) fn artifact_images(job: &Path, s: &Value, name: &str, source: &[u8]) -> Vec<Vec<u8>> {
     let a = &s["artifact"];
     if a["run"] != s["info"]["run_id"]

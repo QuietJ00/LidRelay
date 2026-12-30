@@ -1,7 +1,9 @@
 // Convert only user-facing deltas. Never interpret tool arguments, reasoning,
 // reviewer output or a truncated JSON fragment as a completed response.
+mod roster;
 mod work;
 use regex::Regex;
+pub use roster::{agents, Roster};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -172,6 +174,13 @@ impl Drop for Preview {
     }
 }
 
+/// A reply that only repeats itself for this many bytes will not end by itself.
+const ENDLESS: usize = 6000;
+
+fn repeats(text: &[u8]) -> bool {
+    (1..=2000).any(|n| text[n..] == text[..text.len() - n])
+}
+
 #[derive(Default)]
 pub struct Decoder {
     thread: String,
@@ -180,6 +189,7 @@ pub struct Decoder {
     message: Option<String>,
     pub done: Option<String>,
     pub failure: Option<String>,
+    tail: String,
 }
 impl Decoder {
     pub fn begin(&mut self, out: &mut impl Write) -> io::Result<()> {
@@ -188,6 +198,33 @@ impl Decoder {
             "{}",
             json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"lidrelay","version":env!("CARGO_PKG_VERSION")}}})
         )
+    }
+    /// Continue a conversation that an earlier decoder opened.
+    pub fn resumed(thread: String) -> Self {
+        Self {
+            thread,
+            ..Self::default()
+        }
+    }
+    pub fn thread(&self) -> &str {
+        &self.thread
+    }
+    pub fn turn(
+        &self,
+        out: &mut impl Write,
+        effort: &str,
+        input: &Value,
+        schema: Option<&Value>,
+    ) -> Result<(), String> {
+        let mut p = json!({"threadId":self.thread,"input":input});
+        if effort != "default" {
+            p["effort"] = effort.into()
+        }
+        if let Some(schema) = schema {
+            p["outputSchema"] = schema.clone()
+        }
+        writeln!(out, "{}", json!({"id":3,"method":"turn/start","params":p}))
+            .map_err(|e| e.to_string())
     }
     #[allow(clippy::too_many_arguments)]
     pub fn rpc(
@@ -239,14 +276,7 @@ impl Decoder {
                         .filter(|s| !s.is_empty())
                         .ok_or("Missing thread")?
                         .to_owned();
-                    let mut p = json!({"threadId":self.thread,"input":input});
-                    if effort != "default" {
-                        p["effort"] = effort.into()
-                    }
-                    if let Some(schema) = options.schema {
-                        p["outputSchema"] = schema.clone()
-                    }
-                    send(out, json!({"id":3,"method":"turn/start","params":p}))?
+                    self.turn(out, effort, input, options.schema)?
                 }
                 Some(3) => {
                     self.turn = result["turn"]["id"]
@@ -260,7 +290,25 @@ impl Decoder {
         Ok(())
     }
     pub fn feed<'a>(&mut self, provider: &str, e: &'a Value) -> Option<(&'a str, bool)> {
+        let part = self.read(provider, e);
+        if let Some((delta, reset)) = part {
+            if reset {
+                self.tail.clear();
+            }
+            self.tail.push_str(delta);
+            if self.tail.len() >= ENDLESS {
+                if repeats(self.tail.as_bytes()) {
+                    self.failure = Some("Endless reply".into());
+                }
+                self.tail.clear();
+            }
+        }
+        part
+    }
+    fn read<'a>(&mut self, provider: &str, e: &'a Value) -> Option<(&'a str, bool)> {
         match provider {
+            // A sub-agent speaks to its parent, not to the user.
+            "CLAUDE" if !e["parent_tool_use_id"].is_null() => None,
             "CLAUDE" => match e["type"].as_str()? {
                 "stream_event" if e["event"]["delta"]["type"] == "text_delta" => {
                     Some((e["event"]["delta"]["text"].as_str()?, false))
@@ -535,6 +583,35 @@ mod tests {
             assert_eq!(sent[2]["params"].get("outputSchema").is_some(), on);
             assert_eq!(sent[2]["params"]["effort"], "low");
         }
+    }
+    #[test]
+    fn a_reply_that_only_repeats_itself_is_stopped() {
+        let feed = |parts: &mut dyn Iterator<Item = String>| {
+            let mut d = Decoder::default();
+            for text in parts {
+                let e = json!({"type":"stream_event","event":{"delta":{"type":"text_delta","text":text}}});
+                d.feed("CLAUDE", &e);
+            }
+            d.failure
+        };
+        for same in [
+            "\n",
+            "  ",
+            "\"next_load\":\"light\",",
+            "같은 문장을 반복합니다. ",
+        ] {
+            assert!(
+                feed(&mut (0..9000).map(|_| same.into())).is_some(),
+                "{same}"
+            );
+        }
+        // A longer block that comes again and again counts as well.
+        let block: String = (0..150).map(|n| format!("{n} 확인, ")).collect();
+        assert!(block.len() > 1500 && block.len() < 2000, "{}", block.len());
+        assert!(feed(&mut (0..20).map(|_| block.clone())).is_some());
+        // Long tables, code and separators are normal replies.
+        assert!(feed(&mut (0..9000).map(|n| format!("row {n},42\n"))).is_none());
+        assert!(feed(&mut (0..90).map(|n| format!("{}\n{n}\n", "-".repeat(900)))).is_none());
     }
     #[test]
     fn claude_structured_output_streams_like_text() {

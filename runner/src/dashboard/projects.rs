@@ -399,7 +399,9 @@ fn stamps(base: &Path, db: &Value, ids: &[String]) -> Object {
                 saved,
                 checkpoint("human-review.json"),
                 stamp(&dir, true).unwrap_or(Value::Null),
-                published
+                published,
+                // Messages between AIs arrive while the checkpoint stays the same.
+                checkpoint("peers.jsonl")
             ]),
         );
     }

@@ -6,7 +6,7 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Value};
 use std::{path::Path, thread, time::Duration};
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 #[allow(clippy::too_many_arguments)]
@@ -22,6 +22,40 @@ pub fn metered(
     timeout: impl Into<routing::Budget>,
     schema: Option<&Value>,
     row: &mut Value,
+) -> Result<Value, String> {
+    metered_with(
+        base,
+        s,
+        provider,
+        model,
+        effort,
+        prompt,
+        images,
+        tag,
+        timeout,
+        schema,
+        row,
+        Default::default(),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub fn metered_with(
+    base: &Path,
+    s: &Value,
+    provider: &str,
+    model: &str,
+    effort: &str,
+    prompt: &str,
+    images: &[String],
+    tag: &str,
+    timeout: impl Into<routing::Budget>,
+    schema: Option<&Value>,
+    row: &mut Value,
+    (features, folder, peer): (
+        crate::delegate::Features,
+        Option<&Path>,
+        Option<&crate::peer::Peer>,
+    ),
 ) -> Result<Value, String> {
     let solo = &s["model_policy"]["solo"];
     if !solo.is_null()
@@ -57,6 +91,10 @@ pub fn metered(
             schema,
             fallback: provider::fallback(provider, model, solo),
             fast: provider == "CODEX" && solo["fast"] == true,
+            thread: provider == "CODEX" && s["kind"] == "agent" && row["stage"] == "도구 선택",
+            features,
+            folder,
+            peer,
         },
     }
     .send(&exe, &job, &mut receipt);
@@ -323,6 +361,7 @@ pub fn ask(
                                 | "mcp"
                                 | "browser"
                                 | "web"
+                                | "delegate"
                         )
                     )
                 } else if stage == "최종 답변" {
@@ -357,6 +396,7 @@ pub fn ask(
                                 "web" => "웹 조회",
                                 "mcp" => "MCP",
                                 "handoff" => "작업 방식 선택",
+                                "delegate" => "세부 작업 맡기기",
                                 _ => "확인 필요",
                             }
                             .into()
