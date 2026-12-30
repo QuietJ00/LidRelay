@@ -87,6 +87,13 @@ def exercise(home, edition):
             finally:
                 stream.terminate()
                 stream.wait(timeout=5)
+    # Agents inside a call reach the app without a checkpoint change.
+    ask = lambda **p: json.loads(subprocess.check_output([cli,'menu','projects'],cwd=base,env=env,timeout=8,
+                                 input=json.dumps(dict(action='sync',thread=key,**p)).encode()))
+    stamp = ask()['stamp']
+    assert 'turns' not in ask(stamp=stamp)
+    (job/'agent-1.agents').write_text(json.dumps(dict(attempt='current',agents=[dict(id='a',provider='CODEX',state='running',task='검산')])))
+    assert ask(stamp=stamp)['turns'][0]['agents'][0]['task'] == '검산'
     command = [cli,'menu','proof',key,sha]
     assert subprocess.check_output(command,env=env,cwd=base,timeout=5) == png
     proof.write_bytes(png+b'changed')

@@ -2,6 +2,7 @@ use serde_json::Value;
 use std::path::Path;
 
 mod cache;
+pub(crate) mod course;
 mod models;
 mod scope;
 pub(crate) use scope::{direct_answer, fingerprint};
@@ -345,9 +346,26 @@ pub fn routing_notes(
     )
 }
 
+pub(crate) fn may_delegate(s: &Value, key: &str) -> bool {
+    PROVIDERS.contains(&key) && eligible(s, 1, &[], key) && s["quota"][key].is_null()
+}
+
+pub(crate) fn delegate_spec(s: &Value, key: &str) -> Option<(String, String)> {
+    models::spec(s, key, 1, "normal").map(|(model, effort)| (model.into(), effort.into()))
+}
+
+/// Whether an AI remains that has not worked on this result.
+pub(crate) fn reviewer_left(s: &Value) -> bool {
+    !course::single(s)
+        && PROVIDERS.into_iter().any(|key| {
+            may_delegate(s, key) && crate::provider::tool(key).is_some() && independent(s, key)
+        })
+}
+
 fn independent(s: &Value, key: &str) -> bool {
     if s["kind"] == "agent" {
         return s["answer_provider"] != key
+            && !list(&s["delegated"]).iter().any(|p| p == key)
             && !list(&s["comparison_authors"]).iter().any(|p| p == key)
             && s["output_authors"]
                 .as_object()

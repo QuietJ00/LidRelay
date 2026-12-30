@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -40,62 +40,31 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts=HEAD .
-  mac:
-    name: macOS tests and both builds
-    # Cross-compile arm64 on the Intel pool while hosted arm64 runners are constrained.
-    runs-on: macos-15-intel
-    timeout-minutes: 35
+  # Each part has its own arm64 Mac, the architecture that the apps ship for.
+  runner:
+    name: Runner
+    runs-on: macos-15
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check runner warnings and client version alignment
+      - name: Check runner warnings
         run: |
-          rustup component add clippy
+          rustup component add clippy rustfmt
           cargo clippy --manifest-path runner/Cargo.toml --locked --all-targets -- -D warnings
-          version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
-          grep -Fx "version = \"$version\"" runner/Cargo.toml
-      - name: Verify the SwiftUI test runner with a fixed macOS fixture
-        run: python3 native_test.py macos
-      - name: Verify iOS fixture, regressions and both app signatures
-        env:
-          CHECK_WEBKIT: '1'
-          LIDRELAY_UI_REPORT: ${{ runner.temp }}/lidrelay-ui
-        run: |
-          python3 native_test.py ios &
-          simulator=$!
-          checks=0
-          bash check.sh || checks=$?
-          ios=0
-          wait "$simulator" || ios=$?
-          if (( ios || checks )); then
-            echo "Verification failed (iOS $ios, worker and clients $checks)" >&2
-            exit 1
-          fi
-      - name: Save synthetic UI fixtures for visual review
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: layout-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ runner.temp }}/lidrelay-ui/**/*.png
-          retention-days: 7
-          if-no-files-found: error
-      - name: Test browser recording and failed interaction
-        run: |
-          python3 -m venv "$RUNNER_TEMP/web"
-          browser="$RUNNER_TEMP/web/bin/python"
-          "$browser" -m pip install --only-binary=:all: playwright==1.65.3
-          "$browser" -m playwright install chromium --only-shell
-          "$browser" -I -B tests/browser_recording.py
-          "$browser" -B tests/browser_interactions.py
-          "$browser" -B tests/browser_hang.py
-          swiftc -parse-as-library ControlHost/Encoder.swift WebEncoder.swift -o "$RUNNER_TEMP/web-encoder"
-          "$browser" -I -B tests/browser_live.py "$RUNNER_TEMP/web-encoder"
+      - name: Test the runner
+        run: bash check.sh runner
       - name: Exercise single-provider routing, sandbox and result delivery
         run: |
           python3 -m venv "$RUNNER_TEMP/worker"
           "$RUNNER_TEMP/worker/bin/python" -m pip install --only-binary=:all: -r requirements.txt
-          "$RUNNER_TEMP/worker/bin/python" -I -B tests/runner_submission.py runner/target/debug/lidrelay-runner
+          "$RUNNER_TEMP/worker/bin/python" -I -B tests/runner_submission.py runner/target/debug/lidrelay-runner lidrelay &
+          remote=$!
+          "$RUNNER_TEMP/worker/bin/python" -I -B tests/runner_submission.py runner/target/debug/lidrelay-runner lidrelay-local &
+          local=$!
+          wait "$remote"
+          wait "$local"
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/attachment_notes.py
           "$RUNNER_TEMP/worker/bin/python" -I -B tests/figures.py
           "$RUNNER_TEMP/worker/bin/python" -B tests/document_rules.py
@@ -120,3 +89,76 @@ jobs:
           link.symlink_to(interpreter)
           PY
           LIDRELAY_TEST_SANDBOX="$(cd "$probe" && pwd -P)" cargo test --manifest-path runner/Cargo.toml --locked isolated_check_smoke
+  app:
+    name: App (${{ matrix.edition }})
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [local, remote]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the client sources
+        if: ${{ matrix.edition == 'local' }}
+        run: bash check.sh clients
+      - name: Build, sign and test the layout
+        env:
+          CHECK_WEBKIT: '1'
+          LIDRELAY_UI_REPORT: ${{ runner.temp }}/lidrelay-ui
+        run: bash check.sh ${{ matrix.edition }}
+      - name: Save synthetic UI fixtures for visual review
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layout-${{ matrix.edition }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/lidrelay-ui/**/*.png
+          retention-days: 7
+          if-no-files-found: error
+  native:
+    name: Native fixtures
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the SwiftUI test runner with a fixed macOS fixture
+        run: python3 native_test.py macos
+      - name: Verify the iOS fixture in a simulator
+        run: python3 native_test.py ios
+  browser:
+    name: Browser checks
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test browser recording and failed interaction
+        run: |
+          python3 -m venv "$RUNNER_TEMP/web"
+          browser="$RUNNER_TEMP/web/bin/python"
+          "$browser" -m pip install --only-binary=:all: playwright==1.65.3
+          "$browser" -m playwright install chromium --only-shell
+          "$browser" -I -B tests/browser_recording.py
+          "$browser" -B tests/browser_interactions.py
+          "$browser" -B tests/browser_hang.py
+          swiftc -parse-as-library ControlHost/Encoder.swift WebEncoder.swift -o "$RUNNER_TEMP/web-encoder"
+          "$browser" -I -B tests/browser_live.py "$RUNNER_TEMP/web-encoder"
+  # The protected branch requires this name. It passes only if every part above passed.
+  mac:
+    name: macOS tests and both builds
+    needs: [runner, app, native, browser]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Require every part
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          test "$RESULTS" = "success success success success"

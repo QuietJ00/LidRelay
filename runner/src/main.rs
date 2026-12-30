@@ -45,6 +45,14 @@ fn atomic(path: &Path, data: &Value) -> Result<(), String> {
     }
     result.map_err(|e| e.to_string())
 }
+fn push(list: &mut Value, row: Value) {
+    if !list.is_array() {
+        *list = Value::Array(Vec::new());
+    }
+    if let Some(rows) = list.as_array_mut() {
+        rows.push(row);
+    }
+}
 fn check(base: &Path, s: &Value) -> Result<(), String> {
     if s["preview_live"] == true {
         let mut fd = libc::pollfd {
@@ -74,9 +82,11 @@ fn check(base: &Path, s: &Value) -> Result<(), String> {
 mod agent;
 mod context;
 mod dashboard;
+mod delegate;
 mod guard;
 mod intake;
 mod output;
+mod peer;
 mod pipeline;
 mod plan;
 mod routing;
@@ -192,6 +202,7 @@ fn execute(base: &Path, args: &[String]) -> Result<(), String> {
         Some("menu") => menu(base, &args[1..]),
         Some("allow" | "deny") => guard::run(base, args),
         Some("resume") => runtime::resume(base, &args[1..]),
+        Some("peer") => peer::serve(base, args.get(1).map(String::as_str)),
         Some("check-web") => pipeline::run(base, args),
         Some("models" | "quota") => settings::run(base, &[&["cli".into()][..], args].concat()),
         Some("list") => dashboard::run(base, &["jobs".into()]),

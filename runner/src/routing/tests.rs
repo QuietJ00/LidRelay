@@ -683,3 +683,170 @@ fn credit_error_only_excludes_the_specific_model() {
         .iter()
         .any(|r| r.key == route.key));
 }
+
+fn course_state(task: &str) -> Value {
+    let mut s = json!({"kind":"agent","automatic":true,"profile":"balanced","task":task,"steps":[],"model_policy":{},
+        "info":{"run_id":"dev-20261230-000000-abcdef"}});
+    course::begin(&mut s);
+    s
+}
+
+fn judgment(mode: &str, impact: &str, open: Value) -> Value {
+    json!({"tool":"shell","handling":{"hardest":"중복 행을 두 번 더함","self_check":"원본 합계와 대조",
+        "impact":impact,"open":open,"mode":mode,"reason":"자료가 깨끗하고 합계로 확인됨"}})
+}
+
+#[test]
+fn the_working_ai_decides_after_reading_the_task() {
+    // The words and the format alone decide nothing.
+    for task in [
+        "실적 PPT와 엑셀을 만들어줘",
+        "약관 삭제 안내문 한 줄",
+        "합계 저장해줘",
+    ] {
+        assert!(course::pending(&course_state(task)), "{task}");
+    }
+    for (view, single) in [
+        (judgment("single", "low", json!([])), true),
+        (judgment("review", "low", json!([])), false),
+        // The answer contradicts itself, so the task is reviewed.
+        (judgment("single", "high", json!([])), false),
+        (
+            judgment("single", "low", json!(["메모와 CSV의 성장률이 다름"])),
+            false,
+        ),
+        (
+            json!({"tool":"shell","handling":{"mode":"single","reason":"쉬움"}}),
+            false,
+        ),
+    ] {
+        let mut s = course_state("실적 PPT와 엑셀을 만들어줘");
+        course::hear(&mut s, &view);
+        assert_eq!(course::single(&s), single, "{view}");
+        // A later reply cannot take the review back.
+        course::hear(&mut s, &judgment("single", "low", json!([])));
+        assert_eq!(course::single(&s), single);
+    }
+    // How the work is split is a separate decision. The first one stays until parts really start together.
+    let mut split = course_state("실적 PPT를 만들어줘");
+    course::hear(
+        &mut split,
+        &json!({"tool":"read","split":{"mode":"always"}}),
+    );
+    assert!(
+        course::undivided(&split),
+        "an unknown answer decides nothing"
+    );
+    for mode in ["alone", "parallel"] {
+        course::hear(
+            &mut split,
+            &json!({"tool":"read","split":{"mode":mode,"reason":"자료가 하나임"}}),
+        );
+        assert_eq!(split["info"]["course"]["split"], "alone");
+    }
+    assert!(!course::undivided(&split) && course::pending(&split));
+    course::together(&mut split, &json!({"summary":"두 자료 조사"}));
+    assert_eq!(split["info"]["course"]["split"], "parallel");
+    assert_eq!(split["info"]["course"]["split_reason"], "두 자료 조사");
+    // The user's wish for several AIs counts until a part has been handed over.
+    for task in [
+        "Claude, GPT, Gemini가 서로 직접 메시지를 주고받아 합계를 맞춰 주세요",
+        "두 AI가 토론해서 결론을 내줘",
+        "Let Claude and Gemini discuss the plan",
+    ] {
+        let mut asked = course_state(task);
+        assert!(course::ignored(&asked), "{task}");
+        asked["steps"] = json!([{"tool":"delegate","error":"unavailable"}]);
+        assert!(course::ignored(&asked), "a refused part changes nothing");
+        assert!(course::talk(&asked).is_some(), "{task}");
+        asked["steps"] = json!([{"tool":"delegate","result":{"exit":0}}]);
+        assert!(
+            !course::ignored(&asked) && course::talk(&asked).is_none(),
+            "{task}"
+        );
+    }
+    for task in [
+        "Claude와 GPT의 가격을 비교해줘",
+        "여러 AI 모델을 설명해줘",
+        "친구와 대화하는 글을 써줘",
+    ] {
+        assert!(!course::ignored(&course_state(task)), "{task}");
+    }
+    assert_eq!(
+        course::talk(&course_state("Claude와 Gemini가 토론해줘")).unwrap(),
+        ["CLAUDE", "ANTIGRAVITY"]
+    );
+    let apart = course_state("Claude와 GPT가 동시에 나눠서 해줘");
+    assert!(course::ignored(&apart) && course::talk(&apart).is_none());
+    let reply = |summary: &str| json!({"summary":summary,"checked":"3540 + 3850 + 1900 = 9290"});
+    assert!(course::title_only(&reply("지역별 매출 합계와 환산 결과")));
+    assert!(!course::title_only(&reply("전체 합계는 9290천원입니다.")));
+    assert!(!course::title_only(
+        &json!({"summary":"네, 맞습니다.","checked":"원본과 대조"})
+    ));
+    let mut silent = course_state("실적 PPT를 만들어줘");
+    course::hear(&mut silent, &json!({"tool":"finish"}));
+    assert!(!course::single(&silent), "no judgment means a review");
+    assert!(
+        !course::pending(&silent),
+        "the record says that a review follows"
+    );
+    // The author may read the files first and judge in the final action.
+    let mut late = course_state("실적 PPT를 만들어줘");
+    course::hear(&mut late, &json!({"tool":"shell"}));
+    assert!(course::pending(&late));
+    let mut last = judgment("single", "low", json!([]));
+    last["tool"] = json!("finish");
+    last["checked"] = json!("원본 합계와 일치");
+    course::hear(&mut late, &last);
+    assert!(course::single(&late));
+}
+
+#[test]
+fn a_single_run_must_show_its_check_and_a_clean_course() {
+    let start = || {
+        let mut s = course_state("실적 PPT를 만들어줘");
+        course::hear(&mut s, &judgment("single", "low", json!([])));
+        assert!(course::single(&s));
+        s
+    };
+    for (finish, single) in [
+        (json!({"tool":"finish","checked":"합계 19.05억 일치"}), true),
+        (json!({"tool":"finish"}), false),
+        (
+            json!({"tool":"finish","checked":"일치","needs_review":true}),
+            false,
+        ),
+    ] {
+        let mut s = start();
+        course::hear(&mut s, &finish);
+        assert_eq!(course::single(&s), single, "{finish}");
+    }
+    let bad = json!({"tool":"shell","result":{"exit":1}});
+    let read = json!({"tool":"github","request":{"method":"GET"},"result":{"exit":0}});
+    let write = json!({"tool":"github","request":{"method":"POST"},"result":{"exit":0}});
+    for (steps, single) in [
+        (json!([bad, bad, read]), true),
+        (json!([bad, bad, bad]), false),
+        (json!([write]), false),
+    ] {
+        let mut s = start();
+        s["steps"] = steps;
+        course::recheck(&mut s);
+        assert_eq!(course::single(&s), single);
+        assert_eq!(s["info"]["course"]["escalated"] == true, !single);
+    }
+}
+
+#[test]
+fn the_users_wish_overrides_the_judgment() {
+    let mut s = course_state("실적 PPT를 검토 없이 만들어줘");
+    course::hear(&mut s, &judgment("review", "high", json!(["x"])));
+    course::hear(&mut s, &json!({"tool":"finish"}));
+    assert!(course::single(&s));
+    let mut s = course_state("합계를 내고 다른 모델이 점검해줘");
+    course::hear(&mut s, &judgment("single", "low", json!([])));
+    assert!(!course::single(&s) && !course::pending(&s));
+    s["task"] = json!("다른 요청");
+    assert!(!course::single(&s));
+}

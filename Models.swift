@@ -41,6 +41,8 @@ struct RunDetail: Decodable {
     var filesError: String? = nil
     var wholeProject: Bool? = nil
     let id: String, name: String, label: String, phase: String, cycle: Int, max: Int, elapsed: String, started: String
+    struct Course: Codable { let mode: String?, by: String?, reason: String?, hardest: String?, checked: String?, escalated: Bool?, split: String?, splitReason: String? }
+    let course: Course?
     let approvedAt: String?, archived: Bool?, finished: Bool?, version: Int?, originalLabel: String?, parent: String?,
         child: String?
     let tokens: UInt64?

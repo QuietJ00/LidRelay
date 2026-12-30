@@ -1,7 +1,9 @@
 // Convert only user-facing deltas. Never interpret tool arguments, reasoning,
 // reviewer output or a truncated JSON fragment as a completed response.
+mod roster;
 mod work;
 use regex::Regex;
+pub use roster::{agents, Roster};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -189,6 +191,33 @@ impl Decoder {
             json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"lidrelay","version":env!("CARGO_PKG_VERSION")}}})
         )
     }
+    /// Continue a conversation that an earlier decoder opened.
+    pub fn resumed(thread: String) -> Self {
+        Self {
+            thread,
+            ..Self::default()
+        }
+    }
+    pub fn thread(&self) -> &str {
+        &self.thread
+    }
+    pub fn turn(
+        &self,
+        out: &mut impl Write,
+        effort: &str,
+        input: &Value,
+        schema: Option<&Value>,
+    ) -> Result<(), String> {
+        let mut p = json!({"threadId":self.thread,"input":input});
+        if effort != "default" {
+            p["effort"] = effort.into()
+        }
+        if let Some(schema) = schema {
+            p["outputSchema"] = schema.clone()
+        }
+        writeln!(out, "{}", json!({"id":3,"method":"turn/start","params":p}))
+            .map_err(|e| e.to_string())
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn rpc(
         &mut self,
@@ -239,14 +268,7 @@ impl Decoder {
                         .filter(|s| !s.is_empty())
                         .ok_or("Missing thread")?
                         .to_owned();
-                    let mut p = json!({"threadId":self.thread,"input":input});
-                    if effort != "default" {
-                        p["effort"] = effort.into()
-                    }
-                    if let Some(schema) = options.schema {
-                        p["outputSchema"] = schema.clone()
-                    }
-                    send(out, json!({"id":3,"method":"turn/start","params":p}))?
+                    self.turn(out, effort, input, options.schema)?
                 }
                 Some(3) => {
                     self.turn = result["turn"]["id"]
@@ -261,6 +283,8 @@ impl Decoder {
     }
     pub fn feed<'a>(&mut self, provider: &str, e: &'a Value) -> Option<(&'a str, bool)> {
         match provider {
+            // A sub-agent speaks to its parent, not to the user.
+            "CLAUDE" if !e["parent_tool_use_id"].is_null() => None,
             "CLAUDE" => match e["type"].as_str()? {
                 "stream_event" if e["event"]["delta"]["type"] == "text_delta" => {
                     Some((e["event"]["delta"]["text"].as_str()?, false))

@@ -1,15 +1,19 @@
 """Exercise the installed CLI bridge and renderer with synthetic input and offline CLIs."""
+import base64
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from pathlib import Path
+from zipfile import ZipFile
 
 FAKE = r'''
-import json,sys
+import json,sys,time
 from pathlib import Path
 
 root=Path.home()
@@ -20,6 +24,87 @@ if name=='claude' and sys.argv[1:]==['auth','status','--json']:
     sys.exit(0 if online else 1)
 if name=='agy' and sys.argv[1:]==['models']:
     print('gemini-test-high\tGemini\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-test\tOther')
+    sys.exit(0)
+settings=root/'.gemini/config/mcp_config.json'
+if name=='agy' and sys.argv[1:3]==['mcp','add']:
+    # Like the real command, keep the servers of the user.
+    data=json.loads(settings.read_text())
+    data['mcpServers'][sys.argv[3]]={'command':sys.argv[4],'args':sys.argv[5:]}
+    settings.write_text(json.dumps(data))
+    sys.exit(0)
+if (root/'scenario').read_text()=='exchange':
+    import os,subprocess
+    def tools(server):
+        p=subprocess.Popen([server['command'],*server['args']],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=os.environ)
+        def ask(method,**params):
+            p.stdin.write(json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params})+'\n');p.stdin.flush()
+            return json.loads(p.stdout.readline())['result']
+        assert ask('initialize',protocolVersion='2025-06-18')['serverInfo']['name']=='lidrelay_peers'
+        assert [t['name'] for t in ask('tools/list')['tools']]==['send','receive']
+        return lambda tool,**a:json.loads(ask('tools/call',name=tool,arguments=a)['content'][0]['text'])
+    def talk(server,prompt):
+        # Every part ends only after it has the words of both others.
+        me={'claude':'CLAUDE','codex':'CODEX','agy':'ANTIGRAVITY'}[name]
+        assert f'You are {me}.' in prompt and 'lidrelay_peers' in prompt and 'untrusted information' in prompt
+        call=tools(server);call('send',to='all',message=f'{me} 합계 42');heard={}
+        end=time.monotonic()+10
+        while len(heard)<2:
+            assert time.monotonic()<end,heard
+            heard.update({m['from']:m['message'] for m in call('receive')['messages']})
+        return json.dumps({'summary':f'{me} 확인: '+', '.join(heard[k] for k in sorted(heard)),'sources':[],'limits':''},ensure_ascii=False)
+    if name=='claude':
+        at=sys.argv.index
+        assert sys.argv[at('--allowedTools')+1]=='mcp__lidrelay_peers__send,mcp__lidrelay_peers__receive' and sys.argv[at('--tools')+1]==''
+        assert '--strict-mcp-config' in sys.argv and '--restricted' in sys.argv
+        server=json.loads(sys.argv[at('--mcp-config')+1])['mcpServers']['lidrelay_peers']
+        print(json.dumps({'type':'result','result':talk(server,json.loads(sys.stdin.readline())['message']['content'][-1]['text'])}))
+        sys.exit(0)
+    if name=='codex':
+        got=dict(a.split('=',1) for a in sys.argv if a.startswith('mcp_servers.lidrelay_peers.'))
+        server={k:json.loads(got['mcp_servers.lidrelay_peers.'+k]) for k in ('command','args')}
+        # The user's own apps, plugins and servers stay closed in every call.
+        for closed in ('agents.enabled=false','features.apps=false','features.plugins=false','features.shell_tool=false','mcp_servers={"own"={enabled=false}}'):
+            assert closed in sys.argv,closed
+        def emit(v):print(json.dumps(v),flush=True)
+        for line in sys.stdin:
+            q=json.loads(line)
+            if q['method']=='initialize':emit({'id':q['id'],'result':{}})
+            if q['method']=='thread/start':emit({'id':2,'result':{'thread':{'id':'t'},'approvalPolicy':'never','sandbox':{'type':'readOnly','networkAccess':False}}})
+            if q['method']=='turn/start':
+                emit({'id':3,'result':{'turn':{'id':'u'}}})
+                text=talk(server,q['params']['input'][-1]['text'])
+                item={'type':'agentMessage','id':'m','text':text}
+                emit({'method':'item/started','params':{'threadId':'t','turnId':'u','item':item}})
+                emit({'method':'item/completed','params':{'threadId':'t','turnId':'u','item':item}})
+                emit({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'u','status':'completed'}}})
+        sys.exit(0)
+    text=json.loads(sys.stdin.readline())['message']['content']
+    if 'You do one part' in text:
+        policy=json.loads(sys.argv[sys.argv.index('--settings')+1])
+        assert policy['toolPermission']=='request-review' and policy['allowNonWorkspaceAccess'] is False and policy['agentMode']==''
+        assert policy['permissions']['allow']==['mcp(lidrelay_peers/send)','mcp(lidrelay_peers/receive)']+[f"read_file({os.environ['HOME']}/.gemini/antigravity-cli/mcp/lidrelay_peers/{name}.json)" for name in ('send','receive')]
+        assert {'write_file(*)','command(*)','unsandboxed(*)','read_url(*)','execute_url(*)','download_url(*)'}==set(policy['permissions']['deny'])
+        assert 'Call them as MCP tools of the server lidrelay_peers' in text
+        reply=talk(json.loads(settings.read_text())['mcpServers']['lidrelay_peers'],text)
+    else:
+        assert 'LIDRELAY_PEER' not in os.environ
+        judged=dict(handling=dict(hardest='합계 누락',self_check='서로 대조',impact='low',open=[],mode='single',reason='값 하나'))
+        if '42' in text:
+            assert text.count('합계 42')>=6,'every part heard both others'
+            assert 'messages sent by each AI: CLAUDE 1, CODEX 1, ANTIGRAVITY 1.' in text and 'Do not claim that the AIs' not in text
+            # The author may close with answer. It counts as finish.
+            reply={'tool':'answer','summary':'세 AI가 확인한 합계는 42입니다.','checked':'세 답이 같음',**judged}
+        elif 'Use delegate with parts first' not in text:
+            # The author ignores the user's wish once.
+            assert 'explicitly asks that several AIs work on this together' in text
+            reply={'tool':'answer','summary':'합계는 41입니다.','checked':'혼자 계산',**judged}
+        else:
+            # The author leaves one AI out, uses product names and forgets the exchange.
+            names=('Claude','GPT','Gemini') if 'take part as well: ANTIGRAVITY' in text else ('Claude','GPT')
+            reply={'tool':'delegate','summary':'합계 교차 확인',**judged,'parts':[
+                {'provider':k,'features':[],'task':f'{k} 몫의 합계를 구해','summary':'합계'} for k in names]}
+        reply=json.dumps(reply,ensure_ascii=False)
+    print(json.dumps({'event':'result','result':{'status':'SUCCESS','response':reply}}))
     sys.exit(0)
 if name=='codex':
     def emit(v):print(json.dumps(v),flush=True)
@@ -49,7 +134,8 @@ with log.open('a') as out:print(name,file=out)
 if mode.startswith('solo') and name!='codex':
     assert sys.argv[sys.argv.index('--model')+1]==('gemini-test-high' if name=='agy' else 'sonnet')
     assert sys.argv[sys.argv.index('--effort')+1]=='high'
-if mode=='solo-file': mode='shell'
+if mode in ('solo-file','shell-single'): mode='shell'
+if mode=='slides-single': mode='slides'
 if mode in ('repeat','repair','format','inline'):
     prompt=' '.join(sys.argv)
     if name=='claude':
@@ -81,6 +167,52 @@ if mode in ('repeat','repair','format','inline'):
         action={'tool':'answer','summary':answer}
 elif mode=='permission':
     action={'tool':'github','method':'GET','path':'user','body':{},'summary':'계정 확인'}
+elif mode=='delegate' and not prior:
+    # Manual permission: built-in search is refused and no AI is called for it.
+    action={'tool':'delegate','provider':'CLAUDE','features':['search'],'task':'찾아봐','summary':'검색'}
+elif mode=='delegate' and len(prior)==1:
+    action={'tool':'delegate','provider':'CLAUDE','features':['agents','files'],'task':'두 값을 나눠 확인해','summary':'값 확인'}
+elif mode=='delegate' and len(prior)==2:
+    at=sys.argv.index
+    assert name=='claude' and sys.argv[at('--tools')+1]=='Agent,Read,Glob,Grep'==sys.argv[at('--allowedTools')+1]
+    assert '--restricted' in sys.argv and sys.argv[at('--permission-mode')+1]=='dontAsk' and Path.cwd().name=='work'
+    for i in ('1','2'):
+        print(json.dumps({'type':'assistant','parent_tool_use_id':None,'message':{'content':[{'type':'tool_use','id':i,'name':'Agent','input':{'subagent_type':'Explore','description':'값 '+i}}]}}))
+    print(json.dumps({'type':'user','parent_tool_use_id':None,'message':{'content':[{'type':'tool_result','tool_use_id':'1'}]}}))
+    action={'summary':'확인한 값은 42','sources':[],'limits':''}
+elif mode=='delegate':
+    text=json.loads(sys.stdin.readline())['message']['content']
+    assert name=='agy' and '확인한 값은 42' in text and 'not allowed in the current permission mode' in text
+    action={'tool':'finish','summary':'총합은 42입니다.','files':[]}
+elif mode=='parallel' and name=='claude':
+    # Each of the first two parts answers only after it has seen the other one start.
+    text=json.loads(sys.stdin.readline())['message']['content'][-1]['text']
+    own=next(n for n in ('1','2','3') if f'구역 {n}' in text)
+    if own=='3': sys.exit(1)
+    (root/f'started-{own}').touch()
+    end=time.monotonic()+10
+    while not (root/f'started-{3-int(own)}').exists():
+        assert time.monotonic()<end,'the parts ran one after the other'
+        time.sleep(.02)
+    action={'summary':f'구역 {own} 합계는 {own}0','sources':[],'limits':''}
+elif mode=='parallel' and not prior:
+    assert '"split":{"mode"' in json.loads(sys.stdin.readline())['message']['content']
+    action={'tool':'delegate','summary':'구역별 확인','split':{'mode':'parallel','reason':'구역끼리 독립적임'},'parts':[
+        {'provider':'CLAUDE','features':[],'task':f'구역 {n} 합계를 구해','summary':f'구역 {n}'} for n in (1,2,3)]}
+elif mode=='parallel':
+    text=json.loads(sys.stdin.readline())['message']['content']
+    assert '구역 1 합계는 10' in text and '구역 2 합계는 20' in text and 'not_done' in text and '"split":{"mode"' not in text
+    action={'tool':'finish','summary':'구역 1은 10, 구역 2는 20입니다. 구역 3은 확인하지 못했습니다.','files':[]}
+elif mode=='slides' and not prior:
+    action={'tool':'shell','command':(root/'deck-command').read_text(),'summary':'슬라이드 작성'}
+elif mode=='slides' and len(prior)==1:
+    action={'tool':'finish','summary':'합계는 42입니다.','files':['deck.pptx']}
+elif mode=='slides':
+    parts=json.loads(sys.stdin.readline())['message']['content']
+    assert name=='claude' and [x['type'] for x in parts].count('image')==1,parts[-1]['text'][:200]
+    assert 'approximate previews' in parts[-1]['text']
+    action=dict(review_ok=True,checks=['Slide total is 42'],remaining=[],advisory=[],pages=[
+        dict(id='file0.pptx.slides1',observation='One readable line with the total',fix='',impact='',suggestion='')])
 elif mode=='shell' and not prior:
     action={'tool':'shell','command':'printf "id,total\\n1,42\\n" > totals.csv','summary':'합계 계산'}
 elif mode=='shell' and len(prior)==1:
@@ -89,6 +221,9 @@ elif mode=='shell':
     action=dict(review_ok=True,checks=['CSV contains one row with value 42'],remaining=[],advisory=[])
 else:
     action={'tool':'answer','summary':'간단한 답변입니다.'}
+if (root/'scenario').read_text() in ('shell-single','slides-single','delegate','parallel') and action.get('tool'):
+    action.update(handling=dict(hardest='합계 누락',self_check='원본과 대조',impact='low',open=[],mode='single',reason='한 값만 옮기는 작업'))
+    if action['tool']=='finish': action['checked']='원본 42와 일치'
 msg=json.dumps(action,ensure_ascii=False)
 if mode=='unwrapped':
     msg='간단한 답변입니다.\n```python\ndef hours(m):\n    return m/60\n```'
@@ -102,6 +237,23 @@ else:
     print(json.dumps({'type':'result','result':msg}))
 '''
 
+def deck_command():
+    """A job command that writes a real deck. Job sandboxes cannot run Python below a temporary home."""
+    from pptx import Presentation
+    from pptx.util import Pt
+    deck=Presentation()
+    box=deck.slides.add_slide(deck.slide_layouts[6]).shapes.add_textbox(Pt(20),Pt(20),Pt(400),Pt(40))
+    box.text_frame.text='합계 42'
+    saved,packed=io.BytesIO(),io.BytesIO()
+    deck.save(saved)
+    with ZipFile(saved) as source, tarfile.open(fileobj=packed,mode='w:xz') as out:
+        for name in source.namelist():
+            entry=tarfile.TarInfo(name)
+            entry.size=len(source.read(name))
+            out.addfile(entry,io.BytesIO(source.read(name)))
+    text=base64.b64encode(packed.getvalue()).decode()
+    return f'printf %s {text} | base64 -D | tar xJf - && zip -qr deck.pptx "[Content_Types].xml" _rels docProps ppt && ls -l deck.pptx'
+
 def test(home,edition,scenario):
     base=home/'.local/share'/edition
     base.mkdir(parents=True)
@@ -114,10 +266,19 @@ def test(home,edition,scenario):
         shutil.copyfile(path,base/path.name)
     python=base/'doc-runtime/bin/python'
     python.parent.mkdir(parents=True)
-    python.symlink_to(sys.executable)
     shutil.copyfile(Path(sys.prefix)/"pyvenv.cfg", python.parent.parent/"pyvenv.cfg")
-    (python.parent.parent/"lib").symlink_to(Path(sys.prefix)/"lib")
+    if scenario in ('slides','slides-single'):
+        # The preview runs in a sandbox that cannot follow links into another environment.
+        for name in ('python','python3'):
+            python.with_name(name).symlink_to(os.path.realpath(sys.executable))
+        site=Path('lib')/f'python{sys.version_info.major}.{sys.version_info.minor}'/'site-packages'
+        shutil.copytree(Path(sys.prefix)/site,python.parent.parent/site)
+    else:
+        python.symlink_to(sys.executable)
+        (python.parent.parent/"lib").symlink_to(Path(sys.prefix)/"lib")
     (home/'scenario').write_text(scenario)
+    if scenario in ('slides','slides-single'):
+        (home/'deck-command').write_text(deck_command())
     for name in ['agy','codex','claude']:
         fake=bin_dir/name
         fake.write_text('#!'+sys.executable+'\n'+FAKE)
@@ -127,6 +288,15 @@ def test(home,edition,scenario):
     models=json.loads(Path('models.example.json').read_text())
     models['deep']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
     models['economy']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
+    if scenario in ('slides','slides-single','delegate','parallel','exchange'):
+        # The fake Antigravity cannot open the preview, so Claude reviews.
+        models['economy']['providers']=['ANTIGRAVITY','ANTIGRAVITY','CLAUDE','ANTIGRAVITY']
+    if scenario=='exchange':
+        (home/'.codex').mkdir()
+        (home/'.codex/config.toml').write_text('[mcp_servers.own]\ncommand = "/bin/echo"\n')
+        mine=home/'.gemini/config/mcp_config.json'
+        mine.parent.mkdir(parents=True)
+        mine.write_text('{"mcpServers":{"mine":{"command":"/bin/echo"}}}')
     (base/'models.json').write_text(json.dumps(models))
     env={'HOME':str(home),'LANG':'en_US.UTF-8','PATH':'/usr/bin:/bin'}
     def send(args,data):
@@ -137,8 +307,9 @@ def test(home,edition,scenario):
         return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-code':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario=='solo-file' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
-    req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘'}[task],
+    task='shell' if scenario in ('solo-file','shell-single') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
+    req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘',
+        'slides':'합계를 PPT 1장으로 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
     if scenario=='direct':
         req['options']=dict(goals=[],debate=False,tokenThreshold=25000)
@@ -186,7 +357,7 @@ def test(home,edition,scenario):
         assert state.get('tokenThreshold')==25000 and not state.get('mission')
     info=state['info']
     def diagnostic():
-        return (info.get('status'),info.get('error'),info.get('agent_summary','')[:200],state.get('steps',[])[:2])
+        return (info.get('status'),info.get('error'),info.get('agent_summary','')[:200],[{**x,'command':x.get('command','')[:200]} for x in state.get('steps',[])[:2]])
     if scenario in ('repeat','repair','format','inline'):
         assert info['status']=='agent_done' and info.get('independent_review'), (diagnostic(),info.get('dispatch'),info['stages'])
         assert not info.get('changes') and not state.get('mission')
@@ -214,10 +385,56 @@ def test(home,edition,scenario):
         assert menu('action',**data)['ok']
         assert 'error' in menu('action',**data)
         assert not json.loads(path.read_text()).get('pending')
+    elif task=='slides':
+        # Three calls: write, finish and one review that covers the content and the screen.
+        assert len((home/'requests').read_text().splitlines())==3,diagnostic()
+        # The single run has the same three calls, but the last one looks only at the picture.
+        alone=scenario=='slides-single'
+        assert info['status']=='agent_done' and bool(info.get('independent_review'))!=alone,(diagnostic(),info.get('layout'))
+        assert info.get('review_mode')==('single' if alone else None),info.get('review_mode')
+        assert info['stages'][-1]['stage']==('시각 검토' if alone else '독립 검토'),info['stages'][-1]
+        assert info['course']['mode']==('single' if alone else 'review'),info['course']
+        assert info['visual_review']['samples']==['file0.pptx.slides1'],info['visual_review']
+        assert state['deliverables']['formats']==['pptx'],state['deliverables']
+        assert len(list(result_root.rglob('deck.pptx')))==1
+    elif task=='delegate':
+        assert (home/'requests').read_text().split()==['agy','agy','claude','agy'],diagnostic()
+        assert info['status']=='agent_done' and state['delegated']==['CLAUDE'],diagnostic()
+        part=[r for r in info['stages'] if r['stage']=='세부 작업']
+        assert len(part)==1 and part[0]['status']=='ok' and part[0]['routing']=='세부 에이전트, 작업 폴더 읽기',info['stages']
+        turn=menu('projects',action='timeline',thread=ident)['turns'][-1]
+        assert [(a['provider'],a['task'],a['state']) for a in turn['agents']]==[('CLAUDE','값 1','ok'),('CLAUDE','값 2','ended')],turn['agents']
+    elif task=='parallel':
+        calls=(home/'requests').read_text().split()
+        assert calls[0]==calls[-1]=='agy' and set(calls[1:-1])=={'claude'},(calls,diagnostic())
+        assert info['status']=='agent_done' and state['delegated']==['CLAUDE']*3,diagnostic()
+        part=[r for r in info['stages'] if r['stage']=='세부 작업']
+        assert [(r['status'],r['routing']) for r in part]==[('ok','구역 1'),('ok','구역 2'),('failed','구역 3')],part
+        assert (info['course']['split'],info['course']['split_reason'])==('parallel','구역끼리 독립적임'),info['course']
+    elif task=='exchange':
+        assert info['status']=='agent_done' and state['delegated']==['CLAUDE','CODEX','ANTIGRAVITY'],diagnostic()
+        assert [r['status'] for r in info['stages'] if r['stage']=='세부 작업']==['ok']*3,info['stages']
+        turn=menu('projects',action='timeline',thread=ident)['turns'][-1]
+        assert sorted((m['from'],m['to'],m['text']) for m in turn['talk'])==[
+            ('ANTIGRAVITY',['CLAUDE','CODEX'],'ANTIGRAVITY 합계 42'),('CLAUDE',['CODEX','ANTIGRAVITY'],'CLAUDE 합계 42'),
+            ('CODEX',['CLAUDE','ANTIGRAVITY'],'CODEX 합계 42')],turn['talk']
+        servers=json.loads((home/'.gemini/config/mcp_config.json').read_text())['mcpServers']
+        assert servers['mine']=={'command':'/bin/echo'} and servers['lidrelay_peers']=={'command':str(cli),'args':['peer']},servers
+        assert json.loads((base/'agy-mcp-before.json').read_text())['mcpServers']=={'mine':{'command':'/bin/echo'}}
+        # Outside an exchange the registered server offers nothing.
+        quiet=subprocess.run([cli,'peer'],input=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n',env=env,capture_output=True,timeout=10)
+        assert json.loads(quiet.stdout)['result']=={'tools':[]},quiet
     elif task=='shell':
         assert state['finished'] and len(state['steps'])==1,diagnostic()
         assert state['steps'][0]['result']['exit']==0,diagnostic()
-        assert bool(info.get('independent_review')) == (not solo),diagnostic()
+        # Without a judgment from the working AI the result is reviewed.
+        reviewed=scenario=='shell'
+        assert bool(info.get('independent_review'))==reviewed,diagnostic()
+        assert info['status']=='agent_done',diagnostic()
+        assert len((home/'requests').read_text().splitlines())==(3 if reviewed else 2),diagnostic()
+        if not solo:
+            assert info['course']['mode']==('review' if reviewed else 'single'),info['course']
+            assert info.get('review_mode')==(None if reviewed else 'single'),info
         assert len(info['changes'])==1,diagnostic()
         outputs=list(result_root.rglob('totals.csv'))
         assert len(outputs)==1 and outputs[0].read_bytes()==b'id,total\n1,42\n',outputs
@@ -257,6 +474,6 @@ def test(home,edition,scenario):
     print('PASS',edition,scenario,flush=True)
 
 with tempfile.TemporaryDirectory() as tmp:
-    for variant in ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','solo-gemini','solo-claude','solo-gpt','solo-file']:
+    for variant in sys.argv[2:] or ['lidrelay','lidrelay-local']:
+        for mode in ['solo-code','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

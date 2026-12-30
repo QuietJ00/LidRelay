@@ -2,11 +2,12 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
 
-FIELDS = ("Risks", "Regression", "UI paths", "Layout", "Recovery", "Compatibility", "Privacy")
+FIELDS = ("Risks", "Regression", "AI behavior", "UI paths", "Layout", "Recovery", "Compatibility", "Privacy")
 CHECKS = {"Release review", "Independent review", "Secrets and privacy", "macOS tests and both builds"}
 REPO = "QuietJ00/LidRelay"
 
@@ -61,6 +62,23 @@ def translations():
         raise SystemExit("Missing English translations: " + repr(sorted(required - catalogs["en"].keys())))
 
 
+def wiring():
+    """A test that no check runs protects nothing, and both parts of a release carry one version."""
+    used = "".join(Path(p).read_text(encoding="utf-8") for p in ("check.sh", "build.sh", ".github/workflows/verify.yml"))
+    unused = [p.name for p in sorted(Path("tests").iterdir()) if p.suffix in (".py", ".swift") and p.name not in used]
+    if unused:
+        raise SystemExit("Tests that no check runs: " + ", ".join(unused))
+    with open("Info.plist", "rb") as f:
+        version = plistlib.load(f)["CFBundleShortVersionString"]
+    for name in ("Cargo.toml", "Cargo.lock"):
+        text = Path("runner", name).read_text(encoding="utf-8")
+        found = re.search(r'name = "lidrelay-runner"\nversion = "([^"]+)"', text)
+        if not found or found[1] != version:
+            raise SystemExit(f"runner/{name} and Info.plist name different versions")
+    if f"**{'.'.join(version.split('.')[:2])}" not in Path("README.md").read_text(encoding="utf-8"):
+        raise SystemExit(f"README.md does not describe {version}")
+
+
 def self_test():
     sha = "a" * 40
     lines = Path(".github/pull_request_template.md").read_text().splitlines()
@@ -83,7 +101,8 @@ def self_test():
             raise SystemExit("Missing field was accepted")
     test_preflight(sha, body)
     translations()
-    print("PASS review rules, PR template and localizations")
+    wiring()
+    print("PASS review rules, PR template, test wiring, versions and localizations")
 
 
 def command(*args):

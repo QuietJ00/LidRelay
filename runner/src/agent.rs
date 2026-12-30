@@ -20,6 +20,8 @@ mod tests;
 
 const MODEL_PLANNER: &str = "도구 선택";
 const MODEL_FINAL: &str = "최종 답변";
+const NOT_TOGETHER: &str = r#"The user asked that several AIs work on this together. The runner starts them when you reply with this JSON, so no native tool is needed. Use delegate with parts first: {"tool":"delegate","exchange":true,"parts":[{"provider":"CLAUDE","features":[],"task":"...","summary":"..."},{"provider":"CODEX","features":[],"task":"...","summary":"..."}],"summary":"..."}. Add a part with the provider ANTIGRAVITY for Gemini. Leave exchange out if they need not talk."#;
+const TITLE_ONLY: &str = "The user sees only the summary, and it does not contain the result. Put the complete answer there.";
 
 fn cycle(s: &Value) -> u64 {
     s["info"]["cycle"].as_u64().unwrap_or(1)
@@ -31,6 +33,20 @@ fn max_cycles(s: &Value) -> u64 {
 
 fn paused(s: &Value) -> bool {
     matches!(text(&s["info"]["status"]), "paused_quota" | "waiting_reset")
+}
+
+/// An answer without files after parts that other AIs did. No command or change came between.
+fn closes_parts(s: &Value, action: &Value) -> bool {
+    let steps = list(&s["steps"]);
+    let work = |step: &&Value| !matches!(text(&step["tool"]), "answer" | "steer" | "finish");
+    action["tool"] == "answer"
+        && list(&action["files"]).is_empty()
+        && !quality::revising(s)
+        && steps.iter().filter(work).all(|v| v["tool"] == "delegate")
+        && steps
+            .iter()
+            .rfind(work)
+            .is_some_and(|v| v["result"]["exit"] == 0)
 }
 
 fn direct_answer(s: &Value) -> bool {
@@ -77,6 +93,7 @@ fn stage_label(tool: &str) -> Option<&'static str> {
         "read" => "자료 확인",
         "answer" => "답변",
         "handoff" => "작업 방식 선택",
+        "delegate" => "세부 작업 맡기기",
         "shell" => "명령 실행",
         "browser" => "브라우저",
         "mcp" => "MCP",
@@ -188,6 +205,7 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
     if !s["deliverables"].is_object() {
         s["deliverables"] = routing::requirements(request(s))?;
     }
+    crate::routing::course::begin(s);
     if s["info"]["max_cycles"].as_u64().is_none() {
         let limit = match text(&s["profile"]) {
             "economy" => 8,
@@ -216,6 +234,8 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<(), String> {
     }
 
     let steering = steering::Steering::load(&canonical, s)?;
+    // The Codex conversation stays open between steps and ends with this loop.
+    let _conversation = crate::provider::Conversation;
     let mut attachments = None;
     let mut terminal_error = None;
     let mut mission_blocker = None;
@@ -332,6 +352,7 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                 );
                 continue;
             }
+            crate::routing::course::hear(s, &proposal);
             remove(s, "browser_image");
             attachments::remember(s, &batch, text(&proposal["visual_notes"]));
             direct_visual = visual
@@ -357,6 +378,10 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
             invalidate_decision(base, s)?;
             continue;
         }
+        if closes_parts(s, &action) {
+            // The same reply under the name that belongs after delegated parts. Every check stays.
+            action["tool"] = json!("finish");
+        }
         let tool = text(&action["tool"]).to_owned();
         let label = stage_label(&tool);
         if authorized && !matches!(tool.as_str(), "github" | "web" | "browser" | "mcp") {
@@ -375,6 +400,29 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
         let next_load = text(&action["next_load"]);
         if matches!(next_load, "light" | "normal" | "full") {
             step["next_load"] = json!(next_load);
+        }
+        // These are returned a limited number of times. After that the author decides.
+        let returned = |note: &str| {
+            let old = list(&s["steps"]).iter();
+            old.filter(|old| old["error"] == note).count()
+        };
+        let ending = matches!(tool.as_str(), "answer" | "finish");
+        let note = if (ending || tool == "blocked")
+            && crate::routing::course::ignored(s)
+            && returned(NOT_TOGETHER) < 2
+        {
+            Some(NOT_TOGETHER)
+        } else if ending && crate::routing::course::title_only(&action) && returned(TITLE_ONLY) == 0
+        {
+            Some(TITLE_ONLY)
+        } else {
+            None
+        };
+        if let Some(note) = note {
+            step["error"] = json!(note);
+            push(&mut s["steps"], step);
+            crate::save(base, s)?;
+            continue;
         }
         match tool.as_str() {
             "read" => {
@@ -413,6 +461,13 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
             "handoff" => match routing::handoff(s, &action) {
                 Ok(()) => return Ok(()),
                 Err(error) => step["error"] = json!(error),
+            },
+            "delegate" => match crate::delegate::run(base, s, &work, &action) {
+                Ok(output) => step["result"] = json!({"exit":0,"output":output}),
+                Err(error) => {
+                    crate::check(base, s)?;
+                    step["error"] = json!(clean(&error, 1800));
+                }
             },
             "shell" | "web" | "github" | "browser" | "mcp" => {
                 if tool == "shell" {
@@ -908,6 +963,7 @@ fn recover(
     if s["checked_draft"].is_object() {
         return crate::output::recover(base, s);
     }
+    crate::routing::course::escalate(s, "중단된 작업 복구");
     if let Some(action) = recovery_action(s, work)? {
         crate::check(base, s)?;
         match crate::output::finish(base, s, &action) {

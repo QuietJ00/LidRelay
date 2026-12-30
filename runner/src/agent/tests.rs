@@ -384,7 +384,7 @@ fn quick_solo_only_and_lossless_repetition() {
     let mut run = s.clone();
     run["steps"] = json!([step, step]);
     let prompt = quality::prompt(&run);
-    assert!(prompt.contains("identical_to_previous_index"));
+    assert!(prompt.contains(r#""identical_to_step":1"#));
     assert_eq!(prompt.matches(&"가".repeat(1500)).count(), 1);
     assert_eq!(run["steps"][0], run["steps"][1]);
 }
@@ -506,6 +506,33 @@ fn structured_chat_and_file_intent_agree_across_entry_points() {
         assert_eq!(
             infer("Create a PDF. Return only JSON.").unwrap()["formats"],
             json!(["pdf"])
+        );
+    }
+}
+
+#[test]
+fn a_prompt_only_grows_by_lines_between_steps() {
+    let mut s = json!({"task":"매출 PPT를 만들어줘","kind":"agent","profile":"balanced","steps":[],
+        "deliverables":{"formats":["pptx"],"count":1},"info":{"cycle":1,"max_cycles":16}});
+    let mut old: std::collections::HashSet<String> = Default::default();
+    for n in 1..=12 {
+        s["info"]["cycle"] = json!(n);
+        let text = quality::prompt(&s);
+        let new: Vec<_> = text
+            .lines()
+            .filter(|l| !old.contains(*l) && !l.starts_with(crate::provider::EARLIER))
+            .collect();
+        if n > 1 {
+            assert!(new.len() <= 2, "step {n} resends {new:?}");
+            assert!(new[0].starts_with(&format!("Step {}: ", n - 1)));
+        } else {
+            assert!(text.contains("never by an internal ID such as R1"));
+        }
+        assert!(text.contains(&format!("This is step {n} of at most 16.")));
+        old.extend(text.lines().map(str::to_owned));
+        push(
+            &mut s["steps"],
+            json!({"tool":"shell","command":format!("run {n}"),"result":{"exit":0,"output":format!("line\n{n}")}}),
         );
     }
 }

@@ -31,7 +31,7 @@ impl Inspection {
             .collect()
     }
 
-    fn add_sample(
+    pub(super) fn add_sample(
         &mut self,
         job: &Path,
         id: String,
@@ -677,6 +677,29 @@ pub(super) fn outputs(
                 "wav" => wav(bytes).ok_or("Invalid or empty WAV".into()),
                 "mp3" => mp3(bytes).ok_or("Invalid or unsupported MP3 stream".into()),
                 "mp4" => mp4(bytes).ok_or("Invalid or unsupported MP4 container".into()),
+                "pptx" | "docx" | "xlsx" if s["kind"] == "agent" => {
+                    let mut note = archive::validate(bytes, &format, false)?;
+                    let base = job.parent().and_then(Path::parent).unwrap_or(job);
+                    match crate::pipeline::office_images(base, job, s, &format, bytes) {
+                        Ok(preview) => {
+                            for (part, image) in preview.images {
+                                inspected.add_sample(
+                                    job,
+                                    format!("{id}.{part}"),
+                                    name,
+                                    None,
+                                    &image,
+                                )?;
+                            }
+                            note.push_str(&format!("\nApproximate preview: {}", preview.note));
+                        }
+                        Err(_) => {
+                            crate::check(base, s)?;
+                            note.push_str("\nThe screen was not rendered on this Mac.");
+                        }
+                    }
+                    Ok(note)
+                }
                 "zip" | "pptx" | "docx" | "xlsx" => archive::validate(bytes, &format, false),
                 "pdf" => {
                     let allocation = allocation.min(MAX_SAMPLES - inspected.samples.len());
@@ -819,6 +842,25 @@ pub(super) fn outputs(
     }
     inspected.evidence = evidence.join("\n");
     Ok(inspected)
+}
+
+impl Inspection {
+    /// Files that have a layout but no picture. They must not count as seen.
+    pub fn unseen<'a>(&self, files: &'a Files) -> Vec<&'a str> {
+        files
+            .keys()
+            .filter(|name| visual(name) && !self.samples.iter().any(|s| s.file == **name))
+            .map(String::as_str)
+            .collect()
+    }
+    /// Every picture is an Office preview, so one reviewer can judge layout and content together.
+    pub fn office_only(&self) -> bool {
+        !self.samples.is_empty()
+            && self
+                .samples
+                .iter()
+                .all(|s| word("pptx docx xlsx", &ext(&s.file)))
+    }
 }
 
 fn page_key(sample: &Sample) -> Option<String> {

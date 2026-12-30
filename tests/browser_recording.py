@@ -23,8 +23,8 @@ with tempfile.TemporaryDirectory() as folder:
         <button>One long label</button><button>Two long labels</button>
         <div style="width:1900px">Overflow</div>"""
     result = run(files, "index.html", [], out)
-    assert result["status"] == "failed" and len(result["images"]) == 6
-    assert len(result["errors"]) == 6 and all("가로 넘침" in item for item in result["errors"])
+    assert result["status"] == "failed" and len(result["images"]) == 6, result
+    assert len(result["errors"]) == 6 and all("가로 넘침" in item for item in result["errors"]), result
     assert any("겹침 후보 1 · 잘림 후보 2" in item for item in result["warnings"])
 
 # Binary resources are scoped to the job, checked before use, and served

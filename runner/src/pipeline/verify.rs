@@ -390,7 +390,7 @@ fn dependencies(file: &str, body: &str) -> Vec<String> {
     found
 }
 
-fn python_roots(base: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
+pub(super) fn python_roots(base: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
     let venv = base.join("doc-runtime");
     let exe = venv.join("bin/python");
     let root = crate::host::python_root(base)?;

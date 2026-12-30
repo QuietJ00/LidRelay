@@ -890,3 +890,20 @@ fn result_approval_preserves_verification_and_does_not_start_a_worker() {
         assert_eq!(fs::read_dir(f.base.join("runs")).unwrap().count(), 1);
     }
 }
+
+#[test]
+fn a_long_run_keeps_every_ai_in_the_events() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "running", false);
+    let call = |who: &str| json!({"stage":"명령 실행","provider_attempted":who,"status":"ok","cycle":1,"started_utc":"2026-12-30T00:00:00Z"});
+    let mut stages = vec![call("CLAUDE"), call("CLAUDE")];
+    stages.extend((0..20).map(|_| call("CODEX")));
+    s["info"]["stages"] = json!(stages);
+    let rows = timeline::events_for_test(&s);
+    let count = |who: &str| {
+        rows.iter()
+            .filter(|r| r["detail"].as_str().unwrap().contains(who))
+            .count()
+    };
+    assert_eq!((count("CLAUDE"), count("CODEX")), (1, 16));
+}

@@ -11,7 +11,11 @@ from zipfile import ZipFile
 from docx import Document
 from docx.oxml.ns import qn
 from openpyxl import load_workbook
+from PIL import Image
 from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.dml.color import RGBColor
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Pt
 from pypdf import PdfReader
 
@@ -177,6 +181,51 @@ class Documents(unittest.TestCase):
         digest, key = self.deck("Q3 Revenue")
         self.assertIn("Shorten replacement", self.edit(digest, key, "3분기매출총이익률증가").stderr)
         self.assertEqual(self.edit(digest, key, "3분기 매출").returncode, 0)
+
+    def preview(self, build):
+        deck = Presentation()
+        build(deck.slides.add_slide(deck.slide_layouts[6]).shapes)
+        deck.save(self.dir / "document.pptx")
+        result = self.script("runner/src/pipeline/office_preview.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["failed"], [])
+        return report, Image.open(self.dir / report["sheets"][0]["file"]).convert("RGB")
+
+    def test_slide_preview_shows_what_is_on_the_slide(self):
+        def build(shapes):
+            box = shapes.add_shape(1, Pt(0), Pt(0), Pt(360), Pt(270))
+            box.fill.solid()
+            box.fill.fore_color.rgb = RGBColor(0xF3, 0xF4, 0xF6)
+            box.line.fill.background()
+            shapes.add_textbox(Pt(400), Pt(20), Pt(300), Pt(40)).text_frame.text = "전년 대비 \u22125.2%"
+        report, image = self.preview(build)
+        self.assertEqual(report["notes"], [])
+        self.assertEqual(image.getpixel((200, 300)), (0xF3, 0xF4, 0xF6))
+        self.assertEqual(image.getpixel((700, 600)), (255, 255, 255))
+        self.assertLess(image.crop((530, 20, 940, 90)).getchannel("R").getextrema()[0], 60)
+
+    def test_slide_preview_reports_text_that_does_not_fit_and_internal_labels(self):
+        def build(shapes):
+            frame = shapes.add_textbox(Pt(20), Pt(20), Pt(120), Pt(30)).text_frame
+            frame.word_wrap = True
+            frame.text = "상자보다 훨씬 긴 한국어 문장이 여러 줄로 넘칩니다. " * 4
+            shapes.add_textbox(Pt(20), Pt(480), Pt(300), Pt(30)).text_frame.text = "출처 R1·R2, R² 0.9"
+        notes = " ".join(self.preview(build)[0]["notes"])
+        self.assertIn("may not fit", notes)
+        self.assertIn("shows R1, R2.", notes)
+
+    def test_slide_preview_draws_tables_groups_and_charts(self):
+        def build(shapes):
+            table = shapes.add_table(2, 2, Pt(10), Pt(10), Pt(200), Pt(60)).table
+            table.cell(1, 1).text = "19.05"
+            data = CategoryChartData()
+            data.categories = ["1월", "2월"]
+            data.add_series("매출", (3, None))
+            for kind in (XL_CHART_TYPE.COLUMN_CLUSTERED, XL_CHART_TYPE.BAR_CLUSTERED, XL_CHART_TYPE.LINE, XL_CHART_TYPE.PIE):
+                shapes.add_chart(kind, Pt(300), Pt(200), Pt(300), Pt(200), data)
+            shapes.add_group_shape([shapes.add_shape(9, Pt(10), Pt(200), Pt(50), Pt(50))])
+        self.assertIn("charts", self.preview(build)[0]["simplified"])
 
     def test_a_run_without_tests_is_not_a_pass(self):
         for tool, output, expected in [

@@ -12,6 +12,8 @@ Review SHA:
 - [ ] Risks:
 <!-- Tests, assertions and outcomes on both editions. State gaps. -->
 - [ ] Regression:
+<!-- Judgment, split work, granted AI features and token use. Separate what a real AI did from what only a stub did. -->
+- [ ] AI behavior:
 <!-- Old and current entry points, duplicate actions, obsolete copy and shortcuts. -->
 - [ ] UI paths:
 <!-- KO/EN, light/dark, widths, alignment, focus, labels and clipping. -->

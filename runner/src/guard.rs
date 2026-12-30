@@ -239,6 +239,20 @@ fn set_mode(state: &mut Value, mode: &str, approved: &Value) -> Result<(), Strin
     Ok(())
 }
 
+/// Built-in web search has no address to approve. Allow it when the user turned approvals off, or
+/// chose automatic approval and asked for current or outside information.
+pub(crate) fn may_search(base: &Path, state: &Value) -> bool {
+    let task = state["turn_text"]
+        .as_str()
+        .or_else(|| state["task"].as_str())
+        .unwrap_or_default();
+    match normalized_mode(base, state) {
+        "turbo" => true,
+        "auto" => rx!(r"(?i)/research\b|검색|최신|찾아|조사|출처|자료\s*수집|\b(?:search|look up|latest|current|sources?|research)\b").is_match(task),
+        _ => false,
+    }
+}
+
 fn automatic(base: &Path, state: &Value, request: &Value) -> Option<&'static str> {
     let mode = normalized_mode(base, state);
     let tool = request["tool"].as_str();

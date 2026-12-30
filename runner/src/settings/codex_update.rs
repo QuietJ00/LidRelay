@@ -433,6 +433,13 @@ mod tests {
         report(&dir, "codex", "waiting").unwrap();
         assert_eq!(state(&s, "codex").unwrap().as_deref(), Some("waiting"));
         drop(guard);
+        // A child that another test is starting can hold a copy of the lock until it runs.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while state(&s, "codex").unwrap().as_deref() == Some("waiting")
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert_eq!(state(&s, "codex").unwrap().as_deref(), Some("failed"));
         assert!(worker(
             &s,

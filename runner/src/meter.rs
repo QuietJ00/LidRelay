@@ -43,6 +43,30 @@ pub fn observe(out: &mut Value, provider: &str, event: &Value) {
     }
 }
 
+/// A continued conversation reports its running total. Count only this turn.
+pub fn since(receipt: &mut Value, before: &Value) {
+    for key in ["input", "output", "cached"] {
+        if let (Some(now), Some(old)) = (receipt[key].as_u64(), before[key].as_u64()) {
+            receipt[key] = json!(now.saturating_sub(old));
+        }
+    }
+    if receipt.is_object() && receipt["reported"].is_null() && before["reported"].is_string() {
+        receipt["reported"] = before["reported"].clone();
+    }
+}
+
+/// Usage of a failed attempt still counts.
+pub fn add(receipt: &mut Value, spent: &Value) {
+    for key in ["input", "output", "cached"] {
+        if let Some(old) = spent[key].as_u64() {
+            receipt[key] = json!(receipt[key]
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_add(old));
+        }
+    }
+}
+
 pub fn record(row: &mut Value, receipt: Value) {
     if receipt.is_null() {
         return;

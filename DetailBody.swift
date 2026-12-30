@@ -68,6 +68,20 @@ struct DetailBody: View {
                     else if d.agent != true && !d.review.isEmpty { row("독립 검토", d.review) }
                 }
             }
+            if let course = d.course, let mode = course.mode, mode != "pending" {
+                Divider()
+                VStack(alignment: .leading, spacing: 7) {
+                    row(tr("처리 방식"), tr(mode == "single" ? "AI 하나로 처리" : course.escalated == true ? "작업 중 독립 검토 추가" : "독립 검토 포함"))
+                    if let text = course.reason, !text.isEmpty { row(tr("판정 이유"), tr(text)) }
+                    if let split = course.split {
+                        row(tr("작업 분배"), tr(split == "parallel" ? "나눠서 동시에 진행" : split == "in_order" ? "나눠서 순서대로 진행" : "나누지 않고 진행"))
+                        if let text = course.splitReason, !text.isEmpty { row(tr("분배 이유"), tr(text)) }
+                    }
+                    if let text = course.hardest, !text.isEmpty { row(tr("틀리기 쉬운 부분"), text) }
+                    if let text = course.checked, !text.isEmpty { row(tr("작성 AI의 자체 확인"), text) }
+                    if mode == "single" { caption("다른 AI의 내용 검토 없이 끝낸 작업입니다. 검토가 필요하면 요청에 \"교차 검토\"라고 적으세요.") }
+                }
+            }
             if let report = d.mission { Divider(); MissionSummary(report: report) }
             if let checks = d.platformChecks, !checks.isEmpty {
                 Divider()

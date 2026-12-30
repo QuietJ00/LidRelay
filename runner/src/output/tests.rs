@@ -241,6 +241,15 @@ fn request_fixtures_cover_formats_counts_and_input_only_mentions() {
             "Generate exactly 2 separate PDFs",
             json!({"formats":["pdf"],"count":2,"exact":true}),
         ),
+        (
+            "실적 PPT를 4장으로 만들어줘. 계산 근거는 엑셀 파일로도 만들어줘.",
+            json!({"formats":["pptx","xlsx"],"count":2}),
+        ),
+        (
+            "발표 자료를 PPT 5장짜리로 만들어줘",
+            json!({"formats":["pptx"],"count":1}),
+        ),
+        ("PPT 4장으로 요약된 내용을 설명해줘", json!({})),
     ] {
         assert_eq!(requirements(turn).unwrap(), expected, "{turn}");
     }
@@ -496,6 +505,86 @@ fn pdf_rendering_and_visual_findings_are_bound_to_candidate() {
     );
     assert!(!f.results("run.json").exists());
     assert_eq!(s["info"]["visual_review"]["state"], "revise");
+}
+
+#[test]
+fn one_reviewer_judges_office_previews_and_content_in_one_call() {
+    let f = Fixture::new();
+    let path = f.work("deck.pptx");
+    let job = path.parent().unwrap().parent().unwrap();
+    let files = pptx_fixture(0);
+    let run = |answer: Option<Value>, prior: Value| {
+        let mut s = state();
+        s["info"]["review_fixes"] = prior;
+        let mut seen = inspect::Inspection::default();
+        let id = "file0.pptx.slides1".to_owned();
+        seen.add_sample(job, id, "document.pptx", None, b"\x89PNG\r\n\x1a\nx")
+            .unwrap();
+        if let Some(answer) = answer {
+            reply("CODEX", answer);
+        }
+        let verdict = review::audit(&f.0, &mut s, "done", &files, &seen);
+        review::TEST_REPLIES.with(|q| assert!(q.borrow().is_empty(), "a second call was made"));
+        (verdict, s["info"].clone())
+    };
+    let page = |fix: &str, impact: &str| json!([{"id":"file0.pptx.slides1","observation":"One readable title","fix":fix,"impact":impact,"suggestion":""}]);
+    let ok = |pages: Value| json!({"review_ok":true,"remaining":[],"checks":["Totals match"],"pages":pages});
+
+    let (verdict, info) = run(Some(ok(page("", ""))), Value::Null);
+    assert_eq!(verdict, review::Verdict::Approved);
+    assert_eq!(info["independent_review"], true);
+    assert_eq!(info["visual_review"]["state"], "checked");
+
+    // A layout defect rejects even when the content is approved.
+    let (verdict, info) = run(Some(ok(page("Title is cut off", "clipped"))), Value::Null);
+    assert_eq!(verdict, review::Verdict::Rejected);
+    assert_eq!(
+        info["review_fixes"],
+        json!(["document.pptx · Title is cut off"])
+    );
+
+    // Without a statement about the picture, the screen is not reported as checked.
+    let (verdict, info) = run(Some(ok(Value::Null)), Value::Null);
+    assert_eq!(verdict, review::Verdict::Approved);
+    assert_eq!(info["independent_review"], false);
+    assert_eq!(info["visual_review"]["state"], "unavailable");
+
+    let (verdict, _) = run(None, json!(["old finding"]));
+    assert_eq!(verdict, review::Verdict::Unavailable);
+}
+
+#[test]
+fn a_single_run_gets_one_look_at_the_layout_and_one_correction() {
+    let f = Fixture::new();
+    let path = f.work("deck.pptx");
+    let job = path.parent().unwrap().parent().unwrap();
+    let mut s = state();
+    s["task"] = json!("PPT를 검토 없이 만들어줘");
+    crate::routing::course::begin(&mut s);
+    let page = |fix: &str| json!({"pages":[{"id":"file0.pptx.slides1","observation":"One readable title","fix":fix,"impact":if fix.is_empty() {""} else {"clipped"},"suggestion":""}]});
+    let look = |s: &mut Value, fix: &str| {
+        let mut seen = inspect::Inspection::default();
+        let id = "file0.pptx.slides1".to_owned();
+        seen.add_sample(job, id, "document.pptx", None, b"\x89PNG\r\n\x1a\nx")
+            .unwrap();
+        reply("CODEX", page(fix));
+        let verdict = review::audit(&f.0, s, "done", &pptx_fixture(0), &seen);
+        review::TEST_REPLIES.with(|q| assert!(q.borrow().is_empty()));
+        verdict
+    };
+    assert_eq!(look(&mut s, "Title is cut off"), review::Verdict::Rejected);
+    let mut open = s.clone();
+    assert_eq!(look(&mut s, ""), review::Verdict::Solo);
+    assert_eq!(s["info"]["review_mode"], "single");
+    assert!(s["info"]["independent_review"].is_null());
+    assert_eq!(s["info"]["review_fixes"], json!([]));
+    // A defect that remains is reported and never shown as a finished check.
+    assert_eq!(
+        look(&mut open, "Title is cut off"),
+        review::Verdict::Unavailable
+    );
+    assert_eq!(open["info"]["independent_review"], false);
+    assert_eq!(open["info"]["course"]["layout_open"], true);
 }
 
 #[test]
