@@ -174,6 +174,13 @@ impl Drop for Preview {
     }
 }
 
+/// A reply that only repeats itself for this many bytes will not end by itself.
+const ENDLESS: usize = 6000;
+
+fn repeats(text: &[u8]) -> bool {
+    (1..=400).any(|n| text[n..] == text[..text.len() - n])
+}
+
 #[derive(Default)]
 pub struct Decoder {
     thread: String,
@@ -182,6 +189,7 @@ pub struct Decoder {
     message: Option<String>,
     pub done: Option<String>,
     pub failure: Option<String>,
+    tail: String,
 }
 impl Decoder {
     pub fn begin(&mut self, out: &mut impl Write) -> io::Result<()> {
@@ -282,6 +290,22 @@ impl Decoder {
         Ok(())
     }
     pub fn feed<'a>(&mut self, provider: &str, e: &'a Value) -> Option<(&'a str, bool)> {
+        let part = self.read(provider, e);
+        if let Some((delta, reset)) = part {
+            if reset {
+                self.tail.clear();
+            }
+            self.tail.push_str(delta);
+            if self.tail.len() >= ENDLESS {
+                if repeats(self.tail.as_bytes()) {
+                    self.failure = Some("Endless reply".into());
+                }
+                self.tail.clear();
+            }
+        }
+        part
+    }
+    fn read<'a>(&mut self, provider: &str, e: &'a Value) -> Option<(&'a str, bool)> {
         match provider {
             // A sub-agent speaks to its parent, not to the user.
             "CLAUDE" if !e["parent_tool_use_id"].is_null() => None,
@@ -559,6 +583,31 @@ mod tests {
             assert_eq!(sent[2]["params"].get("outputSchema").is_some(), on);
             assert_eq!(sent[2]["params"]["effort"], "low");
         }
+    }
+    #[test]
+    fn a_reply_that_only_repeats_itself_is_stopped() {
+        let feed = |parts: &mut dyn Iterator<Item = String>| {
+            let mut d = Decoder::default();
+            for text in parts {
+                let e = json!({"type":"stream_event","event":{"delta":{"type":"text_delta","text":text}}});
+                d.feed("CLAUDE", &e);
+            }
+            d.failure
+        };
+        for same in [
+            "\n",
+            "  ",
+            "\"next_load\":\"light\",",
+            "같은 문장을 반복합니다. ",
+        ] {
+            assert!(
+                feed(&mut (0..9000).map(|_| same.into())).is_some(),
+                "{same}"
+            );
+        }
+        // Long tables, code and separators are normal replies.
+        assert!(feed(&mut (0..9000).map(|n| format!("row {n},42\n"))).is_none());
+        assert!(feed(&mut (0..90).map(|n| format!("{}\n{n}\n", "-".repeat(900)))).is_none());
     }
     #[test]
     fn claude_structured_output_streams_like_text() {

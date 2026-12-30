@@ -21,6 +21,7 @@ mod tests;
 const MODEL_PLANNER: &str = "도구 선택";
 const MODEL_FINAL: &str = "최종 답변";
 const NOT_TOGETHER: &str = r#"The user asked that several AIs work on this together. The runner starts them when you reply with this JSON, so no native tool is needed. Use delegate with parts first: {"tool":"delegate","exchange":true,"parts":[{"provider":"CLAUDE","features":[],"task":"...","summary":"..."},{"provider":"CODEX","features":[],"task":"...","summary":"..."}],"summary":"..."}. Add a part with the provider ANTIGRAVITY for Gemini. Leave exchange out if they need not talk."#;
+const NO_TOOLS: &str = r#"You need no native tool. The runner carries out the JSON that you return and gives you the result. Start now, for example with {"tool":"shell","command":"...","summary":"..."}. Return blocked again only when something else is really missing, such as information from the user."#;
 const TITLE_ONLY: &str = "The user sees only the summary, and it does not contain the result. Put the complete answer there.";
 
 fn cycle(s: &Value) -> u64 {
@@ -412,6 +413,17 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
             && returned(NOT_TOGETHER) < 2
         {
             Some(NOT_TOGETHER)
+        } else if tool == "blocked"
+            && !action["tool_requests"].is_array()
+            && !list(&s["steps"])
+                .iter()
+                .any(|old| old["result"].is_object())
+            && re!(r"(?i)도구|실행\s*환경|\btools?\b|environment")
+                .is_match(text(&action["summary"]))
+            && returned(NO_TOOLS) == 0
+        {
+            // Without native tools an AI can believe that it cannot act at all.
+            Some(NO_TOOLS)
         } else if ending && crate::routing::course::title_only(&action) && returned(TITLE_ONLY) == 0
         {
             Some(TITLE_ONLY)

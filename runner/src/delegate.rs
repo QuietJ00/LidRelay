@@ -122,10 +122,10 @@ fn unescape(raw: &str) -> String {
     out + rest
 }
 
-/// The configuration without comments and with every multi-line string emptied, so that each
-/// remaining line can be read alone.
+/// The configuration without comments, with every multi-line string emptied and every value on
+/// one line, so that each line can be read alone.
 fn plain_toml(config: &str) -> String {
-    let mut out = String::new();
+    let (mut out, mut depth) = (String::new(), 0usize);
     let mut rest = config.trim_start_matches('\u{feff}');
     while let Some(c) = rest.chars().next() {
         let quote = &rest[..c.len_utf8()];
@@ -134,7 +134,12 @@ fn plain_toml(config: &str) -> String {
             continue;
         }
         if !matches!(c, '"' | '\'') {
-            out.push(c);
+            match c {
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            out.push(if c == '\n' && depth > 0 { ' ' } else { c });
             rest = &rest[c.len_utf8()..];
             continue;
         }
@@ -616,10 +621,15 @@ args = ['''one''']
                 "a = \"\"\"x\"\"\"\"\n[mcp_servers.foo] # [mcp_servers.ghost]\n",
                 "foo",
             ),
+            (
+                "[mcp_servers]\nfoo.args = [\n  [\"x\"], # ]\n  [\"y\"],\n]\nzoo.command = \"z\"\n",
+                "foo zoo",
+            ),
+            ("mcp_servers = {\n  foo = { command = \"x\" },\n}\n", "foo"),
             ("a = \"unfinished\n[mcp_servers.foo]\n", "foo"),
             ("[mcp_servers.\"\\U0001F600\"]\n", "\u{1f600}"),
         ] {
-            assert_eq!(codex_servers(config), [names], "{config}");
+            assert_eq!(codex_servers(config).join(" "), names, "{config}");
         }
         let inline = r#"mcp_servers = { "a\"b" = { command = "x\", ghost = {" }, c = {} }"#;
         assert_eq!(codex_servers(inline), ["a\"b", "c"]);
@@ -664,6 +674,16 @@ args = ['''one''']
         for name in ["CODEX", "GPT"] {
             assert!(ask(json!(["files", "search"]), name).contains("cannot combine"));
             assert!(!ask(json!(["search"]), name).contains("cannot combine"));
+        }
+        // Without a named provider the same combination never goes to CODEX.
+        let mut own = open.clone();
+        own["answer_provider"] = json!("CODEX");
+        if let Ok((name, ..)) = plan(
+            &base,
+            &own,
+            &json!({"task":"x","features":["files","search"]}),
+        ) {
+            assert_ne!(name, "CODEX");
         }
         let full = json!({"kind":"agent","delegated":["CLAUDE","CLAUDE","CLAUDE","CLAUDE","CLAUDE","CLAUDE"]});
         assert!(plan(&base, &full, &json!({"task":"x"})).is_err());

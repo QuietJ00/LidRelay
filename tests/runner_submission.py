@@ -134,8 +134,9 @@ with log.open('a') as out:print(name,file=out)
 if mode.startswith('solo') and name!='codex':
     assert sys.argv[sys.argv.index('--model')+1]==('gemini-test-high' if name=='agy' else 'sonnet')
     assert sys.argv[sys.argv.index('--effort')+1]=='high'
-if mode in ('solo-file','shell-single','shell-asked'): mode='shell'
+if mode in ('solo-file','shell-single','shell-asked','shell-refused'): mode='shell'
 if mode=='slides-single': mode='slides'
+late=int((root/'scenario').read_text()=='shell-refused')
 if mode in ('repeat','repair','format','inline'):
     prompt=' '.join(sys.argv)
     if name=='claude':
@@ -213,9 +214,12 @@ elif mode=='slides':
     assert 'approximate previews' in parts[-1]['text']
     action=dict(review_ok=True,checks=['Slide total is 42'],remaining=[],advisory=[],pages=[
         dict(id='file0.pptx.slides1',observation='One readable line with the total',fix='',impact='',suggestion='')])
-elif mode=='shell' and not prior:
+elif (root/'scenario').read_text()=='shell-refused' and not prior:
+    # Without native tools a real AI answered that it cannot create files.
+    action={'tool':'blocked','summary':'이 실행 환경에서 파일을 저장할 수 있는 도구가 제공되지 않습니다.'}
+elif mode=='shell' and len(prior)==late:
     action={'tool':'shell','command':'printf "id,total\\n1,42\\n" > totals.csv','summary':'합계 계산'}
-elif mode=='shell' and len(prior)==1:
+elif mode=='shell' and len(prior)==late+1:
     action={'tool':'finish','summary':'총합은 42입니다.','files':['totals.csv']}
 elif mode=='shell':
     action=dict(review_ok=True,checks=['CSV contains one row with value 42'],remaining=[],advisory=[])
@@ -307,7 +311,7 @@ def test(home,edition,scenario):
         return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-code':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario in ('solo-file','shell-single','shell-asked') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
+    task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘',
         'slides':'합계를 PPT 1장으로 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
@@ -428,13 +432,14 @@ def test(home,edition,scenario):
         quiet=subprocess.run([cli,'peer'],input=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n',env=env,capture_output=True,timeout=10)
         assert json.loads(quiet.stdout)['result']=={'tools':[]},quiet
     elif task=='shell':
-        assert state['finished'] and len(state['steps'])==1,diagnostic()
-        assert state['steps'][0]['result']['exit']==0,diagnostic()
+        late=int(scenario=='shell-refused')
+        assert state['finished'] and len(state['steps'])==1+late,diagnostic()
+        assert state['steps'][-1]['result']['exit']==0,diagnostic()
         # Without a judgment from the working AI the result is reviewed.
-        reviewed=scenario in ('shell','shell-asked')
+        reviewed=scenario in ('shell','shell-asked','shell-refused')
         assert bool(info.get('independent_review'))==reviewed,diagnostic()
         assert info['status']=='agent_done',diagnostic()
-        assert len((home/'requests').read_text().splitlines())==(3 if reviewed else 2),diagnostic()
+        assert len((home/'requests').read_text().splitlines())==(3 if reviewed else 2)+late,diagnostic()
         if not solo:
             assert info['course']['mode']==('review' if reviewed else 'single'),info['course']
             assert info.get('review_mode')==(None if reviewed else 'single'),info
@@ -478,5 +483,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in sys.argv[2:] or ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

@@ -978,7 +978,7 @@ fn a_single_run_must_show_its_check_and_a_clean_course() {
 }
 
 #[test]
-fn the_users_wish_overrides_the_judgment() {
+fn a_wish_for_a_review_outranks_the_judgment_but_not_the_reverse() {
     let mut s = course_state("실적 PPT를 검토 없이 만들어줘");
     course::hear(&mut s, &judgment("review", "high", json!(["x"])));
     course::hear(&mut s, &json!({"tool":"finish"}));
