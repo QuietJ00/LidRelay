@@ -301,7 +301,7 @@ mod tests {
         );
         for bad in [
             "http://example.org/mcp",
-            "https://user@example.org/",
+            "https://user@localhost/",
             "https://example.org/?key=1",
             "https:///mcp",
             "https://example.org/a b",
