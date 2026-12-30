@@ -1,4 +1,5 @@
 """One approved tool invocation. The request file and this module are outside work/."""
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -45,6 +46,45 @@ def mcp(request):
     if hashlib.sha256(binding).hexdigest() != request["binding"] or (
             name != "tools/list" and name not in config["tools"]):
         raise ValueError("changed configuration")
+    dispatched = False
+    try:
+        with connection(config) as send:
+            signal.alarm(35)
+            if name == "tools/list":
+                tools = send(name, {}, 2)["tools"]
+                return json.dumps([v for v in tools if v["name"] in config["tools"]], ensure_ascii=False)[:5400]
+            dispatched = True
+            result = send("tools/call", {"name": name, "arguments": request["arguments"]}, 2)
+            if result.get("isError"):
+                raise ToolError(refusal(result))
+            text = [x["text"] for x in result.get("content", []) if x.get("type") == "text"]
+            return json.dumps(result.get("structuredContent", text), ensure_ascii=False)[:5400]
+    except Exception as exc:
+        if not dispatched:
+            raise NotStarted() from exc
+        raise
+
+
+def mcp_tools(request):
+    """The names a server offers, before it is registered. Calls no tool."""
+    found, cursor = {}, None
+    with connection(request) as send:
+        signal.alarm(10)
+        for page in range(4):
+            reply = send("tools/list", {"cursor": cursor} if cursor else {}, page + 2)
+            for tool in reply["tools"]:
+                name = tool["name"]
+                if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", name) and len(found) < 64:
+                    found[name] = (tool.get("annotations") or {}).get("readOnlyHint") is True
+            cursor = reply.get("nextCursor")
+            if not cursor:
+                break
+    return json.dumps([{"name": name, "readOnly": flag} for name, flag in found.items()])
+
+
+@contextlib.contextmanager
+def connection(config):
+    """An initialized server process. It never outlives the block."""
     env = {"HOME": str(Path.home()), "PATH": f"{Path.home()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"}
     with tempfile.TemporaryDirectory() as folder:
         proc = subprocess.Popen([config["command"], *config.get("args", [])], cwd=folder, env=env,
@@ -68,7 +108,6 @@ def mcp(request):
                     return reply["result"]
             raise ValueError("no result")
 
-        dispatched = False
         try:
             signal.signal(signal.SIGALRM, deadline)
             signal.signal(signal.SIGTERM, deadline)
@@ -78,20 +117,7 @@ def mcp(request):
             if init["protocolVersion"] not in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"):
                 raise ValueError("unsupported protocol")
             send("notifications/initialized", {})
-            signal.alarm(35)
-            if name == "tools/list":
-                tools = send(name, {}, 2)["tools"]
-                return json.dumps([v for v in tools if v["name"] in config["tools"]], ensure_ascii=False)[:5400]
-            dispatched = True
-            result = send("tools/call", {"name": name, "arguments": request["arguments"]}, 2)
-            if result.get("isError"):
-                raise ToolError(refusal(result))
-            text = [x["text"] for x in result.get("content", []) if x.get("type") == "text"]
-            return json.dumps(result.get("structuredContent", text), ensure_ascii=False)[:5400]
-        except Exception as exc:
-            if not dispatched:
-                raise NotStarted() from exc
-            raise
+            yield send
         finally:
             signal.alarm(0)
             try:
@@ -145,7 +171,9 @@ if __name__ == "__main__":
     try:
         file = Path(sys.argv[1]).resolve()
         action = json.loads(file.read_text())
-        print(browser(action, file) if action["tool"] == "browser" else mcp(action))
+        kinds = {"browser": lambda: browser(action, file), "mcp": lambda: mcp(action),
+                 "mcp-tools": lambda: mcp_tools(action)}
+        print(kinds[action["tool"]]())
     except NotStarted:
         print("MCP connection failed before dispatch. Check server login and settings.", file=sys.stderr)
         sys.exit(78)
