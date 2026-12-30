@@ -326,6 +326,14 @@ pub struct Request<'a> {
     pub maximum: u64,
     pub options: Options<'a>,
 }
+/// Replaces the general instructions of Codex when a call opens no feature. Those tell the model
+/// to finish the work with its own tools. Its models always see a code tool, which reaches
+/// nothing here, so they tried it first and then answered that they cannot create files.
+pub const CODEX_ROLE: &str = "You are the reasoning part of LidRelay, a program that runs tasks on the user's Mac. Each message says what you decide or write and in which form. Reply with exactly that form and nothing around it.
+The program reads your reply, carries out the action in it and sends you the result. Files, commands, web pages and connected services are reached only in this way. If the message lists actions, all of them are available to you, whatever tools or sandbox you see yourself.
+Your built-in tools, such as exec, wait and sleep, are connected to nothing in this conversation. Never call them, not even to test them. Do not mention them or their limits.
+Work carefully: follow the message in full, reason from the given material, separate facts from assumptions and never claim a check that no result shows.";
+
 /// Per-call features that a provider may support. The default uses none.
 #[derive(Default, Clone, Copy)]
 pub struct Options<'a> {
@@ -340,6 +348,13 @@ pub struct Options<'a> {
     pub folder: Option<&'a Path>,
     /// Other AIs that this one may talk to during the call.
     pub peer: Option<&'a crate::peer::Peer>,
+}
+
+impl Options<'_> {
+    /// The reply is all that this call may produce. No built-in feature and no other AI is open.
+    pub fn plain(&self) -> bool {
+        !self.features.any() && self.peer.is_none()
+    }
 }
 
 /// Lines that repeat older steps in short form. A continued conversation has the originals.
@@ -566,6 +581,15 @@ impl Request<'_> {
                 cmd.args(["app-server", "--listen", "stdio://"]);
                 for setting in options.features.codex() {
                     cmd.args(["-c", &setting]);
+                }
+                if options.plain() {
+                    // Both describe tools and files that this call cannot use.
+                    for name in [
+                        "include_permissions_instructions",
+                        "skills.include_instructions",
+                    ] {
+                        cmd.args(["-c", &format!("{name}=false")]);
+                    }
                 }
                 let closed: Vec<_> = user_servers()
                     .iter()

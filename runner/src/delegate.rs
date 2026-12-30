@@ -75,7 +75,7 @@ impl Features {
         for name in ["shell_tool", "view_image"] {
             all.push(format!("features.{name}={}", self.files));
         }
-        for name in ["apps", "plugins", "image_generation"] {
+        for name in ["apps", "plugins", "image_generation", "sleep_tool"] {
             all.push(format!("features.{name}=false"));
         }
         all

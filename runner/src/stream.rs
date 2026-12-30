@@ -259,6 +259,9 @@ impl Decoder {
                     if model != "default" {
                         p["model"] = model.into()
                     }
+                    if options.plain() {
+                        p["baseInstructions"] = crate::provider::CODEX_ROLE.into()
+                    }
                     if options.fast {
                         p["serviceTier"] = "priority".into()
                     }
@@ -555,6 +558,11 @@ mod tests {
             let options = crate::provider::Options {
                 schema: on.then_some(&shape),
                 fast: on,
+                features: crate::delegate::Features::read(&if on {
+                    json!(["files"])
+                } else {
+                    json!([])
+                }),
                 ..Default::default()
             };
             let mut d = Decoder::default();
@@ -580,6 +588,8 @@ mod tests {
                 .collect();
             assert_eq!(sent[1]["params"].get("serviceTier").is_some(), on);
             assert_eq!(sent[1]["params"]["sandbox"], "read-only");
+            // A call with open features needs the usual instructions for them.
+            assert_eq!(sent[1]["params"].get("baseInstructions").is_none(), on);
             assert_eq!(sent[2]["params"].get("outputSchema").is_some(), on);
             assert_eq!(sent[2]["params"]["effort"], "low");
         }

@@ -122,6 +122,9 @@ if name=='codex':
         sys.exit(0)
     if start['method']!='thread/start':sys.exit(2)
     assert start['params']['model']=='gpt-test'
+    # Without open features the model must not look for tools of its own.
+    talks=any('lidrelay_peers' in a for a in sys.argv)
+    assert ('Never call them' in (start['params'].get('baseInstructions') or ''))==(not talks)==('skills.include_instructions=false' in sys.argv)
     emit({'id':2,'result':{'thread':{'id':'t'},'approvalPolicy':'never','sandbox':{'type':'readOnly','networkAccess':False}}})
     assert read()['params']['effort']=='high'
     emit({'id':3,'result':{'turn':{'id':'u'}}})
