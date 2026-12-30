@@ -470,10 +470,17 @@ fn collect(work: &Path, before: &BTreeMap<String, Stamp>, s: &mut Value) -> Resu
         if before.get(&name) == Some(&stamp) {
             continue;
         }
-        let body = (kept.len() < COLLECT_FILES && stamp.1 <= COLLECT_BYTES && safe_path(&name))
-            .then(|| read_file(&work.join(&name), COLLECT_BYTES).ok())
-            .flatten()
-            .and_then(|bytes| String::from_utf8(bytes).ok());
+        let body = (kept.len() < COLLECT_FILES
+            && stamp.1 <= COLLECT_BYTES
+            && safe_path(&name)
+            && (list(&s["scopes"]).is_empty()
+                || list(&s["scopes"])
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|scope| within(&name, scope))))
+        .then(|| read_file(&work.join(&name), COLLECT_BYTES).ok())
+        .flatten()
+        .and_then(|bytes| String::from_utf8(bytes).ok());
         let Some(body) = body else {
             left.push(name);
             continue;
@@ -609,7 +616,12 @@ pub(super) fn settle(s: &mut Value) -> Result<()> {
     let failed = str_at(&s["info"]["verification"]).starts_with("failed:");
     let fixes = notes(&s["info"], "review_fixes");
     let asks = nonempty(&s["question"]).is_some();
-    let mut answer = clean_note(str_at(&s["author_answer"]), 46_000);
+    let refused = notes(s, "unsaved_edits");
+    let mut answer = if refused.is_empty() {
+        clean_note(str_at(&s["author_answer"]), 46_000)
+    } else {
+        format!("저장하지 못한 변경 사항\n- {}", refused.join("\n- "))
+    };
     if !fixes.is_empty() {
         answer.push_str("\n\n**검토에서 남은 문제**");
         for fix in &fixes {
@@ -629,7 +641,7 @@ pub(super) fn settle(s: &mut Value) -> Result<()> {
         }
     }
     s["info"]["final_answer"] = json!(answer.trim());
-    s["approved"] = json!(!failed && !asks && fixes.is_empty());
+    s["approved"] = json!(!failed && !asks && fixes.is_empty() && refused.is_empty());
     s["next"] = json!(4);
     cycle::record(s);
     let verdict = json!({"action": if asks { "needs_user" } else { "accept" }, "fixes": []});
@@ -638,7 +650,12 @@ pub(super) fn settle(s: &mut Value) -> Result<()> {
         return Ok(());
     }
     // The next round starts from its own evidence.
-    for key in ["author_answer", "question", "commands_closed"] {
+    for key in [
+        "author_answer",
+        "question",
+        "commands_closed",
+        "unsaved_edits",
+    ] {
         remove(s, key);
     }
     Ok(())

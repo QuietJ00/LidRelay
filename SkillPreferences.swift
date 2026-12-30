@@ -607,6 +607,12 @@ struct ServerForm: View {
         }
     }
 
+    private func resetDiscovery() {
+        found = []
+        tools = ""
+        issue = ""
+    }
+
     private func discover() {
         var payload = Self.request(web: isWeb, address: address, arguments: arguments)
         payload["action"] = "mcpTools"
@@ -643,7 +649,9 @@ struct ServerForm: View {
             Picker("연결 방식", selection: $isWeb) {
                 Text("웹 주소").tag(true)
                 Text("실행 파일").tag(false)
-            }.labelsHidden().pickerStyle(.segmented).onChange(of: isWeb) { _, _ in found = []; issue = "" }
+            }.labelsHidden().pickerStyle(.segmented).onChange(of: isWeb) { _, _ in resetDiscovery() }
+                .onChange(of: address) { _, _ in resetDiscovery() }
+                .onChange(of: arguments) { _, _ in resetDiscovery() }
             if isWeb && !web {
                 Text("웹 주소로 연결하려면 실행 Mac에서 setup-tools.sh의 mcp 설치를 먼저 실행하세요.")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)

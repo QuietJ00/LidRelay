@@ -690,6 +690,7 @@ impl View {
                     continue;
                 }
                 let mut a = a;
+                s["unsaved_edits"] = json!(refused);
                 for reason in refused {
                     push(&mut a["remaining"], json!(format!("Not saved: {reason}")));
                 }

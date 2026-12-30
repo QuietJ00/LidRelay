@@ -357,6 +357,38 @@ def refused(binary, home):
     assert 'Write only relative project paths' not in job.prompt(2)
 
 
+def scoped(binary, home):
+    job = Job(binary, home, [
+        ['CODEX', shell('mkdir -p reports; echo ok > reports/test.txt; echo no > reports2.txt')],
+        ['CODEX', final('done')],
+        ['CLAUDE', OK]], scopes=['reports'])
+    job.start()
+    state = job.decide('allow')
+    assert 'reports2.txt' in state['steps'][0]['not_collected']
+    assert 'reports2.txt' not in state['files']
+    assert (job.changes() / 'reports/test.txt').read_text() == 'ok\n'
+    assert not (job.changes() / 'reports2.txt').exists()
+
+
+def unsaved(binary, home):
+    denied = final('saved everything', files={'bad.ipynb': 'NO'})
+    job = Job(binary, home, [['CODEX', denied], ['CODEX', denied]])
+    state = job.start()
+    assert not state['approved'], state['info']
+    assert 'bad.ipynb' in state['info']['final_answer'], state['info']
+    assert 'saved everything' not in state['info']['final_answer']
+
+
+def partial(binary, home):
+    denied = final('saved everything', files={'bad.ipynb': 'NO'})
+    job = Job(binary, home, [
+        ['CODEX', final('first', files={'model.py': MODEL, 'bad.ipynb': 'NO'})],
+        ['CODEX', denied], ['CLAUDE', OK]])
+    state = job.start()
+    assert not state['approved'] and 'bad.ipynb' in state['info']['final_answer'], state['info']
+    assert (job.changes() / 'model.py').read_text() == MODEL
+
+
 def legacy(binary, home):
     """A job that was started by an older version finishes with its own stages."""
     row = dict(stage='claude-plan-code', status='ok', actual='CODEX', cycle=1)
@@ -379,7 +411,7 @@ if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
     chosen = sys.argv[2:]
     cases = [measured, declined, answered, corrected, contained, repaired, repeated, unresolved,
-             current, document, focused, refused, legacy]
+             current, document, focused, refused, scoped, unsaved, partial, legacy]
 
     def case(function):
         with tempfile.TemporaryDirectory(prefix='lidrelay-lean-') as folder:
