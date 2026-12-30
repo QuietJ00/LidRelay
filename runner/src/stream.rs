@@ -178,7 +178,7 @@ impl Drop for Preview {
 const ENDLESS: usize = 6000;
 
 fn repeats(text: &[u8]) -> bool {
-    (1..=400).any(|n| text[n..] == text[..text.len() - n])
+    (1..=2000).any(|n| text[n..] == text[..text.len() - n])
 }
 
 #[derive(Default)]
@@ -605,6 +605,10 @@ mod tests {
                 "{same}"
             );
         }
+        // A longer block that comes again and again counts as well.
+        let block: String = (0..150).map(|n| format!("{n} 확인, ")).collect();
+        assert!(block.len() > 1500 && block.len() < 2000, "{}", block.len());
+        assert!(feed(&mut (0..20).map(|_| block.clone())).is_some());
         // Long tables, code and separators are normal replies.
         assert!(feed(&mut (0..9000).map(|n| format!("row {n},42\n"))).is_none());
         assert!(feed(&mut (0..90).map(|n| format!("{}\n{n}\n", "-".repeat(900)))).is_none());

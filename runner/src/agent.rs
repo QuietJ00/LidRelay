@@ -417,7 +417,7 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
             && !action["tool_requests"].is_array()
             && !list(&s["steps"])
                 .iter()
-                .any(|old| old["result"].is_object())
+                .any(|old| old["tool"] != "read" && old["result"].is_object())
             && re!(r"(?i)도구|실행\s*환경|\btools?\b|environment")
                 .is_match(text(&action["summary"]))
             && returned(NO_TOOLS) == 0

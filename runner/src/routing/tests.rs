@@ -35,7 +35,10 @@ impl Drop for Fixture {
 }
 
 pub(crate) fn save(base: &Path, s: &Value) -> Result<(), String> {
-    fs::write(base.join("checkpoint.json"), s.to_string()).map_err(|e| e.to_string())
+    // Like the real one: a parallel worker must never read a half-written file.
+    let part = base.join(format!("checkpoint-{:?}.part", std::thread::current().id()));
+    fs::write(&part, s.to_string()).map_err(|e| e.to_string())?;
+    fs::rename(&part, base.join("checkpoint.json")).map_err(|e| e.to_string())
 }
 
 pub(crate) fn check(base: &Path, _s: &Value) -> Result<(), String> {
