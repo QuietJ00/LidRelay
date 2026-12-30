@@ -748,40 +748,88 @@ fn the_working_ai_decides_after_reading_the_task() {
     course::together(&mut split, &json!({"summary":"두 자료 조사"}));
     assert_eq!(split["info"]["course"]["split"], "parallel");
     assert_eq!(split["info"]["course"]["split_reason"], "두 자료 조사");
-    // A wish for a review always wins, and only a clear instruction leaves the review out.
-    for (task, mode) in [
-        (
-            "계약서 3건을 비교 분석해줘. 혼자 처리하지 말고 다른 AI가 교차 검토해줘",
-            "review",
-        ),
-        ("보고서를 혼자 처리하지 말아줘", "review"),
-        (
-            "검토 없이 끝내지 말고 독립 검토까지 해줘. 매출 보고서 PPT",
-            "review",
-        ),
-        (
-            "Do not finish without a second review. Make a budget workbook",
-            "review",
-        ),
-        ("Make a budget workbook and don't skip the review", "review"),
-        ("혼자 해줘. 그리고 교차 검토도 받아줘", "review"),
-        ("검토하지 않은 항목 목록을 표로 정리해줘", "pending"),
-        ("혼자 진행하는 캠페인 예산 PPT 만들어줘", "pending"),
-        ("단독으로 출시한 제품의 매출 PPT 만들어줘", "pending"),
-        ("검토 없이 진행된 사업 목록을 PPT로 정리해줘", "pending"),
-        ("Make a deck on products shipped without review", "pending"),
-        ("매출 PPT를 검토 없이 만들어줘", "single"),
-        ("매출 PPT를 독립 검토 없이 만들어줘", "single"),
-        ("매출 PPT 만들어줘. 검토는 하지 마세요", "single"),
-        ("매출 PPT를 혼자 처리해줘", "single"),
-        ("Make a sales deck without review", "single"),
-        (
-            "Make a sales deck and skip the independent review",
-            "single",
-        ),
+    // Only a clear instruction leaves the review out.
+    let mode = |task: &str| course_state(task)["info"]["course"]["mode"].clone();
+    for task in [
+        "계약서 3건을 비교 분석해줘. 혼자 처리하지 말고 다른 AI가 교차 검토해줘",
+        "보고서를 혼자 처리하지 말아줘",
+        "검토 없이 끝내지 말고 독립 검토까지 해줘. 매출 보고서 PPT",
+        "Do not finish without a second review. Make a budget workbook",
+        "Make a budget workbook and don't skip the review",
+        "혼자 해줘. 그리고 교차 검토도 받아줘",
+        "단독으로 작성하세요. 끝나면 별도 AI가 검수해줘",
+        "초안은 혼자 작성해줘. 그다음 다른 인공지능이 점검해줘",
+        "Have another AI review it. Without review it is useless",
+        "검토 없이는 못 믿겠어. 보고서 만들어줘",
+        "검토 없이는 제출 불가. 보고서 만들어줘",
+        "검토 없이 내보내는 건 금지. 보고서 만들어줘",
+        "검토 없이 보내는 일이 없도록 해줘",
+        "Under no circumstances skip review. Build the deck",
+        "Avoid shipping without a review",
+        "Nobody should skip the review. Make the report",
     ] {
-        let s = course_state(task);
-        assert_eq!(s["info"]["course"]["mode"], mode, "{task}");
+        assert_eq!(mode(task), "review", "{task}");
+    }
+    // A subject, a quotation or another wish for a check keeps the question open at least.
+    for task in [
+        "혼자 작업해줘. 마지막에 검수해줘",
+        "혼자 작성해줘. 숫자는 꼭 확인해줘",
+        "Make it without review. Then verify the totals",
+        "검토하지 않은 항목 목록을 표로 정리해줘",
+        "혼자 진행하는 캠페인 예산 PPT 만들어줘",
+        "단독으로 출시한 제품의 매출 PPT 만들어줘",
+        "검토 없이 진행된 사업 목록을 PPT로 정리해줘",
+        "Make a deck on products shipped without review",
+        "검토 생략 사유를 표로 정리해줘",
+        "검토 생략 기준을 문서로 만들어줘",
+        "검토 없이 결재가 올라온 문서를 정리해줘",
+        "Analyze the risk of merging without review",
+        "Write a policy on when teams can skip review",
+        "Count commits without review in this log",
+        "Which changes went out without a review?",
+        "No review is required under section 4: summarize this law",
+        "Write a report on merging without review",
+        "'검토 없이 해줘'라는 문구를 번역해줘",
+        "안내문에 \"검토는 하지 마세요\"",
+        "직원이 혼자 처리해도 되는 업무를 정리해줘",
+        "혼자 작성해줘. 끝나면 Gemini에게 보여줘",
+        "단독으로 진행해줘. 완성본은 다른 사람 눈으로 봐줘",
+        "Use one AI. Have someone else look it over",
+        "Make a sales deck without review. Then ask Claude for feedback",
+        "검토 없이 만들어줘라고 한 고객 요청을 분석해줘",
+        "검토 없이 만들어준 보고서를 고쳐줘",
+        "검토 없이 해줘도 되는지 알려줘",
+        "혼자 해주세요라는 표현을 영어로 바꿔줘",
+        "Skip review meetings in the calendar summary",
+        "Make a list of commits without review",
+        "No review needed? Tell me the policy",
+        "검토는 하지 마라는 지침의 배경을 조사해줘",
+        "절대 검토 없이 배포하지 마. 보고서 만들어줘",
+        "Never make it without review",
+        "Would it be wrong to make it without review?",
+        "Please do not make it without review",
+    ] {
+        assert_ne!(mode(task), "single", "{task}");
+    }
+    for task in [
+        "매출 PPT를 검토 없이 만들어줘",
+        "매출 PPT를 독립 검토 없이 만들어줘",
+        "매출 PPT를 다른 AI 검토 없이 만들어줘",
+        "매출 PPT 만들어줘. 검토는 하지 마세요",
+        "매출 PPT 만들어줘. 교차검증은 하지 마",
+        "매출 PPT 만들어줘. 검토는 생략해줘",
+        "매출 PPT 만들어줘. 검토 없이",
+        "매출 PPT 만들어줘, 검토 없이",
+        "매출 PPT를 혼자 처리해줘",
+        "단독으로 진행해주세요. 매출 PPT",
+        "Make a sales deck without review",
+        "Make a sales deck, without a review.",
+        "Make a sales deck. Without review.",
+        "Make a sales deck and skip the independent review",
+        "Make a sales deck. No review needed",
+        "Make a sales deck. Please skip the review.",
+    ] {
+        assert_eq!(mode(task), "single", "{task}");
     }
     // The user's wish for several AIs counts until a part has been handed over.
     for task in [
@@ -789,6 +837,9 @@ fn the_working_ai_decides_after_reading_the_task() {
         "두 AI가 토론해서 결론을 내줘",
         "Let Claude and Gemini discuss the plan",
         "GPT가 Claude와 상의해서 정해줘",
+        "Claude and GPT should talk to each other about the plan",
+        "I want Claude and Gemini to discuss this",
+        "Claude, GPT, Gemini 셋이 토론해서 답을 줘",
     ] {
         let mut asked = course_state(task);
         assert!(course::ignored(&asked), "{task}");
@@ -807,6 +858,8 @@ fn the_working_ai_decides_after_reading_the_task() {
         "친구와 대화하는 글을 써줘",
         "Compare GPT and Claude pricing and discuss the trade-offs",
         "GPT와 Claude의 차이를 토론 주제로 정리해줘",
+        "GPT와 Claude가 각각 내놓은 요금을 토론 자료로 정리해줘",
+        "Claude와 GPT가 협업한 사례를 조사해줘",
     ] {
         assert!(!course::ignored(&course_state(task)), "{task}");
     }

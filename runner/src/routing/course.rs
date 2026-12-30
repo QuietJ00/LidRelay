@@ -24,15 +24,27 @@ alone: the work is small or its steps are closely connected. This is the usual c
 pub(crate) const WANTED: &str = r#"
 The user explicitly asks that several AIs work on this together. Follow that even if you could do it alone: use one delegate action with parts for the named AIs, or for two suitable ones. Set "exchange":true when they are to talk, compare or agree. Give each AI only the material that the user assigned to it. delegate is a JSON action of this interface like answer, and the runner carries it out. It is always available here, so reply with it and do not look for native tools or connected apps."#;
 // The AIs have to be the ones who act. A question about AIs or a comparison of them is not a wish.
-const WANTED_BY: &str = r"(?i)(?:(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)[^\n]{1,40}(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)|(?:두|세|여러|서로\s*다른)\s*(?:개의?\s*)?(?:ai|모델))(?:(?:들)?(?:이|가|에게|한테|끼리|로)\b[^\n]{0,80}(?:주고받|대화하|대화해|상의|토론|의견을?\s*(?:교환|나누)|협업|협력|동시에|나눠서|나누어)|(?:와|과|랑|하고)\s*(?:서로\s*)?(?:대화|상의|토론|협업|협력))|\b(?:let|have|ask|get|make|use)\s+(?:(?:claude|gpt|codex|gemini)\b[^\n]{1,40}\b(?:claude|gpt|codex|gemini)|(?:two|three|several|different)\s+(?:ais?|models))\s+(?:to\s+)?(?:talk|discuss|debate|exchange|work together|work in parallel|split|collaborate)";
+// A wrong guess costs at most two returned replies.
+const WANTED_BY: &str = r"(?i)(?:(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)[^\n]{1,40}(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)|(?:두|세|여러|서로\s*다른)\s*(?:개의?\s*)?(?:ai|모델))(?:\s*(?:둘|셋|들|모두))?(?:(?:이|가|에게|한테|끼리|로)\b[^\n]{0,80}(?:주고받(?:아|으며|으면서|고|게)|(?:대화|상의|토론|협업|협력)(?:해|하(?:고|며|면서|여|게|세요))|의견을?\s*(?:교환|나누)|동시에\s[^\n]{0,20}(?:맡|해|처리|작업|진행|조사)|나눠서|나누어)|(?:와|과|랑|하고)\s*(?:서로\s*)?(?:대화|상의|토론|협업|협력)(?:해|하(?:고|며|면서|여|게|세요)))|\b(?:let|have|ask|get|make|use|want|need)\s+(?:(?:claude|gpt|codex|gemini)\b[^\n]{1,40}\b(?:claude|gpt|codex|gemini)|(?:two|three|several|different)\s+(?:ais?|models))\s+(?:to\s+)?(?:talk|discuss|debate|exchange|work together|work in parallel|split|collaborate)|\b(?:claude|gpt|codex|gemini)\s+(?:should|must|have to|need to)\s+(?:talk|discuss|debate|exchange|work together|work in parallel|collaborate)";
 
-// Only a clear instruction leaves the review out. Anything else is left to the author's judgment.
-const ALONE: &str = r"(?i)(?:단독으로|혼자서?)\s*(?:(?:처리|진행|작업|수행|작성)\s*)?(?:해\s*(?:줘|주세요|주십시오|라\b)|하세요|하십시오|하지)|(?:독립\s*)?검토\s*(?:는|를|은)?\s*(?:없이|생략|빼고|하지\s*(?:마\b|마세요|마라|말고|말아)|안\s*해도)|\b(?:without\s+(?:any\s+|an?\s+|the\s+)?|skip\s+(?:any\s+|the\s+)?)(?:independent\s+|second\s+)?review\b|\bno\s+(?:independent\s+|second\s+)?review\s+(?:is\s+)?(?:needed|necessary|required)\b|\buse\s+(?:only\s+)?(?:a\s+single|one)\s+ai\b";
-const NOT_AFTER: &str = r"^[^.!?\n,]{0,24}?(?:지\s*(?:마|말|않)|(?:면|서는)\s*안)";
-const NOT_BEFORE: &str = r"(?i)(?:\bnot|\bnever|\bcannot|n['’]t)\b[^.!?;\n]*$";
-/// The words describe something that already happened, such as products shipped without a review.
-const TOLD_AFTER: &str = r"^\s*\S{0,6}(?:된|한|되는|하는|됐던|했던)\s";
-const TOLD_BEFORE: &str = r"(?i)\b\w+ed\s+$";
+// Only a sentence that is itself this instruction leaves the review out. New wording that is not
+// listed here is left to the author's judgment, so a gap can cost a review but never lose one.
+const ALONE: [&str; 7] = [
+    r"(?i)^(?:(?P<rest>.*(?:줘|주세요|주십시오))[\s,]*)?(?:독립\s*)?(?:검토\s*없이|without\s+(?:an?\s+)?review)$",
+    r"(?i)^(?P<rest>.*?)(?:다른\s*ai(?:의)?\s*|독립\s*|교차\s*)?검토(?:는|를|은)?\s*없이\s*(?:바로\s*|그냥\s*|혼자\s*)?(?:만들어|작성해|진행해|처리해|정리해|완성해|끝내|해)\s*(?:줘|줘요|주세요|주십시오)$",
+    r"(?i)^(?P<rest>.*?)(?:다른\s*ai(?:의)?\s*|독립\s*|교차\s*)?(?:검토|검증)(?:는|를|은)?\s*(?:생략해\s*(?:줘|주세요|주십시오)|생략하세요|하지\s*마(?:세요|라|요)?|안\s*해도\s*(?:돼|돼요|됩니다))$",
+    r"^(?P<rest>.*?)(?:단독으로|혼자서?)\s*(?:(?:처리|진행|작업|수행|작성)\s*)?(?:해\s*(?:줘|줘요|주세요|주십시오)|하세요|하십시오)$",
+    r"(?i)^(?:please\s+|just\s+)*(?:make|create|write|build|do|draft|prepare|finish)\s+(?P<rest>it|this|that|(?:an?|the|my|our)(?:\s+[\w-]+){1,3}),?\s+(?:without\s+(?:any\s+|an?\s+)?|and\s+skip\s+(?:the\s+|any\s+)?)(?:independent\s+|second\s+)?review$",
+    r"(?i)^(?:please\s+|just\s+)*skip\s+(?:the\s+|any\s+)?(?:independent\s+|second\s+)?review$",
+    r"(?i)^(?:no\s+(?:independent\s+|second\s+)?review\s+(?:is\s+)?(?:needed|necessary|required)|(?:please\s+|just\s+)*use\s+(?:only\s+)?(?:a\s+single|one)\s+ai)$",
+];
+/// "A report on merging without review" names a subject and is no instruction.
+const SUBJECT: &str =
+    r"(?i)\b(?:on|about|of|for|that|which|who|when|how|why|with|in|\w+ing|\w+ed)\b|shipped|sent";
+/// The rest of the request may still ask for a check or for somebody else.
+const CHECK: &str = r"(?i)검토|검수|검증|점검|감수|확인|대조|테스트|살펴|봐\s*(?:줘|주)|보여|맡겨|물어|피드백|다른|별도|또\s*하나|클로드|지피티|제미나이|코덱스|claude|gpt|gemini|codex|review|check|verif|validat|proofread|audit|inspect|test|feedback|\blook|\bsecond\b|\banother\b|\bother\b|\belse\b";
+/// A sentence against working alone or without a review.
+const AGAINST: &str = r"(?i)검토\s*없이(?:는|선)|(?:검토\s*(?:없이|생략)|혼자|단독으로)[^\n]*?(?:지\s*(?:마|말|않|못)|금지|불가|안\s*(?:돼|되|됩)|없도록)|\b(?:not|never|no|nobody|avoid|cannot)\b[^\n]*\b(?:without|skip)[^\n]*\breview\b|n['’]t\b[^\n]*\b(?:without|skip)[^\n]*\breview\b";
 const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|second review|independent(?:ly)? (?:review|check))";
 
 fn found(pattern: &str, text: &str) -> bool {
@@ -48,25 +60,33 @@ enum Wish {
     Open,
 }
 
-/// What the user says about a review. A wish for one always wins over a wish to go without.
+/// What the user says about a review. Going without one needs a clear instruction and no sign
+/// of a wish for a check anywhere else in the request.
 fn wish(text: &str) -> Wish {
-    let alone = regex::Regex::new(ALONE).expect("valid course pattern");
-    let (mut rest, mut last, mut clear) = (String::new(), 0, false);
-    for m in alone.find_iter(text) {
-        let (before, after) = (&text[..m.start()], &text[m.end()..]);
-        // "Do not do it alone" and "do not finish without a review" ask for a review.
-        if m.as_str().ends_with("하지") || found(NOT_AFTER, after) || found(NOT_BEFORE, before) {
-            return Wish::Review;
+    let forms = ALONE.map(|form| regex::Regex::new(form).expect("valid course pattern"));
+    let (mut rest, mut clear, mut against) = (String::new(), false, false);
+    for sentence in text.split_inclusive(['.', '!', '?', ';', '\n']) {
+        // The same sentence can prohibit it, quote it or ask about it.
+        let question = sentence.ends_with('?');
+        let sentence = sentence.trim_end_matches(['.', '!', '?', ';', '\n']).trim();
+        against |= found(AGAINST, sentence);
+        let quoted = sentence.contains(['"', '\'', '“', '”', '‘', '’', '「', '`']);
+        let order = forms.iter().find_map(|form| form.captures(sentence));
+        let part = order
+            .as_ref()
+            .map(|c| c.name("rest").map_or("", |m| m.as_str()));
+        match part.filter(|part| !quoted && !question && !found(SUBJECT, part)) {
+            Some(part) => {
+                clear = true;
+                rest.push_str(part);
+            }
+            None => rest.push_str(sentence),
         }
-        clear |= !found(TOLD_AFTER, after) && !found(TOLD_BEFORE, before);
-        rest.push_str(&text[last..m.start()]);
-        rest.push(' ');
-        last = m.end();
+        rest.push('\n');
     }
-    rest.push_str(&text[last..]);
-    if found(REVIEW, &rest) {
+    if against || found(REVIEW, &rest) || scope::second_reader(&rest) {
         Wish::Review
-    } else if clear {
+    } else if clear && !found(CHECK, &rest) {
         Wish::Alone
     } else {
         Wish::Open
@@ -100,10 +120,7 @@ pub(crate) fn begin(s: &mut Value) {
             ("review", "rule", "목표 또는 이전 실패 확인")
         } else if wish(text) == Wish::Alone {
             ("single", "user", "단독 처리 요청")
-        } else if wish(text) == Wish::Review
-            || scope::second_reader(text)
-            || scope::assess(s, false).0 == Scope::Split
-        {
+        } else if wish(text) == Wish::Review || scope::assess(s, false).0 == Scope::Split {
             ("review", "user", "검토 요청")
         } else {
             ("pending", "", "")

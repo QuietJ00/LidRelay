@@ -82,6 +82,16 @@ impl Features {
     }
 }
 
+/// End of a text in double quotes, without the opening quote.
+fn closing(text: &str) -> Option<usize> {
+    let mut escaped = false;
+    text.char_indices().find_map(|(i, c)| {
+        let end = c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
+        end.then_some(i)
+    })
+}
+
 /// Read a TOML key such as a."b.c".d and return its parts and the text after it.
 fn toml_key(text: &str) -> (Vec<String>, &str) {
     let mut parts = Vec::new();
@@ -89,6 +99,7 @@ fn toml_key(text: &str) -> (Vec<String>, &str) {
     loop {
         let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
         let end = match quote {
+            Some('"') => closing(&rest[1..]).map(|n| n + 1),
             Some(q) => rest[1..].find(q).map(|n| n + 1),
             None => rest
                 .find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
@@ -99,7 +110,12 @@ fn toml_key(text: &str) -> (Vec<String>, &str) {
             return (parts, rest);
         };
         let from = usize::from(quote.is_some());
-        parts.push(rest[from..end].to_owned());
+        let raw = &rest[from..end];
+        // Names in double quotes can hold escapes, which JSON writes the same way.
+        let plain = (quote == Some('"') && raw.contains('\\'))
+            .then(|| serde_json::from_str(&rest[..=end]).ok())
+            .flatten();
+        parts.push(plain.unwrap_or_else(|| raw.to_owned()));
         rest = rest[end + from..].trim_start();
         match rest.strip_prefix('.') {
             Some(next) => rest = next.trim_start(),
@@ -110,9 +126,13 @@ fn toml_key(text: &str) -> (Vec<String>, &str) {
 
 /// Keys at the top of an inline table such as { a = 1, "b" = { c = 2 } }.
 fn inline_keys(table: &str) -> Vec<String> {
-    let (mut keys, mut depth, mut quote) = (Vec::new(), 0, None);
+    let (mut keys, mut depth, mut quote, mut escaped) = (Vec::new(), 0, None, false);
     for (i, c) in table.char_indices() {
+        if std::mem::take(&mut escaped) {
+            continue;
+        }
         match (quote, c) {
+            (Some('"'), '\\') => escaped = true,
             (Some(q), _) if q == c => quote = None,
             (Some(_), _) => {}
             (None, '"' | '\'') => quote = Some(c),
@@ -127,11 +147,29 @@ fn inline_keys(table: &str) -> Vec<String> {
     keys
 }
 
-/// Names of the tool servers in a Codex configuration, in every form that TOML allows.
+/// Names of the tool servers in a Codex configuration. Codex does not start when it is told to
+/// close a server that does not exist, so text inside a string must never count as a name.
 pub fn codex_servers(config: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut table: Vec<String> = Vec::new();
+    let mut text: Option<&str> = None;
+    let config = config.trim_start_matches('\u{feff}');
     for line in config.lines().map(str::trim_start) {
+        // Skip the lines of a string that spans several lines.
+        if let Some(mark) = text {
+            if line.contains(mark) {
+                text = None;
+            }
+            continue;
+        }
+        if !line.starts_with('#') {
+            text = ["\"\"\"", "'''"]
+                .into_iter()
+                .filter_map(|mark| line.find(mark).map(|at| (at, mark)))
+                .min()
+                .filter(|(at, mark)| !line[at + 3..].contains(mark))
+                .map(|(_, mark)| mark);
+        }
         if let Some(header) = line.strip_prefix('[') {
             table = toml_key(header.trim_start_matches('[')).0;
             if table.first().is_some_and(|t| t == "mcp_servers") {
@@ -488,6 +526,18 @@ mod tests {
             "no feature opens the user's connected apps"
         );
         let config = "mcp_servers.c-d.command = \"y\"\n[mcp_servers.node_repl]\ncommand=\"x\"\n[mcp_servers.node_repl.env]\n[mcp_servers.\"a.b\"]\n# [mcp_servers.off]\n";
+        let odd = r#"[mcp_servers."\u0061b"]
+note = """
+[mcp_servers.ghost]
+"""
+[mcp_servers.'q"x']
+args = ['''one''']
+[mcp_servers."y\"z"]
+"#;
+        let odd = format!("\u{feff}{}", odd.replace('\n', "\r\n"));
+        assert_eq!(codex_servers(&odd), ["ab", "q\"x", "y\"z"]);
+        let inline = r#"mcp_servers = { "a\"b" = { command = "x\", ghost = {" }, c = {} }"#;
+        assert_eq!(codex_servers(inline), ["a\"b", "c"]);
         assert_eq!(codex_servers(config), ["a.b", "c-d", "node_repl"]);
         for config in [
             "[mcp_servers]\nfoo = { command = \"x\", args = [\"a,b={\"] }\n'b.c' = {command=\"y\"}\n[other]\nno = 1\n",
@@ -517,9 +567,19 @@ mod tests {
         assert!(refused(
             json!({"task":"x","features":["agents"],"provider":"ANTIGRAVITY"})
         ));
-        assert!(refused(
-            json!({"task":"x","features":["files","search"],"provider":"CODEX"})
-        ));
+        // Search itself is allowed here, so only the combination is refused.
+        let run = "dev-20260101-000000-aaaaaa";
+        let open = json!({"kind":"agent","info":{"run_id":run},"task":"정리해줘",
+            "permission":{"run":run,"id":"a".repeat(24),"mode":"turbo"}});
+        assert!(crate::guard::may_search(&base, &open));
+        let ask = |features: Value, provider: &str| {
+            let part = json!({"task":"x","features":features,"provider":provider});
+            plan(&base, &open, &part).err().unwrap_or_default()
+        };
+        for name in ["CODEX", "GPT"] {
+            assert!(ask(json!(["files", "search"]), name).contains("cannot combine"));
+            assert!(!ask(json!(["search"]), name).contains("cannot combine"));
+        }
         let full = json!({"kind":"agent","delegated":["CLAUDE","CLAUDE","CLAUDE","CLAUDE","CLAUDE","CLAUDE"]});
         assert!(plan(&base, &full, &json!({"task":"x"})).is_err());
         assert_eq!(provider_key("Gemini"), "ANTIGRAVITY");
