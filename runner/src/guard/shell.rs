@@ -70,6 +70,7 @@ pub(super) fn command(
     text: &str,
     tools: &Value,
     parser: bool,
+    cpu: u64,
 ) -> Result<Command, String> {
     let work = workspace(job)?;
     let sandbox = Path::new("/usr/bin/sandbox-exec");
@@ -140,7 +141,7 @@ pub(super) fn command(
         .env("PYEXE", venv.join("bin/python"))
         .env("RUBYOPT", "--disable-gems")
         .current_dir(work);
-    shell_limits(&mut cmd);
+    shell_limits(&mut cmd, cpu);
     Ok(cmd)
 }
 
@@ -150,11 +151,14 @@ pub(super) fn run(
     control: Control<'_>,
     text: &str,
     tools: &Value,
+    seconds: Option<u64>,
 ) -> Result<Value, Failure> {
-    let result = command(base, job, text, tools, false);
+    // CPU time adds up over all threads, so a longer run gets a matching allowance.
+    let (wall, cpu) = seconds.map_or((45, 40), |n| (n.clamp(10, 900), n.clamp(10, 900) * 16));
+    let result = command(base, job, text, tools, false, cpu);
     let failure = |message: String| json!({ "exit": 125, "output": clean_note(&format!("AgentShell: {message}\n"), 6000), "timed_out": false });
     match result {
-        Ok(cmd) => match capture(cmd, control, 45, true) {
+        Ok(cmd) => match capture(cmd, control, wall, true) {
             Ok(result) => Ok(json!({
                 "exit": result.exit,
                 "output": clean_note(&result.out.rolling_text(), 6000),

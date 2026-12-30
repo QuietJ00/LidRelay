@@ -280,6 +280,7 @@ fn decision(
     let job = job(base, id)?;
     let is_install;
     let approved;
+    let continues;
     {
         let _lock = lock(&job.join("run.lock"), "실행 중인 작업입니다.")?;
         let _guard = guard_lock(&job)?;
@@ -287,8 +288,11 @@ fn decision(
         let pending = state["pending"].clone();
         approved = pending["action"].clone();
         is_install = approved["tool"] == "homebrew";
+        // A code job with one owner can finish without the declined request.
+        let owned = state["kind"] == "run" && state["flow"] == 2 && !is_install;
+        continues = owned && answer == "deny";
         if truth(&state["finished"])
-            || (state["kind"] != "agent" && !is_install)
+            || (state["kind"] != "agent" && !is_install && !owned)
             || truth(&state["authorized"])
             || truth(&state["authorized_digest"])
             || truth(&state["inflight"])
@@ -383,7 +387,10 @@ fn decision(
             }),
         )?;
         remove(&mut state, "pending");
-        if answer == "deny" {
+        if continues {
+            push(&mut state, "declined", approved["tool"].clone())?;
+            state["info"]["status"] = json!("queued");
+        } else if answer == "deny" {
             let reason = if is_install {
                 "개발 도구 설치를 거절했습니다."
             } else {
@@ -396,7 +403,7 @@ fn decision(
         }
         checkpoint(&job, &mut state)?;
     }
-    if answer == "allow" && start().is_err() {
+    if (answer == "allow" || continues) && start().is_err() {
         if is_install {
             let _lock = lock(&job.join("run.lock"), "실행 중인 작업입니다.")?;
             let _guard = guard_lock(&job)?;
@@ -569,6 +576,7 @@ fn shell_step(
     state: &mut Value,
     command: &str,
     mut step: Value,
+    seconds: Option<u64>,
 ) -> Result<Value, String> {
     let cleaned = clean_note(command, 1800);
     let last = previous_step(state);
@@ -597,6 +605,7 @@ fn shell_step(
         Control::new(job, state),
         command,
         &state["tool_roots"],
+        seconds,
     );
     if matches!(result, Err(Failure::Stopped)) {
         remove(state, "active_command");
@@ -623,7 +632,8 @@ fn shell_step(
     }
     if result["exit"] == 0 && (!truth(&state["primary_writer"]) || before != after) {
         state["primary_writer"] = provider;
-    } else if result["exit"] != 0 {
+    } else if result["exit"] != 0 && state["kind"] != "run" {
+        // In a code job a failing command is a finding, not a failed AI call.
         if let Some(last) = state["info"]["stages"]
             .as_array_mut()
             .and_then(|rows| rows.last_mut())
@@ -701,6 +711,23 @@ pub fn execute(base: &Path, state: &mut Value, action: &Value) -> Result<Value, 
     }
     if tool == "shell" {
         let text = validate_shell(action)?;
+        if state["kind"] == "run" {
+            // Running a project is asked once per job. Turbo already covers it.
+            let run = state["info"]["run_id"].clone();
+            if authorized {
+                state["run_grant"] = run;
+            } else if state["run_grant"] != run && normalized_mode(base, state) != "turbo" {
+                state["pending"] = pending(
+                    action,
+                    "네트워크가 차단된 격리 환경에서 실행합니다. 허용하면 이 작업의 다음 명령도 실행합니다.",
+                    8,
+                )?;
+                state["info"]["status"] = json!("awaiting_action");
+                state["info"]["phase"] = json!("실행 승인 대기");
+                checkpoint(&job, state)?;
+                return Ok(pending_response(base, state));
+            }
+        }
         if let Some(ids) = action["next_visuals"].as_array() {
             let mut unique = Vec::new();
             for id in ids
@@ -717,7 +744,10 @@ pub fn execute(base: &Path, state: &mut Value, action: &Value) -> Result<Value, 
         if authorized {
             install::clear_grant(state);
         }
-        return shell_step(base, &job, state, text, step);
+        let seconds = (state["kind"] == "run")
+            .then(|| action["seconds"].as_u64())
+            .flatten();
+        return shell_step(base, &job, state, text, step, seconds);
     }
     let request = match tool {
         "web" | "github" => external_request(action),
@@ -1006,7 +1036,7 @@ pub(crate) fn probe_candidates(
                 "input"
             });
             std::fs::write(file, content).ok()?;
-            let cmd = shell::command(base, &tmp, script, &Value::Null, true).ok()?;
+            let cmd = shell::command(base, &tmp, script, &Value::Null, true, 40).ok()?;
             let outcome = process::capture(cmd, Control::new(&job, state), 8, true).ok()?;
             Some(match outcome.exit {
                 0 => "syntax passed",

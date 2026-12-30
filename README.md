@@ -5,6 +5,8 @@
 
 ## English
 
+**17.1 · One owner, one review** — One AI edits, runs and measures a code task, then a different AI reviews it once. The first project command in a task asks for approval. [How it works](docs/orchestration.md).
+
 **17.0 · Live web** — Watch the isolated browser from the work panel even on a locked execution Mac. [Setup and limits](docs/tools.md). Controlling the physical desktop requires authentication on that Mac for each session. The updated helper may prompt again for macOS permissions.
 
 **Computer Use** — Open from the attachment menu or right-click the menu bar icon. Remote streams the signed-in Mac’s primary display over SSH (H.264, no audio). On that Mac allow Screen Recording for LidRelay Control, reconnect, then allow Accessibility for control. Start Control enables clicks, vertical scrolling and basic keys. Close the window to disconnect. Local uses Accessibility directly on this Mac.
@@ -88,6 +90,8 @@ The interface is available in Korean and English. The [English guide](docs/engli
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**17.1 · 담당 AI 하나, 검토 한 번** — 한 AI가 코드 수정부터 실행과 측정까지 맡고, 다른 AI가 한 번 검토합니다. 작업의 첫 프로젝트 명령은 실행 전에 승인을 요청합니다. [작동 방식](docs/orchestration.md).
 
 **17.0 · 실시간 웹** — 실행 Mac이 잠겨 있어도 작업 과정 패널에서 독립 브라우저를 볼 수 있습니다. [설정과 지원 범위](docs/tools.md). 실제 데스크톱을 제어할 때는 세션마다 해당 Mac에서 인증해야 합니다. 새 도우미 앱에 macOS 권한을 다시 허용해야 할 수 있습니다.
 

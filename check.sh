@@ -15,6 +15,7 @@ cargo test --manifest-path runner/Cargo.toml --locked
 cargo build --manifest-path runner/Cargo.toml --locked
 python3 -I -B tests/runner_integration.py "${CARGO_TARGET_DIR:-runner/target}/debug/lidrelay-runner"
 python3 -I -B tests/runner_session.py "${CARGO_TARGET_DIR:-runner/target}/debug/lidrelay-runner"
+python3 -I -B tests/runner_lean.py "${CARGO_TARGET_DIR:-runner/target}/debug/lidrelay-runner"
 python3 -I -B tests/no_ruby.py
 python3 receipt_test.py
 python3 -I -B tests/project_design.py

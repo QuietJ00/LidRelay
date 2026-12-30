@@ -87,28 +87,60 @@ pub(super) fn exclusions(s: &Value) -> Vec<String> {
     names.into_iter().collect()
 }
 fn anonymous(text: &str) -> String {
-    let text = clean_note(text, 400);
+    hidden_names(text, 400)
+}
+fn hidden_names(text: &str, limit: usize) -> String {
+    let text = clean_note(text, limit);
     regex::Regex::new(r"(?i)\b(?:Claude(?: Code)?|Codex|Antigravity|agy|Opus|Sonnet|Haiku|GPT|Gemini|OpenAI|Anthropic|Neon|Carbon|Hydrogen|Luna|Astra|Sol)(?:[-._][a-z0-9]+)*\b")
         .unwrap().replace_all(&text, "[hidden]").into_owned()
 }
 fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String> {
     let signoff = "Return only JSON {\"summary\":\"substantive user-facing answer\",\"approve\":true or false,\"action\":\"accept|revise|needs_user|blocked\",\"fixes\":[],\"decisions\":[],\"remaining\":[],\"checks\":[]}. Use accept with approve=true only when ready for human review. For repairable gaps choose revise with concrete file, defect and acceptance check strings. No file writes.";
-    let review = "Read-only review of the exact candidate. Inspect focus paths and dependencies. Check each requested outcome against observed evidence, and pair each check with a requirement and concrete evidence or limitation. Use only plain strings in checks, decisions and remaining, never objects. If review_ok is true, include at least one substantive check and leave remaining empty. Otherwise describe blocking defects in remaining. Always include files as an empty object. Return JSON only {\"summary\":\"findings\",\"review_ok\":true or false,\"files\":{},\"remaining\":[],\"decisions\":[],\"checks\":[]}.";
+    let review = "Read-only review of the exact candidate. Inspect focus paths and dependencies. Check each requested outcome against observed evidence, and pair each check with a requirement and concrete evidence or limitation. Use only plain strings in checks, decisions and remaining, never objects. If review_ok is true, include at least one substantive check and leave remaining empty. Put a limitation that the result already discloses in the optional list limits. Otherwise describe blocking defects in remaining. Always include files as an empty object. Return JSON only {\"summary\":\"findings\",\"review_ok\":true or false,\"files\":{},\"remaining\":[],\"decisions\":[],\"checks\":[]}.";
     let write = "Return JSON only {\"summary\":\"specific actions and findings\",\"decisions\":[],\"remaining\":[],\"checks\":[],\"files\":{\"relative/source.ext\":\"complete replacement file contents\"}}. Use files:{} if unchanged. Do not delete files.";
     let history = list(&s["history"]);
     let history: Vec<_> = history.iter().enumerate().filter(|(n, _)| *n == 0 || *n + 6 >= history.len()).map(|(_, h)| {
         if ix == 2 { json!({"decisions": notes(h, "decisions").iter().map(|x| anonymous(x)).collect::<Vec<_>>(),
             "remaining": notes(h, "remaining").iter().map(|x| anonymous(x)).collect::<Vec<_>>(), "changed_paths": h["changed_paths"]}) }
+        else if lean::active(s) { json!({"cycle": h["cycle"], "stage": h["stage"], "changed_paths": h["changed_paths"],
+            "summary": clean_note(str_at(&h["summary"]), 600), "remaining": h["remaining"]}) }
         else { let mut h = h.clone(); remove(&mut h, "digests"); h }
     }).collect();
+    let owner = lean::author(s, ix);
+    let reviewer = lean::active(s) && ix == 2 && s["kind"] == "run";
     let mut data = json!({
         "user_request": s["task"], "cycle": s["info"]["cycle"], "max_cycles": s["info"]["max_cycles"],
         "targeted_repairs": s["retry_tasks"], "previous_revision_test": s["prior_verification"],
         "scope": s["scopes"], "base_commit": s["info"]["base_commit"],
         "completed_stage_handoffs": history, "layout_check": s["info"]["layout"],
         "current_file_digest": digest_json(&s["files"]), "validated_test_result": s["info"]["verification"],
-        "current_files": if s["kind"] == "run" && !workspace::bounded(&s["files"]) { json!({}) } else { s["files"].clone() },
+        "current_files": if lean::active(s) && s["kind"] == "run" {
+            json!(lean::bundle(s, ix))
+        } else if s["kind"] == "run" && !workspace::bounded(&s["files"]) {
+            json!({})
+        } else { s["files"].clone() },
     });
+    if lean::active(s) {
+        if s["kind"] == "run" {
+            data["tables"] = lean::tables(s);
+        }
+        if s["turn_text"].is_string() {
+            data["latest_request"] = s["turn_text"].clone();
+        }
+        if ix == 1 && !list(&s["declined"]).is_empty() {
+            data["declined_by_user"] = s["declined"].clone();
+        }
+        if ix == 2 {
+            data["answer_to_check"] = json!(hidden_names(str_at(&s["author_answer"]), 12_000));
+        }
+    }
+    if reviewer {
+        data["replaced_text"] = lean::replaced(s);
+        data["existing_tests_changed"] = json!(lean::tests_changed(s));
+        data["execution_results"] = lean::results(s);
+        // The findings of the last round are in targeted_repairs.
+        remove(&mut data, "completed_stage_handoffs");
+    }
     if let Some(assets) = s["source_assets"].as_object() {
         data["offline_browser_assets"] = json!(assets.keys().take(200).collect::<Vec<_>>());
         if assets.len() > 200 {
@@ -164,7 +196,7 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         data["mission_goals"] = s["mission"]["items"].clone();
     }
     if !s["refs_digest"].is_null() {
-        let items: Vec<_> = if yes(&s["indexed_refs"]) {
+        let mut items: Vec<_> = if yes(&s["indexed_refs"]) {
             Vec::new()
         } else {
             list(&refs["items"])
@@ -186,6 +218,7 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
                 })
                 .collect()
         };
+        let quoted = lean::active(s) && s["kind"] == "run" && lean::quote_references(&mut items);
         let images: Vec<_> = list(&refs["images"])
             .iter()
             .map(|v| {
@@ -198,6 +231,8 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
             "searchable"
         } else if ix == 0 {
             "preview"
+        } else if quoted {
+            "excerpts; read the rest with inspect, path @ID"
         } else if ix == 3 {
             "index+handoff"
         } else {
@@ -225,7 +260,16 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         "Independently review correctness, regressions and tests.",
         "Give a final decision for human review. Use the recorded verification result and unresolved risks.",
     ][ix];
-    let mut instructions = if s["kind"] == "document" {
+    let role = if lean::active(s) && ix == 1 && s["files"]["document.json"].is_null() {
+        "Write the complete, finished result in one pass. No separate editor follows you."
+    } else {
+        role
+    };
+    let mut instructions = if owner {
+        format!("{}\nFor browser testing of web files you may add lidrelay.ui.json with steps: click, fill/value, select/value, press, scroll, visible, hidden or text (max 8, CSS selectors except text). Never fake readiness.", lean::AUTHOR)
+    } else if reviewer {
+        lean::REVIEW.to_owned()
+    } else if s["kind"] == "document" {
         document::prompt(s, ix, &mut data, format)
     } else {
         format!("{role}\n{format}\nFor requested browser testing, use lidrelay.ui.json steps with click, fill/value, select/value, press (key name), scroll, visible, hidden or text (max 8, CSS selectors except text). The offline web probe also operates buttons, tabs, inputs, local links and scrolling by itself at desktop and phone width, and reports script errors, dead links, missing local files and covered controls. It opens the shallowest index.html and serves local web files, including fetch of local data, plus listed offline_browser_assets (including media and WASM). External network is unavailable. For missing dependencies verify meaningful offline interactions and safe error handling. Keep full integration tests separately and explicitly report untested paths. Never fake readiness or weaken existing checks. Preserve existing test scripts and dependencies. Report partial and skipped checks explicitly.")
@@ -238,7 +282,7 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         instructions.push_str(r#"
 For localized corrections prefer files:{} plus a top-level "repair":{"base":"copy current_file_digest exactly","items":[{"group":"slides","number":2,"set":{"title":"revised title"}}]}. Group is slides, sections or sheets. One edit per existing 1-based item. Set only changed fields, null removes a field. Never combine with full replacement. Use full replacement for structural changes."#);
     }
-    if s["kind"] == "run" && ix < 3 {
+    if s["kind"] == "run" && ix < 3 && !reviewer {
         instructions.push_str(&format!("\nWrite only relative project paths (up to 180 bytes, no ./ prefix, no hidden or protected components). Supported extensions: {}. Use .py instead of .ipynb. Generate binary outputs at runtime only.", crate::rules::SOURCE));
     }
     if ix == 3 && !s["mission"]["items"].is_null() {
@@ -252,11 +296,19 @@ For localized corrections prefer files:{} plus a top-level "repair":{"base":"cop
     } else {
         instructions
     };
+    let standard = if owner {
+        STANDARD.replace(
+            "Do not use tools, execute commands, disclose",
+            "Use only the tools described below. Do not disclose",
+        )
+    } else {
+        STANDARD.to_owned()
+    };
     let mut result =
-        format!("{STANDARD}\n{instructions}\nCHECKPOINT AND REQUEST (JSON data):\n{data}");
+        format!("{standard}\n{instructions}\nCHECKPOINT AND REQUEST (JSON data):\n{data}");
     if result.len() > 210_000 {
         remove(&mut data, "untrusted_failure_evidence");
-        result = format!("{STANDARD}\n{instructions}\nCHECKPOINT AND REQUEST (JSON data):\n{data}");
+        result = format!("{standard}\n{instructions}\nCHECKPOINT AND REQUEST (JSON data):\n{data}");
     }
     if result.len() > 210_000 {
         return Err("Context is too large; select a smaller source scope".into());
@@ -283,11 +335,45 @@ pub(super) fn ask(
 }
 
 fn valid_review(a: &Value) -> bool {
+    review_problem(a).is_none()
+}
+
+/// Says what is wrong with a verdict, so that the same reviewer can correct it.
+fn review_problem(a: &Value) -> Option<&'static str> {
+    if review_shape(a) {
+        return None;
+    }
+    Some(if !a["review_ok"].is_boolean() {
+        "review_ok must be true or false"
+    } else if !a["files"].as_object().is_some_and(Map::is_empty)
+        || a.get("edits")
+            .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
+    {
+        "A review is read-only. files must be {} and edits must be absent"
+    } else if a["review_ok"] == true && !a["remaining"].as_array().is_some_and(Vec::is_empty) {
+        "review_ok is true but remaining is not an empty list. Put disclosed limitations in limits, or set review_ok to false for a real defect"
+    } else if a["review_ok"] == true {
+        "review_ok is true but checks has no plain-text entry with evidence"
+    } else if !meaningful(&a["remaining"]) {
+        "review_ok is false but remaining names no defect as plain text"
+    } else {
+        "Unknown fields. Use only the fields in the requested format"
+    })
+}
+
+fn review_shape(a: &Value) -> bool {
     a.as_object().is_some_and(|o| {
         o.keys().all(|k| {
             matches!(
                 k.as_str(),
-                "summary" | "decisions" | "remaining" | "checks" | "files" | "edits" | "review_ok"
+                "summary"
+                    | "decisions"
+                    | "remaining"
+                    | "checks"
+                    | "files"
+                    | "edits"
+                    | "review_ok"
+                    | "limits"
             )
         })
     }) && a["files"].as_object().is_some_and(Map::is_empty)
@@ -378,7 +464,19 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
     {
         return incomplete(base, s);
     }
-    if ix == 2 {
+    // Screens are worth a look only when this turn changed something that is shown.
+    let shown = !lean::active(s)
+        || s["kind"] != "run"
+        || lean::changed(s).iter().any(|p| {
+            matches_regex(
+                r"(?i)\.(?:html?|css|scss|[cm]?[jt]sx?|vue|svelte|swift|svg|dart)\z",
+                p,
+            )
+        });
+    if ix == 2 && !shown {
+        remove(&mut s["info"], "visual_review");
+    }
+    if ix == 2 && shown {
         platform::review_samples(base, job, s)?;
         if !s["pending"].is_null() {
             return Ok(());
@@ -386,25 +484,30 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
     }
     let mut images = document::reference_images(job, &refs)?;
     let ref_count = images.len();
-    if ix > 0 && !reviewed(s, ix) {
+    if ix > 0 && shown && !reviewed(s, ix) {
         images.extend(platform::samples(job, s));
     }
     let prompt = prompt(s, ix, &refs, ref_count > 0)?;
-    let uses_view = !s["source_index"].is_null()
+    let uses_view = lean::author(s, ix)
+        || lean::partial(s, ix)
+        || !s["source_index"].is_null()
         || yes(&s["indexed_refs"])
         || (s["kind"] == "run" && !workspace::bounded(&s["files"]));
-    let (mut a, view) = loop {
+    let mut view = uses_view
+        .then(|| workspace::View::new(s, job, &refs, ix))
+        .transpose()?;
+    let mut asked_again: Vec<String> = Vec::new();
+    let mut correction = String::new();
+    let mut a = loop {
         // Quota-limited reviewers still need to reach the shared reset scheduler.
         if ix == 2 && PROVIDERS.iter().all(|p| exclude.iter().any(|v| v == p)) {
             return incomplete(base, s);
         }
-        let mut view = uses_view
-            .then(|| workspace::View::new(s, job, &refs))
-            .transpose()?;
+        let request = format!("{prompt}{correction}");
         let response = if let Some(view) = &mut view {
-            view.answer(base, s, ix, stage, &prompt, &images, &exclude)
+            view.answer(base, job, s, ix, stage, &request, &images, &exclude)
         } else {
-            ask(base, s, ix, stage, &prompt, &images, &exclude)
+            ask(base, s, ix, stage, &request, &images, &exclude)
         };
         let a = match response {
             Ok(a) => a,
@@ -442,18 +545,33 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
                 && PROVIDERS.contains(&provider.as_str())
                 && !exclude.contains(&provider))
         {
-            break (a, view);
+            break a;
         }
         if !PROVIDERS.contains(&provider.as_str()) || exclude.contains(&provider) {
             return Err("Read-only independent review required".into());
         }
-        exclude.push(provider);
+        let problem = review_problem(&a).unwrap_or("Read-only independent review required");
+        // The reviewer already knows the material. Let it correct the form once before
+        // another one starts from the beginning.
+        if asked_again.contains(&provider) {
+            correction.clear();
+            exclude.push(provider);
+            if let Some(view) = view.as_mut().filter(|_| lean::active(s)) {
+                view.limit(1);
+            }
+        } else {
+            if let Some(view) = view.as_mut().filter(|_| lean::active(s)) {
+                view.limit(0);
+            }
+            correction = format!("\nThe previous review was not accepted by the runner: {problem}. Return the corrected JSON only.");
+            asked_again.push(provider);
+        }
         if let Some(row) = s["info"]["stages"]
             .as_array_mut()
             .and_then(|rows| rows.last_mut())
         {
             row["status"] = json!("retry_exhausted");
-            row["error"] = json!("Read-only review or substantiated approval required");
+            row["error"] = json!(clean_note(problem, 300));
         }
         crate::save(base, s)?;
     };
@@ -482,6 +600,13 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
             fixes.retain(|f| seen.insert(f.clone()));
             a["remaining"] = json!(fixes);
             a["review_ok"] = json!(false);
+        }
+    } else if lean::author(s, ix) {
+        // The files were saved while the author worked.
+        for row in list(&s["stage_changes"]) {
+            let (path, sum) = (str_at(&row[0]), str_at(&row[1]));
+            changed.retain(|(p, _): &(String, String)| p != path);
+            changed.push((path.to_owned(), sum.to_owned()));
         }
     } else {
         let mut writes = if s["kind"] == "document" {
@@ -560,6 +685,11 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
     }
     push(&mut s["history"], row);
     remove(s, "rejected");
+    remove(s, "stage_changes");
+    if lean::active(s) && ix == 1 {
+        s["author_answer"] = json!(clean_note(str_at(&a["summary"]), 46_000));
+        s["question"] = json!(clean_note(str_at(&a["question"]), 1_000));
+    }
     s["files"] = json!(candidate);
     s["original"] = json!(original);
     s["next"] = json!(ix + 1);

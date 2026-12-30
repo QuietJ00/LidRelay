@@ -1136,3 +1136,12 @@
 "이번 세션에서 이 Mac의 화면 공유와 원격 제어를 허용합니다." = "Allow screen sharing and remote control of this Mac for this session.";
 "원격 Mac에서 화면 제어를 승인하세요." = "Approve screen control on the remote Mac.";
 "원격 Mac에서 승인하지 않았습니다." = "Remote control was not approved.";
+"프로젝트 명령을 실행할까요?" = "Run this project command?";
+"격리 환경 · 네트워크 차단 · 이 작업의 다음 명령도 허용" = "Isolated · No network · Also allows later commands in this task";
+"최대 %d초" = "Up to %d seconds";
+"실행하지 않고 작업을 마무리합니다." = "Finishes the task without running the command.";
+"실행 허용" = "Allow";
+"실행 승인 대기" = "Waiting for approval";
+"생략 · 변경 없음" = "Skipped · No changes";
+"저장 위치: 이 작업의 결과 폴더" = "Saved in: this task’s results folder";
+"코드 작업의 프로젝트 명령도 네트워크가 차단된 격리 환경에서 승인 없이 실행합니다." = "Project commands in code tasks also run without approval, in an isolated environment with no network.";

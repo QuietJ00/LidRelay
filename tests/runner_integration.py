@@ -455,7 +455,7 @@ payload=sys.stdin.read()
 if "Implement the requested change" in payload:
     a={"summary":"Implementation","files":{"result.py":"print(42)"}}
 elif "Give a final decision" in payload:
-    a={"summary":"Testing","approve":True,"action":"accept","fixes":[],"remaining":[],"files":{}}
+    a={"summary":"Testing","approve":True,"action":"accept","fixes":[],"remaining":[],"files":{},"goalEvidence":["print(42)"]}
 else:
     a={"summary":"Plan","files":{"bad.ipynb":"NO","also.py":"NO"}}
 print(json.dumps({"type":"result","result":json.dumps(a)}))
@@ -466,7 +466,9 @@ print(json.dumps({"type":"result","result":json.dumps(a)}))
     job.mkdir(parents=True)
     files={'data/input.csv':'0,1,2\n'*15000,'main.py':'print(1)'}
     state={'version':1,'automatic':True,'profile':'balanced','model_policy':{'CLAUDE':[['default','low']]*4,'providers':['CLAUDE']*4},'kind':'run','project':'fixture','available_providers':['CLAUDE'],
-    'task':'Write result.py to print 42','files':files,'original':files,'next':0,'steps':[],'history':[],'quota':{},'finished':False,'scopes':[],
+    'task':'Write result.py to print 42',
+    # Only goal jobs still begin with a planner. runner_lean.py covers the others.
+    'mission':{'limit':4,'used':0,'deadline':int(time.time())+600,'items':[{'title':'Print 42'}]},'files':files,'original':files,'next':0,'steps':[],'history':[],'quota':{},'finished':False,'scopes':[],
     'info':{'run_id':ident,'status':'queued','stages':[],'started_utc':'2025-01-01T00:00:00Z','mode':'run','cycle':1,'max_cycles':1,'verification':'not run','model_profile':'balanced'}}
     cp=job/'checkpoint.json'
     cp.write_text(json.dumps(state))

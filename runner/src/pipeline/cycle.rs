@@ -278,6 +278,7 @@ pub(super) fn advance(s: &mut Value, answer: &Value) -> Result<()> {
     s["prior_verification"] = json!(verification);
     s["next"] = json!(1);
     s["verified_once"] = json!(false);
+    remove(&mut s["info"], "review_mode");
     remove(s, "approved");
     remove(s, "verification_log");
     Ok(())

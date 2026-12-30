@@ -386,17 +386,17 @@ pub(super) fn fixed_executable(paths: &[PathBuf]) -> Option<&Path> {
         .map(PathBuf::as_path)
 }
 
-pub(super) fn shell_limits(command: &mut Command) {
+pub(super) fn shell_limits(command: &mut Command, cpu_seconds: u64) {
     // SAFETY: the pre-exec hook uses only async-signal-safe system calls.
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             let file_size = libc::rlimit {
                 rlim_cur: 32 * 1024 * 1024,
                 rlim_max: 32 * 1024 * 1024,
             };
             let cpu = libc::rlimit {
-                rlim_cur: 40,
-                rlim_max: 40,
+                rlim_cur: cpu_seconds,
+                rlim_max: cpu_seconds,
             };
             if libc::setrlimit(libc::RLIMIT_FSIZE, &file_size) != 0
                 || libc::setrlimit(libc::RLIMIT_CPU, &cpu) != 0
