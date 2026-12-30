@@ -134,7 +134,7 @@ with log.open('a') as out:print(name,file=out)
 if mode.startswith('solo') and name!='codex':
     assert sys.argv[sys.argv.index('--model')+1]==('gemini-test-high' if name=='agy' else 'sonnet')
     assert sys.argv[sys.argv.index('--effort')+1]=='high'
-if mode in ('solo-file','shell-single'): mode='shell'
+if mode in ('solo-file','shell-single','shell-asked'): mode='shell'
 if mode=='slides-single': mode='slides'
 if mode in ('repeat','repair','format','inline'):
     prompt=' '.join(sys.argv)
@@ -221,7 +221,7 @@ elif mode=='shell':
     action=dict(review_ok=True,checks=['CSV contains one row with value 42'],remaining=[],advisory=[])
 else:
     action={'tool':'answer','summary':'간단한 답변입니다.'}
-if (root/'scenario').read_text() in ('shell-single','slides-single','delegate','parallel') and action.get('tool'):
+if (root/'scenario').read_text() in ('shell-single','shell-asked','slides-single','delegate','parallel') and action.get('tool'):
     action.update(handling=dict(hardest='합계 누락',self_check='원본과 대조',impact='low',open=[],mode='single',reason='한 값만 옮기는 작업'))
     if action['tool']=='finish': action['checked']='원본 42와 일치'
 msg=json.dumps(action,ensure_ascii=False)
@@ -307,10 +307,13 @@ def test(home,edition,scenario):
         return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-code':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario in ('solo-file','shell-single') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
+    task='shell' if scenario in ('solo-file','shell-single','shell-asked') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘',
         'slides':'합계를 PPT 1장으로 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
+    if scenario=='shell-asked':
+        # The user's wish for a review outranks the author's judgment.
+        req['text']+='. 혼자 처리하지 말고 다른 AI가 교차 검토해줘'
     if scenario=='direct':
         req['options']=dict(goals=[],debate=False,tokenThreshold=25000)
     if scenario in ('repeat','repair','format','inline'):
@@ -428,7 +431,7 @@ def test(home,edition,scenario):
         assert state['finished'] and len(state['steps'])==1,diagnostic()
         assert state['steps'][0]['result']['exit']==0,diagnostic()
         # Without a judgment from the working AI the result is reviewed.
-        reviewed=scenario=='shell'
+        reviewed=scenario in ('shell','shell-asked')
         assert bool(info.get('independent_review'))==reviewed,diagnostic()
         assert info['status']=='agent_done',diagnostic()
         assert len((home/'requests').read_text().splitlines())==(3 if reviewed else 2),diagnostic()
@@ -475,5 +478,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in sys.argv[2:] or ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

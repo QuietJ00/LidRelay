@@ -490,7 +490,7 @@ struct AgentNetwork: View {
     }
 
     private func picture(_ size: CGSize) -> some View {
-        let spots = Dictionary(uniqueKeysWithValues: graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size)) })
+        let spots = Dictionary(graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size)) }, uniquingKeysWith: { first, _ in first })
         return ZStack {
             ForEach(graph.links, id: \.to) { link in
                 // The request flows into LidRelay, everything else starts there.

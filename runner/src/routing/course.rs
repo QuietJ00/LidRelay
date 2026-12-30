@@ -23,15 +23,54 @@ alone: the work is small or its steps are closely connected. This is the usual c
 /// Sent when the user wants several AIs to work together, until that has been tried.
 pub(crate) const WANTED: &str = r#"
 The user explicitly asks that several AIs work on this together. Follow that even if you could do it alone: use one delegate action with parts for the named AIs, or for two suitable ones. Set "exchange":true when they are to talk, compare or agree. Give each AI only the material that the user assigned to it. delegate is a JSON action of this interface like answer, and the runner carries it out. It is always available here, so reply with it and do not look for native tools or connected apps."#;
-const WANTED_BY: &str = r"(?i)(?:(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)[^\n]{1,40}(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)|(?:두|세|여러|서로\s*다른)\s*(?:개의?\s*)?(?:ai|모델)|\b(?:two|three|several|different)\s+(?:ais?|models)\b)[^\n]{0,80}(?:주고받|대화하|대화해|상의|토론|의견을?\s*(?:교환|나누)|협업|협력|동시에|나눠서|나누어|talk to each other|discuss|exchange|work together|in parallel)";
+// The AIs have to be the ones who act. A question about AIs or a comparison of them is not a wish.
+const WANTED_BY: &str = r"(?i)(?:(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)[^\n]{1,40}(?:클로드|claude|지피티|gpt|코덱스|codex|제미나이|gemini)|(?:두|세|여러|서로\s*다른)\s*(?:개의?\s*)?(?:ai|모델))(?:(?:들)?(?:이|가|에게|한테|끼리|로)\b[^\n]{0,80}(?:주고받|대화하|대화해|상의|토론|의견을?\s*(?:교환|나누)|협업|협력|동시에|나눠서|나누어)|(?:와|과|랑|하고)\s*(?:서로\s*)?(?:대화|상의|토론|협업|협력))|\b(?:let|have|ask|get|make|use)\s+(?:(?:claude|gpt|codex|gemini)\b[^\n]{1,40}\b(?:claude|gpt|codex|gemini)|(?:two|three|several|different)\s+(?:ais?|models))\s+(?:to\s+)?(?:talk|discuss|debate|exchange|work together|work in parallel|split|collaborate)";
 
-const ALONE: &str = r"(?i)단독으로|혼자서?\s*(?:처리|진행|해)|(?:독립\s*)?검토(?:는|를|은)?\s*(?:없이|생략|빼고|하지\s*(?:마|말|않))|검토\s*안\s*(?:해도|하고)|\b(?:without|skip|no)\s+(?:an?\s+|the\s+)?(?:independent\s+|second\s+)?review\b|\bsingle ai\b";
-const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|independent(?:ly)? (?:review|check))";
+// Only a clear instruction leaves the review out. Anything else is left to the author's judgment.
+const ALONE: &str = r"(?i)(?:단독으로|혼자서?)\s*(?:(?:처리|진행|작업|수행|작성)\s*)?(?:해\s*(?:줘|주세요|주십시오|라\b)|하세요|하십시오|하지)|(?:독립\s*)?검토\s*(?:는|를|은)?\s*(?:없이|생략|빼고|하지\s*(?:마\b|마세요|마라|말고|말아)|안\s*해도)|\b(?:without\s+(?:any\s+|an?\s+|the\s+)?|skip\s+(?:any\s+|the\s+)?)(?:independent\s+|second\s+)?review\b|\bno\s+(?:independent\s+|second\s+)?review\s+(?:is\s+)?(?:needed|necessary|required)\b|\buse\s+(?:only\s+)?(?:a\s+single|one)\s+ai\b";
+const NOT_AFTER: &str = r"^[^.!?\n,]{0,24}?(?:지\s*(?:마|말|않)|(?:면|서는)\s*안)";
+const NOT_BEFORE: &str = r"(?i)(?:\bnot|\bnever|\bcannot|n['’]t)\b[^.!?;\n]*$";
+/// The words describe something that already happened, such as products shipped without a review.
+const TOLD_AFTER: &str = r"^\s*\S{0,6}(?:된|한|되는|하는|됐던|했던)\s";
+const TOLD_BEFORE: &str = r"(?i)\b\w+ed\s+$";
+const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|second review|independent(?:ly)? (?:review|check))";
 
 fn found(pattern: &str, text: &str) -> bool {
     regex::Regex::new(pattern)
         .expect("valid course pattern")
         .is_match(text)
+}
+
+#[derive(PartialEq)]
+enum Wish {
+    Alone,
+    Review,
+    Open,
+}
+
+/// What the user says about a review. A wish for one always wins over a wish to go without.
+fn wish(text: &str) -> Wish {
+    let alone = regex::Regex::new(ALONE).expect("valid course pattern");
+    let (mut rest, mut last, mut clear) = (String::new(), 0, false);
+    for m in alone.find_iter(text) {
+        let (before, after) = (&text[..m.start()], &text[m.end()..]);
+        // "Do not do it alone" and "do not finish without a review" ask for a review.
+        if m.as_str().ends_with("하지") || found(NOT_AFTER, after) || found(NOT_BEFORE, before) {
+            return Wish::Review;
+        }
+        clear |= !found(TOLD_AFTER, after) && !found(TOLD_BEFORE, before);
+        rest.push_str(&text[last..m.start()]);
+        rest.push(' ');
+        last = m.end();
+    }
+    rest.push_str(&text[last..]);
+    if found(REVIEW, &rest) {
+        Wish::Review
+    } else if clear {
+        Wish::Alone
+    } else {
+        Wish::Open
+    }
 }
 
 /// Files whose layout only a picture can show.
@@ -59,9 +98,9 @@ pub(crate) fn begin(s: &mut Value) {
     let (mode, by, reason) =
         if nonempty(&s["mission"]["items"]) || flag(&s["repair"]) || flag(&s["failure_evidence"]) {
             ("review", "rule", "목표 또는 이전 실패 확인")
-        } else if found(ALONE, text) {
+        } else if wish(text) == Wish::Alone {
             ("single", "user", "단독 처리 요청")
-        } else if found(REVIEW, text)
+        } else if wish(text) == Wish::Review
             || scope::second_reader(text)
             || scope::assess(s, false).0 == Scope::Split
         {

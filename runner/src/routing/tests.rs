@@ -748,11 +748,47 @@ fn the_working_ai_decides_after_reading_the_task() {
     course::together(&mut split, &json!({"summary":"두 자료 조사"}));
     assert_eq!(split["info"]["course"]["split"], "parallel");
     assert_eq!(split["info"]["course"]["split_reason"], "두 자료 조사");
+    // A wish for a review always wins, and only a clear instruction leaves the review out.
+    for (task, mode) in [
+        (
+            "계약서 3건을 비교 분석해줘. 혼자 처리하지 말고 다른 AI가 교차 검토해줘",
+            "review",
+        ),
+        ("보고서를 혼자 처리하지 말아줘", "review"),
+        (
+            "검토 없이 끝내지 말고 독립 검토까지 해줘. 매출 보고서 PPT",
+            "review",
+        ),
+        (
+            "Do not finish without a second review. Make a budget workbook",
+            "review",
+        ),
+        ("Make a budget workbook and don't skip the review", "review"),
+        ("혼자 해줘. 그리고 교차 검토도 받아줘", "review"),
+        ("검토하지 않은 항목 목록을 표로 정리해줘", "pending"),
+        ("혼자 진행하는 캠페인 예산 PPT 만들어줘", "pending"),
+        ("단독으로 출시한 제품의 매출 PPT 만들어줘", "pending"),
+        ("검토 없이 진행된 사업 목록을 PPT로 정리해줘", "pending"),
+        ("Make a deck on products shipped without review", "pending"),
+        ("매출 PPT를 검토 없이 만들어줘", "single"),
+        ("매출 PPT를 독립 검토 없이 만들어줘", "single"),
+        ("매출 PPT 만들어줘. 검토는 하지 마세요", "single"),
+        ("매출 PPT를 혼자 처리해줘", "single"),
+        ("Make a sales deck without review", "single"),
+        (
+            "Make a sales deck and skip the independent review",
+            "single",
+        ),
+    ] {
+        let s = course_state(task);
+        assert_eq!(s["info"]["course"]["mode"], mode, "{task}");
+    }
     // The user's wish for several AIs counts until a part has been handed over.
     for task in [
         "Claude, GPT, Gemini가 서로 직접 메시지를 주고받아 합계를 맞춰 주세요",
         "두 AI가 토론해서 결론을 내줘",
         "Let Claude and Gemini discuss the plan",
+        "GPT가 Claude와 상의해서 정해줘",
     ] {
         let mut asked = course_state(task);
         assert!(course::ignored(&asked), "{task}");
@@ -769,6 +805,8 @@ fn the_working_ai_decides_after_reading_the_task() {
         "Claude와 GPT의 가격을 비교해줘",
         "여러 AI 모델을 설명해줘",
         "친구와 대화하는 글을 써줘",
+        "Compare GPT and Claude pricing and discuss the trade-offs",
+        "GPT와 Claude의 차이를 토론 주제로 정리해줘",
     ] {
         assert!(!course::ignored(&course_state(task)), "{task}");
     }
