@@ -65,12 +65,46 @@ impl Drop for Group {
     }
 }
 
+fn codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".codex")))
+}
+
+/// Codex's own list of models, changed so that no built-in tool is offered. The list decides
+/// which tools a model gets, and no other setting can remove the code tool. None when the list
+/// is missing, old or does not know the model. The call then keeps the tools of Codex.
+fn toolless(home: &Path, model: &str) -> Option<Value> {
+    let path = home.join("models_cache.json");
+    let meta = fs::metadata(&path).ok()?;
+    let age = meta.modified().ok()?.elapsed().unwrap_or_default();
+    if meta.len() > 8 << 20 || age > Duration::from_secs(14 * 86400) {
+        return None;
+    }
+    let list: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let mut models = list["models"].as_array().filter(|m| !m.is_empty())?.clone();
+    if model != "default" && !models.iter().any(|m| m["slug"] == model) {
+        return None;
+    }
+    for model in &mut models {
+        let model = model.as_object_mut()?;
+        for (key, value) in [
+            ("tool_mode", json!("direct")),
+            ("shell_type", json!("disabled")),
+            ("experimental_supported_tools", json!([])),
+            ("supports_search_tool", json!(false)),
+        ] {
+            model.insert(key.into(), value);
+        }
+        model.remove("apply_patch_tool_type");
+    }
+    Some(json!({"models":models}))
+}
+
 /// Tool servers that the user added to Codex for their own work.
 fn user_servers() -> Vec<String> {
-    let home = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".codex")));
-    home.and_then(|home| fs::read_to_string(home.join("config.toml")).ok())
+    codex_home()
+        .and_then(|home| fs::read_to_string(home.join("config.toml")).ok())
         .map(|text| crate::delegate::codex_servers(&text))
         .unwrap_or_default()
 }
@@ -327,11 +361,11 @@ pub struct Request<'a> {
     pub options: Options<'a>,
 }
 /// Replaces the general instructions of Codex when a call opens no feature. Those tell the model
-/// to finish the work with its own tools. Its models always see a code tool, which reaches
-/// nothing here, so they tried it first and then answered that they cannot create files.
+/// to finish the work with its own tools. It then looked for one and answered that it cannot
+/// create files.
 pub const CODEX_ROLE: &str = "You are the reasoning part of LidRelay, a program that runs tasks on the user's Mac. Each message says what you decide or write and in which form. Reply with exactly that form and nothing around it.
 The program reads your reply, carries out the action in it and sends you the result. Files, commands, web pages and connected services are reached only in this way. If the message lists actions, all of them are available to you, whatever tools or sandbox you see yourself.
-Your built-in tools, such as exec, wait and sleep, are connected to nothing in this conversation. Never call them, not even to test them. Do not mention them or their limits.
+If you see built-in tools such as exec, they are connected to nothing in this conversation. Never call them, not even to test them. Do not mention missing tools or a sandbox.
 Work carefully: follow the message in full, reason from the given material, separate facts from assumptions and never claim a check that no result shows.";
 
 /// Per-call features that a provider may support. The default uses none.
@@ -539,6 +573,33 @@ impl Request<'_> {
         receipt: &mut Value,
         keep: Option<String>,
     ) -> Result<Value, String> {
+        let models = (self.provider == "CODEX" && self.options.plain())
+            .then(|| toolless(&codex_home()?, self.model))
+            .flatten();
+        let Some(models) = models else {
+            return self.start(exe, job, receipt, keep, None, &mut false);
+        };
+        let mut opened = false;
+        let result = self.start(exe, job, receipt, keep.clone(), Some(&models), &mut opened);
+        match result {
+            // A version of Codex that refuses the changed list still works with its own one.
+            Err(e) if !opened && !matches!(e.as_str(), "quota" | "timeout") => {
+                crate::check(self.base, self.state)?;
+                self.start(exe, job, receipt, keep, None, &mut false)
+            }
+            result => result,
+        }
+    }
+
+    fn start(
+        &self,
+        exe: &Path,
+        job: &Path,
+        receipt: &mut Value,
+        keep: Option<String>,
+        models: Option<&Value>,
+        opened: &mut bool,
+    ) -> Result<Value, String> {
         let Self {
             base,
             state,
@@ -590,6 +651,11 @@ impl Request<'_> {
                     ] {
                         cmd.args(["-c", &format!("{name}=false")]);
                     }
+                }
+                if let Some(models) = models {
+                    let path = dir.join(".models.json");
+                    crate::atomic(&path, models).map_err(|e| e.to_string())?;
+                    cmd.args(["-c", &format!("model_catalog_json={}", json!(path))]);
                 }
                 let closed: Vec<_> = user_servers()
                     .iter()
@@ -799,6 +865,11 @@ impl Request<'_> {
                 decoder
                     .rpc(&e, &mut frame, model, effort, &parts, place, options)
                     .map_err(|e| classify(&e))?;
+                if !*opened && !decoder.thread().is_empty() {
+                    *opened = true;
+                    // Codex has read the list. Many steps would leave many copies.
+                    let _ = fs::remove_file(dir.join(".models.json"));
+                }
                 write_codex(stdin, &frame, base, state, deadline)?;
             }
             workspace.observe(&e)?;
@@ -1267,6 +1338,25 @@ for n in range(1,TURNS+1):
         assert_eq!(receipts[2]["cached"], 90);
         assert_eq!(receipts[2]["output"], 5);
         assert_eq!(receipts[2]["reported"], "m");
+    }
+
+    #[test]
+    fn a_model_list_without_tools_needs_a_known_model() {
+        let home = std::env::temp_dir().join(format!("lidrelay-models-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        assert!(toolless(&home, "m").is_none());
+        let list = json!({"etag":"x","models":[{"slug":"m","tool_mode":"code_mode_only","shell_type":"unified_exec",
+            "apply_patch_tool_type":"freeform","supports_search_tool":true,
+            "experimental_supported_tools":["clock"],"context_window":9}]});
+        fs::write(home.join("models_cache.json"), list.to_string()).unwrap();
+        let bare = json!({"models":[{"slug":"m","tool_mode":"direct","shell_type":"disabled",
+            "supports_search_tool":false,"experimental_supported_tools":[],"context_window":9}]});
+        assert_eq!(toolless(&home, "m"), Some(bare.clone()));
+        assert_eq!(toolless(&home, "default"), Some(bare));
+        assert!(toolless(&home, "new").is_none());
+        fs::write(home.join("models_cache.json"), "{").unwrap();
+        assert!(toolless(&home, "m").is_none());
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -174,6 +174,9 @@ impl Drop for Preview {
     }
 }
 
+/// Codex can write remarks before its reply. More than this is not a remark any more.
+const REMARKS: usize = 20_000;
+
 /// A reply that only repeats itself for this many bytes will not end by itself.
 const ENDLESS: usize = 6000;
 
@@ -190,6 +193,7 @@ pub struct Decoder {
     pub done: Option<String>,
     pub failure: Option<String>,
     tail: String,
+    remarks: usize,
 }
 impl Decoder {
     pub fn begin(&mut self, out: &mut impl Write) -> io::Result<()> {
@@ -294,6 +298,12 @@ impl Decoder {
     }
     pub fn feed<'a>(&mut self, provider: &str, e: &'a Value) -> Option<(&'a str, bool)> {
         let part = self.read(provider, e);
+        if part.is_none() && provider == "CODEX" && e["method"] == "item/agentMessage/delta" {
+            self.remarks += e["params"]["delta"].as_str().map_or(0, str::len);
+            if self.remarks > REMARKS {
+                self.failure = Some("Endless remarks".into());
+            }
+        }
         if let Some((delta, reset)) = part {
             if reset {
                 self.tail.clear();
@@ -619,6 +629,17 @@ mod tests {
         let block: String = (0..150).map(|n| format!("{n} 확인, ")).collect();
         assert!(block.len() > 1500 && block.len() < 2000, "{}", block.len());
         assert!(feed(&mut (0..20).map(|_| block.clone())).is_some());
+        // Remarks are not shown, so nobody would notice that they never end.
+        let mut d = Decoder::default();
+        let remark = json!({"method":"item/agentMessage/delta","params":{"delta":"생각 중 "}});
+        for _ in 0..500 {
+            d.feed("CODEX", &remark);
+        }
+        assert!(d.failure.is_none());
+        for _ in 0..3000 {
+            d.feed("CODEX", &remark);
+        }
+        assert!(d.failure.is_some());
         // Long tables, code and separators are normal replies.
         assert!(feed(&mut (0..9000).map(|n| format!("row {n},42\n"))).is_none());
         assert!(feed(&mut (0..90).map(|n| format!("{}\n{n}\n", "-".repeat(900)))).is_none());

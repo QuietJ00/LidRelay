@@ -122,6 +122,15 @@ if name=='codex':
         sys.exit(0)
     if start['method']!='thread/start':sys.exit(2)
     assert start['params']['model']=='gpt-test'
+    listed=next((a.split('=',1)[1] for a in sys.argv if a.startswith('model_catalog_json=')),None)
+    if (root/'scenario').read_text() in ('solo-gpt','solo-code') and not (root/'refused').exists():
+        offered=json.loads(Path(json.loads(listed)).read_text())['models']
+        assert offered==[{'slug':'gpt-test','tool_mode':'direct','shell_type':'disabled','experimental_supported_tools':[],'supports_search_tool':False}],offered
+        if (root/'scenario').read_text()=='solo-code':
+            # Another version of Codex may refuse the changed list. The call then goes on without it.
+            (root/'refused').touch()
+            sys.exit(1)
+    else: assert listed is None
     # Without open features the model must not look for tools of its own.
     talks=any('lidrelay_peers' in a for a in sys.argv)
     assert ('Never call them' in (start['params'].get('baseInstructions') or ''))==(not talks)==('skills.include_instructions=false' in sys.argv)
@@ -298,6 +307,9 @@ def test(home,edition,scenario):
     if scenario in ('slides','slides-single','delegate','parallel','exchange'):
         # The fake Antigravity cannot open the preview, so Claude reviews.
         models['economy']['providers']=['ANTIGRAVITY','ANTIGRAVITY','CLAUDE','ANTIGRAVITY']
+    if scenario in ('solo-gpt','solo-code'):
+        (home/'.codex').mkdir()
+        (home/'.codex/models_cache.json').write_text('{"models":[{"slug":"gpt-test","tool_mode":"code_mode_only","apply_patch_tool_type":"freeform"}]}')
     if scenario=='exchange':
         (home/'.codex').mkdir()
         (home/'.codex/config.toml').write_text('[mcp_servers.own]\ncommand = "/bin/echo"\n')
