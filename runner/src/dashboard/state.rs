@@ -196,6 +196,13 @@ pub(super) fn phase(s: &Value, library: bool) -> Option<&str> {
             s["info"]["phase"].as_str().unwrap_or("작업 준비")
         });
     }
+    if truth(&s["pending"]) {
+        return Some(match string(&s["pending"]["action"]["tool"]) {
+            "homebrew" => "설치 승인 대기",
+            "shell" => "실행 승인 대기",
+            _ => "외부 요청 확인",
+        });
+    }
     if truth(&s["checking"]) {
         return Some(if library { "검증" } else { "테스트" });
     }
@@ -567,7 +574,7 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
         "elapsed":elapsed(&i["started_utc"],&i["finished_utc"]),
         "started":run_time(&i["started_utc"])?.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string(),
         "reason":reasons(&s,st),"verification":verification,
-        "review":if i["review_mode"] == "direct" {"자동 · 단일 응답"} else if i["review_mode"] == "solo" {"단독"} else {match i["independent_review"].as_bool(){Some(true)=>"완료",Some(false)=>"미완료",None=>"판정 전"}},
+        "review":if i["review_mode"] == "direct" {"자동 · 단일 응답"} else if i["review_mode"] == "solo" {"단독"} else if i["review_mode"] == "none" {"생략 · 변경 없음"} else {match i["independent_review"].as_bool(){Some(true)=>"완료",Some(false)=>"미완료",None=>"판정 전"}},
         "tokens":crate::meter::total(i),"matches":i["matches"],"stages":stages,"result":validate_dir(&path).unwrap_or(false).then_some(path),"wake":wake}),
     )
 }

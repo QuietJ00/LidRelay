@@ -1,5 +1,6 @@
 mod capabilities;
 mod codex_update;
+mod connectors;
 pub(crate) mod models;
 mod packages;
 mod process;

@@ -38,6 +38,8 @@ struct CatalogReply: Decodable {
     let servers: [Server]
     let teamModes: [String: String]?
     let browserReady: Bool
+    var serverEditing: Bool? = nil
+    var webServers: Bool? = nil
 
     func policy(_ scope: String) -> SkillPolicy {
         var value = policies[scope] ?? policies[""] ?? SkillPolicy()
@@ -316,6 +318,7 @@ private struct SkillEditor: View {
     @PanelState private var inherit = false
     @PanelState private var busy = false
     @PanelState private var message = ""
+    @PanelState private var adding = false
     private let providers = ["CLAUDE": "Claude Code", "CODEX": "Codex", "ANTIGRAVITY": "Antigravity", "SHARED": "공용"]
 
     private var dirty: Bool {
@@ -354,6 +357,32 @@ private struct SkillEditor: View {
                 message = "가져왔습니다. 사용할 스킬을 켜세요."
             }
         } catch { message = error.localizedDescription }
+    }
+
+    private func change(_ request: [String: Any]) async throws {
+        var payload = request
+        payload["revision"] = catalog?.revision ?? ""
+        let snapshot = try await CatalogReply.read(JSONSerialization.data(withJSONObject: payload))
+        CatalogReply.recent = (Date(), snapshot)
+        catalog = snapshot
+        restore()
+    }
+
+    private func remove(_ server: CatalogReply.Server) {
+        let alert = NSAlert()
+        alert.messageText = String(format: tr("‘%@’ 연결을 제거할까요?"), server.name)
+        alert.informativeText = tr("모든 프로젝트에서 사용할 수 없게 됩니다. 서비스 로그인과 프로그램은 지우지 않습니다.")
+        alert.addButton(withTitle: tr("취소"))
+        alert.addButton(withTitle: tr("제거")).hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await change(["action": "mcpRemove", "name": server.name])
+                message = "제거했습니다."
+            } catch { message = error.localizedDescription }
+        }
     }
 
     private func loadFile() {
@@ -443,9 +472,17 @@ private struct SkillEditor: View {
                         .controlSize(.small).disabled(catalog?.browserReady != true)
                 }.help("HTML 또는 공개 웹페이지의 클릭, 입력, 화면 캡처를 확인합니다. 추가 네트워크 요청은 차단합니다.")
                 Divider()
-                Text("MCP 연결").fontWeight(.medium)
+                HStack {
+                    Text("MCP 연결").fontWeight(.medium)
+                    Spacer()
+                    if catalog?.serverEditing == true {
+                        Button { adding = true } label: { Label("추가", systemImage: "plus") }
+                            .disabled(dirty).named("MCP 연결 추가")
+                    }
+                }
                 if catalog?.servers.isEmpty != false {
-                    Text("실행기의 mcp-servers.json에 등록한 도구가 여기에 표시됩니다.")
+                    Text(catalog?.serverEditing == true ? "Figma, Notion 같은 서비스나 직접 만든 도구를 연결합니다."
+                         : "실행기의 mcp-servers.json에 등록한 도구가 여기에 표시됩니다.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(catalog?.servers ?? []) { server in
@@ -455,6 +492,10 @@ private struct SkillEditor: View {
                             Text(verbatim: server.tools.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if catalog?.serverEditing == true {
+                            Button { remove(server) } label: { Image(systemName: "trash") }
+                                .buttonStyle(.plain).foregroundStyle(.secondary).disabled(dirty).named("연결 제거")
+                        }
                         toggle(\.servers, server.id).accessibilityLabel(server.name)
                     }
                 }
@@ -503,5 +544,169 @@ private struct SkillEditor: View {
         .onChange(of: value) { _, _ in if dirty { message = "" } }
         .onChange(of: scope) { _, _ in restore() }
         .task { if catalog == nil { await sync() } }
+        .sheet(isPresented: $adding) {
+            ServerForm(web: catalog?.webServers == true, cancel: { adding = false }) { request in
+                try await change(request)
+                let name = request["name"] as? String
+                guard catalog?.servers.contains(where: { $0.name == name }) == true else {
+                    throw NSError(domain: "Skills", code: 2, userInfo: [NSLocalizedDescriptionKey: tr("추가되지 않았습니다. 다시 불러와 확인하세요.")])
+                }
+                adding = false
+                message = "추가했습니다. 스위치를 켜고 저장하세요."
+            }
+        }
+    }
+}
+
+/// One MCP server. The execution Mac checks every value again.
+struct ServerForm: View {
+    struct Tool: Decodable { let name: String, readOnly: Bool }
+    private struct Found: Decodable { let tools: [Tool] }
+    let web: Bool
+    let cancel: () -> Void
+    let add: ([String: Any]) async throws -> Void
+    @PanelState private var isWeb: Bool
+    @PanelState private var name = ""
+    @PanelState private var address = ""
+    @PanelState private var arguments = ""
+    @PanelState private var tools = ""
+    @PanelState private var found: [Tool]
+    @PanelState private var busy = false
+    @PanelState private var issue: String
+
+    init(web: Bool, found: [Tool] = [], issue: String = "", cancel: @escaping () -> Void, add: @escaping ([String: Any]) async throws -> Void) {
+        self.web = web
+        self.cancel = cancel
+        self.add = add
+        _isWeb = PanelState(wrappedValue: web)
+        _found = PanelState(wrappedValue: found)
+        _issue = PanelState(wrappedValue: issue)
+        _tools = PanelState(wrappedValue: found.filter(\.readOnly).map(\.name).joined(separator: ", "))
+    }
+
+    private var chosen: [String] { Self.names(tools) }
+
+    static func names(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init).filter { seen.insert($0).inserted }
+    }
+
+    static func request(web: Bool, address: String, arguments: String) -> [String: Any] {
+        let place = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if web { return ["url": place] }
+        return ["command": place, "args": arguments.split(whereSeparator: \.isNewline).map(String.init)]
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        issue = ""
+        Task {
+            defer { busy = false }
+            do { try await work() } catch { issue = error.localizedDescription }
+        }
+    }
+
+    private func resetDiscovery() {
+        found = []
+        tools = ""
+        issue = ""
+    }
+
+    private func discover() {
+        var payload = Self.request(web: isWeb, address: address, arguments: arguments)
+        payload["action"] = "mcpTools"
+        run {
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            let (data, problem) = await Task.detached { fetch("capabilities", body: body) }.value
+            guard let data, let reply = try? JSONDecoder().decode(Found.self, from: data) else {
+                let error = data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }?["error"]
+                throw NSError(domain: "Skills", code: 3, userInfo: [NSLocalizedDescriptionKey: tr(error ?? problem ?? "실행기 버전과 연결을 확인하세요.")])
+            }
+            found = reply.tools
+            tools = reply.tools.filter(\.readOnly).map(\.name).joined(separator: ", ")
+        }
+    }
+
+    private func pick(_ tool: Tool) -> Binding<Bool> {
+        Binding(get: { chosen.contains(tool.name) }, set: { on in
+            var list = chosen.filter { $0 != tool.name }
+            if on { list.append(tool.name) }
+            tools = list.joined(separator: ", ")
+        })
+    }
+
+    private func field<V: View>(_ title: LocalizedStringKey, @ViewBuilder _ input: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            input()
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("MCP 연결 추가").font(.headline)
+            Picker("연결 방식", selection: $isWeb) {
+                Text("웹 주소").tag(true)
+                Text("실행 파일").tag(false)
+            }.labelsHidden().pickerStyle(.segmented).onChange(of: isWeb) { _, _ in resetDiscovery() }
+                .onChange(of: address) { _, _ in resetDiscovery() }
+                .onChange(of: arguments) { _, _ in resetDiscovery() }
+            if isWeb && !web {
+                Text("웹 주소로 연결하려면 실행 Mac에서 setup-tools.sh의 mcp 설치를 먼저 실행하세요.")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            field("이름") { TextField("이름", text: $name, prompt: Text(verbatim: "notion")) }
+            field(isWeb ? "주소" : "실행 파일 경로") { TextField(isWeb ? "주소" : "실행 파일 경로", text: $address,
+                      prompt: Text(verbatim: isWeb ? "https://mcp.example.com/mcp" : "/opt/homebrew/bin/example-mcp")) }
+            if !isWeb {
+                field("인수 (한 줄에 하나)") {
+                    TextField("인수 (한 줄에 하나)", text: $arguments, prompt: Text(verbatim: "--stdio"), axis: .vertical).lineLimit(2...4)
+                }
+            }
+            field("사용할 도구 (쉼표로 구분)") {
+                HStack {
+                    TextField("사용할 도구 (쉼표로 구분)", text: $tools, prompt: Text(verbatim: "search, fetch"))
+                    Button("도구 불러오기", action: discover)
+                        .disabled(address.isEmpty || (isWeb && !web)).help("서버를 한 번 실행해 도구 이름만 읽습니다.")
+                }
+            }
+            if !found.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(found, id: \.name) { tool in
+                            HStack {
+                                Toggle(isOn: pick(tool)) { Text(verbatim: tool.name).lineLimit(1) }.toggleStyle(.checkbox)
+                                Spacer(minLength: 4)
+                                Text(tool.readOnly ? "읽기 전용" : "변경 가능").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }.padding(.trailing, 12)
+                }.frame(height: 104)
+            }
+            Text("실행 Mac에서 내 계정 권한으로 실행됩니다. 신뢰하는 서버만 추가하고 암호나 토큰은 입력하지 마세요.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !issue.isEmpty {
+                Text(verbatim: issue).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if busy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("취소", action: cancel).keyboardShortcut(.cancelAction)
+                    #if ENVIRONMENT_CONTRACT
+                    .measureControl("cancel")
+                    #endif
+                Button("추가") {
+                    var payload = Self.request(web: isWeb, address: address, arguments: arguments)
+                    payload["action"] = "mcpAdd"
+                    payload["name"] = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    payload["tools"] = chosen
+                    run { try await add(payload) }
+                }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || address.isEmpty || chosen.isEmpty || (isWeb && !web))
+                    #if ENVIRONMENT_CONTRACT
+                    .measureControl("add")
+                    #endif
+            }
+        }.textFieldStyle(.roundedBorder).disabled(busy).padding(20).frame(width: 460)
     }
 }

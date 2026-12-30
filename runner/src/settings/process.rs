@@ -29,6 +29,14 @@ pub(super) fn host(s: &Settings, name: &str) -> Option<PathBuf> {
         .find_map(|p| trusted(&p.join(name)))
 }
 
+/// The same search order as `host`, but keeps a link that a package manager updates.
+pub(super) fn locate(s: &Settings, name: &str) -> Option<PathBuf> {
+    std::iter::once(s.home.join(".local/bin"))
+        .chain(PATH.split(':').map(PathBuf::from))
+        .map(|p| p.join(name))
+        .find(|p| trusted(p).is_some())
+}
+
 pub(super) fn command(s: &Settings, executable: &Path, dir: &Path) -> Command {
     let mut cmd = Command::new(executable);
     cmd.current_dir(dir)

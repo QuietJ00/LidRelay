@@ -33,7 +33,9 @@ cd ~/.local/share/lidrelay
 ./mcp-runtime/node_modules/.bin/mcp-remote-client https://mcp.notion.com/mcp
 ```
 
-Other trusted stdio servers can be registered in `mcp-servers.json` in that same directory (owner only, mode 600). Use `{"mcpServers":{"example":{"command":"/absolute/path/to/server","args":[],"tools":["lookup"]}}}`. Each invocation starts the configured executable as your account outside the project sandbox. Review the executable and arguments, keep credentials out of this file and use the connector's own login. Only named tools and filtered tool discovery are exposed. MCP always requires a separate approval, including in Turbo. Results are bounded text or structured data, and may be sent to the AI. Configuration changes require re-enabling. Access to external data depends on your account.
+To add another server, open **Skills and tools → Tools → Add** and enter a web address or a program on the execution Mac. **Load tools** starts the server once, reads the tool names and selects the ones the server marks as read-only. The mark comes from the server, so check it. Added servers stay off until you turn on the switch and save. Web addresses need the MCP install above. **Remove** also turns the server off in every project.
+
+Servers can also be registered by hand in `mcp-servers.json` in that same directory (owner only, mode 600). Use `{"mcpServers":{"example":{"command":"/absolute/path/to/server","args":[],"tools":["lookup"]}}}`. Each invocation starts the configured executable as your account outside the project sandbox. Review the executable and arguments, keep credentials out of this file and use the connector's own login. Only named tools and filtered tool discovery are exposed. MCP always requires a separate approval, including in Turbo. Results are bounded text or structured data, and may be sent to the AI. Configuration changes require re-enabling. Access to external data depends on your account.
 
 ## 한국어
 
@@ -47,4 +49,5 @@ Other trusted stdio servers can be registered in `mcp-servers.json` in that same
 **17.0** · 실행 Mac에서 `bash setup.sh remote` 또는 `bash setup.sh local`로 실행기를 업데이트하세요. 브라우저 검사 중 작업 과정 패널에서 잠긴 Mac의 독립 탭을 볼 수 있습니다. ‘직접 제어’로 클릭·스크롤하고 ‘AI 재개’로 돌려주세요. 창을 닫아도 자동 검사는 계속됩니다. 직접 제어 중 연결이 끊기면 명시적으로 제어를 반환하거나 60초의 세션 한도에 도달할 때까지 입력이 멈춥니다. 중지 버튼은 웹 조작을 종료합니다. 클릭·입력이 있는 계획은 터보에서도 5분 안에 한 번 승인해야 합니다. 암호 입력 화면에서는 검사를 중단합니다. 비밀정보를 입력하지 마세요.
 
 - **도구**는 위 설치 명령 중 원하는 기능만 실행 Mac에서 준비한 후 켭니다. 격리 브라우저는 HTML이나 공개 HTTPS 페이지 한 건의 입력·클릭·화면 캡처를 지원합니다. 로그인, 추가 통신과 외부 리소스는 차단됩니다. 결과 파일로 screenshot.png를 요청하세요. 기존 작업 폴더 명령과 테스트, GitHub CLI 연동은 별도로 유지됩니다.
+- MCP 서버는 **스킬 및 도구 → 도구 → 추가**에서 웹 주소나 실행 Mac의 실행 파일로 추가합니다. **도구 불러오기**는 서버를 한 번 실행해 이름만 읽고, 서버가 읽기 전용으로 표시한 도구를 미리 선택합니다. 이 표시는 서버가 제공하므로 직접 확인하세요. 추가한 뒤 스위치를 켜고 저장해야 사용됩니다. 웹 주소는 위의 mcp 설치가 필요합니다. 제거하면 모든 프로젝트에서 꺼집니다.
 - Figma·Notion은 위 로그인 명령 중 필요한 것만 실행 Mac의 데스크톱 터미널에서 실행하세요. 등록 후에도 로그인과 설정 활성화가 필요합니다. 로컬판 경로는 `~/.local/share/lidrelay-local`입니다. MCP 서버는 사용자 계정 권한으로 실행되므로 신뢰하는 실행 파일과 도구만 등록하세요. 결과가 AI에 전달되며 Turbo에서도 호출할 때마다 승인을 받습니다.

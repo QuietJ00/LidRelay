@@ -21,6 +21,7 @@ pub(crate) fn patched_slide(files: &Value, answer: &Value) -> Option<Value> {
     Some(doc)
 }
 pub(crate) use document::{slide_preview, working_folder};
+mod lean;
 mod phase;
 mod platform;
 pub(crate) use platform::{
@@ -82,6 +83,13 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
     validate_files(&file_map(&s["files"])?)?;
     validate_files(&file_map(&s["original"])?)?;
     document::validate_options(s)?;
+    lean::begin(s);
+    if lean::active(s) && s["authorized"].is_object() {
+        lean::approved(base, &job, s)?;
+        if !s["pending"].is_null() || yes(&s["finished"]) {
+            return Ok(());
+        }
+    }
     while let Some(index) = s["next"].as_u64().filter(|index| *index < 4) {
         crate::check(base, s)?;
         if let Some(reason) = cycle::mission_limit(s) {
@@ -101,6 +109,22 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
             s["next"] = json!(2);
             s["audit_pending"] = json!(true);
             s["verified_once"] = json!(false);
+            crate::save(base, s)?;
+            continue;
+        }
+        let lean = lean::active(s);
+        if lean && index == 2 && lean::changed(s).is_empty() && !yes(&s["verified_once"]) {
+            s["info"]["verification"] = json!("not run: no file changes");
+            cycle::remember(s);
+            s["verified_once"] = json!(true);
+        }
+        if lean && index == 2 && !lean::reviewable(s) {
+            lean::skip_review(s);
+            crate::save(base, s)?;
+            continue;
+        }
+        if lean && index == 3 {
+            lean::settle(s)?;
             crate::save(base, s)?;
             continue;
         }
@@ -207,6 +231,9 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
         && visual_delivered
     {
         "verified"
+    } else if next["info"]["review_mode"] == "none" && yes(&next["approved"]) {
+        next["info"]["delivery"] = json!("answer");
+        "agent_done"
     } else {
         "review_required"
     };

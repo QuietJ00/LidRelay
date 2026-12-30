@@ -1,4 +1,4 @@
-use super::{models::PROVIDERS, storage, Result, Settings};
+use super::{connectors, models::PROVIDERS, storage, Result, Settings};
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -14,7 +14,7 @@ const CONFIG_LIMIT: usize = 524288;
 const PREF_ERROR: &str = "설정 파일을 확인하세요.";
 const TEAM_ERROR: &str = "AI 협업 설정 오류";
 const CONFLICT: &str = "설정이 변경되었습니다. 다시 불러오세요.";
-static NAME: LazyLock<Regex> =
+pub(super) static NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z").unwrap());
 static HASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A[a-f0-9]{64}\z").unwrap());
 use crate::rules::SECRET;
@@ -286,7 +286,7 @@ struct Server {
 
 // Older settings hash the compact JSON in file order. Stream the object fields
 // so existing selections survive the migration even when fields are reordered.
-fn fields(mut raw: &str) -> Option<Vec<(String, &str)>> {
+pub(super) fn fields(mut raw: &str) -> Option<Vec<(String, &str)>> {
     raw = raw.trim_start().strip_prefix('{')?.trim_start();
     let mut fields = Vec::new();
     while !raw.starts_with('}') {
@@ -469,6 +469,10 @@ pub(super) fn api(s: &Settings, req: &Value) -> Result<Value> {
     if !req.is_object() {
         return Err("잘못된 요청".into());
     }
+    // A server can take seconds to answer. Never hold the settings lock for that.
+    if req["action"] == "mcpTools" {
+        return connectors::tools(s, req);
+    }
     let _guard =
         storage::lock(&s.base.join("capabilities.lock"), libc::LOCK_EX).map_err(|_| PREF_ERROR)?;
     let mut all = policies(s)?;
@@ -477,10 +481,10 @@ pub(super) fn api(s: &Settings, req: &Value) -> Result<Value> {
     let folders = folders(&s.projects()?);
     let scoped = |scope: &str| scope.is_empty() || folders.iter().any(|f| f["id"] == scope);
     let mut skills = inventory(s);
-    let servers = servers(s);
-    let display: Vec<_> = servers.iter().map(|s| s.display.clone()).collect();
+    let mut servers = servers(s);
+    let mut display: Vec<_> = servers.iter().map(|s| s.display.clone()).collect();
     let action = req["action"].as_str().unwrap_or("");
-    if matches!(action, "teams" | "import" | "save")
+    if matches!(action, "teams" | "import" | "save" | "mcpAdd" | "mcpRemove")
         && req["revision"] != revision(&all, &current, &skills, &display)
     {
         return Err(CONFLICT.into());
@@ -544,7 +548,27 @@ pub(super) fn api(s: &Settings, req: &Value) -> Result<Value> {
             save(&s.base.join("capabilities.json"), &all)?;
             current = modes(s, &all)?;
         }
+        "mcpAdd" => connectors::add(s, req)?,
+        "mcpRemove" => {
+            let name = req["name"].as_str().ok_or(PREF_ERROR)?;
+            // Without this, adding the same server again would switch it on by itself.
+            if let Some(old) = servers.iter().find(|v| v.display["name"] == name) {
+                for policy in all.as_object_mut().unwrap().values_mut() {
+                    if let Some(ids) = policy["servers"].as_array_mut() {
+                        ids.retain(|id| id != &old.id);
+                    }
+                }
+                if s.base.join("capabilities.json").exists() {
+                    save(&s.base.join("capabilities.json"), &all)?;
+                }
+            }
+            connectors::remove(s, name)?;
+        }
         _ => {}
+    }
+    if matches!(action, "mcpAdd" | "mcpRemove") {
+        servers = self::servers(s);
+        display = servers.iter().map(|s| s.display.clone()).collect();
     }
     let rev = revision(&all, &current, &skills, &display);
     let skills: Vec<_> = skills
@@ -553,7 +577,7 @@ pub(super) fn api(s: &Settings, req: &Value) -> Result<Value> {
         .collect();
     Ok(
         json!({"revision":rev,"teamModes":current,"adaptiveTeams":true,"policies":all,"folders":folders,
-        "skills":skills,"servers":display,"browserReady":storage::executable(&s.base.join("browser-runtime/bin/python"))}),
+        "skills":skills,"servers":display,"serverEditing":true,"webServers":connectors::bridge(s).is_some(),"browserReady":storage::executable(&s.base.join("browser-runtime/bin/python"))}),
     )
 }
 

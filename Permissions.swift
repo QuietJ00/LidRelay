@@ -22,6 +22,7 @@ enum PermissionMode: String, CaseIterable, Codable {
         alert.messageText = tr("이 작업에서 Turbo를 사용할까요?")
         alert.informativeText =
             String(format: tr("작업이 끝날 때까지 웹 조회와 GitHub 요청을 모두 자동 허용합니다. %@ 로그인 계정으로 저장소 생성, 파일 변경, 외부 전송이 이루어질 수 있습니다. 신뢰하는 작업에만 사용하세요."), tr(Endpoint.hostLabel))
+            + " " + tr("코드 작업의 프로젝트 명령도 네트워크가 차단된 격리 환경에서 승인 없이 실행합니다.")
         alert.addButton(withTitle: tr("취소"))
         alert.addButton(withTitle: tr("Turbo 허용")).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
@@ -63,6 +64,7 @@ struct RequestSummary {
     var fields: [String] = []
     var onceOnly = false
     var isInstall = false
+    var isCommand = false
     init(_ raw: String) {
         let data = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] ?? [:]
         let method = data["method"] as? String ?? ""
@@ -80,6 +82,19 @@ struct RequestSummary {
             isRead = false
             onceOnly = true
             canAuto = false
+        } else if data["tool"] as? String == "shell" {
+            title = tr("프로젝트 명령을 실행할까요?")
+            target = data["summary"] as? String ?? ""
+            context = tr("격리 환경 · 네트워크 차단 · 이 작업의 다음 명령도 허용")
+            fields = [data["command"] as? String ?? ""]
+            if let seconds = data["seconds"] as? Int {
+                fields.append(String(format: tr("최대 %d초"), seconds))
+            }
+            fields.append(tr("저장 위치: 이 작업의 결과 폴더"))
+            isRead = false
+            onceOnly = true
+            canAuto = false
+            isCommand = true
         } else if data["tool"] as? String == "mcp" {
             title = tr("외부 도구를 실행할까요?")
             target = [data["server"], data["name"]].compactMap { $0 as? String }.joined(separator: " · ")
@@ -180,7 +195,7 @@ struct PermissionCard: View {
         let install = summary.isInstall
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 9) {
-                Image(systemName: summary.isRead ? "doc.text.magnifyingglass" : "arrow.up.right.square")
+                Image(systemName: summary.isCommand ? "terminal" : summary.isRead ? "doc.text.magnifyingglass" : "arrow.up.right.square")
                     .foregroundStyle(summary.isRead ? Color.secondary : Color.orange)
                 Text(summary.title).font(.system(size: 14, weight: .semibold)).fixedSize(
                     horizontal: false, vertical: true)
@@ -215,7 +230,10 @@ struct PermissionCard: View {
             Divider()
             HStack(spacing: 10) {
                 Button("거절") { decide(false) }.buttonStyle(.plain).foregroundStyle(.secondary).help(
-                    "요청을 거절하고 작업을 종료합니다.")
+                    Text(tr(summary.isCommand ? "실행하지 않고 작업을 마무리합니다." : "요청을 거절하고 작업을 종료합니다.")))
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("deny")
+                #endif
                 Spacer(minLength: 2)
                 if !summary.onceOnly {
                 Menu {
@@ -232,7 +250,10 @@ struct PermissionCard: View {
                     }
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 }
-                Button(install ? tr("설치 후 계속") : tr("한 번 허용")) { decide(true) }.buttonStyle(.borderedProminent)
+                Button(install ? tr("설치 후 계속") : tr(summary.isCommand ? "실행 허용" : "한 번 허용")) { decide(true) }.buttonStyle(.borderedProminent)
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("allow")
+                #endif
             }.font(.system(size: 12, weight: .medium)).controlSize(.regular).disabled(sending)
         }.padding(15).frame(maxWidth: 530, alignment: .leading)
             .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))

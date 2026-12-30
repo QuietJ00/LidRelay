@@ -161,6 +161,25 @@ extension View {
                                        files: 0, listing: listing, retry: {}, cancel: {}, send: { _ in })
             _ = render("compare-pick-\(name)", picker, width: 460, height: 360, keys: [])
         }
+        // One approval covers the commands of a job, so the card shows the whole first command.
+        let command = "python - <<'PY'\nfrom demo import evaluate\nprint('RMSE before and after with a long line that wraps', evaluate())\nPY\npython -m unittest -v"
+        let raw = try! JSONSerialization.data(withJSONObject: ["tool": "shell", "command": command, "seconds": 120, "summary": long])
+        let summary = RequestSummary(String(decoding: raw, as: UTF8.self))
+        precondition(summary.isCommand && summary.onceOnly && !summary.canAuto && !summary.isRead && summary.fields.first == command)
+        for width in [340, 530] {
+            let card = PermissionCard(id: "r", request: PendingRequest(description: String(decoding: raw, as: UTF8.self), nonce: "n"), completed: {})
+            let row = render("approval-\(width)", card.frame(width: CGFloat(width)), width: CGFloat(width), height: 420, keys: ["deny", "allow"])
+            precondition(abs(row["deny"]!.midY - row["allow"]!.midY) <= 1)
+        }
+        precondition(ServerForm.names("read, look read\n write,") == ["read", "look", "write"])
+        precondition(ServerForm.request(web: true, address: " https://a.example/mcp ", arguments: "--x")["args"] == nil)
+        precondition(ServerForm.request(web: false, address: "/bin/a", arguments: "--x\n\n--name=a b")["args"] as? [String] == ["--x", "--name=a b"])
+        let offered = (1...6).map { ServerForm.Tool(name: "example-tool-with-a-long-name-\($0)", readOnly: $0 < 4) }
+        for (name, web, tools, issue) in [("web", true, offered, ""), ("program", false, [], tr("서버에서 도구 목록을 받지 못했습니다. 실행 Mac에서 로그인했는지 확인하거나 도구 이름을 직접 입력하세요."))] {
+            let form = ServerForm(web: web, found: tools, issue: issue, cancel: {}, add: { _ in })
+            let row = render("mcp-\(name)", form, width: 460, height: 480, keys: ["cancel", "add"])
+            precondition(abs(row["cancel"]!.midY - row["add"]!.midY) <= 1)
+        }
         let answers = zip(solo, ["A plain first answer that wraps over several lines in a narrow column.", "", ""]).enumerated().map { i, pair in
             CompareColumns.Column(entry: .init(id: "\(i)", solo: pair.0, run: i == 2 ? nil : "r\(i)", issue: i == 2 ? "접수 상태를 확인하세요." : nil),
                 job: i == 2 ? nil : Conversation(id: "r\(i)", thread: "r\(i)", folder: "", title: long, status: i == 0 ? "agent_done" : "running",
