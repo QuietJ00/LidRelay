@@ -142,7 +142,12 @@ pub(crate) fn wish(text: &str, name: std::ops::Range<usize>) -> Option<bool> {
     let after = &after[..stop.map_or(after.len(), |end| end.start())];
 
     // "합치려면 PDF 파일 필요해?" asks about the format.
-    let need = asks && NEED.is_match(after);
+    // "줄 수" can describe a reduction in size rather than a handoff.
+    pattern!(
+        REDUCTION,
+        r"\A\s*(?:으로|로)\s*(?:하면|바꾸면|변환하면|저장하면)\s*(?:파일\s*)?(?:용량|크기)(?:이|가|은|는)?\s*(?:얼마나|얼마만큼|몇\s*%)?\s*줄\s*수"
+    );
+    let need = asks && (NEED.is_match(after) || REDUCTION.is_match(after));
     if excluded_format(after) || need || TALK.is_match(after) || ABOUT_EN.is_match(clause) {
         return Some(false);
     }
