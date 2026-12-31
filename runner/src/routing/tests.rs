@@ -14,8 +14,8 @@ impl Fixture {
     fn new() -> Self {
         loop {
             let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "target/routing-fixture-{}-{id}",
+            let path = std::env::temp_dir().join(format!(
+                "lidrelay-routing-fixture-{}-{id}",
                 std::process::id()
             ));
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1139,4 +1139,115 @@ fn missing_saved_requirements_do_not_silently_waive_a_file() {
     assert_eq!(s["deliverables"]["formats"], json!(["pdf"]));
     wanted::hear(&mut solo, &none);
     assert_eq!(solo["deliverables"]["formats"], json!(["pdf"]));
+}
+
+#[test]
+fn distinguish_the_request_from_its_payload_and_self_checks() {
+    for task in [
+        "Do not edit and request independent verification",
+        "No external reviewer needed; fix this typo.",
+        "Don't use a second reviewer.",
+        "별도 검토자에게 검증을 요청하지 마세요.",
+        "Why did our production deploy fail?",
+        "일괄 삭제 버튼 승인 화면을 설명해줘",
+        "Count words in \"use two agents to compare both models\".",
+        "다음 인용문에서 ID만 뽑아: '별도 AI에게 분업을 맡긴 A17'",
+        "스스로 다시 확인해서 다음 문장의 오탈자만 고쳐줘.",
+        "Double-check it yourself and return the sum.",
+    ] {
+        let s = course_state(task);
+        assert!(course::pending(&s) && !course::ignored(&s), "{task}");
+    }
+    for task in [
+        "Have a second reviewer check this.",
+        "Please ask a second reviewer to check\nThanks",
+        "Please ask an external reviewer to verify the total.",
+        "Translate 'ready' and request independent verification.",
+        "스스로 다시 확인하고 별도 검토자에게 검증도 받아줘",
+        "Double-check it yourself, then ask a second reviewer.",
+    ] {
+        assert!(!course::pending(&course_state(task)), "{task}");
+    }
+    assert!(course::ignored(&course_state(
+        "Fix this. Use two agents in parallel."
+    )));
+    let mut s = course_state("Please use two agents to compare independent designs.");
+    assert!(course::ignored(&s));
+    s["steps"] = json!([{"tool":"delegate","result":{"exit":1}}]);
+    assert!(course::ignored(&s));
+    s["steps"][0]["result"]["exit"] = json!(0);
+    assert!(!course::ignored(&s));
+    assert!(!course::ignored(&course_state(
+        "Do not use two agents to solve this."
+    )));
+}
+
+#[test]
+fn effort_hints_do_not_outlive_failure_or_open_repairs() {
+    let mut s = state();
+    for hint in ["light", "normal", "full", "unknown"] {
+        for exit in [0, 1, -1] {
+            for error in ["", "interrupted"] {
+                for fixes in [json!([]), json!(["unverified"])] {
+                    s["steps"] = json!([{"next_load":hint,"result":{"exit":exit},"error":error}]);
+                    s["info"]["review_fixes"] = fixes.clone();
+                    let keep =
+                        exit == 0 && error.is_empty() && fixes == json!([]) && hint != "unknown";
+                    assert_eq!(
+                        models::workload(&s, 1, false),
+                        if keep { hint } else { "full" }
+                    );
+                    assert_eq!(models::workload(&s, 1, true), "full");
+                    assert_eq!(models::workload(&s, 2, false), "full");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn routing_matrix_respects_provider_availability_quota_exclusions_and_authorship() {
+    let subset = |mask: usize| {
+        PROVIDERS
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| mask & (1 << i) != 0)
+            .map(|(_, k)| k.to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut s = state();
+    for profile in ["economy", "balanced", "deep"] {
+        s["profile"] = json!(profile);
+        for available in 0..8 {
+            s["available_providers"] = json!(subset(available));
+            for exhausted in 0..8 {
+                s["quota"] = json!({});
+                for key in subset(exhausted) {
+                    s["quota"][key] = json!("blocked");
+                }
+                for excluded in 0..8 {
+                    let skip = subset(excluded);
+                    for (i, author) in PROVIDERS.iter().enumerate() {
+                        s["answer_provider"] = json!(author);
+                        for phase in [0, 1, 2] {
+                            let mut expected = available & !exhausted & !excluded;
+                            if model_phase(phase) == 2 {
+                                expected &= !(1 << i);
+                            }
+                            let mut want = subset(expected);
+                            want.sort();
+                            for images in [vec![], vec!["fixture.png".to_string()]] {
+                                let mut got = ranked_at(&s, phase, &images, &skip, &Value::Null, 0)
+                                    .into_iter()
+                                    .map(|(k, _)| k.to_owned())
+                                    .collect::<Vec<_>>();
+                                got.sort();
+                                assert_eq!(got, want, "{profile} phase {phase}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

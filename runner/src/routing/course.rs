@@ -6,6 +6,7 @@
 use super::scope::{self, Scope};
 use super::{flag, list, models, nonempty};
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 
 /// Sent until a judgment exists.
 pub(crate) const JUDGE: &str = r#"
@@ -33,23 +34,64 @@ const WANTED_BY: &str = r"(?i)(?:(?:클로드|claude|지피티|gpt|코덱스|cod
 const AGAINST: &str = r"(?i)검토\s*없이(?:는|선)|(?:검토\s*(?:없이|생략)|혼자|단독으로)[^\n]*?(?:지\s*(?:마|말|않|못)|금지|불가|안\s*(?:돼|되|됩)|없도록)|\b(?:not|never|no|nobody|avoid|cannot)\b[^\n]*\b(?:without|skip)[^\n]*\breview\b|n['’]t\b[^\n]*\b(?:without|skip)[^\n]*\breview\b";
 /// A clear instruction to go without one also contains the words for a review.
 const WITHOUT: &str = r"(?i)(?:다른\s*ai(?:의)?\s*|독립\s*(?:적인\s*)?|교차\s*)(?:검토|검증)(?:는|를|은)?\s*(?:없이\s*(?:만들어|작성해|진행해|처리해|정리해|해)\s*(?:줘|주세요|주십시오)|생략해\s*(?:줘|주세요)|하지\s*마(?:세요|라|요)?)\s*(?:[.!\n]|$)|\b(?:make|create|write|build|do)\s+(?:it|this|(?:an?|the|my|our)(?:\s+[\w-]+){1,3})\s+(?:without\s+(?:an?\s+)?|and\s+skip\s+the\s+)(?:independent\s+|second\s+)review\s*(?:[.!\n]|$)";
-const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|크로스\s*체크|팩트\s*체크|동료\s*리뷰|(?:끝나면|끝난\s*뒤|마지막에|완료\s*후|완성되면|그다음|그\s*후)[^.!?\n]{0,20}(?:리뷰|검수|점검|검토|체크)|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|second review|independent(?:ly)? (?:review|check))";
+const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|크로스\s*체크|팩트\s*체크|동료\s*리뷰|(?:끝나면|끝난\s*뒤|마지막에|완료\s*후|완성되면|그다음|그\s*후)[^.!?\n]{0,20}(?:리뷰|검수|점검|검토|체크)|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|second review\b|independent(?:ly)? (?:review|check))";
 
-fn found(pattern: &str, text: &str) -> bool {
-    regex::Regex::new(pattern)
-        .expect("valid course pattern")
-        .is_match(text)
+// Compile each expression once, including when an input has hundreds of sentences.
+fn compile(pattern: &str) -> regex::Regex {
+    regex::Regex::new(pattern).expect("valid course pattern")
 }
+static NEGATED: LazyLock<regex::Regex> = LazyLock::new(|| compile(AGAINST));
+static OMIT: LazyLock<regex::Regex> = LazyLock::new(|| compile(WITHOUT));
+static CHECK: LazyLock<regex::Regex> = LazyLock::new(|| compile(REVIEW));
+static DISCUSSION: LazyLock<regex::Regex> = LazyLock::new(|| compile(TALK));
+static MEMBERS: LazyLock<regex::Regex> = LazyLock::new(|| compile(WANTED_BY));
+static REQUESTED_TEAM: LazyLock<regex::Regex> = LazyLock::new(|| {
+    compile(
+        r"(?i)(?:^|[.!;]\s+)\s*(?:please\s+)?(?:use|assign|coordinate|engage|spawn|spin up|have|delegate[^.!?;\n]{0,70}\bto)\s+(?:a team of\s+)?(?:two|three|[23])\s+(?:(?:separate|different|independent|research|ai)\s+)*agents\s+(?:in parallel|to\b|simultaneously|concurrently)|^\s*(?:두|세|[23])\s*(?:개(?:의)?\s*)?에이전트(?:를|가|에게)?[^.!?;\n]{0,44}(?:분담해|나눠서\s*맡겨|협업해|병렬로\s*진행해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$|^\s*에이전트\s*(?:둘|셋)(?:이|을)\s*(?:협업시켜|분담해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$",
+    )
+});
+// Require a positive instruction. Topics and negated or ambiguous mentions are
+// left to the author's risk assessment rather than attributed to the user.
+static EXTRA_REVIEW: LazyLock<regex::Regex> = LazyLock::new(|| {
+    compile(
+        r"(?im)(?:^|[.;!]\s*|,\s*then\s+|\b(?:translate|summarize|extract)\b[^.!?;\n]{0,80}\band\s+)\s*(?:please\s+)?(?:request independent verification|have (?:an external reviewer|a second reviewer) (?:check|verify|review)|ask (?:an external reviewer|a second reviewer)|ask another agent to (?:check|verify|review)|get a fresh pair of eyes on)\b[^.!?;\n]*(?:[.!;]|$)|(?:^|[.;!]\s*|하고\s+)\s*(?:별도|별개)(?:의)?\s*(?:검토자|에이전트)에게\s*(?:확인|검증|검토)(?:을|를|도)?\s*(?:받아|맡겨|요청해)\s*(?:줘|주세요)?\s*[.!]?\s*$",
+    )
+});
+
+// Only filter quoted data for narrowly scoped text operations. This is not used for
+// tool permission checks, and the model still receives the unmodified request.
+pub(super) fn instruction(text: &str) -> std::borrow::Cow<'_, str> {
+    static TRANSFORM: LazyLock<regex::Regex> = LazyLock::new(|| {
+        compile(
+            r"(?i)\b(?:count|translate|extract|return (?:just|only)|last word|first word|alphabetize)\b|(?:뽑아|횟수|몇\s*번|글자\s*수|단어\s*수|번역|추출|마지막\s*단어)",
+        )
+    });
+    static QUOTE: LazyLock<regex::Regex> =
+        LazyLock::new(|| compile(r#""[^"\n]+"|“[^”\n]+”|‘[^’\n]+’|(?:^|\s)'[^'\n]+'|`[^`\n]+`"#));
+    let outside = QUOTE.replace_all(text, " … ");
+    if TRANSFORM.is_match(&outside) {
+        outside
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+static SELF_ONLY: LazyLock<regex::Regex> = LazyLock::new(|| {
+    compile(
+        r"(?i)(?:직접|스스로|자체)\s*(?:검산|점검|재확인|다시\s*확인|검수)|\bdouble[ -]?check\s+(?:it\s+)?yourself\b|\b(?:do not|don't|never)\s+(?:consult|ask|involve|use)\s+(?:another|a second|a different)\s+(?:model|ai|agent)\b",
+    )
+});
 
 /// The user asks for a review. Words that are not known here are left to the author's judgment,
 /// which is told to follow the user's wish, and every later safeguard still applies.
 fn asks_review(text: &str) -> bool {
-    let without = regex::Regex::new(WITHOUT).expect("valid course pattern");
-    let rest = without.replace_all(text, "\n");
+    let rest = OMIT.replace_all(text, "\n");
+    let rest = SELF_ONLY.replace_all(&rest, "\n");
     text.lines()
         .flat_map(|line| line.split(['.', '!', '?', ';']))
-        .any(|sentence| found(AGAINST, sentence))
-        || found(REVIEW, &rest)
+        .any(|sentence| NEGATED.is_match(sentence))
+        || CHECK.is_match(&rest)
+        || EXTRA_REVIEW.is_match(&rest)
         || scope::second_reader(&rest)
 }
 
@@ -74,11 +116,15 @@ pub(crate) fn begin(s: &mut Value) {
     {
         return;
     }
-    let text = models::task(s);
+    let filtered = instruction(models::task(s));
+    let text = filtered.as_ref();
     let (mode, by, reason) =
         if nonempty(&s["mission"]["items"]) || flag(&s["repair"]) || flag(&s["failure_evidence"]) {
             ("review", "rule", "목표 또는 이전 실패 확인")
-        } else if asks_review(text) || scope::assess(s, false).0 == Scope::Split {
+        } else if asks_review(text)
+            || REQUESTED_TEAM.is_match(text)
+            || scope::assess(s, false).0 == Scope::Split
+        {
             ("review", "user", "검토 요청")
         } else {
             ("pending", "", "")
@@ -119,9 +165,12 @@ const NAMES: [(&str, &str); 3] = [
 
 /// The user wants the AIs to talk, and they have not done so yet. Lists the AIs named for it.
 pub(crate) fn talk(s: &Value) -> Option<Vec<&'static str>> {
-    let task = models::task(s);
-    (ignored(s) && found(TALK, task)).then(|| {
-        let named = NAMES.iter().filter(|(_, names)| found(names, task));
+    let filtered = instruction(models::task(s));
+    let task = filtered.as_ref();
+    (ignored(s) && DISCUSSION.is_match(task)).then(|| {
+        static MATCHERS: LazyLock<[(&str, regex::Regex); 3]> =
+            LazyLock::new(|| NAMES.map(|(key, pat)| (key, compile(pat))));
+        let named = MATCHERS.iter().filter(|(_, names)| names.is_match(task));
         named.map(|(key, _)| *key).collect()
     })
 }
@@ -132,8 +181,11 @@ pub(crate) fn ignored(s: &Value) -> bool {
         && s["model_policy"]["solo"].is_null()
         && !list(&s["steps"])
             .iter()
-            .any(|step| step["tool"] == "delegate" && step["result"].is_object())
-        && found(WANTED_BY, models::task(s))
+            .any(|step| step["tool"] == "delegate" && step["result"]["exit"] == 0)
+        && {
+            let text = instruction(models::task(s));
+            MEMBERS.is_match(&text) || REQUESTED_TEAM.is_match(&text)
+        }
 }
 
 /// The reply names its result only in a field that the user does not see.

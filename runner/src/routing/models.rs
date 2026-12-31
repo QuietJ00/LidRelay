@@ -139,7 +139,18 @@ pub(super) fn workload(s: &Value, phase: usize, visual: bool) -> &str {
     }
     if s["kind"] == "agent" {
         if let Some(step) = list(&s["steps"]).last() {
-            return step["next_load"].as_str().unwrap_or("full");
+            // The hint predates the result. A failure invalidates a cheap follow-up.
+            if step["result"]["exit"].as_i64().is_some_and(|v| v != 0)
+                || step["error"].as_str().is_some_and(|e| !e.trim().is_empty())
+                || super::nonempty(&s["info"]["review_fixes"])
+            {
+                return "full";
+            }
+            return match step["next_load"].as_str() {
+                Some("light") => "light",
+                Some("normal") => "normal",
+                _ => "full",
+            };
         }
     }
     let decision = &s["info"]["dispatch"];
