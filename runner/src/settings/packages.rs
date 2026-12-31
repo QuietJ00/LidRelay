@@ -273,7 +273,7 @@ fn attested(doc: &Value, file: &str, sha: &str) -> bool {
             .is_some_and(|subjects| {
                 subjects
                     .iter()
-                    .any(|v| v["name"] == file && v["digest"]["sha256"] == sha)
+                    .any(|v| crate::host::bottle_subject(v, file, sha))
             })
     })
 }

@@ -149,7 +149,7 @@ fn verified_subject(output: &[u8], filename: &str, digest: &str) -> bool {
                     .is_some_and(|subjects| {
                         subjects
                             .iter()
-                            .any(|s| s["name"] == filename && s["digest"]["sha256"] == digest)
+                            .any(|s| crate::host::bottle_subject(s, filename, digest))
                     })
             })
         })
