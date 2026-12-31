@@ -1,26 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// The colors of the main window: warm paper by day, deep ink by night and one iris light.
+/// Neutral surfaces and controls. Warnings and destructive actions keep semantic colors.
 enum Look {
-    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
-        let color = { (hex: UInt32) in
-            NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
-        }
-        let day = color(light), night = color(dark)
-        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? night : day })
+    private static func pair(_ light: Int, _ dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let night = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let level = CGFloat(night ? dark : light) / 255
+            return NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
+        })
     }
-    static let accent = pair(0x4A50C8, 0x9DA6FF)
-    /// The second end of a gradient. It never carries text.
-    static let glow = pair(0x8A5AD6, 0xC79BFF)
-    static let done = pair(0x0F8C6C, 0x5AD1A8)
-    static let canvas = pair(0xFBFAF8, 0x14151B)
-    static let deep = pair(0xF5F4F9, 0x0F1015)
-    static let raised = pair(0xFFFFFF, 0x1C1E27)
-    static let line = pair(0xE3E1E8, 0x2C2F3C)
+    static let accent = pair(36, 234)
+    static let glow = pair(98, 169)
+    static let done = pair(78, 194)
+    static let canvas = pair(251, 21)
+    static let deep = pair(244, 16)
+    static let raised = pair(255, 31)
+    static let line = pair(224, 53)
+    static let control = pair(66, 99)
     static let light = LinearGradient(colors: [accent, glow], startPoint: .topLeading, endPoint: .bottomTrailing)
     /// White text is readable on it in both modes.
-    static let button = LinearGradient(colors: [pair(0x4A50C8, 0x5C64E0), pair(0x7A4CC4, 0x8455CF)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let button = LinearGradient(colors: [pair(29, 69), control], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 /// The background of the main window, with a faint light at its top.

@@ -769,16 +769,34 @@ pub fn recover(base: &Path, s: &mut Value) -> Result<bool> {
         }
     }
     if let Some((body, complete)) = review::closing(base, s) {
-        let mut next = s.clone();
-        next["info"]["independent_review"] = json!(false);
-        for key in ["visual_review", "layout"] {
-            remove(&mut next["info"], key);
-        }
-        store(base, &mut next, body, &Files::new(), true, !complete)?;
-        *s = next;
+        recover_text(base, s, &body, complete)?;
         return Ok(true);
     }
     Ok(false)
+}
+
+/// A closing synthesis may follow tool use. It cannot certify any action or deliver files.
+pub(crate) fn recover_text(base: &Path, s: &mut Value, body: &str, complete: bool) -> Result<()> {
+    if pending(s)
+        || s["finished"] == true
+        || s["output_commit"].is_object()
+        || s["checked_draft"].is_object()
+    {
+        return Err("현재 작업 상태에서 결과를 게시할 수 없습니다.".into());
+    }
+    let body = summary(body)?;
+    let partial = !complete
+        || !direct(s)
+        || !s["mission"].is_null()
+        || !rows(&s["info"]["review_fixes"]).is_empty();
+    let mut next = s.clone();
+    next["info"]["independent_review"] = json!(false);
+    for key in ["visual_review", "layout", "error"] {
+        remove(&mut next["info"], key);
+    }
+    store(base, &mut next, body, &Files::new(), true, partial)?;
+    *s = next;
+    Ok(())
 }
 
 /// Publish verified pipeline bytes using the dashboard's result location.

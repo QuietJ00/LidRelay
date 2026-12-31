@@ -178,8 +178,10 @@ pub(crate) fn hear(s: &mut Value, proposal: &Value) {
     let view = &proposal["handling"];
     if pending(s) && view.is_object() {
         let (hardest, check) = (line(&view["hardest"]), line(&view["self_check"]));
-        // A single run has to name the likely mistake and how the author would catch it.
+        // A single run has to name the likely mistake and how the author would catch it. It
+        // cannot replace a review that the user wants.
         let sound = view["mode"] == "single"
+            && view["asked"] != true
             && view["impact"] == "low"
             && hardest.is_some()
             && check.is_some()
@@ -187,7 +189,7 @@ pub(crate) fn hear(s: &mut Value, proposal: &Value) {
         let course = &mut s["info"]["course"];
         course["mode"] = json!(if sound { "single" } else { "review" });
         course["by"] = json!("ai");
-        course["asked"] = view["asked"].clone();
+        course["asked"] = json!(view["asked"].as_bool());
         // A reason for the opposite choice would mislead the user.
         course["reason"] = json!(line(&view["reason"])
             .filter(|_| sound || view["mode"] == "review")
@@ -199,6 +201,9 @@ pub(crate) fn hear(s: &mut Value, proposal: &Value) {
     }
     if current(s) && view["asked"] == true {
         s["info"]["course"]["asked"] = json!(true);
+        if single(s) {
+            escalate(s, "검토 요청");
+        }
     }
     if proposal["needs_review"] == true {
         escalate(s, "작성 AI의 확인 요청");

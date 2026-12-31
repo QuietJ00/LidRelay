@@ -38,6 +38,9 @@ final class TranscriptScrollView: NSView {
     private var area: CGFloat = 0
     private func keepEnd() {
         guard let scroll = enclosingScrollView else { return }
+        // A scroller beside the text would push it sideways as soon as an answer gets long, away from
+        // the network above and the input below. This one lies over the edge.
+        scroll.scrollerStyle = .overlay
         let clip = scroll.contentView
         clip.postsFrameChangedNotifications = true
         clip.postsBoundsChangedNotifications = true
@@ -63,6 +66,10 @@ final class TranscriptScrollView: NSView {
                     guard let self, let clip, abs(clip.frame.height - self.area) <= 0.5 else { return }
                     self.gap = self.below(clip)
                 }
+            },
+            // Connecting a mouse gives every scroll view the wide scroller again.
+            center.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak scroll] _ in
+                DispatchQueue.main.async { scroll?.scrollerStyle = .overlay }
             },
         ]
     }

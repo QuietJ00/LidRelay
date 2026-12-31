@@ -2,7 +2,21 @@ import ApplicationServices
 import Foundation
 
 // Exercise the same payload boundary as libraryCall, including older runners.
+/// A streaming answer never shows half of a formula or mark.
+func checkSteadyAnswer() {
+    for (arrived, shown) in [
+        ("사과는 1개에 **\\(\\frac{15{", "사과는 1개에 "),
+        ("사과는 1개에 **\\(\\frac{1}{2}\\)원", "사과는 1개에 \\(\\frac{1}{2}\\)원"),
+        ("사과는 **\\(x\\)원**입니다.", "사과는 **\\(x\\)원**입니다."),
+        ("식은 \\", "식은 "),
+        ("앞 줄 **그대로\n다음 **굵게", "앞 줄 **그대로\n다음 굵게"),
+        ("코드 `a ** b", "코드 `a ** b"),
+        ("```\nx \\( ** y", "```\nx \\( ** y"),
+        ("\\(" + String(repeating: "가", count: 500), "\\(" + String(repeating: "가", count: 500)),
+    ] { precondition(LiveAnswer.steady(arrived) == shown, arrived) }
+}
 func checkEnvironmentContract() throws {
+    checkSteadyAnswer()
     #if !LOCAL_ONLY
     let testVideoFrame = Data([0,1,103,0,1,104,0,0,0,1,101])
     precondition(VideoPacket(testVideoFrame) != nil)

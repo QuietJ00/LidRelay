@@ -93,7 +93,7 @@ private struct CheckGallery: View {
                                 let x = frame.size.width * split
                                 Image(nsImage: original).resizable().scaledToFit()
                                     .mask(alignment:.leading) { Rectangle().frame(width:x) }
-                                Rectangle().fill(Color.accentColor).frame(width:2).offset(x:x)
+                                Rectangle().fill(Look.accent).frame(width:2).offset(x:x)
                             }
                         }
                     } else { Image(nsImage: bitmap).resizable().scaledToFit() }

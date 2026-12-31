@@ -205,10 +205,10 @@ struct ResultFiles: View {
                     Text("다운로드 중").foregroundStyle(.secondary)
                 } else if files.count > 1 && savedFiles.count == files.count {
                     Button("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting(savedFiles) }
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Look.accent)
                 } else if files.count > 1 {
                     Button("모두 다운로드") { transfer.start(Array(files.indices), files: files, runID: runID) }
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Look.accent)
                 }
             }.font(.system(size: 11))
             ForEach(files.indices.prefix(expanded ? files.count : 3), id: \.self) { index in
@@ -225,7 +225,7 @@ struct ResultFiles: View {
                     if let url = transfer.projects[runID], FileManager.default.fileExists(atPath: url.path) {
                         Button("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
-                }.buttonStyle(.plain).foregroundStyle(Color.accentColor).font(.system(size: 11))
+                }.buttonStyle(.plain).foregroundStyle(Look.accent).font(.system(size: 11))
             }
             if let issue = transfer.errors[runID] {
                 Text(tr(issue)).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)

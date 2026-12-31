@@ -270,7 +270,7 @@ enum DesktopAX {
         w.ignoresMouseEvents = true
         w.level = .floating
         w.hasShadow = false
-        w.contentView = NSHostingView(rootView:RoundedRectangle(cornerRadius:7).strokeBorder(Color.accentColor,lineWidth:3))
+        w.contentView = NSHostingView(rootView:RoundedRectangle(cornerRadius:7).strokeBorder(Color.primary,lineWidth:3))
         w.orderFrontRegardless()
         ring = w
     }
@@ -421,7 +421,7 @@ struct DesktopPanel: View {
                                         Spacer()
                                         if session.selected?.id == c.id { Image(systemName:"checkmark") }
                                     }.padding(7).contentShape(Rectangle())
-                                        .background(session.selected?.id == c.id ? Color.accentColor.opacity(0.16) : Color.clear,in:RoundedRectangle(cornerRadius:7))
+                                        .background(session.selected?.id == c.id ? Color.primary.opacity(0.16) : Color.clear,in:RoundedRectangle(cornerRadius:7))
                                 }.buttonStyle(.plain).id(c.id).disabled(session.busy).help(c.title)
                             }
                         }

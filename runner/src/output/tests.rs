@@ -714,6 +714,12 @@ fn word_tables_are_measured_in_the_file() {
     // Sections with another width leave open which one applies.
     let wide = r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="16838" w:h="11906"/><w:pgMar w:left="1304" w:right="1304"/></w:sectPr></w:pPr></w:p>"#;
     assert!(!note(&format!("{wide}{}", table(full))).contains(archive::TABLES));
+    // In several text columns a table has less room than the page.
+    let columns = r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1304" w:right="1304"/><w:cols w:num="NUM"/></w:sectPr></w:pPr></w:p>"#;
+    for (num, measured) in [("1", true), ("2", false)] {
+        let found = note(&format!("{}{}", columns.replace("NUM", num), table(full)));
+        assert_eq!(found.contains(whole), measured, "{num}: {found}");
+    }
     // Absurd numbers must not overflow.
     let huge = table(r#"<w:tblW w:w="9223372036854775807" w:type="dxa"/>"#)
         .replace("6000", "9223372036854775807");
@@ -819,5 +825,44 @@ fn negated_and_unrelated_counts_do_not_create_deliverables() {
         ),
     ] {
         assert_eq!(requirements(task).unwrap(), expected, "{task}");
+    }
+}
+
+#[test]
+fn closing_after_tools_preserves_text_without_certifying_review_or_files() {
+    let f = Fixture::new();
+    let mut s = state();
+    s["automatic"] = json!(true);
+    s["info"]["review_fixes"] = json!(["missing citation"]);
+    s["info"]["review_stop"] = json!("limit");
+    s["info"]["error"] = json!("old error");
+    s["steps"] = json!([{"tool":"web","result":{"exit":0}},{"tool":"shell","result":{"exit":0}},{"tool":"finish","error":"review"}]);
+    let body = "조사".repeat(17309);
+    assert!(answer(&f.0, &mut s, &body).is_err());
+    recover_text(&f.0, &mut s, &body, true).unwrap();
+    assert_eq!(s["info"]["agent_summary"], body);
+    assert_eq!(s["info"]["status"], "review_incomplete");
+    assert_eq!(s["info"]["delivery"], "partial");
+    assert_eq!(s["info"]["independent_review"], false);
+    assert_eq!(s["info"]["review_fixes"][0], "missing citation");
+    assert!(s["info"]["error"].is_null());
+    assert_eq!(s["finished"], true);
+    assert!(recover_text(&f.0, &mut s, "replacement", false).is_err());
+}
+
+#[test]
+fn closing_does_not_supersede_pending_actions_or_files() {
+    let f = Fixture::new();
+    for key in [
+        "pending",
+        "inflight",
+        "active_command",
+        "checked_draft",
+        "output_commit",
+    ] {
+        let mut s = state();
+        s[key] = json!({"id":"open"});
+        assert!(recover_text(&f.0, &mut s, "ignored", false).is_err());
+        assert!(s["finished"].is_null());
     }
 }

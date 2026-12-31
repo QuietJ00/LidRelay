@@ -107,8 +107,8 @@ struct RegionPick: View {
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
                     Color.clear.contentShape(Rectangle())
-                    Rectangle().fill(Color.accentColor.opacity(0.15)).overlay(
-                        Rectangle().stroke(Color.accentColor, lineWidth: 1.5)
+                    Rectangle().fill(Look.accent.opacity(0.15)).overlay(
+                        Rectangle().stroke(Look.accent, lineWidth: 1.5)
                     )
                     .frame(width: rect.width, height: rect.height).offset(x: rect.minX, y: rect.minY)
                 }.gesture(

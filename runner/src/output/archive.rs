@@ -433,6 +433,8 @@ struct WordTables {
     /// Page width and side margins of every section.
     sections: Vec<(i64, i64)>,
     rows: Vec<TableWidth>,
+    /// Some text runs in several columns, so the page does not tell how much room a table has.
+    split: bool,
     /// The outermost open table, and an element whose content does not count.
     table: Option<usize>,
     skip: Option<usize>,
@@ -471,6 +473,7 @@ impl WordTables {
                     section.1 = number("w:left") + number("w:right");
                 }
             }
+            ("sectPr", "cols") => self.split |= number("w:num") > 1,
             // A table in a cell is measured against that cell, whose width is not known here.
             (_, "tbl") if self.table.is_some() || self.rows.len() == 40 => {
                 self.skip = Some(tag.depth);
@@ -506,7 +509,7 @@ impl WordTables {
             .first()
             .map(|(page, margins)| page - margins)?;
         // With different sections it is not known which one a table belongs to.
-        if area <= 0 || self.sections.iter().any(|(p, m)| p - m != area) {
+        if area <= 0 || self.split || self.sections.iter().any(|(p, m)| p - m != area) {
             return None;
         }
         let rows: Vec<_> = self

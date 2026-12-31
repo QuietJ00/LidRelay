@@ -265,7 +265,7 @@ private struct LinkLight: View, Animatable {
 private struct NetworkLink: View {
     let curve: Curve, state: AgentGraph.State, tint: Color
     let dimmed: Bool, still: Bool, animated: Bool
-    var out = true, back = false
+    var out = true, back = false, peer = false
     @Environment(\.colorScheme) private var scheme
     @PanelState private var drawn: CGFloat = 0
 
@@ -278,7 +278,7 @@ private struct NetworkLink: View {
                     .stroke(LinearGradient(colors: [tint.opacity(strong * 0.35), tint.opacity(strong)],
                                            startPoint: unit(curve.a), endPoint: unit(curve.b)),
                             style: StrokeStyle(lineWidth: state == .active && still ? 3 : 1.5, lineCap: .round,
-                                               dash: state == .idle ? [2, 6] : []))
+                                               dash: state == .idle ? [2, 6] : (peer ? [6, 4] : [])))
             }
             if state == .active && !still {
                 if out { LinkLight(curve: curve, tint: tint, dark: scheme == .dark).transition(.opacity) }
@@ -360,7 +360,7 @@ private struct NetworkOrb<Icon: View>: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if let badge {
-                    Image(systemName: badge.symbol).font(.system(size: side * 0.2, weight: .heavy)).foregroundStyle(.white)
+                    Image(systemName: badge.symbol).font(.system(size: side * 0.2, weight: .heavy)).foregroundStyle(state == .warning ? Color.black : Color.white)
                         .frame(width: side * 0.38, height: side * 0.38).background(badge.color, in: Circle())
                         .overlay(Circle().stroke(Look.canvas, lineWidth: 1.5))
                         .offset(x: side * 0.08, y: side * 0.08).transition(.scale.combined(with: .opacity))
@@ -438,7 +438,12 @@ struct AgentNetwork: View {
 
     private static let base: CGFloat = 252, crew: CGFloat = 76
     private var scale: CGFloat { backdrop ?? stage ?? (large ? 1.6 : 1) }
-    private var height: CGFloat { (Self.base + (current.nodes.contains { $0.kind == .agent } ? Self.crew : 0)) * scale }
+    /// In its own place the picture is lower, to leave room for the conversation.
+    private static let tight: CGFloat = 214
+    private var base: CGFloat { stage == nil ? Self.base : Self.tight }
+    /// The lowest row stays free while a tool can still appear, so that nothing moves then.
+    private var spare: CGFloat { finished && !current.nodes.contains { $0.kind == .tool } ? base * 0.2 * scale : 0 }
+    private var height: CGFloat { (base + (current.nodes.contains { $0.kind == .agent } ? Self.crew : 0)) * scale }
 
     private func show(_ seconds: Double) {
         guard let replay else { return }
@@ -457,7 +462,8 @@ struct AgentNetwork: View {
     private func leave() { playing = false; replay = nil; frame = nil; moment = 0 }
 
     /// Agents above their AI, AIs above LidRelay, tools below it, the request on the left and the result on the right.
-    static func position(_ node: AgentGraph.Node, in graph: AgentGraph, size: CGSize, scale k: CGFloat = 1) -> CGPoint {
+    static func position(_ node: AgentGraph.Node, in graph: AgentGraph, size: CGSize, scale k: CGFloat = 1, base: CGFloat = base) -> CGPoint {
+        let edge = base < Self.base ? 41 * k : 48 * k
         let top = size.height - base * k
         let middle = top + base * k / 2
         switch node.kind {
@@ -469,20 +475,19 @@ struct AgentNetwork: View {
             let index = CGFloat(row.firstIndex(of: node) ?? 0)
             let gap = min(k < 1 ? 160 * k : 120 * k * k, (size.width - 72 * k) / CGFloat(max(1, row.count - 1)))
             let x = size.width / 2 + (index - CGFloat(row.count - 1) / 2) * gap
-            return CGPoint(x: x, y: node.kind == .ai ? top + 48 * k : size.height - 48 * k)
+            return CGPoint(x: x, y: node.kind == .ai ? top + edge : size.height - edge)
         case .agent:
             // Centered above the AIs that started them, but always inside the picture.
             let row = graph.nodes.filter { $0.kind == .agent }
             let owners = row.compactMap { agent in graph.nodes.first { $0.id == agent.parent } }
-            let center = owners.map { position($0, in: graph, size: size, scale: k).x }.reduce(0, +) / CGFloat(max(1, owners.count))
+            let center = owners.map { position($0, in: graph, size: size, scale: k, base: base).x }.reduce(0, +) / CGFloat(max(1, owners.count))
             let count = CGFloat(row.count - 1), gap = count > 0 ? min(64 * k, (size.width - 56 * k) / count) : 0
             let start = min(max(28 * k, center - count * gap / 2), size.width - 28 * k - count * gap)
             return CGPoint(x: start + CGFloat(row.firstIndex(of: node) ?? 0) * gap, y: 42 * k)
         }
     }
 
-    /// Messages have their own color, so that they differ from the work that LidRelay hands out.
-    private var voice: Color { scheme == .dark ? Color(red: 0.76, green: 0.6, blue: 1) : Color(red: 0.5, green: 0.25, blue: 0.9) }
+    private var voice: Color { Look.accent }
 
     private func color(_ state: AgentGraph.State) -> Color {
         switch state {
@@ -493,20 +498,9 @@ struct AgentNetwork: View {
         }
     }
 
-    /// Every AI has its own light. Its state is also shown by the badge, the ring and the text.
-    private func light(_ key: String) -> Color? {
-        let dark = scheme == .dark
-        switch key {
-        case "CLAUDE": return dark ? Color(red: 1, green: 0.6, blue: 0.42) : Color(red: 0.82, green: 0.36, blue: 0.18)
-        case "CODEX": return dark ? Color(red: 0.32, green: 0.86, blue: 0.86) : Color(red: 0, green: 0.52, blue: 0.56)
-        case "ANTIGRAVITY": return dark ? Color(red: 0.5, green: 0.64, blue: 1) : Color(red: 0.2, green: 0.38, blue: 0.92)
-        default: return nil
-        }
-    }
     private func tint(_ node: AgentGraph.Node?) -> Color {
         guard let node else { return .secondary }
-        guard node.state == .active || node.state == .done else { return color(node.state) }
-        return light(node.kind == .agent ? node.parent : node.id) ?? color(node.state)
+        return color(node.state)
     }
 
     /// While the pointer rests on a node, only its own links stay bright.
@@ -552,8 +546,8 @@ struct AgentNetwork: View {
         let big = node.kind == .relay
         return NetworkOrb(side: (big ? 46 : node.kind == .agent ? 22 : 34) * scale, state: node.state, tint: tint(node), chosen: chosen, still: reduceMotion,
                           moons: big ? graph.nodes.filter { $0.kind == .ai && $0.state == .active }.map { tint($0) } : [],
-                          badge: node.kind != .ai ? nil : node.state == .done ? ("checkmark", color(.done))
-                              : node.state == .warning ? ("exclamationmark", .orange) : nil) {
+                          badge: node.kind != .ai ? nil : node.state == .done ? ("checkmark", Look.control)
+                              : node.state == .warning ? ("exclamationmark", Color(nsColor: .systemOrange)) : nil) {
             icon(node).contentTransition(.symbolEffect(.replace))
         }
     }
@@ -570,7 +564,7 @@ struct AgentNetwork: View {
                 if above { name(node) }
                 orb(node, chosen: open)
                 .overlay(alignment: .bottomTrailing) {
-                    if big { name(node).fixedSize().offset(x: large ? 80 : 58, y: large ? 4 : 1) }
+                    if big { name(node).fixedSize().offset(x: large ? 88 : 68, y: large ? 4 : 1) }
                 }
                 if !above && !big { name(node) }
             }.contentShape(Rectangle())
@@ -588,7 +582,7 @@ struct AgentNetwork: View {
     /// Slow clouds in the colors of the AIs that work, behind a field of stars.
     private func sky(_ context: GraphicsContext, _ size: CGSize, _ time: Double) {
         let dark = scheme == .dark, k = scale
-        let hub = CGPoint(x: size.width / 2, y: size.height - Self.base * k / 2), reach = max(size.width, Self.base * k) * 0.62
+        let hub = CGPoint(x: size.width / 2, y: size.height - base * k / 2), reach = max(size.width, base * k) * 0.62
         if graph.moving {
             let busy = graph.nodes.filter { $0.kind == .ai && $0.state == .active }
             let clouds = busy.isEmpty ? [color(.active)] : busy.map { tint($0) }
@@ -649,7 +643,7 @@ struct AgentNetwork: View {
             let x = { (seconds: Double) in geo.size.width * CGFloat(seconds / replay.length) }
             ZStack(alignment: .topLeading) {
                 ForEach(lanes.indices, id: \.self) { row in
-                    let key = lanes[row], hue = light(key) ?? .secondary
+                    let key = lanes[row], hue = Look.accent
                     Capsule().fill(Color.primary.opacity(0.07)).frame(height: 6).offset(y: CGFloat(row) * 11)
                     ForEach(replay.spans.indices, id: \.self) { i in
                         let span = replay.spans[i]
@@ -690,6 +684,9 @@ struct AgentNetwork: View {
                 .contentShape(Circle())
         }.buttonStyle(.plain).named(LocalizedStringKey(title))
     }
+
+    /// While a run goes on there is only one button. In a small place it needs no row of its own.
+    private var corner: Bool { stage != nil && replay == nil && !finished }
 
     /// The row below the picture. A replay is offered once the run has ended.
     @ViewBuilder private var controls: some View {
@@ -759,19 +756,13 @@ struct AgentNetwork: View {
         }
     }
 
-    /// A link has the color of the AI at one of its ends.
-    private func hue(_ link: (from: String, to: String, state: AgentGraph.State)) -> Color {
-        guard link.state == .active || link.state == .done, let key = light(link.to) ?? light(link.from) else { return color(link.state) }
-        return key
-    }
-
     private func picture(_ size: CGSize) -> some View {
-        let spots = Dictionary(graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size, scale: scale)) }, uniquingKeysWith: { first, _ in first })
+        let spots = Dictionary(graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size, scale: scale, base: base)) }, uniquingKeysWith: { first, _ in first })
         return ZStack {
             ForEach(graph.links, id: \.to) { link in
                 // The request flows into LidRelay, everything else starts there.
                 NetworkLink(curve: Curve(a: spots[link.from] ?? .zero, b: spots[link.to] ?? .zero), state: link.state,
-                            tint: hue(link), dimmed: dimmed(link), still: reduceMotion, animated: settled)
+                            tint: color(link.state), dimmed: dimmed(link), still: reduceMotion, animated: settled)
                     .transition(.opacity)
             }.allowsHitTesting(false).accessibilityHidden(true)
             ForEach(graph.peers) { pair in
@@ -780,7 +771,7 @@ struct AgentNetwork: View {
                 let beside = !graph.nodes.contains { $0.kind == .ai && (spots[$0.id] ?? .zero).x > a.x + 1 && (spots[$0.id] ?? .zero).x < b.x - 1 }
                 NetworkLink(curve: Curve(a: a, b: b, sag: (beside ? 9 : 34) * scale), state: pair.state, tint: voice,
                             dimmed: dimmed((pair.a, pair.b, pair.state)), still: reduceMotion, animated: settled,
-                            out: pair.out, back: pair.back)
+                            out: pair.out, back: pair.back, peer: true)
                     .transition(.opacity)
             }.allowsHitTesting(false).accessibilityHidden(true)
             ForEach(graph.nodes) { node in
@@ -812,10 +803,11 @@ struct AgentNetwork: View {
         VStack(alignment: .leading, spacing: stage == nil ? 10 : 2) {
             GeometryReader { geo in picture(geo.size) }
                 .frame(maxWidth: stage.map { 640 * $0 }).frame(maxWidth: .infinity)
-                .frame(height: height)
+                .frame(height: height).frame(height: height - spare, alignment: .top)
                 .background { field }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: graph)
-            controls
+                .overlay(alignment: .bottomTrailing) { if corner { controls } }
+            if !corner { controls }
             if stage == nil || selected != nil { details.font(.callout) }
         }
         .onAppear { settled = true }

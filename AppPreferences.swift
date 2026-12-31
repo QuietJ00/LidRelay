@@ -57,7 +57,7 @@ enum AppAppearance {
         }
         let w = window ?? NSWindow(contentRect:NSRect(x:0,y:0,width:672,height:454),
                                    styleMask:[.titled,.closable], backing:.buffered, defer:false)
-        let controller=NSHostingController(rootView:EnvironmentEditor(run:run, s:store, folder:folder))
+        let controller=NSHostingController(rootView:EnvironmentEditor(run:run, s:store, folder:folder).tint(Look.control))
         controller.sizingOptions = [.preferredContentSize]
         w.contentViewController = controller
         w.title = tr("설정")
