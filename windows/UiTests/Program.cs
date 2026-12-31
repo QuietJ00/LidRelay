@@ -35,9 +35,23 @@ public static class Program
             var target = dialog ?? window;
             var image = new RenderTargetBitmap((int)target.ActualWidth, (int)target.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             var baseLayer = new DrawingVisual();
-            using (var ctx = baseLayer.RenderOpen()) ctx.DrawRectangle(SystemColors.WindowBrush, null, new Rect(0, 0, window.ActualWidth, window.ActualHeight));
+            // RenderTargetBitmap omits the native DWM backdrop. Composite the requested theme first.
+#pragma warning disable WPF0001
+            bool dark = app.ThemeMode == ThemeMode.Dark;
+#pragma warning restore WPF0001
+            var backdrop = dark ? new SolidColorBrush(Color.FromRgb(32,32,32)) : SystemColors.WindowBrush;
+            using (var ctx = baseLayer.RenderOpen()) ctx.DrawRectangle(backdrop, null, new Rect(0, 0, target.ActualWidth, target.ActualHeight));
             image.Render(baseLayer);
             image.Render(target);
+            if (dark)
+            {
+                byte[] pixels = new byte[image.PixelWidth * image.PixelHeight * 4];
+                image.CopyPixels(pixels, image.PixelWidth * 4, 0);
+                int bright = 0;
+                for (int i=1; i<pixels.Length; i+=4) if (pixels[i] > 170) bright++;
+                if (bright < 150 || bright > image.PixelWidth * image.PixelHeight / 2)
+                    throw new Exception("Missing dark surface or foreground in " + name);
+            }
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
             using var stream = File.Create(name + ".png"); encoder.Save(stream);
         }
