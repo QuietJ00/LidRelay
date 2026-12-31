@@ -101,6 +101,7 @@ fn stage_label(tool: &str) -> Option<&'static str> {
         "browser" => "브라우저",
         "mcp" => "MCP",
         "web" => "웹 조회",
+        "download" => "자료 다운로드",
         "github" => "GitHub",
         "finish" => "결과 정리",
         "blocked" => "확인 필요",
@@ -387,7 +388,12 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
         }
         let tool = text(&action["tool"]).to_owned();
         let label = stage_label(&tool);
-        if authorized && !matches!(tool.as_str(), "github" | "web" | "browser" | "mcp") {
+        if authorized
+            && !matches!(
+                tool.as_str(),
+                "github" | "web" | "download" | "browser" | "mcp"
+            )
+        {
             return Err("승인 대상이 변경되었습니다.".into());
         }
         if !authorized {
@@ -483,7 +489,7 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                     step["error"] = json!(clean(&error, 1800));
                 }
             },
-            "shell" | "web" | "github" | "browser" | "mcp" => {
+            "shell" | "web" | "download" | "github" | "browser" | "mcp" => {
                 if tool == "shell" {
                     let command = text(&action["command"]);
                     if command.is_empty()
@@ -752,6 +758,7 @@ fn recorded_request(action: &Value) -> Value {
             }
             request
         }
+        "download" => action.clone(),
         _ => json!({"tool":"web","method":"GET","url":action["url"]}),
     }
 }

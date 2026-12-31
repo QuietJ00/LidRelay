@@ -64,6 +64,7 @@ struct RequestSummary {
     var fields: [String] = []
     var onceOnly = false
     var isInstall = false
+    var isDownload = false
     var androidMode: String?
     var isCommand = false
     init(_ raw: String) {
@@ -71,7 +72,20 @@ struct RequestSummary {
         let method = data["method"] as? String ?? ""
         let path = data["path"] as? String ?? ""
         let parts = path.split(separator: "/").map(String.init)
-        if data["tool"] as? String == "android" {
+        if data["tool"] as? String == "download" {
+            isDownload = true
+            onceOnly = true
+            canAuto = false
+            isRead = true
+            title = tr("이 파일을 받을까요?")
+            let name = data["name"] as? String ?? ""
+            let limit = (data["limit"] as? Int ?? 0) / 1_048_576
+            target = name + " · " + tr("최대") + " " + String(limit) + " MiB"
+            context = data["url"] as? String ?? ""
+            let hash = data["sha256"] as? String ?? ""
+            fields = [hash.isEmpty ? tr(name.lowercased().hasSuffix(".safetensors") ? "게시자 SHA-256과 모델 구조 확인" : "공개 해시 미지정 · 형식 검사 후 SHA-256 기록") : "SHA-256 · " + hash,
+                      tr("이 작업에서만 읽기 전용으로 사용합니다.")]
+        } else if data["tool"] as? String == "android" {
             let mode = data["mode"] as? String ?? ""
             androidMode = mode
             isInstall = mode == "install"
@@ -208,7 +222,7 @@ struct PermissionCard: View {
         let install = summary.isInstall
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 9) {
-                Image(systemName: summary.isCommand ? "terminal" : summary.isRead ? "doc.text.magnifyingglass" : "arrow.up.right.square")
+                Image(systemName: summary.isDownload ? "arrow.down.circle" : summary.isCommand ? "terminal" : summary.isRead ? "doc.text.magnifyingglass" : "arrow.up.right.square")
                     .foregroundStyle(summary.isRead ? Color.secondary : Color.orange)
                 Text(summary.title).font(.system(size: 14, weight: .semibold)).fixedSize(
                     horizontal: false, vertical: true)
@@ -267,7 +281,7 @@ struct PermissionCard: View {
                     }
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 }
-                Button(summary.androidMode != nil ? tr(install ? "약관 동의 및 설치" : "빌드 허용") : install ? tr("설치 후 계속") : tr(summary.isCommand ? "실행 허용" : "한 번 허용")) { decide(true) }.buttonStyle(.borderedProminent)
+                Button(summary.isDownload ? tr("다운로드 후 계속") : summary.androidMode != nil ? tr(install ? "약관 동의 및 설치" : "빌드 허용") : install ? tr("설치 후 계속") : tr(summary.isCommand ? "실행 허용" : "한 번 허용")) { decide(true) }.buttonStyle(.borderedProminent)
                 #if ENVIRONMENT_CONTRACT
                 .measureControl("allow")
                 #endif

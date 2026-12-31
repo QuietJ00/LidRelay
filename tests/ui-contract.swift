@@ -227,6 +227,13 @@ extension View {
                                        files: 0, listing: listing, retry: {}, cancel: {}, send: { _ in })
             _ = render("compare-pick-\(name)", picker, width: 460, height: 360, keys: [])
         }
+        for width in [340, 530] {
+            let desc = #"{"tool":"download","name":"model.safetensors","url":"https://huggingface.co/owner/example/resolve/main/model.safetensors","limit":536870912,"sha256":""}"#
+            let summary = RequestSummary(desc)
+            precondition(summary.onceOnly && summary.isDownload && !summary.canAuto && summary.context.contains("huggingface.co"))
+            let card = PermissionCard(id:"r",request:PendingRequest(description:desc,nonce:"n"),completed:{})
+            _ = render("download-" + String(width),card.frame(width:CGFloat(width)),width:CGFloat(width),height:460,keys:["deny","allow"])
+        }
         for mode in ["install", "compat", "build"] {
             let raw = try! JSONSerialization.data(withJSONObject: ["tool":"android","mode":mode,"sdk":mode == "compat" ? 36 : 35,"buildTools":mode == "compat" ? "36.0.0" : "34.0.0"])
             let desc = String(decoding:raw,as:UTF8.self)
