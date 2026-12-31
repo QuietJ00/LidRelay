@@ -111,6 +111,8 @@ class Intake(unittest.TestCase):
         page = ('<?xml version="1.0"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
                 '<style>p{}</style></head><body><h1>첫&nbsp;장</h1><p>본문 &amp; 내용</p><script>no()</script></body></html>')
         for ext in ("xhtml", "html"):
+            if ext == "html":
+                page = page.replace("</head>", "")
             book = io.BytesIO()
             with zipfile.ZipFile(book, "w") as z:
                 z.writestr("mimetype", "application/epub+zip")

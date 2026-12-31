@@ -893,6 +893,7 @@ mod tests {
             ("verdict", json!("needs changes")),
             ("recommendation", json!("reject")),
             ("approve", json!("false")),
+            ("note", json!("total is wrong")),
             ("approved", json!(0)),
             ("status", json!("수정 필요")),
         ] {

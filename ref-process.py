@@ -98,6 +98,8 @@ class Prose(HTMLParser):
         self.parts, self.hidden = [], None
 
     def handle_starttag(self, name, attrs):
+        if self.hidden == "head" and name == "body":
+            self.hidden = None
         if self.hidden is None and name in self.HIDDEN:
             self.hidden = name
         elif name in self.BLOCKS:

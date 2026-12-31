@@ -1853,6 +1853,7 @@ fn the_gate_keeps_the_reason_of_a_failed_check() {
 fn a_format_asked_for_without_a_making_word_is_required() {
     for (turn, formats) in [
         ("회의록을 분석해서 PDF로 줘", json!(["pdf"])),
+        ("PDF로 주지 말고 워드로 줘", json!(["docx"])),
         ("회의록을 워드로 정리해줘", json!(["docx"])),
         ("보고서를 PDF로 해줘", json!(["pdf"])),
         ("회의록을 워드로 써줘", json!(["docx"])),
@@ -1872,6 +1873,7 @@ fn a_format_asked_for_without_a_making_word_is_required() {
         "PDF로 해석해줘",
         "이 PDF 파일 좀 봐줘",
         "합치려면 PDF 파일 필요해?",
+        "합치려면 PDF 파일 필요해요?",
         "PDF로 주신 자료를 설명해줘",
         "첨부한 엑셀로 정리해줘",
         "보고서 PDF로 요약해줘",

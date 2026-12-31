@@ -35,6 +35,17 @@ pub(crate) fn code_value(before: &str) -> bool {
     CODE.is_match(before)
 }
 
+// "PDF로 주지 말고" refuses the format, and "엑셀로 준 표" names the material.
+pub(crate) fn excluded_format(after: &str) -> bool {
+    static REFUSED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:파일|문서|형식)?\s*(?:(?:으로|로|은|는|을|를)\s*)?(?:(?:주|보내|만들|하|저장하|작성하|출력하|생성하|제작하|변환하|바꾸)지\s*(?:는\s*)?(?:마|말|않)|(?:주|보내|만들|하|저장하|작성하)면\s*안)").unwrap()
+    });
+    static MATERIAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:파일|문서|형식)?\s*(?:으로|로)\s*(?:준|주신|받은|보낸|보내\s*준|보내주신|올린|저장된|저장한|저장해\s*둔|제공된|작성된|첨부된)\s").unwrap()
+    });
+    REFUSED.is_match(after) || MATERIAL.is_match(after)
+}
+
 /// "PDF로 줘", "워드로 정리해줘", "CSV로 보내 주세요": the format is asked for without a word such as
 /// "만들어". `name` is the place of the format in the text.
 pub(crate) fn delivered(text: &str, name: std::ops::Range<usize>) -> bool {
@@ -235,7 +246,14 @@ pub fn tidy_review(a: &mut serde_json::Value, known: &[&str]) {
                 }
                 "question" => value.as_str().is_some_and(|v| v.trim().is_empty()),
                 "confidence" => value.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)),
-                "note" => value.is_string(),
+                // A free-form note could be an unparsed rejection. Only move a
+                // simple disclosure of an untested platform into limitations.
+                "note" => value.as_str().is_some_and(|s| {
+                    matches!(
+                        s.strip_suffix(" not run"),
+                        Some("iOS" | "Android" | "macOS" | "Windows")
+                    )
+                }),
                 _ => false,
             };
             if !harmless {

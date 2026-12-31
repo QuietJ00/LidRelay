@@ -160,7 +160,10 @@ pub fn requirements(text: &str) -> Result<Value> {
             pending.clear();
         }
         prior = whole.end();
-        if INPUT.is_match(after) || NEGATIVE.is_match(clause) {
+        if crate::rules::excluded_format(after)
+            || INPUT.is_match(after)
+            || NEGATIVE.is_match(clause)
+        {
             pending.clear();
             continue;
         }
