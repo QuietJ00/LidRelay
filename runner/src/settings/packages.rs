@@ -456,7 +456,7 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
         let b = &bottles[token];
         session.installing(token, index + 1, planned.len());
         crate::host::pour(&b.path, &b.sha, |args| brew.call(args))?;
-        session.check(&prefix, token, &b.version, &b.sha)?;
+        session.poured(&prefix, token, &b.version, &b.sha)?;
     }
     let after = brew.installed("formula")?;
     let mut checked = BTreeMap::new();

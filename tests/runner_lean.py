@@ -407,11 +407,40 @@ def legacy(binary, home):
     assert job.calls() == ['CODEX', 'CLAUDE', 'CLAUDE'], job.calls()
 
 
+
+def without_apk(binary, home):
+    """Written code is delivered when the APK build is declined or cannot start. No build runs here."""
+    script = 'android {\n    compileSdk = 35\n}\n'
+    android = {'app/build.gradle.kts': script, 'app/src/main/AndroidManifest.xml': '<manifest/>',
+               'app/src/main/java/Main.kt': 'class Main'}
+    for name, source, reason in (('declined', android, '거절'), ('impossible', {'main.py': 'x = 1\n'}, 'app 모듈')):
+        files = dict(source, **{'app/src/main/java/Login.kt': 'class Login'})
+        (home / name).mkdir()
+        job = Job(binary, home / name, [], files=files, original=source, next=4, approved=True,
+                  turn_text='로그인 화면을 추가하고 APK까지 만들어줘',
+                  pipeline_publication={'error': None, 'accepted': True})
+        state = job.start()
+        if name == 'declined':
+            assert state['pending']['action']['tool'] == 'android', state['info']
+            assert not job.changes().exists()
+            state = job.decide('deny')
+        assert state['finished'], state['info']
+        assert (job.changes() / 'app/src/main/java/Login.kt').read_text() == 'class Login'
+        assert 'APK는 포함되지 않았습니다.' in state['info']['final_answer'], state['info']
+        assert reason in state['info']['final_answer'], state['info']
+        # The user chose to go without the APK. A build that could not start is a failure.
+        assert (state['info']['status'] == 'tests_failed') == (name == 'impossible'), state['info']
+        assert state['approved'] == (name == 'declined'), state['info']
+        assert 'authorized' not in state and 'pending' not in state
+        detail = json.loads(job.run('menu', 'detail', IDENT))
+        assert detail.get('phase') is None or 'APK' not in detail['phase'], detail['phase']
+
+
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
     chosen = sys.argv[2:]
     cases = [measured, declined, answered, corrected, contained, repaired, repeated, unresolved,
-             current, document, focused, refused, scoped, unsaved, partial, legacy]
+             current, document, focused, refused, scoped, unsaved, partial, legacy, without_apk]
 
     def case(function):
         with tempfile.TemporaryDirectory(prefix='lidrelay-lean-') as folder:

@@ -2,23 +2,93 @@ use super::*;
 use files::{home, Scratch};
 use std::{fs, path::PathBuf};
 
+/// The user wants an APK file. In doubt the build is offered, because it needs an approval and a
+/// request that was missed would end without a word about the APK. So a request counts unless the
+/// APK is clearly only the subject of something else.
 pub(crate) fn requested(text: &str) -> bool {
     let text = text.trim();
-    let apk = rx!(r"(?i)(?:\bapk(?-u:\b)|안드로이드\s*설치\s*파일)");
+    let apk = rx!(r"(?i)(?:(?-u:\b)apks?(?-u:\b)|안드로이드\s*설치\s*파일)");
+    let negative = rx!(
+        r"(?i)(?:빌드|생성|제작)(?:하)?지\s*(?:마|말)|만들지\s*(?:마|말)|\b(?:don['’]t|do\s+not|never)\s+(?:(?:try|want|need)\s+to\s+)?(?:build|make|create|generate|export|assemble)\b(?:[^.!?\n]*\bapks?(?-u:\b)|\s*$)"
+    );
+    if !apk.is_match(text) || negative.is_match(text) {
+        return false;
+    }
+    // A build request is always about the app: "APK 분석 화면을 고치고 빌드해줘".
+    let build = rx!(
+        r"(?i)빌드(?:까지|도|를|을|좀)?\s*(?:(?:다시|새로|좀|진행|완료)\s*)*(?:해\s*(?:줘|주[세십시실라])|부탁)|\b(?:and|then)\s+(?:re)?(?:build|make|create|generate|export|assemble)\s+(?:an?|the|me)\b[^.!?\n]*\bapks?(?-u:\b)"
+    );
+    if build.is_match(text) {
+        return true;
+    }
+    // Leave out the mentions that are only a subject, then look for a request in the rest.
+    let subject = rx!(r"(?ix)
+        # APK 분석 보고서를 만들어줘 / APK와 AAB 차이를 표로 만들어줘
+        (?-u:\b)apk\s*(?:파일)?\s*(?:을|를|의|로|,|와|과|랑)?\s
+            (?P<gap>[^.!?\n]{0,30}?)
+            (?:(?:분석기|뷰어|(?:리더|분석하는|비교하는)\s*앱|도구|스크립트|글|버튼|페이지|기능|워크플로|서버|화면|코드|방법)(?:을|를)?|(?:문서|보고서|표)(?:를|로)?)
+           \s*(?:새로|하나|좀|다시)?\s*(?:만들|작성|추가|구현|정리)
+        # APK 빌드 없이 / APK는 만들 필요 없어
+        |(?-u:\b)apk(?:는|은|를)?\s*(?:빌드|생성|만들)(?:는|은)?\s*(?:없이|필요\s*(?:는\s*)?없|하지\s*않아도)
+        # APK 만들어서 설치했더니 튕겨 / APK 빌드하고 나서 나는 오류 고쳐줘
+        |(?-u:\b)apk(?:를)?\s*(?:만들어\s*(?:서\s*설치했|봤)|빌드하고\s*(?:나서|있는데))
+        # APK 만들 수 있어? / apk 만들고 싶은데 어떻게 해?
+        |\Aapk(?:를)?\s*만들(?:\s*수\s*(?:있어|있나|있나요|있을까)|고\s*싶은데\s*어떻게\s*\S+)\s*\?\s*\z
+        # an APK parser / read the APK and write a report
+        |\b(?:create|write|make|add|build)\s+(?:an?\s+|the\s+)?apk\s+(?:analy[sz]er|parser|viewer|reader|downloader|scanner|upload\s+page|comparison\s+table|signing\s+guide|documentation)\b
+        |\b(?:analy[sz]e|inspect|read)\s+(?:an?|the|this)\s+apk\s+and\b
+        # a script that builds an APK / a button to export an APK
+        |\b(?:create|write|make|add)\s+an?\s+(?:\w+\s+){0,2}(?:script|button|workflow|page|command)\s+(?:that|which|to)\s+(?:will\s+)?(?:build|export|install|create)s?\s+(?:an?|the)\s+apk(?-u:\b)
+        # how do I build an APK / the error I get when I build the APK
+        |\bhow\s+(?:do\s+I|can\s+I|to)\s+(?:build|make|create|export)\s+(?:an?|the)\s+apk(?-u:\b)
+        |\berror\s+I\s+get\s+when\s+I\s+(?:build|make|create|export)\s+(?:an?|the)\s+apk(?-u:\b)
+        |\b(?:command|script)\s+to\s+(?:build|make|create|export)\s+(?:an?|the)\s+apk\s+fails\b
+        |\b(?:no\s+need\s+to\s+build|without\s+building)\s+(?:an?|the)\s+apk(?-u:\b)");
+    // "APK 만들고 보고서도 만들어줘" and "APK와 설명서를 만들어줘" ask for the file as well.
+    let also =
+        rx!(r"(?:만들|뽑)|(?:빌드|생성|제작|추출)\s*(?:까지|도|를|을)?\s*(?:하고|해|한|부탁)");
+    let later = rx!(
+        r"(?i)(?:만들어|뽑아|(?:빌드|생성)\s*해)\s*(?:줘|주)|\b(?:build|make|create|export|run)\s+(?:it|one|a\s+new\s+one|the\s+app)\b"
+    )
+    .find_iter(text)
+    .last()
+    .map(|m| m.start());
+    let rest = subject.replace_all(text, |c: &regex::Captures| {
+        let own = c.name("gap").is_some_and(|gap| {
+            let gap = gap.as_str().replace("만들어 주는", "");
+            let list =
+                rx!(r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:와|과|랑|,|및|그리고|\+|하나(?:랑|와))\s")
+                    .is_match(&c[0])
+                    && !rx!(r"차이|비교|관련|구조|원리").is_match(&gap);
+            list || also.is_match(&gap)
+        });
+        // "APK 새 기능 추가해서 다시 생성해줘", "APK 만들어서 설치했는데 튕겨. 다시 만들어줘"
+        let end = c.get(0).map_or(0, |m| m.end());
+        let own = own
+            || later.is_some_and(|start| start >= end)
+            || rx!(r"\A\s*(?:해서|하고|하여|한\s|된\s|고\s|어서|아서|후\s|뒤\s|다음\s)")
+                .is_match(&text[end..]);
+        if own {
+            c[0].to_owned()
+        } else {
+            " ".into()
+        }
+    });
+    // The rule of 17.5.0
     let create = rx!(
-        r"(?i)빌드|생성|제작|만들|뽑아|내보내|패키징|\b(?:assemble|build|generate|produce|export|create|make)\b"
+        r"(?i)빌드|생성|제작|만들|만드|뽑아|내보내|패키징|\b(?:assemble|build|rebuild|generate|produce|export|create|make|package|compile)\b"
     );
     let question = rx!(r"(?i)이유|방법|원인|왜|설명|안됨|오류|실패|\b(?:why|how|explain)\b");
     let imperative = rx!(
-        r"(?i)(?:빌드|생성|만들|제작|뽑아|내보내)(?:\s*진행)?(?:해|어)?\s*(?:줘|주세요|하고|고)|^(?:please\s+)?(?:build|generate|make|create|export|assemble)\b"
+        r"(?i)(?:빌드|생성|만들|제작|뽑아|내보내)(?:\s*진행)?(?:해|어)?\s*(?:줘|주세요|하고|고|서\s)|^(?:please\s+)?(?:build|generate|make|create|export|assemble)\b"
     );
-    let negative = rx!(
-        r"(?i)(?:빌드|생성|제작)(?:하)?지\s*(?:마|말)|만들지\s*(?:마|말)|\b(?:don't|do not|never)\s+(?:build|make|create|generate|export|assemble)\b"
+    let handed = rx!(
+        r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:도|만|를|을|로)?\s*(?:좀\s*)?(?:줘|주세요|부탁|추출해)|\b(?:give\s+me|need|want|as|into)\s+(?:an?|the)\s+apk(?-u:\b)"
     );
-    apk.is_match(text)
-        && create.is_match(text)
-        && !negative.is_match(text)
-        && (!question.is_match(text) || imperative.is_match(text))
+    apk.is_match(&rest)
+        && (handed.is_match(&rest)
+            || create.is_match(&rest)
+                && (!question.is_match(&rest) || imperative.is_match(rest.trim())))
 }
 fn ready(sdk: &Path, api: u64) -> bool {
     let tools = if api == 36 { "36.0.0" } else { "34.0.0" };

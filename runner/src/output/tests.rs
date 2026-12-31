@@ -966,3 +966,859 @@ fn document_delivery_uses_download_stem_and_excludes_internal_files() {
     delivery_gate(&mut s, "done", &changes, &Files::new());
     assert_eq!(s["info"]["status"], "tests_failed");
 }
+
+#[test]
+fn ordinary_answers_and_code_about_files_are_not_failures() {
+    let judge = |kind: &str, turn: &str, body: &str, files: &Files| {
+        let mut s = json!({"kind":kind,"turn_text":turn,"info":{"status":"agent_done"}});
+        delivery_gate(&mut s, body, files, &Files::new());
+        s["info"]["status"] == "agent_done"
+    };
+    let none = Files::new();
+    for (turn, body) in [
+        (
+            "맥에서 이 파일을 바로 실행할 수 있어?",
+            "윈도우용 파일은 맥에서 바로 실행할 수 없습니다.",
+        ),
+        (
+            "왜 저장이 안 될까?",
+            "디스크가 가득 차면 파일을 저장할 수 없습니다.",
+        ),
+        (
+            "Why does my deploy fail?",
+            "The server failed to build because Node is missing.",
+        ),
+        (
+            "환불 규정 요약해줘",
+            "7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
+        (
+            "예외 처리 예시를 만들어줘",
+            "이 함수는 음수를 저장할 수 없습니다.",
+        ),
+    ] {
+        assert!(judge("agent", turn, body, &none), "{turn}");
+    }
+    for (turn, body) in [
+        (
+            "이 보고서 만들어줘",
+            "자료가 없어 보고서를 생성하지 못했습니다. 파일 생성에 실패했습니다.",
+        ),
+        (
+            "테스트를 실행해줘",
+            "권한이 없어 테스트를 실행하지 못했습니다.",
+        ),
+        ("Build the project", "I was unable to build the project."),
+        ("앱을 빌드해줘", "요청하신 빌드는 할 수 없습니다."),
+        ("요약해줘", " "),
+    ] {
+        assert!(!judge("agent", turn, body, &none), "{turn}");
+    }
+    let code = Files::from([("app/export.py".to_owned(), vec![1])]);
+    for turn in [
+        "사용자 목록을 CSV로 저장하는 기능을 추가해줘",
+        "설정을 JSON으로 저장하도록 수정해줘",
+        "PNG로 내보내는 버튼 만들어줘",
+        "write a parser that converts to json",
+    ] {
+        assert!(judge("run", turn, "추가했습니다.", &code), "{turn}");
+    }
+    let notes = Files::from([("notes.txt".to_owned(), vec![1])]);
+    assert!(!judge(
+        "run",
+        "결과를 CSV로 저장해줘",
+        "저장했습니다.",
+        &notes
+    ));
+    assert!(judge(
+        "run",
+        "버그가 있으면 수정해줘",
+        "문제가 없어 바꾸지 않았습니다.",
+        &none
+    ));
+    assert!(!judge(
+        "run",
+        "로그인 버그를 수정해줘",
+        "수정했습니다.",
+        &none
+    ));
+}
+
+#[test]
+fn work_that_was_not_done_is_never_called_done() {
+    let judge = |kind: &str, turn: &str, body: &str, file: &str| {
+        let files = Files::from([(file.to_owned(), vec![1])]);
+        let files = if file.is_empty() { Files::new() } else { files };
+        let mut s = json!({"kind":kind,"turn_text":turn,"info":{"status":"agent_done"}});
+        delivery_gate(&mut s, body, &files, &Files::new());
+        s["info"]["status"] == "agent_done"
+    };
+    for (turn, body) in [
+        ("앱을 빌드해줘", "이 환경에서는 앱을 빌드할 수 없습니다."),
+        (
+            "테스트를 실행해줘",
+            "권한이 없어 테스트를 실행할 수 없습니다.",
+        ),
+        (
+            "보고서를 PDF로 만들어줘",
+            "도구가 없어 파일을 생성할 수 없습니다.",
+        ),
+        (
+            "이 보고서 만들어줘",
+            "자료가 없어 보고서를 만들 수 없습니다.",
+        ),
+        (
+            "이 스크립트 실행해줘",
+            "샌드박스 제한 때문에 실행할 수 없어 결과가 없습니다.",
+        ),
+        ("서버를 배포해줘", "인증 정보가 없어 배포하지 못했습니다."),
+        ("테스트 돌려줘", "테스트를 실행하지 못했습니다."),
+        ("빌드하고 결과 알려줘", "빌드에 실패했습니다."),
+        ("이 코드 실행하고 결과 알려줘", "실행하지 못했습니다."),
+        ("테스트 실행 부탁해", "테스트를 실행하지 못했습니다."),
+        ("보고서 작성해줘", "파일 생성에 실패했습니다."),
+        (
+            "보고서 써줘",
+            "보고서 작업을 완료하지 못했습니다. 파일을 생성하지 못했습니다.",
+        ),
+        ("이미지 그려줘", "이미지를 생성하지 못했습니다."),
+        ("표로 정리해줘", "요청하신 작업을 수행하지 못했습니다."),
+        ("Run the tests", "The tests could not be run."),
+        ("Can you run the tests?", "I could not run the tests."),
+        (
+            "Build the app",
+            "Unable to build the app because Node is missing.",
+        ),
+        ("Build the app", "Failed to build the app."),
+        (
+            "Please run the script",
+            "The script cannot be executed here.",
+        ),
+        ("Write a report", "I was unable to create the report."),
+        ("Build the app", "I couldn’t build the app."),
+        ("첨부한 PDF 요약해줘", "파일 열기에 실패했습니다."),
+        (
+            "이 문서 요약해줘",
+            "첨부 파일이 손상되어 작업을 완료하지 못했습니다.",
+        ),
+        (
+            "이 문서를 영어로 번역해줘",
+            "파일을 열 수 없어 번역 작업을 진행하지 못했습니다.",
+        ),
+        ("이 문서를 영어로 번역해줘", "작업을 완료할 수 없습니다."),
+        ("이 코드 설명해줘", "파일 읽기에 실패했습니다."),
+        (
+            "Summarize this file",
+            "I was unable to complete the summary.",
+        ),
+        (
+            "Translate this document",
+            "Failed to complete the translation.",
+        ),
+        (
+            "이 데이터 분석해줘",
+            "파일을 읽을 수 없어 분석 작업을 완료하지 못했습니다.",
+        ),
+        (
+            "빌드 실패 원인을 찾아서 해결해줘",
+            "빌드에 실패했습니다. 원인을 찾지 못했습니다.",
+        ),
+        ("서버 상태 확인해줘", "명령 실행에 실패했습니다."),
+        ("깃허브에 푸시해줘", "작업을 수행할 수 없습니다."),
+        (
+            "의존성을 업데이트해줘",
+            "네트워크가 없어 설치할 수 없습니다.",
+        ),
+        (
+            "의존성을 업데이트해줘",
+            "네트워크가 없어 작업을 완료할 수 없습니다.",
+        ),
+        ("벤치마크 측정해줘", "벤치마크를 실행할 수 없습니다."),
+        ("성능 측정해줘", "이 환경에서는 실행할 수 없었습니다."),
+        ("슬라이드 디자인해줘", "파일을 생성할 수 없습니다."),
+        ("로고 디자인해줘", "이미지 파일을 제공할 수 없습니다."),
+        ("앱 실행해서 스크린샷 찍어줘", "앱을 실행할 수 없습니다."),
+        (
+            "데이터베이스 마이그레이션 해줘",
+            "마이그레이션을 실행할 수 없습니다.",
+        ),
+        ("테스트해줘", "테스트는 실행하지 않았습니다."),
+        ("빌드해줘", "빌드는 아직 하지 않았습니다."),
+        ("빌드해", "빌드할 수 없습니다."),
+        ("빌드 가능해? 되면 해줘", "빌드할 수 없습니다."),
+        ("회의록 정리해서 파일로 줘", "파일을 만들지 못했습니다."),
+        ("테스트 전부 돌려", "테스트를 실행할 수 없습니다."),
+        ("프로젝트를 컴파일해줘", "빌드할 수 없습니다."),
+        ("코드 리팩토링해줘", "작업을 수행할 수 없습니다."),
+        ("압축 파일 풀어줘", "파일을 생성할 수 없습니다."),
+        (
+            "Check the server status",
+            "I was unable to execute the command.",
+        ),
+        (
+            "Can you deploy it?",
+            "I was unable to complete the deployment.",
+        ),
+        ("Could you please run this?", "I failed to execute it."),
+        (
+            "Explain the bug and fix it",
+            "I was unable to complete the fix.",
+        ),
+        (
+            "Why does the build fail? Fix it.",
+            "I was unable to build the project.",
+        ),
+        (
+            "왜 안 되는지 보고 고쳐줘",
+            "수정 작업을 완료하지 못했습니다.",
+        ),
+        ("원인 찾아서 해결해줘", "작업을 완료하지 못했습니다."),
+        ("방법을 찾아서 적용해줘", "파일 저장에 실패했습니다."),
+        (
+            "이 코드 실행해줘",
+            "이 코드는 이 환경에서 실행할 수 없습니다.",
+        ),
+        (
+            "이 코드 테스트해줘",
+            "코드는 의존성이 없어 테스트를 실행할 수 없습니다.",
+        ),
+        (
+            "엑셀 형식으로 저장해줘",
+            "요청 형식은 이 환경에서 저장할 수 없습니다.",
+        ),
+        ("실행 중인 작업 취소해줘", "작업을 취소할 수 없습니다."),
+        (
+            "주문 취소하고 환불 요청해줘",
+            "작업 권한이 없어 환불할 수 없습니다.",
+        ),
+        (
+            "Find out why the tests fail",
+            "I was unable to execute the tests.",
+        ),
+        (
+            "Figure out how to speed it up and apply it",
+            "I was unable to complete the change.",
+        ),
+        (
+            "Investigate why the deploy breaks",
+            "The tool could not execute the command.",
+        ),
+        (
+            "Debug why it crashes and patch it",
+            "I was unable to complete the patch.",
+        ),
+        (
+            "Show me what changed in the repo",
+            "I was unable to execute git.",
+        ),
+        (
+            "Tell me what the script prints",
+            "I could not execute the script.",
+        ),
+        (
+            "왜 안 되는지 알아봐",
+            "명령을 실행할 수 없어 확인하지 못했습니다.",
+        ),
+        ("원인 찾아봐", "테스트 실행에 실패했습니다."),
+        ("버그 원인 찾고 고쳐", "작업을 완료하지 못했습니다."),
+        ("오류 원인 분석해", "파일 읽기에 실패했습니다."),
+        ("원인을 파악하고 수정하세요", "작업을 완료하지 못했습니다."),
+        ("왜 느린지 측정해봐", "벤치마크를 실행할 수 없습니다."),
+        (
+            "리팩토링해줘",
+            "시간이 부족했습니다. 파일은 수정하지 않았습니다.",
+        ),
+        (
+            "코드 정리해줘",
+            "권한 문제가 있었습니다. 파일은 변경하지 않았습니다.",
+        ),
+        (
+            "오타 잡아줘",
+            "문서를 열었습니다. 파일은 수정하지 않았습니다.",
+        ),
+        (
+            "최신 버전으로 업데이트해줘",
+            "네트워크가 끊겼습니다. 파일은 변경하지 않았습니다.",
+        ),
+        (
+            "임시 파일 정리해줘",
+            "권한이 없습니다. 파일은 삭제하지 않았습니다.",
+        ),
+        ("테스트 한번 해볼래?", "테스트를 실행할 수 없습니다."),
+        ("이거 실행해볼래?", "샌드박스라 실행할 수 없습니다."),
+        (
+            "빌드 좀 해볼 수 있나?",
+            "빌드 도구가 없어 실행할 수 없습니다.",
+        ),
+        ("파일 10개 변환해줘", "파일 10개 중 10개가 실패했습니다."),
+        ("Can we run the tests?", "Unable to execute the tests."),
+        ("이 PDF 요약해줘", "파일을 저장하지 않았습니다."),
+        ("왜 앱이 이렇게 느려?", "작업을 완료하지 못했습니다."),
+        (
+            "왜 로그인이 안 돼?",
+            "로그 파일을 읽지 못해 작업을 진행하지 못했습니다.",
+        ),
+        ("왜 테스트가 깨져?", "테스트를 실행하지 못했습니다."),
+        (
+            "왜 빌드가 안 돼?",
+            "네트워크가 막혀 빌드를 실행하지 못했습니다.",
+        ),
+        (
+            "이 저장소 어떻게 돌아가?",
+            "저장소 파일을 열지 못해 작업을 수행하지 못했습니다.",
+        ),
+        ("이 버그 고칠 수 있어?", "파일을 수정하지 못했습니다."),
+        ("이 버그 고칠 수 있어?", "작업을 완료하지 못했습니다."),
+        (
+            "이 파일 요약 가능해?",
+            "파일을 읽지 못해 작업을 완료하지 못했습니다.",
+        ),
+        ("엑셀로 변환 가능해?", "파일 변환에 실패했습니다."),
+        ("PDF로 저장할 수 있어?", "파일 저장에 실패했습니다."),
+        (
+            "이 영상 자막 뽑을 수 있어?",
+            "파일을 열지 못해 작업을 수행하지 못했습니다.",
+        ),
+        ("테스트 돌릴 수 있어?", "테스트 실행에 실패했습니다."),
+        ("이 코드 실행 가능한가요?", "의존성 설치에 실패했습니다."),
+        ("서버에 배포할 수 있어?", "배포에 실패했습니다."),
+        ("이거 자동화할 수 있을까?", "작업을 완료하지 못했습니다."),
+        (
+            "Why do the tests fail?",
+            "The tests could not be executed because npm is missing.",
+        ),
+        (
+            "How does this repo work?",
+            "I'm unable to complete this request.",
+        ),
+        ("Why is the build red?", "We were unable to run the build."),
+        (
+            "How do I speed this up?",
+            "Unable to complete the analysis.",
+        ),
+        (
+            "테스트 전부 통과하게 만들어줘",
+            "테스트 20개 중 3개가 실패했습니다.",
+        ),
+        ("깨진 테스트 고쳐줘", "테스트 20개 중 3개가 실패했습니다."),
+        (
+            "스크립트 실행해서 오래된 로그 삭제해줘",
+            "스크립트를 실행했습니다. 파일은 삭제하지 않았습니다.",
+        ),
+        (
+            "포맷터 실행해서 코드 수정해줘",
+            "실행했습니다. 파일은 수정하지 않았습니다.",
+        ),
+        (
+            "이 함수 설명하고 실행해줘",
+            "이 함수는 이 환경에서 실행할 수 없습니다.",
+        ),
+        (
+            "예시 함수 실행해줘",
+            "이 함수는 이 환경에서 실행할 수 없습니다.",
+        ),
+        (
+            "회의록 요약해줘",
+            "파일을 읽지 못해 작업을 완료하지 못했습니다.",
+        ),
+        ("서버 상태 확인해줘", "명령을 실행할 수 없습니다."),
+        ("번역해줘", "파일을 저장하지 못했습니다."),
+        (
+            "의존성 업데이트 가능하면 해줘",
+            "설치하지 못했습니다. 작업을 완료하지 못했습니다.",
+        ),
+        ("Can you fix it?", "I was unable to complete the fix."),
+        ("Check the deploy", "It failed to complete."),
+        ("Summarize this file", "I could not create the summary."),
+        (
+            "Run the migration",
+            "The migration could not be executed. We were unable to execute it.",
+        ),
+        ("이 파일 요약 가능해?", "작업을 완료하지 못했습니다."),
+        (
+            "테스트 스크립트 수정해줘",
+            "테스트 20개 중 3개가 실패했습니다.",
+        ),
+        ("보고서 만들어줘", "파일 20개 중 3개 생성에 실패했습니다."),
+        (
+            "보고서 만들어줘",
+            "스크립트를 실행했습니다. 파일은 변경하지 않았습니다.",
+        ),
+        ("코드 만들어줘", "이 함수는 이 환경에서 실행할 수 없습니다."),
+        (
+            "번역해줘",
+            "문제가 생기면 작업을 취소할 수 없습니다. 작업을 완료하지 못했습니다.",
+        ),
+        (
+            "예약 규정 요약하고 취소해줘",
+            "7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
+        (
+            "결제 작업 처리해줘",
+            "7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
+    ] {
+        assert!(!judge("agent", turn, body, ""), "{turn} / {body}");
+    }
+    for (turn, body, file) in [
+        (
+            "매출을 계산해서 결과를 result.csv로 저장해줘",
+            "저장했습니다.",
+            "calc.py",
+        ),
+        (
+            "매출 분석해서 결과를 엑셀 파일로 만들어줘",
+            "만들었습니다.",
+            "calc.py",
+        ),
+        ("이 자료로 PPT 3개 만들어줘", "만들었습니다.", "calc.py"),
+        ("소개 자료를 PDF로 만들어줘", "만들었습니다.", "index.html"),
+        (
+            "report.md 와 result.csv 만들어줘",
+            "만들었습니다.",
+            "notes.md",
+        ),
+        (
+            "utils.py와 README.md를 만들어줘",
+            "만들었습니다.",
+            "calc.py",
+        ),
+        ("export the results to results.json", "done", "calc.py"),
+        ("필요한 부분에 로그인 기능을 구현해줘", "구현했습니다.", ""),
+        (
+            "로그인을 구현해줘. 토큰이 있으면 재사용하게 해줘",
+            "구현했습니다.",
+            "",
+        ),
+        ("Fix the crash if there is no network", "Fixed.", ""),
+        (
+            "CSV로 저장하는 기능을 추가하고 결과를 report.xlsx로 저장해줘",
+            "완료",
+            "calc.py",
+        ),
+        (
+            "Write a script and export the results to results.json",
+            "done",
+            "calc.py",
+        ),
+        (
+            "로그인을 구현해줘. 버그가 있으면 고쳐줘",
+            "구현했습니다.",
+            "",
+        ),
+        ("Create report.pdf plus a script", "done", "calc.py"),
+        ("Create results.csv with a script", "done", "calc.py"),
+        (
+            "Write a script, run it, save results.csv",
+            "done",
+            "calc.py",
+        ),
+        (
+            "Create a PDF report using the export script",
+            "done",
+            "calc.py",
+        ),
+        (
+            "에러가 있으면 알림을 띄우도록 수정해줘",
+            "완료했습니다.",
+            "",
+        ),
+        ("오류가 나오면 다시 시도하게 수정해줘", "완료했습니다.", ""),
+        ("문제가 있으면 로그를 남기게 수정해줘", "완료했습니다.", ""),
+        ("필요하면 로그인하도록 수정해줘", "완료했습니다.", ""),
+        (
+            "로그인 오류를 수정해줘. 문제가 있으면 알려줘",
+            "완료했습니다.",
+            "",
+        ),
+        (
+            "Fix the crash. If there are errors, tell me",
+            "완료했습니다.",
+            "",
+        ),
+        (
+            "Fix the login if there is an error in it",
+            "완료했습니다.",
+            "",
+        ),
+        ("필요한 경우만 저장하게 수정해줘", "완료했습니다.", ""),
+        (
+            "오류가 있으면 빨간색으로 보이게 고쳐줘. 버튼도 추가해줘",
+            "완료했습니다.",
+            "",
+        ),
+        (
+            "Run the script to create results.csv",
+            "완료했습니다.",
+            "calc.py",
+        ),
+        (
+            "Use the script to generate report.pdf",
+            "완료했습니다.",
+            "calc.py",
+        ),
+        (
+            "그래프를 PNG로 저장 후 스크립트 정리해줘",
+            "완료했습니다.",
+            "calc.py",
+        ),
+        (
+            "Run the export command for May and give me a PDF",
+            "완료했습니다.",
+            "calc.py",
+        ),
+        (
+            "Write a script to create report.pdf and run it",
+            "done",
+            "calc.py",
+        ),
+        (
+            "Clean the script for March and save results.csv",
+            "done",
+            "calc.py",
+        ),
+    ] {
+        assert!(!judge("run", turn, body, file), "{turn} / {file}");
+    }
+    for (turn, body) in [
+        (
+            "테스트를 실행해줘",
+            "테스트 12개를 실행했고 2개가 실패했습니다.",
+        ),
+        (
+            "명령을 실행해줘",
+            "실행했습니다. 파일은 변경하지 않았습니다.",
+        ),
+        (
+            "Run the health check",
+            "All services are healthy. I cannot create alerts, but none are needed.",
+        ),
+        ("왜 빌드가 실패했어?", "의존성이 없어 빌드에 실패했습니다."),
+        (
+            "왜 저장이 안 돼?",
+            "권한이 없으면 파일을 저장할 수 없습니다.",
+        ),
+        (
+            "맥에서 exe 실행돼?",
+            "맥에서는 exe 파일을 바로 실행할 수 없습니다.",
+        ),
+        (
+            "윈도우 프로그램을 맥에서 쓸 수 있나요?",
+            "바로 실행할 수 없습니다.",
+        ),
+        ("왜 CI가 깨졌어?", "Node가 없어 빌드에 실패했습니다."),
+        (
+            "환불 규정 요약해줘",
+            "7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
+        ("이 함수 설명해줘", "이 함수는 음수를 저장할 수 없습니다."),
+        ("테스트 돌려줘", "20개 중 1개가 실패했습니다."),
+        (
+            "Why does my build fail?",
+            "npm failed to build because Node is missing.",
+        ),
+        (
+            "Is it possible to run this offline?",
+            "It cannot be run offline.",
+        ),
+        (
+            "맥에서 이 파일을 실행할 수 있어?",
+            "실행할 수 없습니다. 윈도우 전용 파일입니다.",
+        ),
+        ("왜 못 여는 거야?", "형식이 달라 파일을 실행할 수 없습니다."),
+        (
+            "아이폰에서 APK 설치돼?",
+            "아이폰에서는 APK 파일을 설치할 수 없습니다.",
+        ),
+        (
+            "엑셀 없이 xlsx 만들 수 있어?",
+            "엑셀 없이도 파일을 만들 수 있습니다. 매크로는 실행할 수 없습니다.",
+        ),
+        (
+            "Why does Docker fail?",
+            "The daemon failed to create a socket.",
+        ),
+        (
+            "How does git revert work?",
+            "It cannot run on a dirty tree.",
+        ),
+        (
+            "어떻게 하면 용량을 줄여?",
+            "원본 파일은 압축하지 않았을 때 큽니다. 무손실로 저장할 수 없는 형식도 있습니다.",
+        ),
+        ("테스트 실행해줘", "50개 중 2개가 실패했습니다."),
+        (
+            "이 클래스 설명해줘",
+            "이 클래스는 파일을 저장할 수 없습니다.",
+        ),
+        (
+            "린트 실행해줘",
+            "린트를 실행했습니다. 파일은 수정하지 않았습니다.",
+        ),
+        (
+            "구독 약관 요약해줘",
+            "결제 후 7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
+        (
+            "파이썬 GIL이 뭐야?",
+            "한 번에 여러 스레드를 실행할 수 없게 하는 잠금입니다.",
+        ),
+        (
+            "리눅스와 맥 차이는?",
+            "맥에서는 ELF 파일을 실행할 수 없습니다.",
+        ),
+        ("상태 알려줘", "배포 3건이 실패했습니다."),
+    ] {
+        assert!(judge("agent", turn, body, ""), "{turn}");
+    }
+    for (turn, body, file) in [
+        (
+            "사용자 목록에 CSV 다운로드 버튼을 추가해줘",
+            "추가했습니다.",
+            "app.tsx",
+        ),
+        (
+            "config.json을 읽는 함수를 만들어줘",
+            "만들었습니다.",
+            "config.py",
+        ),
+        ("인터랙티브 차트를 추가해줘", "추가했습니다.", "chart.tsx"),
+        ("If there are any bugs, fix them", "No bugs found.", ""),
+        ("오류가 있으면 고쳐주세요", "오류가 없습니다.", ""),
+        ("버그가 있으면 수정해줘", "문제가 없습니다.", ""),
+        ("필요하면 고쳐줘", "문제가 없습니다.", ""),
+        ("Fix any bugs", "문제가 없습니다.", ""),
+        ("문제 있으면 해결해줘", "문제가 없습니다.", ""),
+        (
+            "코드 보고 틀린 부분 있으면 수정해줘",
+            "문제가 없습니다.",
+            "",
+        ),
+        (
+            "사용자 목록을 CSV로 저장하는 기능을 추가해줘",
+            "완료했습니다.",
+            "a.py",
+        ),
+        (
+            "설정을 JSON으로 저장하도록 수정해줘",
+            "완료했습니다.",
+            "a.py",
+        ),
+        ("PNG로 내보내는 버튼 만들어줘", "완료했습니다.", "a.py"),
+        ("엑셀 업로드 기능을 추가해줘", "완료했습니다.", "a.py"),
+        (
+            "CSV와 JSON으로 저장하는 기능을 추가해줘",
+            "완료했습니다.",
+            "a.py",
+        ),
+        ("이미지 업로드 버튼을 추가해줘", "완료했습니다.", "a.tsx"),
+        ("Add CSV export", "완료했습니다.", "a.py"),
+        ("Fix the PDF parser", "완료했습니다.", "a.py"),
+        ("package.json 읽는 코드 수정해줘", "완료했습니다.", "a.js"),
+        (
+            "write a parser that converts to json",
+            "완료했습니다.",
+            "a.py",
+        ),
+        ("CSV 파싱 오류를 수정해줘", "완료했습니다.", "a.py"),
+        (
+            "Add a function that saves the list as CSV",
+            "완료했습니다.",
+            "a.py",
+        ),
+        ("Add a button to download a PDF", "완료했습니다.", "a.tsx"),
+        ("PDF 뷰어 화면을 구현해줘", "완료했습니다.", "A.swift"),
+    ] {
+        assert!(judge("run", turn, body, file), "{turn}");
+    }
+}
+
+#[test]
+fn nothing_that_17_5_0_caught_is_missed() {
+    // The rule of 17.5.0. New exemptions need a sentence of their own above, not a hole here.
+    let old = re(
+        r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|생성하|수행).{0,24}(?:하지 못했|할 수 없었|하지 않았|할 수 없|실패했)|\b(?:could not|unable to|failed to) (?:build|produce|create|execute|complete|deliver)\b",
+    );
+    let turns = [
+        "앱을 빌드해줘",
+        "이 문서 요약해줘",
+        "로그 분석해줘",
+        "환경 세팅해줘",
+        "이거 고쳐",
+        "코드 리뷰 부탁",
+        "서버 켜줘",
+        "표 정리",
+        "데이터 옮겨줘",
+        "이 코드 설명해줘",
+        "영어로 번역해줘",
+        "왜 안 되는지 찾아서 고쳐줘",
+        "백업 만들어줘",
+        "크롤링해서 정리해줘",
+        "도커 이미지 올려줘",
+        "깃 충돌 해결해줘",
+        "Clean up the repo",
+        "Set up the environment",
+        "Refactor this",
+        "Look into the logs",
+        "Could you check it?",
+        "Migrate the database",
+        "빌드 되는지 확인해줘",
+        "실행해 볼 수 있어? 해줘",
+        "이 코드 실행해줘",
+        "이 함수 테스트해줘",
+        "원인 찾아봐",
+        "왜 느린지 알아봐",
+        "이거 실행해볼래?",
+        "코드 정리해줘",
+        "파일 10개 변환해줘",
+        "Find out why it fails",
+        "Show me how it works",
+        "예시 코드 실행해줘",
+        "왜 이렇게 느려?",
+        "이 버그 고칠 수 있어?",
+        "이 파일 요약 가능해?",
+        "How does this work?",
+        "깨진 테스트 고쳐줘",
+    ];
+    let bodies = [
+        "빌드를 완료하지 못했습니다.",
+        "파일을 찾지 못해 작업을 진행하지 못했습니다.",
+        "권한이 없어 명령을 실행할 수 없습니다.",
+        "테스트 실행에 실패했습니다.",
+        "파일을 읽지 못해 결과물을 제공할 수 없습니다.",
+        "작업을 수행할 수 없었습니다.",
+        "네트워크 오류로 파일 다운로드에 실패했습니다.",
+        "구현하지 못했습니다.",
+        "아직 작업을 시작하지 않았습니다.",
+        "파일을 저장할 수 없습니다.",
+        "The tool could not execute the command.",
+        "I was unable to complete this.",
+        "It failed to build.",
+        "We failed to produce a result.",
+        "디스크가 가득 차 결과를 저장할 수 없습니다.",
+        "파일을 수정하지 않았습니다.",
+        "시간이 부족해 테스트를 하지 않았습니다.",
+        "이 코드는 이 환경에서 실행할 수 없습니다.",
+        "권한 문제가 있었습니다. 파일은 변경하지 않았습니다.",
+        "파일 10개 중 10개가 실패했습니다.",
+        "도구가 없어 파일을 저장할 수 없습니다.",
+        "I was unable to execute the tests.",
+    ];
+    for t in turns {
+        for b in bodies {
+            let answer = t.ends_with('?')
+                && re("(?i)수 없|하지 않았|실패했|failed to|could not").is_match(b)
+                && !re("못했|unable|환경").is_match(b);
+            assert!(
+                !old.is_match(b) || answer || admits_failure(t, b),
+                "{t} || {b}"
+            );
+        }
+    }
+    let names = vec!["a.py".to_owned()];
+    for a in [
+        "",
+        "코드를 고치고 ",
+        "스크립트를 만들어서 ",
+        "함수 정리하고 ",
+        "분석 프로그램을 작성한 뒤 ",
+        "버튼 색을 바꾸고, ",
+    ] {
+        for o in [
+            "결과를 CSV로",
+            "매출을 엑셀 파일로",
+            "보고서를 PDF로",
+            "README.md를",
+            "result.json 파일을",
+            "표를 xlsx로",
+            "그래프를 png로",
+            "발표 자료를 PPT로",
+        ] {
+            for v in [
+                "저장해줘",
+                "만들어줘",
+                "작성해줘",
+                "출력해주세요",
+                "만들어서 줘",
+                "저장하고 코드도 정리해줘",
+                "만들어 주고 함수 설명도 달아줘",
+            ] {
+                let t = format!("{a}{o} {v}");
+                let fails =
+                    |r: Result<Value>| r.and_then(|q| validate_requirements(&q, &names)).is_err();
+                assert!(
+                    !fails(requirements(&t)) || fails(deliverables::besides_program(&t)),
+                    "{t}"
+                );
+            }
+        }
+    }
+    for a in [
+        "",
+        "Fix the parser and ",
+        "Write a script and ",
+        "Write a script, then ",
+        "Update the export function. ",
+        "Using the script, ",
+    ] {
+        for v in ["save", "create", "export", "generate", "write"] {
+            for o in [
+                "results.csv",
+                "a PDF report",
+                "the data to out.json",
+                "report.pdf with charts",
+                "a CSV and a script",
+                "an Excel file from the parser output",
+                "results.csv using the export script",
+            ] {
+                let t = format!("{a}{v} {o}");
+                let fails =
+                    |r: Result<Value>| r.and_then(|q| validate_requirements(&q, &names)).is_err();
+                assert!(
+                    !fails(requirements(&t)) || fails(deliverables::besides_program(&t)),
+                    "{t}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_condition_inside_a_feature_does_not_excuse_missing_code() {
+    for cause in [
+        "버그가 있으면",
+        "오류가 있으면",
+        "문제가 있다면",
+        "필요하면",
+        "필요한 경우",
+    ] {
+        for feature in [
+            "알림을 띄우도록",
+            "다시 시도하게",
+            "로그를 남기는 기능을",
+            "사용자에게 물어보게",
+            "메시지를",
+        ] {
+            for verb in ["수정해줘", "추가해줘", "구현해주세요", "개발해줘"] {
+                assert!(
+                    changes_code(&format!("{cause} {feature} {verb}")),
+                    "{cause} {feature} {verb}"
+                );
+            }
+        }
+        assert!(!changes_code(&format!("{cause} 수정해줘")), "{cause}");
+        assert!(
+            changes_code(&format!("로그인을 구현해줘. {cause} 수정해줘")),
+            "{cause}"
+        );
+    }
+}
+
+#[test]
+fn the_gate_keeps_the_reason_of_a_failed_check() {
+    let mut s = json!({"kind":"run","turn_text":"수정해줘","info":{"verification":"failed: unittest exit 1"}});
+    let code = Files::from([("a.py".to_owned(), vec![1])]);
+    delivery_gate(&mut s, "done", &code, &Files::new());
+    assert_eq!(s["info"]["status"], "tests_failed");
+    assert_eq!(s["info"]["verification"], "failed: unittest exit 1");
+}

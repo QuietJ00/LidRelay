@@ -831,11 +831,15 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
         .collect();
     let mut reasons = Vec::<String>::new();
     if crate::guard::android::requested(turn)
+        && !rows(&s["declined"]).contains(&json!("android"))
         && !artifacts
             .get("app-debug.apk")
             .is_some_and(|b| s["info"]["android_sha"] == sha(b) && b.starts_with(b"PK\x03\x04"))
     {
-        reasons.push("APK".into());
+        reasons.push(match s["info"]["apk_issue"].as_str() {
+            Some(issue) => format!("APK ({})", issue.trim_end_matches('.')),
+            None => "APK".into(),
+        });
     }
     let names: Vec<_> = files
         .iter()
@@ -852,25 +856,31 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
             }
         })
         .collect();
-    if requirements(turn)
+    // "CSV로 저장하는 기능" names what the program does. A file named in any other way is still due.
+    let program = s["kind"] == "run"
+        && changes
+            .iter()
+            .any(|(n, v)| !v.is_empty() && is_source(&ext(n)));
+    let due = if program {
+        deliverables::besides_program(turn)
+    } else {
+        requirements(turn)
+    };
+    if due
         .and_then(|req| validate_requirements(&req, &names))
         .is_err()
         || validate_requirements(&s["deliverables"], &names).is_err()
     {
         reasons.push("요청 파일 형식·이름·개수".into());
     }
-    if s["kind"] == "run"
-        && files.is_empty()
-        && re(
-            r"(?i)(?:수정|구현|추가|개발|제작)해\s*(?:줘|주세요)|^(?:implement|create|write|fix)\b",
-        )
-        .is_match(turn.trim())
-        && !re(r"(?i)하지\s*마|설명|방법|어떻게").is_match(turn)
-    {
+    if s["kind"] == "run" && files.is_empty() && changes_code(turn) {
         reasons.push("코드 변경".into());
     }
-    if files.is_empty() && (summary.trim().is_empty() || summary=="사람 검토 필요" ||
-        re(r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|생성하|수행).{0,24}(?:하지 못했|할 수 없었|하지 않았|할 수 없|실패했)|\b(?:could not|unable to|failed to) (?:build|produce|create|execute|complete|deliver)\b").is_match(summary)){
+    if files.is_empty()
+        && (summary.trim().is_empty()
+            || summary == "사람 검토 필요"
+            || admits_failure(turn, summary))
+    {
         reasons.push("실행 결과".into())
     }
     if failed_verification(&s["info"]) {
@@ -890,7 +900,87 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
     i["delivery"] = json!("partial");
     i["status"] = json!("tests_failed");
     i["check_state"] = json!("failed");
-    i["verification"] = json!(format!("failed: {message}"));
+    // Keep what the failed check itself said.
+    if !i["verification"]
+        .as_str()
+        .is_some_and(|v| v.starts_with("failed:") || v.starts_with("blocked:"))
+    {
+        i["verification"] = json!(format!("failed: {message}"));
+    }
+}
+
+fn is_source(ext: &str) -> bool {
+    word(
+        "rs swift py js jsx mjs cjs ts tsx kt kts java go c h cc cpp hpp m mm cs rb php vue svelte html css scss sh sql dart gradle",
+        ext,
+    )
+}
+
+/// The request needs a code change. "버그가 있으면 고쳐줘" can end without one.
+fn changes_code(turn: &str) -> bool {
+    // The fix must follow the condition directly. "오류가 있으면 알림을 띄우게 수정해줘" is a feature.
+    let optional = re(
+        r"(?i)(?:(?:버그|문제|오류|에러|결함|취약점|오타|(?:틀린|잘못된)\s*(?:부분|곳|것))(?:이|가|점이)?\s*(?:있으면|있다면|있을\s*경우|보이면|발견되면)|필요(?:하면|하다면|한\s*경우))\s*(?:꼭|바로|모두|다)?\s*(?:수정|고쳐|해결)\s*(?:해)?\s*(?:줘|주세요)|\bfix\s+any\s+(?:bugs?|issues?|problems?|errors?)\b|\bfix\s+(?:it|them)\s+if\s+needed\b|\bif\s+there\s+(?:are|is)\s+(?:any\s+|an?\s+)?(?:bugs?|issues?|problems?|errors?),?\s+(?:please\s+)?fix\s+(?:it|them)\s*(?:[.!]|$)|\bfix\s+(?:it|them)\s+if\s+there\s+(?:are|is)\s+(?:any\s+|an?\s+)?(?:bugs?|issues?|problems?|errors?)\s*(?:[.!]|$)",
+    );
+    let turn = optional.replace_all(turn, " ");
+    re(r"(?i)(?:수정|구현|추가|개발|제작)해\s*(?:줘|주세요)|^(?:implement|create|write|fix)\b")
+        .is_match(turn.trim())
+        && !re(r"(?i)하지\s*마|설명|방법|어떻게").is_match(&turn)
+}
+
+/// The answer says that the requested work was not done. Every wording counts except the few
+/// kinds below, where the shape of the whole request shows that the answer only states a fact.
+fn admits_failure(turn: &str, summary: &str) -> bool {
+    const FAILED: &str = r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청).{0,24}(?:하지\s*못했|하지\s*않았|할\s*수(?:가|는)?\s*없|실패했)|(?:배포|설치|변환|작성)(?:을|를|에|은|는)?\s*(?:하지\s*(?:못했|않았)|할\s*수(?:가|는)?\s*없|실패했)|(?:만들|고치|돌리|그리|내보내)지\s*못했|만들\s*수(?:가|는)?\s*없|\b(?:could\s+not|couldn['’]t|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:build|built|produced?|created?|executed?|run|completed?|deliver(?:ed)?|make|made|generated?|exported?|converted?|write|written|installed?|deploy(?:ed)?)\b|\b(?:cannot|can\s+not|can['’]t)\s+(?:be\s+)?(?:build|built|run|executed?|completed?|deploy(?:ed)?|installed?)\b";
+    let turn = turn.trim();
+    // Fact 1: a plain question. "왜 배포가 안 돼?", "맥에서 이 파일을 실행할 수 있어?"
+    // "No" and, for a cause, "it failed" are answers. "I could not do it" never is.
+    let question = re(r"(?i)^[^?]*(?:왜|어떻게|\b(?:why|how)\b|\bis\s+it\s+possible\b)[^?]*\?$|^[^?]*(?:수\s*있(?:어|나|나요|을까|습니까)|가능(?:해|한가|한가요|할까)|되나|되나요|돼|될까|뭐야|뭔가요|무엇인가요|차이는)\s*\?$")
+        .is_match(turn)
+        && !re(r"(?i)줘|주세|주실|줄\s*(?:래|수)|볼\s*(?:래|수)|부탁|고쳐|하고\s|\bplease\b|\b(?:can|could|would|will)\s+(?:you|we)\b").is_match(turn);
+    let attempt = re(
+        r"(?i)이\s*환경|샌드박스|권한이\s*없어|도구가\s*없어|확인하지\s*못|\bI\s+(?:was|am|could|couldn|failed|can)",
+    );
+    let fact = if !question || attempt.is_match(summary) {
+        r"\A\z"
+    } else if re(r"(?i)왜|\bwhy\b").is_match(turn) {
+        r"(?i)수(?:가|는)?\s*없|실패했|하지\s*않았|\b(?:cannot|can\s+not|can['’]t|failed\s+to)\b"
+    } else {
+        r"(?i)수(?:가|는)?\s*없|하지\s*않았|\b(?:cannot|can\s+not|can['’]t)\b"
+    };
+    let summary = re(fact).replace_all(summary, " ");
+    // Fact 2: some tests failed, so the tests did run. "12개 중 2개가 실패했습니다"
+    let runs = re(r"(?i)실행|테스트|돌려|\b(?:run|test)\b").is_match(turn)
+        && !re(r"(?i)고쳐|고치|수정|해결|통과|\b(?:fix|pass)\b").is_match(turn);
+    let summary = re(r"([0-9]{1,9})\s*(?:개|건)[^.!?\n0-9]{0,16}([0-9]{1,9})\s*(?:개|건)\s*(?:가|이|는|은|만)?\s*실패했")
+        .replace_all(&summary, |c: &regex::Captures| {
+            let count = |i: usize| c[i].parse::<u64>().unwrap_or(0);
+            if runs && count(2) < count(1) { " ".into() } else { c[0].to_owned() }
+        });
+    // Fact 3: a command ran and left the files alone. "실행했습니다. 파일은 변경하지 않았습니다"
+    let summary = if re(r"실행\s*해").is_match(turn)
+        && !re(r"고쳐|수정|변경|삭제|정리|바꿔").is_match(turn)
+    {
+        re(r"((?:실행|완료)했습니다\.\s*)파일[은는]\s*(?:변경|수정|삭제)하지\s*않았")
+            .replace_all(&summary, "$1")
+    } else {
+        summary
+    };
+    // Fact 4: a limit of the code that is explained. "이 함수는 음수를 저장할 수 없습니다"
+    let summary = if re(r"설명|예시").is_match(turn) && !re(r"실행|테스트|돌려").is_match(turn)
+    {
+        re(r"(?:함수|메서드|클래스)[은는]\s[^.!?\n]{0,30}할\s*수(?:가|는)?\s*없")
+            .replace_all(&summary, " ")
+    } else {
+        summary
+    };
+    // Fact 5: a rule in a summary. "7일이 지나면 작업을 취소할 수 없습니다"
+    let summary = if turn.contains("요약") && !turn.contains("취소") {
+        re(r"[^.!?\n]{0,40}면\s[^.!?\n]{0,20}취소할\s*수(?:가|는)?\s*없").replace_all(&summary, " ")
+    } else {
+        summary
+    };
+    re(FAILED).is_match(&summary)
 }
 
 fn failed_verification(info: &Value) -> bool {
