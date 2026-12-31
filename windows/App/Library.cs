@@ -26,7 +26,10 @@ public partial class Main
             if (Projects.SelectedIndex < 0) Projects.SelectedIndex = 0;
             History.ItemsSource = records.Where(c => c.Matches(Search.Text.Trim(), Folder.SelectedIndex, ProjectFilter)).OrderByDescending(c => c.Pinned).ToArray();
             History.SelectedItem = History.Items.Contains(current) ? current : null;
-            Delete.Content = current.Trashed ? "영구 삭제" : "휴지통으로";
+            var deletion = current.Trashed ? "영구 삭제" : "휴지통으로";
+            Delete.ToolTip = deletion;
+            System.Windows.Automation.AutomationProperties.SetName(Delete, deletion);
+            TaskTitle.Text = current.Turns.Count > 0 ? current.ToString() : "";
             Actions.IsEnabled = current.Turns.Count > 0;
         }
         finally { filtering = false; }
@@ -89,6 +92,7 @@ public partial class Main
     void UpdateFiles()
     {
         FileLabel.Text = files.Count == 0 ? "Ctrl + Enter로 전송" : $"{files.Count}개 · " + string.Join(", ", files.Select(Path.GetFileName));
+        Attachments.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         FileLabel.ToolTip = files.Count == 0 ? null : string.Join("\n", files.Select(Path.GetFileName));
         ClearFiles.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }

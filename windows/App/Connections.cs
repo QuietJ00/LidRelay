@@ -6,6 +6,15 @@ using System.Windows.Media;
 using Relay;
 
 namespace Desktop;
+
+public sealed class Contrast : System.Windows.Data.IValueConverter
+{
+    public object Convert(object value, Type target, object parameter, System.Globalization.CultureInfo culture)
+        => value is SolidColorBrush b && b.Color.R * 299 + b.Color.G * 587 + b.Color.B * 114 > 150000 ? Brushes.Black : Brushes.White;
+    public object ConvertBack(object value, Type target, object parameter, System.Globalization.CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
 public partial class Main
 {
     static readonly (string Name, string Tool, string Guide)[] Catalog = [
@@ -68,7 +77,7 @@ public partial class Main
                 SetupRows.Children.Add(new Border { CornerRadius = new(10), Background = new SolidColorBrush(Color.FromArgb(20,128,128,128)), Padding = new(18,10,14,10), Margin = new(0,3,0,3), Child = line });
             }
         }
-        ScanStatus.Text = !ready && sender == Refresh ? $"검색 완료  ·  도구 {found.Count}개 발견  ·  {DateTime.Now:HH:mm:ss}" : "";
+        ScanStatus.Text = !ready && sender == Refresh ? (found.Count == 0 ? $"찾은 도구 없음  ·  {DateTime.Now:HH:mm:ss}" : $"도구 {found.Count}개 발견") : "";
         Send.IsEnabled = !current.Trashed && ready;
         UpdateSurface();
     }

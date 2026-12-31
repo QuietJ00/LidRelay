@@ -100,7 +100,11 @@ public partial class Main : Window
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Child = new TextBlock { Text = t.Question, FontSize = 15, TextWrapping = TextWrapping.Wrap }
             });
-            Messages.Children.Add(new TextBlock { Text = t.Source, FontWeight = FontWeights.SemiBold, Margin = new(4,0,0,6) });
+            var heading = new DockPanel { Margin = new(4,0,0,8) };
+            heading.Children.Add(new System.Windows.Shapes.Path { Style = (Style)FindResource("Mark") });
+            heading.Children.Add(new TextBlock { Text = "LidRelay", FontWeight = FontWeights.SemiBold, Margin = new(8,0,0,0) });
+            heading.Children.Add(new TextBlock { Text = t.Source, Opacity=.65, TextTrimming=TextTrimming.CharacterEllipsis, ToolTip=t.Source, Margin = new(9,0,0,0) });
+            Messages.Children.Add(heading);
             Messages.Children.Add(Answer(t.Answer));
             var row = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 26) };
             var copy = new Button { Content = "답변 복사" }; copy.Click += (_, _) => { try { Clipboard.SetText(t.Answer); copy.Content = "복사됨"; } catch (Exception ex) { Warn(ex.Message); } };
@@ -141,6 +145,7 @@ public partial class Main : Window
                 var fork = new Button { Content = "여기서 분기", Margin = new(8, 0, 0, 0) };
                 fork.Click += (_, _) => Fork(count); row.Children.Add(fork);
             }
+            foreach (Button action in row.Children) action.Style = (Style)FindResource("Plain");
             Messages.Children.Add(row);
         }
         Scroll.ScrollToEnd();
@@ -161,7 +166,7 @@ public partial class Main : Window
         var controls = new Control[] { Prefs, Search, Projects, Folder, Actions, ClearFiles, History, Input, NewChat, Refresh, Author, Mode, Editor, Delete, Attach };
         var enabled = controls.Select(c => c.IsEnabled).ToArray();
         foreach (var c in controls) c.IsEnabled = false;
-        UpdateSurface(); Send.Content = "중지"; TaskbarItemInfo = new() { ProgressState = System.Windows.Shell.TaskbarItemProgressState.Indeterminate }; Busy.IsIndeterminate = true; Busy.Visibility = Visibility.Visible;
+        UpdateSurface(); Send.Content = "중지"; Send.ToolTip = "작업 중지"; TaskbarItemInfo = new() { ProgressState = System.Windows.Shell.TaskbarItemProgressState.Indeterminate }; Busy.IsIndeterminate = true; Busy.Visibility = Visibility.Visible;
         var info = Info.Text;
         try
         {
@@ -180,7 +185,7 @@ public partial class Main : Window
         catch (Exception ex) { info = cancel.IsCancellationRequested ? "중지했습니다." : ex.Message; }
         finally
         {
-            TaskbarItemInfo = null; running = null; Info.Text = info; Send.Content = "보내기"; Busy.Visibility = Visibility.Hidden; Busy.IsIndeterminate = false;
+            TaskbarItemInfo = null; running = null; Info.Text = info; Send.Content = "보내기"; Send.ToolTip = "보내기 (Ctrl+Enter)"; Busy.Visibility = Visibility.Hidden; Busy.IsIndeterminate = false;
             for (int i = 0; i < controls.Length; i++) controls[i].IsEnabled = enabled[i];
             Delete.IsEnabled = Actions.IsEnabled = current.Turns.Count > 0; UpdateSurface(); Input.Focus();
         }

@@ -26,6 +26,18 @@ public static class Program
             var ids = new List<string> { "History", "Search", "Prefs", "Refresh", "NewChat" };
             if (Get<StackPanel>("SetupRows").IsVisible) ids.AddRange(["Welcome", "SetupRows"]);
             else ids.AddRange(["Send", "Input", "Attach", "Actions", "Delete"]);
+            if (name == "team")
+            {
+                ids.AddRange(["Mode", "Author", "Editor", "Arrow"]);
+                var toolbar = new[] { "Attach", "Mode", "Author", "Arrow", "Editor", "Send" }.Select(id => Get<FrameworkElement>(id)).ToArray();
+                for (int i = 1; i < toolbar.Length; i++)
+                {
+                    var previous = toolbar[i-1];
+                    var left = previous.TranslatePoint(new Point(previous.ActualWidth, previous.ActualHeight/2),window);
+                    var right = toolbar[i].TranslatePoint(new Point(0, toolbar[i].ActualHeight/2),window);
+                    if (left.X > right.X+1 || Math.Abs(left.Y-right.Y)>3) throw new Exception("Composer alignment");
+                }
+            }
             foreach (var id in ids)
             {
                 var item = Get<FrameworkElement>(id);

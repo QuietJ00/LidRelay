@@ -35,7 +35,16 @@ public partial class Main
             var c = new ComboBox { Width = width, ItemsSource = values, SelectedIndex = Math.Max(0, index), Margin = new(4, 0, 0, 0) };
             AutomationProperties.SetName(c, title); return c;
         }
-        var theme = Field("화면 모드", ["시스템 설정", "라이트", "다크"], prefs.Theme, 190);
+        var theme = new ListBox { Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(26,128,128,128)), Padding = new(3), BorderThickness = new(0), Width = 292, Height = 40 };
+        AutomationProperties.SetName(theme, "화면 모드");
+        ScrollViewer.SetHorizontalScrollBarVisibility(theme,ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(theme,ScrollBarVisibility.Disabled);
+        var cells = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.UniformGrid));
+        cells.SetValue(System.Windows.Controls.Primitives.UniformGrid.RowsProperty, 1);
+        theme.ItemsPanel = new ItemsPanelTemplate(cells);
+        foreach (var title in new[] { "라이트 모드", "다크 모드", "자동" })
+            theme.Items.Add(new ListBoxItem { Content = title, Style = (Style)FindResource("Segment") });
+        theme.SelectedIndex = (prefs.Theme + 2) % 3;
         var row = new DockPanel(); row.Children.Add(theme); DockPanel.SetDock(theme, Dock.Right);
         row.Children.Add(new TextBlock { Text = "화면 모드", VerticalAlignment = VerticalAlignment.Center }); panel.Children.Add(row);
         var list = Provider.Find();
@@ -73,7 +82,7 @@ public partial class Main
         var save = new Button { Content = "저장", MinWidth = 88, IsDefault = true, Margin = new(0, 24, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
         save.Click += (_, _) =>
         {
-            var settings = prefs.WithTheme(theme.SelectedIndex);
+            var settings = prefs.WithTheme((theme.SelectedIndex + 1) % 3);
             foreach (var set in actions) set(settings);
             if (list.Count > 0 && list.All(c=>!settings.Get(c.Name).Enabled)) { MessageBox.Show(window, "사용할 AI를 하나 이상 선택하세요."); return; }
             try
