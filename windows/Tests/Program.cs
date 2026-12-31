@@ -59,3 +59,24 @@ finally { dir.Delete(true); }
 using var stop = new CancellationTokenSource(500);
 try { await Session.Run(chat, "WAIT", "", a, b, _ => { }, stop.Token); throw new Exception("Did not cancel"); }
 catch (OperationCanceledException) { Console.WriteLine("PASS cancel"); }
+var folder=Directory.CreateTempSubdirectory();
+try{
+    var file=Path.Combine(folder.FullName,"sample.pptx");
+    using(var zip=System.IO.Compression.ZipFile.Open(file,System.IO.Compression.ZipArchiveMode.Create)){
+        foreach(var part in new[]{"slides/slide1","notesSlides/notesSlide1"}){
+            using var w=new StreamWriter(zip.CreateEntry("ppt/"+part+".xml").Open());
+            w.Write("<root><p><t>"+part+"</t></p></root>");
+        }
+    }
+    var data=Inputs.Bundle([file]);
+    Check(data.Contains("slides/slide1")&&data.Contains("notesSlides/notesSlide1"),"Presentation and speaker notes");
+    File.WriteAllText(file+".txt","bad\0data");
+    try{Inputs.Bundle([file,file+".txt"]);throw new Exception("Partial upload");}catch(IOException){Check(true,"Attachment fails as a unit");}
+    chat.Project="project";
+    Check(chat.Matches("초안",0,"project")&&!chat.Matches("초안",1,"project"),"Search and project");
+    var branch=chat.Fork(1);Check(branch.Id!=chat.Id&&branch.Turns.Count==1&&branch.Project=="project","Independent branch");
+    branch.Trashed=true;Check(!branch.Matches("",0,null)&&branch.Matches("",2,null),"Trash");
+    var phases=new List<string>();
+    var routed=await Pipeline.Run(chat,"한글","",[a,b],phases.Add,default);
+    Check(phases.Count==4 && routed.Answer=="초안","Orchestrated review and decision");
+}finally{folder.Delete(true);}

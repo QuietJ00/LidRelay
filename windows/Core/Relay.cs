@@ -96,11 +96,11 @@ public record Provider(string Name, string Exe, string? Script = null)
 }
 
 public record Turn(string Question, string Answer, string Source);
-public class Chat
+public partial class Chat
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public List<Turn> Turns { get; set; } = [];
-    public override string ToString() => Turns.FirstOrDefault()?.Question.Split('\n')[0] ?? "새 대화";
+    public override string ToString() => !string.IsNullOrWhiteSpace(Title)?Title:Turns.FirstOrDefault()?.Question.Split('\n')[0] ?? "새 대화";
     public string Prompt(string request, string data)
     {
         var context = new Stack<Turn>(); int left = 24000;
