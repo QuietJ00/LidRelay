@@ -664,6 +664,54 @@ fn only_a_request_for_the_file_starts_an_apk_build() {
         "Explain what you changed and build the APK",
         "Fix what is broken and build the APK",
         "Make the build output an APK",
+        "APK 빌드가 실패했어. 다시 빌드해줘",
+        "APK 빌드 오류 고치고 다시 빌드해줘",
+        "apk 크기 줄여서 다시 만들어줘",
+        "APK 용량을 줄여서 빌드해줘",
+        "APK 서명해서 만들어줘",
+        "APK에 새 아이콘 넣어서 빌드해줘",
+        "APK 빌드 실패 원인 고치고 APK 만들어줘",
+        "APK 이름을 바꿔서 다시 빌드해줘",
+        "APK 권한 추가해서 빌드해줘",
+        "알림 기능 추가하고 APK 만들어줘",
+        "버튼 색 바꾸고 apk 빌드해줘",
+        "apk 하나만 만들어줘",
+        "최신 apk 만들어줘요",
+        "APK 생성해주실 수 있나요",
+        "APK로 만들어 주시겠어요?",
+        "APK 빌드해줄래",
+        "로그인 오류 고치고 APK 파일 만들어줘",
+        "apk 빌드 다시 해줘",
+        "APK 다시 만들어",
+        "테스트용 APK 만들어줘",
+        "앱 수정하고 APK도 부탁해",
+        "APK 결과물도 빌드해줘",
+        "안드로이드 설치 파일로 빌드해줘",
+        "APK 빌드해서 다운로드할 수 있게 해줘",
+        "APK 만들고 설치 방법도 알려줘",
+        "APK를 만들어서 설치 방법과 같이 줘",
+        "APK 빌드와 서명까지 해줘",
+        "APK를 생성하고 권한 목록도 정리해줘",
+        "Test the app and build the APK",
+        "Open the project and build an APK",
+        "Read the README, then build an APK",
+        "Fix the install screen and build the APK",
+        "Add a function to log out and build the APK",
+        "Add a page for settings and generate an APK",
+        "Compare both versions and build the APK",
+        "Add a button to share and make an APK",
+        "Build an APK and test it",
+        "Build an APK that I can install",
+        "Build an APK, no need to sign it",
+        "Create the APK without ads",
+        "Remove ads without breaking login and build the APK",
+        "Build the APK. Do not generate docs",
+        "Check if I broke the login and build the APK",
+        "Create an APK with the new icon",
+        "Build an APK and explain why it failed before",
+        "Sign and build the APK",
+        "Rebuild the APK",
+        "Please run the tests and create an APK",
     ] {
         assert!(android::requested(text), "{text}");
     }
@@ -682,6 +730,14 @@ fn only_a_request_for_the_file_starts_an_apk_build() {
         "Create an APK analyzer",
         "How do I build an APK?",
         "Explain how to build an APK",
+        "이 APK 뭐야?",
+        "APK 파일을 열어 매니페스트를 표로 만들어줘",
+        "APK 설치가 안 돼. 고쳐줘",
+        "APK랑 AAB 중에 뭐가 좋아?",
+        "apk 안의 이미지를 추출해줘",
+        "I want to understand APK files",
+        "We need to support APK uploads",
+        "빌드 스크립트에서 apk 이름 바꿔줘",
         "APK를 분석하는 앱을 만들어줘",
         "APK와 관련된 문서를 만들어줘",
         "APK 다운로드 페이지를 만들어줘",
@@ -719,6 +775,117 @@ fn only_a_request_for_the_file_starts_an_apk_build() {
         "Don’t build the APK",
     ] {
         assert!(!android::requested(text), "{text}");
+    }
+}
+
+/// The rule of 17.5.0. It asked too often, but it did not miss these requests.
+fn requested_in_17_5_0(text: &str) -> bool {
+    let text = text.trim();
+    let question = rx!(r"(?i)이유|방법|원인|왜|설명|안됨|오류|실패|\b(?:why|how|explain)\b");
+    let imperative = rx!(
+        r"(?i)(?:빌드|생성|만들|제작|뽑아|내보내)(?:\s*진행)?(?:해|어)?\s*(?:줘|주세요|하고|고)|^(?:please\s+)?(?:build|generate|make|create|export|assemble)\b"
+    );
+    let negative = rx!(
+        r"(?i)(?:빌드|생성|제작)(?:하)?지\s*(?:마|말)|만들지\s*(?:마|말)|\b(?:don't|do not|never)\s+(?:build|make|create|generate|export|assemble)\b"
+    );
+    rx!(r"(?i)(?:\bapk(?-u:\b)|안드로이드\s*설치\s*파일)").is_match(text) && rx!(r"(?i)빌드|생성|제작|만들|뽑아|내보내|패키징|\b(?:assemble|build|generate|produce|export|create|make)\b").is_match(text) && !negative.is_match(text) && (!question.is_match(text) || imperative.is_match(text))
+}
+#[test]
+fn no_apk_request_that_17_5_0_noticed_is_missed() {
+    for a in [
+        "",
+        "로그인 오류 고치고 ",
+        "테스트 돌린 다음 ",
+        "화면 색을 바꾸고 나서 ",
+        "앱 이름을 변경한 뒤 ",
+        "버튼 추가. ",
+        "방금 수정한 코드로 ",
+    ] {
+        for o in [
+            "APK",
+            "apk 파일",
+            "디버그 APK",
+            "APK 파일을",
+            "apk를",
+            "APK도",
+            "apk로",
+            "APK까지",
+            "APK만",
+            "서명된 APK",
+            "APK 최신본",
+            "APK 새 버전을",
+            "APK 두 개를",
+            "APK와 설명서를",
+            "APK 릴리즈 노트랑 같이",
+            "APK 용량 줄여서",
+            "APK 오류 수정해서",
+            "APK에 로고 넣어서",
+            "APK 권한 정리하고",
+        ] {
+            for v in [
+                "만들어줘",
+                "빌드해줘",
+                "다시 만들어줘",
+                "빌드해주세요",
+                "생성해줘",
+                "뽑아줘",
+                "만들어 주실래요?",
+                "빌드 부탁해",
+                "새로 빌드해",
+                "빌드하고 결과 알려줘",
+                "만들어서 보내줘",
+                "제작해줘",
+                "내보내줘",
+                "빌드 진행해줘",
+                "빌드까지 끝내줘",
+                "빌드 좀 해줄 수 있어?",
+            ] {
+                let t = format!("{a}{o} {v}");
+                assert!(!requested_in_17_5_0(&t) || android::requested(&t), "{t}");
+            }
+        }
+    }
+    for a in [
+        "",
+        "Fix the login bug and ",
+        "Run all tests, then ",
+        "Update the readme for users. ",
+        "Please ",
+        "Can you ",
+        "Once the tests pass, ",
+        "Improve how it loads and ",
+        "I changed the script that signs it, so ",
+    ] {
+        for v in [
+            "build",
+            "create",
+            "make",
+            "generate",
+            "export",
+            "produce",
+            "assemble",
+            "rebuild and make",
+        ] {
+            for o in [
+                "the APK",
+                "an APK",
+                "me an APK",
+                "a debug APK",
+                "a new signed APK",
+                "the apk file",
+                "an APK for testing",
+                "an APK with ads removed",
+                "the app as an APK",
+                "the project into an APK",
+                "the APK and AAB",
+                "a small, fast APK",
+                "the APK from this branch",
+                "everything including the APK",
+            ] {
+                let t = format!("{a}{v} {o}");
+                assert!(!requested_in_17_5_0(&t) || android::requested(&t), "{t}");
+            }
+        }
     }
 }
 

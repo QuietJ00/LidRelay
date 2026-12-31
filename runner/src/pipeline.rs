@@ -360,7 +360,11 @@ fn without_apk(next: &mut Value, selected: &mut Value, reason: &str) {
                 .rev()
                 .find_map(|row| nonempty(&row["summary"]))
         })
-        .unwrap_or("변경한 코드를 저장했습니다.");
+        .unwrap_or(if selected["files"] == next["original"] {
+            "변경된 코드가 없습니다."
+        } else {
+            "변경한 코드를 저장했습니다."
+        });
     let answer = json!(format!("{answer}\n\nAPK는 포함되지 않았습니다. {reason}"));
     remove(&mut next["info"], "phase");
     next["info"]["final_answer"] = answer.clone();

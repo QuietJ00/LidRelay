@@ -927,75 +927,56 @@ fn changes_code(turn: &str) -> bool {
         && !re(r"(?i)하지\s*마|설명|방법|어떻게").is_match(&turn)
 }
 
-/// The user asked for work, not for an explanation.
-fn acts(turn: &str) -> bool {
-    re(r"(?i)(?:만들|뽑|고쳐|내보내|돌려|써|그려|정리|작성|빌드|구현|개발|제작|생성|실행|테스트|수정|저장|변환|출력|설치|배포|추가|수행|진행)(?:까지|도|를|을|좀)?\s*(?:진행)?\s*(?:해|하고|어|아)?\s*(?:줘|주세|주십|주시|주실|줄\s*(?:래|수)|봐|라|부탁)|(?:^|[.!?\n]\s*|\b(?:please|and|then|(?:can|could|would|will)\s+you)\s+)(?:build|make|create|generate|produce|export|run|execute|test|write|draw|fix|implement|add|install|deploy|convert|save)\b")
-        .is_match(turn.trim())
-}
-
-/// The answer says that the requested work was not done. In doubt the result is not called done,
-/// but the answer to a question may state that something is impossible or has failed.
+/// The answer says that the requested work was not done. Every wording counts except the few
+/// kinds below that only state a fact, so unusual wording is judged as a failure.
 fn admits_failure(turn: &str, summary: &str) -> bool {
-    if re(r"(?:요청하신|요청한)[^.!?\n]{0,30}(?:수(?:가|는)?\s*없|지\s*못했|실패했)")
-        .is_match(summary)
-    {
-        return true;
-    }
-    let work = acts(turn);
-    if !work
-        && re(r"(?i)왜|이유|원인|어떻게|방법|설명|요약|번역|\b(?:why|how|explain|summari[sz]e|translate)\b")
-            .is_match(turn)
-    {
+    const FAILED: &str = r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청|배포|설치|변환|작성).{0,24}(?:하지\s*못했|하지\s*않았|할\s*수(?:가|는)?\s*없|실패했)|(?:만들|고치|돌리|그리|내보내)지\s*못했|만들\s*수(?:가|는)?\s*없|\b(?:could\s+not|couldn['’]t|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:build|built|produced?|created?|executed?|run|completed?|deliver(?:ed)?|make|made|generated?|exported?|converted?|write|written|installed?|deploy(?:ed)?)\b|\b(?:cannot|can\s+not|can['’]t)\s+(?:be\s+)?(?:build|built|run|executed?|completed?|deploy(?:ed)?|installed?)\b";
+    let failed = re(FAILED);
+    let asks = re(r"(?i)줘|주세|주십|주시|주실|주라|줄\s*(?:래|수)|부탁|하자|해라|돌려|\bplease\b|\b(?:can|could|would|will)\s+you\b|(?:^|[.!?\n]\s*|\b(?:and|then)\s+)(?:build|make|create|generate|produce|export|run|execute|test|check|write|draw|fix|implement|add|install|deploy|convert|save|summari[sz]e|translate|explain)\b")
+        .is_match(turn.trim());
+    // Fact 1: the answer to a plain question. "왜 배포가 안 돼?"
+    let why = re(r"(?i)왜|이유|원인|어떻게|\b(?:why|how|what)\b").is_match(turn);
+    if why && !asks {
         return false;
     }
-    // "12개 중 2개가 실패했습니다" is the result of a run, not a failure to run.
-    let counted = re(r"[0-9]+\s*(?:개|건)\s*(?:가|이|는|은|만)?\s*실패했");
-    let summary = counted.replace_all(summary, " ");
-    if re(r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청|배포|설치|변환|작성).{0,24}(?:하지\s*못했|할\s*수(?:가|는)?\s*없었|실패했)|(?:만들|고치|돌리|그리|내보내)지\s*못했|(?:작업|수행)[^.!?\n]{0,24}(?:수행|진행|완료|시작)하지\s*않았|\b(?:could\s+not|couldn['’]t|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:build|built|produced?|created?|executed?|run|completed?|deliver(?:ed)?|make|made|generated?|exported?|write|written|installed?|deploy(?:ed)?)\b")
-        .is_match(&summary)
-    {
-        return true;
-    }
-    if !work && turn.trim_end().ends_with('?') {
+    let ability = !asks && turn.trim_end().ends_with('?');
+    // Fact 2: the outcome of a run. "12개 중 2개가 실패했습니다"
+    let summary =
+        re(r"[0-9]+\s*(?:개|건)\s*(?:가|이|는|은|만)?\s*실패했").replace_all(summary, " ");
+    // Fact 3: after the work, a file was left alone on purpose. "실행했습니다. 파일은 변경하지 않았습니다"
+    let edits = re(r"(?i)고쳐|고치|수정|변경|삭제|지워|바꿔|바꾸|추가|\b(?:fix|change|edit|delete|remove|refactor|update)\b")
+        .is_match(turn);
+    let summary = re(r"([.!\n]\s*)파일[은는]\s*(?:변경|수정|삭제)(?:하거나\s*\S+?)?하지\s*않았")
+        .replace_all(&summary, |c: &regex::Captures| {
+            if edits {
+                c[0].to_owned()
+            } else {
+                c[1].to_owned()
+            }
+        });
+    // Fact 4: a limit of the code or rule that the answer describes. "이 함수는 음수를 저장할 수 없습니다"
+    let summary = re(r"(?:함수|메서드|클래스|코드|필드|변수|타입|형식)[은는]\s[^.!?\n]{0,30}할\s*수(?:가|는)?\s*없(?:다|습|는|어|고|으)|(?:취소|환불)할\s*수(?:가|는)?\s*없(?:다|습|는|어|고|으)")
+        .replace_all(&summary, " ");
+    let summary = if ability {
+        re(r"할\s*수(?:가|는)?\s*없(?:다|습|는|어|고|으)").replace_all(&summary, " ")
+    } else {
+        summary
+    };
+    let summary = if ability {
+        re(r"(?i)\b(?:cannot|can\s+not|can['’]t)\b").replace_all(&summary, " ")
+    } else {
+        summary
+    };
+    let Some(first) = failed.find(&summary) else {
         return false;
-    }
-    // "할 수 없습니다" is an ordinary fact unless it is about the work that was asked for.
-    const WORK: [(&str, &str); 9] = [
-        (
-            r"만들|생성|제작|작성|써|그려|뽑|정리|\b(?:build|create|make|generate|write|produce|draw)\b",
-            r"만들|생성|제작|작성|그릴|뽑을|build|built|created?|make|made|generated?|write|written|produced?|draw",
-        ),
-        (
-            r"실행|돌려|테스트|수행|\b(?:run|test|execute)\b",
-            r"실행|돌릴|테스트|수행|run|test(?:ed)?|executed?",
-        ),
-        (r"빌드|\b(?:build|compile)\b", r"빌드|build|built|compiled?"),
-        (
-            r"저장|내보내|출력|변환|파일|pdf|pptx?|docx|xlsx?|csv|엑셀|\b(?:save|export|convert)\b",
-            r"저장|내보낼|출력|변환|saved?|exported?|convert(?:ed)?",
-        ),
-        (
-            r"구현|개발|추가|수정|고쳐|\b(?:implement|add|fix|change)\b",
-            r"구현|개발|추가|수정|고칠|implement(?:ed)?|add(?:ed)?|fix(?:ed)?|changed?",
-        ),
-        (r"설치|\binstall\b", r"설치|install(?:ed)?"),
-        (r"배포|\bdeploy\b", r"배포|deploy(?:ed)?"),
-        (
-            r"파일|보내|첨부|제공|전달|\b(?:send|attach)\b",
-            r"제공|첨부|전달|send|sent|attach(?:ed)?",
-        ),
-        (
-            r".",
-            r"요청|작업을\s*(?:수행|진행|완료)|수행|complete(?:\s+(?:this|the))",
-        ),
-    ];
-    WORK.iter().any(|(asked, failed)| {
-        re(&format!("(?i){asked}")).is_match(turn)
-            && re(&format!(
-                r"(?i)(?:{failed})[^.!?\n]{{0,6}}?(?:수(?:가|는)?\s*없|지\s*않았)|\b(?:cannot|can\s+not|can['’]t)\s+(?:be\s+)?(?:{failed})\b"
-            ))
-            .is_match(&summary)
-    })
+    };
+    // Fact 5: a long summary or translation quotes a failure of its source. An admission is short
+    // or stands at the start.
+    let digest = re(r"(?i)요약|번역|\b(?:summari[sz]e|translate)\b").is_match(turn);
+    !(digest
+        && summary.chars().count() > 300
+        && summary[..first.start()].chars().count() > 100
+        && !re(r"요청하신|요청한").is_match(&summary))
 }
 
 fn failed_verification(info: &Value) -> bool {

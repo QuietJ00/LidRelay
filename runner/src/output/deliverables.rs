@@ -55,21 +55,28 @@ static EXPLICIT_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
 pub(super) fn besides_program(text: &str) -> Result<Value> {
     static IMAGE: LazyLock<regex::Regex> =
         LazyLock::new(|| re(r"(?i)이미지|사진|그림|\b(?:photo|image|picture)s?\b"));
+    // "CSV로 저장하는 기능", "CSV export button"
     static AFTER: LazyLock<regex::Regex> = LazyLock::new(|| {
         re(
-            r"(?i)\A([^.,!?\n]{0,40}?)(?:기능|버튼|메뉴|옵션|함수|메서드|클래스|모듈|파서|엔드포인트|스크립트|프로그램|코드|지원|하도록|되도록|하게|되게|\b(?:api|export|import|upload|download|parser|reader|writer|button|endpoint|support|option|feature|function|script)\b)",
+            r"(?i)\A([^.,!?\n]{0,40}?)(?:기능|버튼|메뉴|옵션|함수|메서드|클래스|모듈|파서|엔드포인트|스크립트|프로그램|코드|지원|하도록|되도록|하게|되게)|\A(\s+(?:file\s+)?)(?:api|export|import|upload|download|parser|reader|writer|button|endpoint|support|option|feature|function|script)\b",
         )
     });
+    // "a parser that converts to JSON"
     static BEFORE: LazyLock<regex::Regex> = LazyLock::new(|| {
         re(
-            r"(?i)\b(?:parser|reader|writer|function|method|class|module|feature|button|endpoint|script|command|option|program|support)\b([^!?;\n]{0,80})\z",
+            r"(?i)\b(?:parser|reader|writer|function|method|class|module|feature|button|endpoint|script|command|option|program|support)\s+(?:that|which|to|for)\b([^,!?;\n]{0,80})\z",
         )
     });
-    // Another step starts here, so the words after it say nothing about this file.
+    // Another step or another result starts here, so the words after it say nothing about this file.
     static STEP: LazyLock<regex::Regex> = LazyLock::new(|| {
         re(
-            r"(?i)하고|해서|하여|한\s*(?:뒤|다음|후)|어서|만들|[해어]\s*(?:줘|주)|\.\s|\b(?:and|then)\b",
+            r"(?i)하고|해서|하여|한\s*(?:뒤|다음|후)|어서|만들|[해어]\s*(?:줘|주)|\.\s|\A\s*(?:파일|문서|보고서|발표\s*자료)?\s*(?:와|과|랑|이랑|및)\s|\b(?:and|then|also|plus|with|using)\b",
         )
+    });
+    static NEXT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        re(&format!(
+            r"(?i)\A\s*(?:와|과|랑|이랑|및|,|/|and|or)\s*(?:{FORMATS}|엑셀|워드|이미지)(?-u:\b)?"
+        ))
     });
     let mut kept = String::with_capacity(text.len());
     let mut end = 0;
@@ -87,9 +94,19 @@ pub(super) fn besides_program(text: &str) -> Result<Value> {
         let near = |pattern: &regex::Regex, part: &str| {
             pattern
                 .captures(part)
-                .is_some_and(|c| !STEP.is_match(&c[1]))
+                .and_then(|c| c.iter().skip(1).flatten().next())
+                .is_some_and(|gap| !STEP.is_match(gap.as_str()))
         };
-        if near(&AFTER, &text[hit.end..]) || near(&BEFORE, &text[..hit.start]) {
+        // "CSV와 JSON으로 저장하는 기능": the last format of a list decides for all of them.
+        let mut last = hit.end;
+        while let Some(joined) = NEXT.find(&text[last..]) {
+            last += joined.end();
+        }
+        let mut from = hit.start.saturating_sub(300);
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        if near(&AFTER, &text[last..]) || near(&BEFORE, &text[from..hit.start]) {
             kept.push_str(&text[end..hit.start]);
             end = hit.end;
         } else {
