@@ -73,10 +73,11 @@ public partial class Main
         foreach (var item in Catalog.Where(x => !list.Any(p => p.Name == x.Name)))
         {
             var line = new DockPanel { Margin = new(0,10,0,0) };
-            var guide = GuideButton(item.Name, item.Guide);
+            var state = new TextBlock { Text = item.Tool + "  ·  찾지 못함", VerticalAlignment = VerticalAlignment.Center, Opacity = .7 };
+            var guide = InstallButton(item, window, state);
             DockPanel.SetDock(guide, Dock.Right); line.Children.Add(guide);
             line.Children.Add(new TextBlock { Text = item.Name, Width = 115, VerticalAlignment = VerticalAlignment.Center });
-            line.Children.Add(new TextBlock { Text = item.Tool + "  ·  찾지 못함", VerticalAlignment = VerticalAlignment.Center, Opacity = .7 });
+            line.Children.Add(state);
             panel.Children.Add(line);
         }
         var save = new Button { Content = "저장", MinWidth = 88, IsDefault = true, Margin = new(0, 24, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };

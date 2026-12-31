@@ -22,6 +22,7 @@ public record Provider(string Name, string Exe, string? Script = null)
             .Select(x => Environment.ExpandEnvironmentVariables(x.Trim().Trim('"')))
             .Concat([Path.Combine(home,".local","bin"), Path.Combine(home,"scoop","shims"),
                 Path.Combine(local,"Microsoft","WinGet","Links"),
+                Path.Combine(local,"Programs","OpenAI","Codex","bin"), Path.Combine(local,"agy","bin"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"npm")]);
         return Discover(dirs);
     }

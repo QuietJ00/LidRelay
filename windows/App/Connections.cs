@@ -17,19 +17,48 @@ public sealed class Contrast : System.Windows.Data.IValueConverter
 
 public partial class Main
 {
-    static readonly (string Name, string Tool, string Guide)[] Catalog = [
-        ("GPT", "Codex CLI", "https://developers.openai.com/codex/cli/"),
-        ("Claude", "Claude Code", "https://code.claude.com/docs/en/setup"),
-        ("Gemini", "Antigravity CLI", "https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli")
-    ];
-
-    Button GuideButton(string name, string url)
+    static IReadOnlyList<CliInstall> Catalog => CliInstall.Catalog;
+    bool installing;
+    Button InstallButton(CliInstall item, Window owner, TextBlock status)
     {
-        var button = new Button { Content = "설치 안내 ↗", ToolTip = url, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(button, name + " 공식 설치 안내 열기");
-        button.Click += (_, _) => {
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-            catch (Exception ex) { Warn(ex.Message); }
+        var button = new Button { Content = "설치", MinWidth = 76, ToolTip = item.Source.AbsoluteUri, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(button, item.Tool + " 설치");
+        AutomationProperties.SetAutomationId(button, "Install-" + item.Command);
+        button.Click += async (_, _) =>
+        {
+            if (installing || running != null) return;
+            if (Provider.Find().Any(p => p.Name == item.Name))
+            {
+                status.Text = item.Tool + "  ·  설치됨"; button.IsEnabled = false;
+                button.Content = "설치됨"; Scan(this,new()); return;
+            }
+            if (MessageBox.Show(owner, $"이 PC에 {item.Tool}을 설치할까요?\n\nPowerShell에서 공식 설치 프로그램을 실행합니다.\n{item.Source.Host}",
+                "LidRelay Local", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            installing = true;
+            button.IsEnabled = false; button.Content = "설치 중…";
+            var locked = new Control[] { Refresh, Prefs, Send };
+            foreach (var element in locked) element.IsEnabled = false;
+            bool success = false;
+            try
+            {
+                using var process = Process.Start(item.StartInfo()) ?? throw new InvalidOperationException("PowerShell을 열 수 없습니다.");
+                await process.WaitForExitAsync();
+                success = process.ExitCode == 0 && Provider.Find().Any(p => p.Name == item.Name);
+                if (!success) throw new InvalidOperationException($"{item.Tool} 설치를 확인하지 못했습니다. PowerShell의 오류와 설치 경로를 확인하세요.");
+            }
+            catch (Exception ex) { if (IsVisible) MessageBox.Show(owner.IsVisible ? owner : this, ex.Message, item.Tool); }
+            finally
+            {
+                installing = false;
+                foreach (var element in locked) element.IsEnabled = true;
+                button.IsEnabled = !success; button.Content = success ? "설치됨" : "다시 시도";
+                if (IsVisible) Scan(this,new());
+            }
+            if (success && IsVisible)
+            {
+                status.Text = item.Tool + "  ·  설치됨";
+                Info.Text = $"{item.Tool} 설치 완료 · 새 PowerShell에서 {item.Command} 명령으로 로그인하세요.";
+            }
         };
         return button;
     }
@@ -59,26 +88,27 @@ public partial class Main
         WelcomeTitle.Text = ready ? "무엇을 도와드릴까요?" :
             found.Count == 0 ? "AI 도구를 연결하세요" : "사용할 AI를 켜세요";
         WelcomeDetail.Text = ready ? "" : found.Count == 0 ?
-            "하나를 설치하고 로그인한 후 ‘다시 찾기’를 누르세요." : "설정에서 사용할 AI를 선택하고 저장하세요.";
+            "사용할 도구를 선택하면 PowerShell에서 설치합니다." : "설정에서 사용할 AI를 선택하고 저장하세요.";
         if (!ready)
         {
             foreach (var item in Catalog)
             {
                 var provider = found.Find(p => p.Name == item.Name);
                 var line = new DockPanel();
-                var action = provider == null ? GuideButton(item.Name, item.Guide) : new Button { Content = "설정 열기" };
+                var state = new TextBlock { Text = item.Tool + (provider == null ? "  ·  찾지 못함" : "  ·  꺼짐"), Opacity = .7, Margin = new(0,2,0,0) };
+                var action = provider == null ? InstallButton(item, this, state) : new Button { Content = "설정 열기" };
                 if (provider != null) action.Click += Settings;
                 DockPanel.SetDock(action, Dock.Right);
                 line.Children.Add(action);
                 var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 text.Children.Add(new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, FontSize = 16 });
-                text.Children.Add(new TextBlock { Text = item.Tool + (provider == null ? "  ·  찾지 못함" : "  ·  꺼짐"), Opacity = .7, Margin = new(0,2,0,0) });
+                text.Children.Add(state);
                 line.Children.Add(text);
                 SetupRows.Children.Add(new Border { CornerRadius = new(10), Background = new SolidColorBrush(Color.FromArgb(20,128,128,128)), Padding = new(18,10,14,10), Margin = new(0,3,0,3), Child = line });
             }
         }
         ScanStatus.Text = !ready && sender == Refresh ? (found.Count == 0 ? $"찾은 도구 없음  ·  {DateTime.Now:HH:mm:ss}" : $"도구 {found.Count}개 발견") : "";
-        Send.IsEnabled = !current.Trashed && ready;
+        Send.IsEnabled = !installing && !current.Trashed && ready;
         UpdateSurface();
     }
 

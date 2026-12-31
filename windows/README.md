@@ -4,8 +4,8 @@ This is a Windows x64 desktop port in progress. It runs AI command-line clients 
 
 ## 실행
 
-1. Windows에 Codex CLI, Claude Code 또는 Antigravity CLI(agy)를 설치하고 직접 로그인합니다. WSL에만 설치된 도구는 표시되지 않습니다.
-2. 압축을 풀고 LidRelay.Local.exe를 실행합니다. .NET 런타임은 포함됩니다. 코드 서명 전 시험판입니다.
+1. 압축을 풀고 LidRelay.Local.exe를 실행합니다. .NET 런타임은 포함됩니다. 코드 서명 전 시험판입니다.
+2. 첫 화면 또는 설정에서 Codex CLI, Claude Code, Antigravity CLI(agy) 중 하나의 **설치**를 누릅니다. 출처를 확인하고 승인하면 PowerShell에서 설치 후 다시 검색합니다. 새 터미널에서 각각 `codex`, `claude`, `agy`를 실행해 로그인하세요. WSL에만 설치된 도구는 표시되지 않습니다. 설치 스크립트의 SHA-256이 변경되면 설치가 차단되므로 최신 LidRelay를 확인하세요.
 3. 솔로는 한 AI에 요청합니다. 협업은 작성자와 검토자를 직접 선택합니다. 오케스트레이터는 첫 AI가 작업을 배분하고 필요하면 다른 AI에 검토를 요청합니다. 이 모드에서는 인식된 모든 서비스에 요청과 첨부 내용이 전송될 수 있습니다.
 4. Ctrl+N으로 대화를 만들고 Ctrl+F로 검색합니다. Ctrl+V 또는 끌어놓기로 파일을 첨부합니다. Ctrl+Enter로 보냅니다. 대화 관리에서 이름, 프로젝트, 고정, 복제와 보관을 관리합니다. 휴지통에서 복원하거나 영구 삭제할 수 있습니다.
 
@@ -28,3 +28,5 @@ With .NET 10 SDK installed, from windows/
 The last check requires a Windows desktop. Default tests use mock CLI processes. UiTests uses a clean Windows CI profile. The optional live argument for Tests contacts real accounts on the macOS build host.
 
 설정에서는 시스템·라이트·다크 테마와 사용할 AI를 고릅니다. GPT는 로컬 Codex 모델 목록이 있으면 이를 사용하며, Claude는 모델 별칭, Gemini는 CLI 기본값을 사용합니다. 답변에서 기본 제목·굵은 글씨·코드와 표를 표시하며, 인쇄 창에서 Microsoft Print to PDF를 선택해 저장할 수 있습니다.
+
+On first launch or in Settings, choose Install next to a missing CLI. Confirm the source to start PowerShell. The app checks the installer against a pinned SHA-256 and rescans after setup. Run `codex`, `claude` or `agy` in a new terminal to sign in. If the vendor script changes, check for a newer LidRelay build.

@@ -89,7 +89,7 @@ public partial class Main : Window
     }
     void Render()
     {
-        Input.IsEnabled = Attach.IsEnabled = !current.Trashed; Send.IsEnabled = !current.Trashed && Author.SelectedItem != null; Messages.Children.Clear(); Delete.IsEnabled = current.Turns.Count > 0;
+        Input.IsEnabled = Attach.IsEnabled = !current.Trashed; Send.IsEnabled = !installing && !current.Trashed && Author.SelectedItem != null; Messages.Children.Clear(); Delete.IsEnabled = current.Turns.Count > 0;
         UpdateSurface();
         for (int index = 0; index < current.Turns.Count; index++)
         {
@@ -156,6 +156,7 @@ public partial class Main : Window
     }
     async void Submit(object sender, RoutedEventArgs e)
     {
+        if (installing) return;
         if (running != null) { running.Cancel(); return; }
         var q = Input.Text.Trim();
         if (q.Length == 0 || Author.SelectedItem is not Provider a) return;

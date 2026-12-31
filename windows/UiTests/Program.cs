@@ -68,6 +68,12 @@ public static class Program
             using var stream = File.Create(name + ".png"); encoder.Save(stream);
         }
         Capture("start");
+        foreach (var row in Get<StackPanel>("SetupRows").Children.Cast<Border>())
+        {
+            if (((DockPanel)row.Child).Children[0] is not Button install ||
+                install.Content.ToString() != "설치" || !install.IsVisible || install.ActualWidth < 60)
+                throw new Exception("Missing direct install control");
+        }
         if (Get<StackPanel>("SetupRows").Children.Count != 3 || Get<TextBox>("Input").IsVisible || Get<Button>("Delete").IsVisible)
             throw new Exception("Disconnected controls");
         window.Width = 948; window.Height = 580; Click("Refresh"); Capture("compact");

@@ -37,6 +37,32 @@ void Check(bool ok, string label)
 var a = new Provider("GPT", Environment.ProcessPath!, "fixture");
 var b = new Provider("Claude", Environment.ProcessPath!, "fixture");
 var chat = new Chat();
+foreach (var setup in CliInstall.Catalog)
+{
+    Check(setup.Source.Scheme == "https" && setup.Digest.Length == 64 &&
+        (setup.Source.Host is "releases.openai.com" or "downloads.claude.ai" or "antigravity.google") &&
+        setup.PowerShell.Contains("-MaximumRedirection 0") && !setup.PowerShell.Contains("ExecutionPolicy"),
+        setup.Command + " official install source");
+}
+if (OperatingSystem.IsWindows())
+{
+    var setup = CliInstall.Catalog[0];
+    string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("Write-Host fixture")));
+    foreach (var ok in new[]{true,false})
+    {
+        var start = setup.StartInfo();
+        var cmd = start.ArgumentList.Last();
+        var request = cmd.Split('\n').Single(line => line.Contains("Invoke-WebRequest"));
+        cmd = cmd.Replace(request, "$response = @{ RawContentStream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes('Write-Host fixture')) }")
+            .Replace("Read-Host 'Press Enter to close'", "Write-Host 'closed'");
+        if(ok) cmd = cmd.Replace(setup.Digest,hash);
+        if(cmd.Contains("Invoke-WebRequest") || cmd.Contains("https://")) throw new Exception("Network not allowed in installer tests");
+        start.ArgumentList[start.ArgumentList.Count - 1] = cmd;
+        using var process = System.Diagnostics.Process.Start(start)!;
+        if (!process.WaitForExit(20000)) { process.Kill(); throw new TimeoutException(); }
+        Check(process.ExitCode == (ok ? 0 : 1), "PowerShell validation " + ok);
+    }
+}
 var probe = Directory.CreateTempSubdirectory("relay-probe-");
 try
 {
