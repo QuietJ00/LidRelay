@@ -966,3 +966,89 @@ fn document_delivery_uses_download_stem_and_excludes_internal_files() {
     delivery_gate(&mut s, "done", &changes, &Files::new());
     assert_eq!(s["info"]["status"], "tests_failed");
 }
+
+#[test]
+fn ordinary_answers_and_code_about_files_are_not_failures() {
+    let judge = |kind: &str, turn: &str, body: &str, files: &Files| {
+        let mut s = json!({"kind":kind,"turn_text":turn,"info":{"status":"agent_done"}});
+        delivery_gate(&mut s, body, files, &Files::new());
+        s["info"]["status"] == "agent_done"
+    };
+    let none = Files::new();
+    for (turn, body) in [
+        (
+            "맥에서 이 파일을 바로 실행할 수 있어?",
+            "윈도우용 파일은 맥에서 바로 실행할 수 없습니다.",
+        ),
+        (
+            "왜 저장이 안 될까?",
+            "디스크가 가득 차면 파일을 저장할 수 없습니다.",
+        ),
+        (
+            "Why does my deploy fail?",
+            "The server failed to build because Node is missing.",
+        ),
+        (
+            "환불 규정 요약해줘",
+            "7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
+        (
+            "예외 처리 예시를 만들어줘",
+            "이 함수는 음수를 저장할 수 없습니다.",
+        ),
+    ] {
+        assert!(judge("agent", turn, body, &none), "{turn}");
+    }
+    for (turn, body) in [
+        (
+            "이 보고서 만들어줘",
+            "자료가 없어 보고서를 생성하지 못했습니다. 파일 생성에 실패했습니다.",
+        ),
+        (
+            "테스트를 실행해줘",
+            "권한이 없어 테스트를 실행하지 못했습니다.",
+        ),
+        ("Build the project", "I was unable to build the project."),
+        ("앱을 빌드해줘", "요청하신 빌드는 할 수 없습니다."),
+        ("요약해줘", " "),
+    ] {
+        assert!(!judge("agent", turn, body, &none), "{turn}");
+    }
+    let code = Files::from([("app/export.py".to_owned(), vec![1])]);
+    for turn in [
+        "사용자 목록을 CSV로 저장하는 기능을 추가해줘",
+        "설정을 JSON으로 저장하도록 수정해줘",
+        "PNG로 내보내는 버튼 만들어줘",
+        "write a parser that converts to json",
+    ] {
+        assert!(judge("run", turn, "추가했습니다.", &code), "{turn}");
+    }
+    let notes = Files::from([("notes.txt".to_owned(), vec![1])]);
+    assert!(!judge(
+        "run",
+        "결과를 CSV로 저장해줘",
+        "저장했습니다.",
+        &notes
+    ));
+    assert!(judge(
+        "run",
+        "버그가 있으면 수정해줘",
+        "문제가 없어 바꾸지 않았습니다.",
+        &none
+    ));
+    assert!(!judge(
+        "run",
+        "로그인 버그를 수정해줘",
+        "수정했습니다.",
+        &none
+    ));
+}
+
+#[test]
+fn the_gate_keeps_the_reason_of_a_failed_check() {
+    let mut s = json!({"kind":"run","turn_text":"수정해줘","info":{"verification":"failed: unittest exit 1"}});
+    let code = Files::from([("a.py".to_owned(), vec![1])]);
+    delivery_gate(&mut s, "done", &code, &Files::new());
+    assert_eq!(s["info"]["status"], "tests_failed");
+    assert_eq!(s["info"]["verification"], "failed: unittest exit 1");
+}

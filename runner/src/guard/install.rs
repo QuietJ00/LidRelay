@@ -497,7 +497,7 @@ fn apply(
         let b = &bottles[token];
         session.installing(token, index + 1, planned.len());
         crate::host::pour(&b.path, &b.sha, |args| brew.command(args))?;
-        session.check(brew.prefix(), token, &b.version, &b.sha)?;
+        session.poured(brew.prefix(), token, &b.version, &b.sha)?;
     }
     let inventory = installed(brew)?;
     for (token, bottle) in &bottles {

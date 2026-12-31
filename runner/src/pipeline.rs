@@ -235,7 +235,19 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     delivered_screens(&mut next, &selected, retained);
     let mut selected = selected;
     let mut apk = None;
-    if s["kind"] == "run" && crate::guard::android::requested(crate::output::request(s)) {
+    let wanted = s["kind"] == "run" && crate::guard::android::requested(crate::output::request(s));
+    if wanted && list(&s["declined"]).contains(&json!("android")) {
+        // Waiting for the approval had reset the verdict of the review.
+        let accepted = s["pipeline_publication"]["accepted"] == true;
+        next["approved"] = json!(accepted);
+        next["info"]["approved"] = json!(accepted);
+        next["info"]["final_action"] = json!(if accepted { "accept" } else { "needs_user" });
+        without_apk(
+            &mut next,
+            &mut selected,
+            "사용자가 APK 빌드를 거절했습니다.",
+        );
+    } else if wanted {
         validate_files(&file_map(&selected["files"])?)?;
         match crate::guard::android::build(base, s, &selected["files"]) {
             Ok(None) => return Ok(()),
@@ -278,10 +290,21 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
                 s["approved"] = json!(false);
                 s["info"]["approved"] = json!(false);
                 s["info"]["final_action"] = json!("needs_user");
-                s["info"]["verification"] = json!(format!("failed: {reason}"));
-                s["info"]["stop_reason"] = json!(reason);
-                s["info"]["final_answer"] = json!(reason);
-                return Err(reason);
+                if selected["files"] == s["original"] {
+                    s["info"]["verification"] = json!(format!("failed: {reason}"));
+                    s["info"]["stop_reason"] = json!(reason);
+                    s["info"]["final_answer"] = json!(reason);
+                    return Err(reason);
+                }
+                // The written code is a result of its own. Deliver it and say why the APK is missing.
+                for k in ["authorized", "authorized_digest", "install_grant"] {
+                    remove(&mut next, k);
+                }
+                next["approved"] = json!(false);
+                next["info"]["approved"] = json!(false);
+                next["info"]["final_action"] = json!("needs_user");
+                next["info"]["apk_issue"] = json!(reason);
+                without_apk(&mut next, &mut selected, &reason);
             }
         }
     }
@@ -326,6 +349,22 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     publish(base, job, &mut next, selected, apk)?;
     *s = next;
     Ok(())
+}
+
+/// Adds the reason to the answer of the delivered code.
+fn without_apk(next: &mut Value, selected: &mut Value, reason: &str) {
+    let answer = nonempty(&selected["info"]["final_answer"])
+        .or_else(|| {
+            list(&next["history"])
+                .iter()
+                .rev()
+                .find_map(|row| nonempty(&row["summary"]))
+        })
+        .unwrap_or("변경한 코드를 저장했습니다.");
+    let answer = json!(format!("{answer}\n\nAPK는 포함되지 않았습니다. {reason}"));
+    remove(&mut next["info"], "phase");
+    next["info"]["final_answer"] = answer.clone();
+    selected["info"]["final_answer"] = answer;
 }
 
 /// An earlier candidate may be delivered. Show its screens, not those of the last attempt.

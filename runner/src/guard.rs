@@ -310,7 +310,9 @@ fn decision(
         is_install = approved["tool"] == "homebrew" || approved["tool"] == "android";
         // A code job with one owner can finish without the declined request.
         let owned = state["kind"] == "run" && state["flow"] == 2 && !is_install;
-        continues = owned && answer == "deny";
+        // Declining only the APK build must not discard the code that was written before it.
+        let written = approved["tool"] == "android" && state["files"] != state["original"];
+        continues = (owned || written) && answer == "deny";
         if truth(&state["finished"])
             || (state["kind"] != "agent" && !is_install && !owned)
             || truth(&state["authorized"])

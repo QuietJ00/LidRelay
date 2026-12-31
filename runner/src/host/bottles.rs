@@ -180,6 +180,27 @@ impl Session {
         version: &str,
         sha: &str,
     ) -> Result<(), String> {
+        self.fingerprint(prefix, token, version, sha, false)
+    }
+    // Call only right after pouring this verified bottle. Its receipt has a new install time,
+    // so the record of an earlier installation of the same version no longer applies.
+    pub fn poured(
+        &self,
+        prefix: &Path,
+        token: &str,
+        version: &str,
+        sha: &str,
+    ) -> Result<(), String> {
+        self.fingerprint(prefix, token, version, sha, true)
+    }
+    fn fingerprint(
+        &self,
+        prefix: &Path,
+        token: &str,
+        version: &str,
+        sha: &str,
+        fresh: bool,
+    ) -> Result<(), String> {
         let root = prefix.join("Cellar").join(token).join(version);
         let bad = || format!("설치 파일 또는 기록이 변경되었습니다 · {token}");
         if root.canonicalize().ok().as_ref() != Some(&root) || !root.is_dir() {
@@ -195,6 +216,9 @@ impl Session {
         let value = format!("{:x}", digest.finalize());
         let key = Sha256::digest(format!("{token}:{version}:{sha}"));
         let p = self.dir.join(format!("tree-{key:x}"));
+        if fresh {
+            return atomic(&p, value.as_bytes()).map_err(|_| bad());
+        }
         match regular(&p) {
             Ok(f) => {
                 let mut expected = String::new();
@@ -348,6 +372,32 @@ mod tests {
         assert!(!leftover.exists());
         drop(_next);
         assert!(progress(&base, "tree").is_none());
+        fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn a_new_pour_replaces_the_record_but_later_changes_are_found() {
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(crate::nonce().unwrap());
+        let keg = base.join("Cellar/tree/1");
+        fs::create_dir_all(keg.join("bin")).unwrap();
+        let receipt = |time: u32| {
+            let v = json!({"poured_from_bottle":true,"time":time,"source":{"tap":"homebrew/core"}});
+            fs::write(keg.join("INSTALL_RECEIPT.json"), v.to_string()).unwrap();
+        };
+        let s = Session::new(&base, "tree", 1).unwrap();
+        receipt(1);
+        s.poured(&base, "tree", "1", "ab").unwrap();
+        s.check(&base, "tree", "1", "ab").unwrap();
+        // Removed and installed again.
+        receipt(2);
+        assert!(s.check(&base, "tree", "1", "ab").is_err());
+        s.poured(&base, "tree", "1", "ab").unwrap();
+        s.check(&base, "tree", "1", "ab").unwrap();
+        fs::write(keg.join("bin/tree"), "changed").unwrap();
+        assert!(s.check(&base, "tree", "1", "ab").is_err());
+        drop(s);
         fs::remove_dir_all(base).unwrap();
     }
 }

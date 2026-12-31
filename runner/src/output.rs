@@ -831,11 +831,15 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
         .collect();
     let mut reasons = Vec::<String>::new();
     if crate::guard::android::requested(turn)
+        && !rows(&s["declined"]).contains(&json!("android"))
         && !artifacts
             .get("app-debug.apk")
             .is_some_and(|b| s["info"]["android_sha"] == sha(b) && b.starts_with(b"PK\x03\x04"))
     {
-        reasons.push("APK".into());
+        reasons.push(match s["info"]["apk_issue"].as_str() {
+            Some(issue) => format!("APK ({})", issue.trim_end_matches('.')),
+            None => "APK".into(),
+        });
     }
     let names: Vec<_> = files
         .iter()
@@ -852,9 +856,15 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
             }
         })
         .collect();
-    if requirements(turn)
-        .and_then(|req| validate_requirements(&req, &names))
-        .is_err()
+    // A format in a code request usually names what the program does: "CSV로 저장하는 기능".
+    let program = s["kind"] == "run"
+        && changes
+            .iter()
+            .any(|(n, v)| !v.is_empty() && is_source(&ext(n)));
+    if (!program
+        && requirements(turn)
+            .and_then(|req| validate_requirements(&req, &names))
+            .is_err())
         || validate_requirements(&s["deliverables"], &names).is_err()
     {
         reasons.push("요청 파일 형식·이름·개수".into());
@@ -865,12 +875,15 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
             r"(?i)(?:수정|구현|추가|개발|제작)해\s*(?:줘|주세요)|^(?:implement|create|write|fix)\b",
         )
         .is_match(turn.trim())
-        && !re(r"(?i)하지\s*마|설명|방법|어떻게").is_match(turn)
+        && !re(r"(?i)하지\s*마|설명|방법|어떻게|있으면|있다면|필요하면|필요한\s*(?:경우|부분|곳)|\bif\s+(?:any|needed|necessary|there)\b").is_match(turn)
     {
         reasons.push("코드 변경".into());
     }
-    if files.is_empty() && (summary.trim().is_empty() || summary=="사람 검토 필요" ||
-        re(r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|생성하|수행).{0,24}(?:하지 못했|할 수 없었|하지 않았|할 수 없|실패했)|\b(?:could not|unable to|failed to) (?:build|produce|create|execute|complete|deliver)\b").is_match(summary)){
+    if files.is_empty()
+        && (summary.trim().is_empty()
+            || summary == "사람 검토 필요"
+            || (acts(turn) && admits_failure(summary)))
+    {
         reasons.push("실행 결과".into())
     }
     if failed_verification(&s["info"]) {
@@ -890,7 +903,32 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
     i["delivery"] = json!("partial");
     i["status"] = json!("tests_failed");
     i["check_state"] = json!("failed");
-    i["verification"] = json!(format!("failed: {message}"));
+    // Keep what the failed check itself said.
+    if !i["verification"]
+        .as_str()
+        .is_some_and(|v| v.starts_with("failed:") || v.starts_with("blocked:"))
+    {
+        i["verification"] = json!(format!("failed: {message}"));
+    }
+}
+
+fn is_source(ext: &str) -> bool {
+    word(
+        "rs swift py js jsx mjs cjs ts tsx kt kts java go c h cc cpp hpp m mm cs rb php vue svelte html css scss sh sql dart gradle",
+        ext,
+    )
+}
+
+/// The user asked for something to be made or run, not for an explanation.
+fn acts(turn: &str) -> bool {
+    re(r"(?i)(?:만들어|뽑아|고쳐|내보내|(?:빌드|구현|개발|제작|생성|실행|테스트|수정|저장|변환|출력|설치|배포|추가)(?:까지|도|를|을)?\s*(?:진행)?\s*해)\s*(?:줘|주세요|주십시오|봐|라)|(?:^|[.!?\n]\s*|\b(?:please|and|then)\s+)(?:build|make|create|generate|produce|export|run|execute|fix|implement|install|deploy|convert)\b")
+        .is_match(turn.trim())
+}
+
+/// The answer says that this work was not done. A general "할 수 없습니다" is an ordinary fact.
+fn admits_failure(summary: &str) -> bool {
+    re(r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청).{0,24}(?:하지\s*못했|할\s*수\s*없었|하지\s*않았|실패했)|(?:요청하신|요청한|이\s*작업은|이\s*작업을|해당\s*작업을).{0,30}할\s*수\s*없|\b(?:I|we)\s+(?:could\s+not|couldn't|was\s+unable\s+to|were\s+unable\s+to|am\s+unable\s+to|cannot|can't|failed\s+to)\s+(?:build|produce|create|execute|run|complete|deliver|make|generate|export)\b")
+        .is_match(summary)
 }
 
 fn failed_verification(info: &Value) -> bool {

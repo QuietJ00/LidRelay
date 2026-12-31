@@ -606,3 +606,68 @@ fn android_approval_is_single_use_and_bound_to_source() {
         .unwrap_err()
         .contains("변경"));
 }
+
+#[test]
+fn only_a_request_for_the_file_starts_an_apk_build() {
+    for text in [
+        "apk 빌드 진행해줘",
+        "로그인 화면을 추가하고 APK까지 만들어줘",
+        "버그 고치고 apk 빌드까지 해줘",
+        "디버그 APK 파일로 뽑아줘",
+        "APK를 다시 생성해주세요",
+        "APK와 설명서를 만들어줘",
+        "앱을 빌드해서 APK로 전달해줘",
+        "안드로이드 설치 파일 만들어줘",
+        "apk 빌드",
+        "Build the APK and explain how to install it",
+        "Fix the crash, then build a debug APK",
+        "Please create an installable APK.",
+    ] {
+        assert!(android::requested(text), "{text}");
+    }
+    for text in [
+        "첨부한 APK를 분석해서 보고서를 만들어줘",
+        "APK 빌드 방법을 문서로 만들어줘",
+        "apk 용량 줄이는 코드 만들어줘",
+        "APK 파일 권한 목록을 표로 만들어줘",
+        "APK와 AAB 차이를 표로 만들어줘",
+        "APK 빌드 스크립트 만들어줘",
+        "APK 빌드가 왜 실패해?",
+        "APK 빌드 실패 이유 설명",
+        "APK 만들 수 있어?",
+        "APK는 빌드하지 마",
+        "Create a script that installs an APK",
+        "Create an APK analyzer",
+        "How do I build an APK?",
+        "Explain how to build an APK",
+    ] {
+        assert!(!android::requested(text), "{text}");
+    }
+}
+
+#[test]
+fn declining_an_apk_build_keeps_written_code() {
+    for (files, status) in [
+        (json!({"a.kt":"new"}), "queued"),
+        (json!({"a.kt":"old"}), "agent_denied"),
+    ] {
+        let f = Fixture::new();
+        let mut s = f.state();
+        s["kind"] = json!("run");
+        s["original"] = json!({"a.kt":"old"});
+        s["files"] = files;
+        android::ask(&mut s, &json!({"tool":"android","mode":"build","sdk":35})).unwrap();
+        checkpoint(&f.job(), &mut s).unwrap();
+        let code = s["pending"]["nonce"].as_str().unwrap().to_owned();
+        let started = std::cell::Cell::new(false);
+        decision(f.base(), ID, &code, "deny", None, || {
+            started.set(true);
+            Ok(())
+        })
+        .unwrap();
+        let (next, _) = snapshot(&f.job()).unwrap().unwrap();
+        assert_eq!(next["info"]["status"], status);
+        assert_eq!(started.get(), status == "queued");
+        assert!(next["authorized"].is_null());
+    }
+}

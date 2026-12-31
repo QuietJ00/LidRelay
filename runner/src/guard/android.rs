@@ -2,23 +2,39 @@ use super::*;
 use files::{home, Scratch};
 use std::{fs, path::PathBuf};
 
+/// The user wants an APK file itself. A word about APKs in another request is not enough.
 pub(crate) fn requested(text: &str) -> bool {
     let text = text.trim();
-    let apk = rx!(r"(?i)(?:\bapk(?-u:\b)|안드로이드\s*설치\s*파일)");
-    let create = rx!(
-        r"(?i)빌드|생성|제작|만들|뽑아|내보내|패키징|\b(?:assemble|build|generate|produce|export|create|make)\b"
-    );
-    let question = rx!(r"(?i)이유|방법|원인|왜|설명|안됨|오류|실패|\b(?:why|how|explain)\b");
-    let imperative = rx!(
-        r"(?i)(?:빌드|생성|만들|제작|뽑아|내보내)(?:\s*진행)?(?:해|어)?\s*(?:줘|주세요|하고|고)|^(?:please\s+)?(?:build|generate|make|create|export|assemble)\b"
-    );
     let negative = rx!(
         r"(?i)(?:빌드|생성|제작)(?:하)?지\s*(?:마|말)|만들지\s*(?:마|말)|\b(?:don't|do not|never)\s+(?:build|make|create|generate|export|assemble)\b"
     );
-    apk.is_match(text)
-        && create.is_match(text)
-        && !negative.is_match(text)
-        && (!question.is_match(text) || imperative.is_match(text))
+    if negative.is_match(text) {
+        return false;
+    }
+    // "APK와 설명서를 만들어줘", "apk 빌드까지 진행해줘", "디버그 APK 파일로 뽑아줘"
+    let made = rx!(
+        r"(?i)(?:(?-u:\b)apk|안드로이드\s*설치\s*파일)(?:\s*(?:파일|(?:와|과|랑|이랑|하고|및|,)[^.!?\n]{1,30}?))?\s*(?:을|를|로|으로|도|까지|만)?\s*(?:(?:다시|새로|바로|하나|한\s*개|좀|한번|한\s*번|직접|먼저)\s*)*(?:(?:빌드|생성|제작|패키징)\s*(?:까지|도|를|을|좀)?\s*(?:진행|완료|실행)?\s*(?:까지|도|를|을|좀)?\s*(?:해\s*(?:줘|주|서|라|봐|[.!,]|$)|하고|하여|한\s*(?:뒤|후|다음)|부탁|[.!,]|$)|(?:만들|뽑|내보내)(?:어|아)?\s*(?:줘|주|서|라|봐|고\s))"
+    );
+    let other = rx!(r"(?i)차이|비교|분석|설명하는|에\s*(?:대한|관한|대해)");
+    // "앱을 빌드해서 APK로 전달해줘"
+    let handed = rx!(
+        r"(?i)(?:빌드|만들|생성|제작|패키징)[^.!?\n]{0,24}(?-u:\b)apk\s*(?:파일)?\s*(?:을|를|로|으로|도|까지)?\s*(?:제공|전달|저장|첨부|보내|줘|주세요)"
+    );
+    if made.find_iter(text).any(|m| !other.is_match(m.as_str())) || handed.is_match(text) {
+        return true;
+    }
+    let english = rx!(
+        r"(?i)\b(?:build|make|create|generate|produce|export|assemble)\s+(?:me\s+)?(?:(?:an?|the|my|this|new|debug|test|signed|installable|working|final|android)\s+)*apk\b(?:\s+(\w+))?"
+    );
+    let question = rx!(r"(?i)\b(?:how|why|what|whether|explain)\b[^.!?\n]*$");
+    english.captures_iter(text).any(|c| {
+        let start = c.get(0).map_or(0, |m| m.start());
+        !question.is_match(&text[..start])
+            && !c.get(1).is_some_and(|next| {
+                rx!(r"(?i)^(?:analy\w*|pars\w*|install\w*|size|build\w*|scripts?|viewers?|reports?|tools?|readers?|guides?|manifest|tests?|scanners?|downloader|page|icon)$")
+                    .is_match(next.as_str())
+            })
+    })
 }
 fn ready(sdk: &Path, api: u64) -> bool {
     let tools = if api == 36 { "36.0.0" } else { "34.0.0" };
