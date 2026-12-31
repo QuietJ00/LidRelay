@@ -34,7 +34,7 @@ const WANTED_BY: &str = r"(?i)(?:(?:클로드|claude|지피티|gpt|코덱스|cod
 const AGAINST: &str = r"(?i)검토\s*없이(?:는|선)|(?:검토\s*(?:없이|생략)|혼자|단독으로)[^\n]*?(?:지\s*(?:마|말|않|못)|금지|불가|안\s*(?:돼|되|됩)|없도록)|\b(?:not|never|no|nobody|avoid|cannot)\b[^\n]*\b(?:without|skip)[^\n]*\breview\b|n['’]t\b[^\n]*\b(?:without|skip)[^\n]*\breview\b";
 /// A clear instruction to go without one also contains the words for a review.
 const WITHOUT: &str = r"(?i)(?:다른\s*ai(?:의)?\s*|독립\s*(?:적인\s*)?|교차\s*)(?:검토|검증)(?:는|를|은)?\s*(?:없이\s*(?:만들어|작성해|진행해|처리해|정리해|해)\s*(?:줘|주세요|주십시오)|생략해\s*(?:줘|주세요)|하지\s*마(?:세요|라|요)?)\s*(?:[.!\n]|$)|\b(?:make|create|write|build|do)\s+(?:it|this|(?:an?|the|my|our)(?:\s+[\w-]+){1,3})\s+(?:without\s+(?:an?\s+)?|and\s+skip\s+the\s+)(?:independent\s+|second\s+)review\s*(?:[.!\n]|$)";
-const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|크로스\s*체크|팩트\s*체크|동료\s*리뷰|(?:끝나면|끝난\s*뒤|마지막에|완료\s*후|완성되면|그다음|그\s*후)[^.!?\n]{0,20}(?:리뷰|검수|점검|검토|체크)|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|second review|independent(?:ly)? (?:review|check))";
+const REVIEW: &str = r"(?i)교차\s*(?:검토|검증|확인)|독립\s*(?:적인\s*)?검토|검토\s*(?:받|거쳐|까지|후)|(?:다른|두|여러)\s*(?:ai|모델)|이중\s*확인|재확인|크로스\s*체크|팩트\s*체크|동료\s*리뷰|(?:끝나면|끝난\s*뒤|마지막에|완료\s*후|완성되면|그다음|그\s*후)[^.!?\n]{0,20}(?:리뷰|검수|점검|검토|체크)|/team\b|\b(?:cross.?check|second opinion|peer review|double.?check|second review\b|independent(?:ly)? (?:review|check))";
 
 // Compile each expression once, including when an input has hundreds of sentences.
 fn compile(pattern: &str) -> regex::Regex {
@@ -47,12 +47,14 @@ static DISCUSSION: LazyLock<regex::Regex> = LazyLock::new(|| compile(TALK));
 static MEMBERS: LazyLock<regex::Regex> = LazyLock::new(|| compile(WANTED_BY));
 static REQUESTED_TEAM: LazyLock<regex::Regex> = LazyLock::new(|| {
     compile(
-        r"(?im)(?:^|[.!?;]\s*)\s*(?:please\s+)?(?:use|assign|coordinate|engage|spawn|spin up|have|delegate[^.!?;\n]{0,70}\bto)\s+(?:a team of\s+)?(?:two|three|[23])\s+(?:(?:separate|different|independent|research|ai)\s+)*(?:agents|models)\s+(?:in parallel|to\b|simultaneously|concurrently)|^\s*(?:두|세|[23])\s*(?:개(?:의)?\s*)?에이전트(?:를|가|에게)?[^.!?;\n]{0,44}(?:분담해|나눠서\s*맡겨|협업해|병렬로\s*진행해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$|^\s*에이전트\s*(?:둘|셋)(?:이|을)\s*(?:협업시켜|분담해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$",
+        r"(?i)^\s*(?:please\s+)?(?:use|assign|coordinate|engage|spawn|spin up|have|delegate[^.!?;\n]{0,70}\bto)\s+(?:a team of\s+)?(?:two|three|[23])\s+(?:(?:separate|different|independent|research|ai)\s+)*agents\s+(?:in parallel|to\b|simultaneously|concurrently)|^\s*(?:두|세|[23])\s*(?:개(?:의)?\s*)?에이전트(?:를|가|에게)?[^.!?;\n]{0,44}(?:분담해|나눠서\s*맡겨|협업해|병렬로\s*진행해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$|^\s*에이전트\s*(?:둘|셋)(?:이|을)\s*(?:협업시켜|분담해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$",
     )
 });
+// Require a positive instruction. Topics and negated or ambiguous mentions are
+// left to the author's risk assessment rather than attributed to the user.
 static EXTRA_REVIEW: LazyLock<regex::Regex> = LazyLock::new(|| {
     compile(
-        r"(?i)\b(?:independent verification|external reviewer|second reviewer|fresh pair of eyes|another agent to (?:check|verify|review))\b|(?:별도|별개|다른)\s*(?:의\s*)?(?:검토자|에이전트|모델)[^.!?;\n]{0,24}(?:확인|검증|검토)|(?:영구\s*삭제|일괄\s*삭제|운영\s*DB)[^.!?;\n]{0,36}(?:승인|진행해|실행해|삭제해|취소해)|\b(?:production|live database)\b[^.!?;\n]{0,60}\b(?:rollback|migration|backfill|deploy|apply)\b",
+        r"(?i)(?:^|[.;!]\s*|,\s*then\s+|\band\s+)\s*(?:please\s+)?(?:request independent verification|ask (?:an external reviewer|a second reviewer)|ask another agent to (?:check|verify|review)|get a fresh pair of eyes on)\b[^.!?;\n]*(?:[.!;]|$)|(?:^|[.;!]\s*|하고\s+)\s*(?:별도|별개)(?:의)?\s*(?:검토자|에이전트)에게\s*(?:확인|검증|검토)(?:을|를|도)?\s*(?:받아|맡겨|요청해)\s*(?:줘|주세요)?\s*[.!]?\s*$",
     )
 });
 

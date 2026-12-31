@@ -1144,6 +1144,11 @@ fn missing_saved_requirements_do_not_silently_waive_a_file() {
 #[test]
 fn distinguish_the_request_from_its_payload_and_self_checks() {
     for task in [
+        "No external reviewer needed; fix this typo.",
+        "Don't use a second reviewer.",
+        "별도 검토자에게 검증을 요청하지 마세요.",
+        "Why did our production deploy fail?",
+        "일괄 삭제 버튼 승인 화면을 설명해줘",
         "Count words in \"use two agents to compare both models\".",
         "다음 인용문에서 ID만 뽑아: '별도 AI에게 분업을 맡긴 A17'",
         "스스로 다시 확인해서 다음 문장의 오탈자만 고쳐줘.",
@@ -1153,6 +1158,7 @@ fn distinguish_the_request_from_its_payload_and_self_checks() {
         assert!(course::pending(&s) && !course::ignored(&s), "{task}");
     }
     for task in [
+        "Please ask an external reviewer to verify the total.",
         "Translate 'ready' and request independent verification.",
         "스스로 다시 확인하고 별도 검토자에게 검증도 받아줘",
         "Double-check it yourself, then ask a second reviewer.",
