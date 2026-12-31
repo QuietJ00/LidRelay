@@ -26,14 +26,14 @@ public partial class Main : Window
                 try
                 {
                     var c = JsonSerializer.Deserialize<Chat>(File.ReadAllText(f.FullName));
-                    if (c?.Turns is { Count: > 0 } && c.Id + ".json" == f.Name && c.Turns.All(t => t?.Question != null && t.Answer != null)) records.Add(c);
+                    if (c?.Turns is { Count: > 0 } && c.Title!=null && c.Project!=null && c.Id + ".json" == f.Name && c.Turns.All(t => t?.Question != null && t.Answer != null)) records.Add(c);
                 }
-                catch (JsonException) { }
+                catch (Exception ex) when(ex is JsonException or IOException or UnauthorizedAccessException) { continue; }
             }
         }
         catch (Exception e) { Warn(e.Message); }
         Closing += (_, _) => running?.Cancel();
-        Scan(this, new()); Filter(); Render();
+        Scan(this, new()); ModeChanged(this,null!); Filter(); Render();
     }
     void Warn(string text) => MessageBox.Show(this, text, "LidRelay Local", MessageBoxButton.OK, MessageBoxImage.Information);
     void ModeChanged(object sender, SelectionChangedEventArgs e)

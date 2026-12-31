@@ -24,7 +24,7 @@ public partial class Main
             Projects.SelectedItem = selected;
             if (Projects.SelectedIndex < 0) Projects.SelectedIndex = 0;
             History.ItemsSource = records.Where(c => c.Matches(Search.Text.Trim(), Folder.SelectedIndex, ProjectFilter)).OrderByDescending(c => c.Pinned).ToArray();
-            History.SelectedItem = current;
+            History.SelectedItem = History.Items.Contains(current) ? current : null;
             Delete.Content = current.Trashed ? "영구 삭제" : "휴지통으로";
             Actions.IsEnabled = current.Turns.Count > 0;
         }
