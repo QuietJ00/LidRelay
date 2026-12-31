@@ -101,6 +101,7 @@ pub struct Preview {
     rendered: Value,
     closing: bool,
     raw: String,
+    overflowed: bool,
     last: Option<Instant>,
     dirty: bool,
 }
@@ -122,6 +123,7 @@ impl Preview {
             attempt: s["attempt_id"].as_str()?.into(),
             closing: tag.starts_with("closing-"),
             raw: String::new(),
+            overflowed: false,
             last: None,
             dirty: false,
         })
@@ -129,11 +131,15 @@ impl Preview {
     pub fn append(&mut self, delta: &str, reset: bool) {
         if reset {
             self.raw.clear();
+            self.overflowed = false;
             self.rendered = Value::Null;
             let _ = fs::remove_file(&self.path);
             self.last = None;
         }
-        if self.raw.len() + delta.len() > 300_000 {
+        // A preview must be a contiguous prefix. Once a delta is lost, later
+        // fragments cannot be appended until the provider resets the message.
+        if self.overflowed || self.raw.len().saturating_add(delta.len()) > 300_000 {
+            self.overflowed = true;
             return;
         }
         if delta.is_empty() {
@@ -533,6 +539,25 @@ pub fn sensitive(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_never_splices_fragments_after_overflow() {
+        let dir = std::env::temp_dir().join(format!("lr-preview-gap-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        {
+            let mut p = Preview::new(&dir, "agent-1", &json!({"attempt_id":"a"})).unwrap();
+            let prefix = r#"{"tool":"answer","summary":"start"#;
+            p.append(prefix, false);
+            p.append(&"가".repeat(100000), false);
+            p.append("end", false);
+            p.flush();
+            assert_eq!(p.raw, prefix);
+            p.append(prefix, true);
+            p.append("again", false);
+            p.flush();
+            assert_eq!(preview(&p.raw, false).as_deref(), Some("startagain"));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn streams() {
         let cases: Vec<Value> =

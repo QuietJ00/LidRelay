@@ -52,7 +52,8 @@ final class RelaySession: @unchecked Sendable {
         return serial.sync {
             guard Date() >= retryAfter else { return nil }
             if connection == nil {
-                connection = Connection { [weak self] in self?.invalidateViews() }
+                connection = Connection(changed: { [weak self] in self?.invalidateViews() },
+                                        disconnected: { [weak self] channel in self?.disconnected(channel) })
             }
             guard let channel = connection, let value = channel.exchange(bytes) else {
                 connection?.close()
@@ -66,6 +67,17 @@ final class RelaySession: @unchecked Sendable {
         }
     }
 
+    private func disconnected(_ channel: Connection) {
+        // The previous listener may finish after a reset and a successful reconnect.
+        serial.async {
+            guard self.connection === channel else { return }
+            self.connection = nil
+            self.state.withLock { self.watching = false }
+            channel.close()
+            self.invalidateViews()
+        }
+    }
+
     private final class Connection: @unchecked Sendable {
         private let process = Process()
         private let input = Pipe(), output = Pipe()
@@ -76,7 +88,10 @@ final class RelaySession: @unchecked Sendable {
         private(set) var hasEvents = false
         private let changed: () -> Void
 
-        init?(changed: @escaping () -> Void) {
+        private let disconnected: (Connection) -> Void
+
+        init?(changed: @escaping () -> Void, disconnected: @escaping (Connection) -> Void) {
+            self.disconnected = disconnected
             self.changed = changed
             guard Endpoint.prepare(process, mode: "session") == nil else { return nil }
             process.standardInput = input
@@ -111,7 +126,7 @@ final class RelaySession: @unchecked Sendable {
             defer {
                 if started {
                     received.signal()
-                    changed()
+                    disconnected(self)
                 } else { ready.signal() }
             }
             // A pipe can stay open for hours. Consume one available chunk

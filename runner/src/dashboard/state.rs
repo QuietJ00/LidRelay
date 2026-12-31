@@ -512,7 +512,10 @@ fn reasons(s: &Value, st: &str) -> String {
                 .map(|v| format!("• {}", clean(v, 400))),
         );
     } else if truth(&i["agent_summary"]) {
-        rows.insert(0, clean(&i["agent_summary"], 48_000));
+        rows.insert(
+            0,
+            crate::bounded_answer(clean(&i["agent_summary"], crate::ANSWER_LIMIT + 1)),
+        );
     }
     rows.join("\n")
 }

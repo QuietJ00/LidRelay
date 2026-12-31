@@ -456,7 +456,8 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                 }
             }
             "answer" => {
-                let summary = clean(text(&action["summary"]), 48000);
+                let summary =
+                    crate::bounded_answer(clean(text(&action["summary"]), crate::ANSWER_LIMIT + 1));
                 let no_files = action
                     .get("files")
                     .is_none_or(|files| files.as_array().is_some_and(Vec::is_empty));
@@ -521,7 +522,8 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                 }
             }
             "finish" => {
-                let summary = clean(text(&action["summary"]), 48000);
+                let summary =
+                    crate::bounded_answer(clean(text(&action["summary"]), crate::ANSWER_LIMIT + 1));
                 s["attempted_answer"] = json!(summary);
                 if action.get("files").is_none() {
                     action["files"] = json!([]);
@@ -574,7 +576,8 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                 if crate::guard::request_install(base, s)? {
                     return Ok(());
                 }
-                let message = clean(text(&action["summary"]), 48000);
+                let message =
+                    crate::bounded_answer(clean(text(&action["summary"]), crate::ANSWER_LIMIT + 1));
                 stop_with(
                     s,
                     "needs_user",
@@ -1076,7 +1079,8 @@ fn recovery_action(s: &mut Value, work: &Path) -> Result<Option<Value>, String> 
                     atomic_write(&dest, &bytes).map_err(|e| e.to_string())?;
                     restored.push(format!("{recovery}/{name}"));
                 }
-                let summary = clean(text(&draft["summary"]), 48000);
+                let summary =
+                    crate::bounded_answer(clean(text(&draft["summary"]), crate::ANSWER_LIMIT + 1));
                 let summary = if summary.trim().is_empty() {
                     "다음 파일을 준비했습니다.".into()
                 } else {

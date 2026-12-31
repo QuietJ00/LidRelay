@@ -11,6 +11,22 @@ mod vision;
 use regex::Regex;
 use serde_json::Value;
 use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path, sync::LazyLock};
+// Keep the same scalar budget across publication, recovery and client reads.
+// Model context excerpts and live previews have separate, smaller budgets.
+const ANSWER_LIMIT: usize = 128_000;
+fn bounded_answer(mut body: String) -> String {
+    const NOTICE: &str = "\n\n[긴 답변은 앞부분만 포함됩니다.]";
+    if body.len() > ANSWER_LIMIT && body.chars().nth(ANSWER_LIMIT).is_some() {
+        let end = body
+            .char_indices()
+            .nth(ANSWER_LIMIT - NOTICE.chars().count())
+            .unwrap()
+            .0;
+        body.truncate(end);
+        body.push_str(NOTICE);
+    }
+    body
+}
 fn valid_id(id: &str) -> bool {
     static ID: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^dev-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$").unwrap());

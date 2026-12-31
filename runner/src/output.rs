@@ -301,7 +301,7 @@ fn can_answer(s: &Value, visual: bool) -> bool {
 }
 
 fn summary(text: &str) -> Result<String> {
-    let text = clean(text, 48_000);
+    let text = crate::bounded_answer(clean(text, crate::ANSWER_LIMIT + 1));
     if text.trim().is_empty() {
         Err("결과 요약이 필요합니다.".into())
     } else {

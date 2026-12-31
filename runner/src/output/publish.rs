@@ -345,7 +345,11 @@ fn report(s: &mut Value, summary: &str, changes: &Files, artifacts: &Files) -> S
         }
     }
     if !summary.trim().is_empty() {
-        let _ = writeln!(report, "\n{}\n", clean(summary, 48_000));
+        let _ = writeln!(
+            report,
+            "\n{}\n",
+            crate::bounded_answer(clean(summary, crate::ANSWER_LIMIT + 1))
+        );
     }
     report.push_str("\n## Stages\n\n");
     for stage in rows(&info["stages"]) {

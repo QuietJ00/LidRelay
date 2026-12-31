@@ -7,9 +7,13 @@ import Foundation
     let text = Transcript.markdown(title: "제목\n둘째 줄", turns: [turn])
     precondition(text.hasPrefix("# 제목 둘째 줄\n"), text)
     precondition(text.contains("````text\n# not a heading\n```js\n1\n```\n````"), "Request broke out of its block")
-    precondition(text.contains("**답**") && text.contains("더 짧게") && text.contains("`결과.pptx`") && text.contains("`` 자료`1`.pdf ``"))
+    precondition(text.contains("**답**") && text.contains("더 짧게") && text.contains("`결과.pptx`") && text.contains("``` 자료`1`.pdf ```"))
     precondition(Transcript.fileName("../a:b\n") == "a b.md" && Transcript.fileName(" . ") == "LidRelay.md", Transcript.fileName("../a:b\n"))
 
+    let long = Turn(id:"full", request:"", answer:String(repeating:"한",count:52_003), attachments:["a``b.pdf"], files:[])
+    let transcript = Transcript.markdown(title:"report", turns:[long])
+    precondition(!transcript.contains("앞부분만") && transcript.contains("``` a``b.pdf ```"))
+    precondition(Transcript.fileName(String(repeating:"👨‍👩‍👧‍👦",count:60)).utf8.count <= 255)
     let fm = FileManager.default
     let base = fm.temporaryDirectory.appendingPathComponent("lidrelay-templates-" + UUID().uuidString)
     try fm.createDirectory(at: base, withIntermediateDirectories: true)

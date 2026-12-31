@@ -920,3 +920,18 @@ fn a_long_run_keeps_every_ai_in_the_events() {
     };
     assert_eq!((count("CLAUDE"), count("CODEX")), (1, 16));
 }
+
+#[test]
+fn long_answer_survives_timeline() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "agent_done", true);
+    let body = "한글😀".repeat(18000) + "END";
+    s["info"]["delivery"] = json!("answer");
+    s["info"]["agent_summary"] = json!(body);
+    f.put(ID, &s);
+    f.project(json!({"action":"list"}));
+    let timeline = f.project(json!({"action":"timeline","thread":ID}));
+    let shown = timeline["turns"][0]["answer"].as_str().unwrap();
+    assert_eq!(shown.chars().count(), body.chars().count());
+    assert!(shown == body);
+}

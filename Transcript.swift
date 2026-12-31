@@ -3,9 +3,6 @@ import UniformTypeIdentifiers
 
 /// A conversation as a Markdown document the user can keep outside LidRelay.
 enum Transcript {
-    /// The worker sends at most this many characters of one answer.
-    static let answerLimit = 48_000
-
     /// Longer than any run of backticks inside, so the text cannot close its own block.
     static func fence(_ text: String) -> String {
         var longest = 0, run = 0
@@ -33,7 +30,6 @@ enum Transcript {
             }
             parts.append("### " + tr("답변"))
             parts.append(turn.answer.isEmpty ? tr("내용 없음") : turn.answer)
-            if turn.answer.count >= answerLimit { parts.append("> " + tr("긴 답변은 앞부분만 포함됩니다.")) }
             if let issue = turn.issue, !issue.isEmpty {
                 parts.append("> " + issue.split(whereSeparator: \.isNewline).joined(separator: "\n> "))
             }
@@ -46,7 +42,7 @@ enum Transcript {
 
     private static func item(_ name: String) -> String {
         let name = name.split(whereSeparator: \.isNewline).joined(separator: " ")
-        let mark = name.contains("`") ? "``" : "`"
+        let mark = name.contains("`") ? fence(name) : "`"
         return "- " + mark + (mark.count > 1 ? " " + name + " " : name) + mark
     }
 
@@ -54,7 +50,12 @@ enum Transcript {
         let blocked = CharacterSet(charactersIn: "/:\\").union(.controlCharacters).union(.newlines)
         let clean = title.components(separatedBy: blocked).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
-        return (clean.isEmpty ? "LidRelay" : String(clean.prefix(60))) + ".md"
+        var stem = ""
+        for character in clean.prefix(60) {
+            guard stem.utf8.count + character.utf8.count <= 252 else { break }
+            stem.append(character)
+        }
+        return (stem.isEmpty ? "LidRelay" : stem) + ".md"
     }
 
     @MainActor static func export(_ conversation: Conversation, model: Studio) async {

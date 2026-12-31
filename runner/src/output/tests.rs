@@ -866,3 +866,26 @@ fn closing_does_not_supersede_pending_actions_or_files() {
         assert!(s["finished"].is_null());
     }
 }
+
+#[test]
+fn long_answer_survives_recovery() {
+    let f = Fixture::new();
+    let mut s = state();
+    s["automatic"] = json!(true);
+    let body = "검토".repeat(26000) + "END";
+    recover_text(&f.0, &mut s, &body, true).unwrap();
+    assert_eq!(
+        s["info"]["agent_summary"].as_str().unwrap().chars().count(),
+        body.chars().count()
+    );
+}
+
+#[test]
+fn answer_limit_marks_only_real_truncation() {
+    let exact = "한".repeat(crate::ANSWER_LIMIT);
+    assert!(summary(&exact).unwrap() == exact);
+    let over = summary(&(exact + "😀")).unwrap();
+    assert_eq!(over.chars().count(), crate::ANSWER_LIMIT);
+    assert!(over.ends_with("앞부분만 포함됩니다.]"));
+    assert!(summary(&over).unwrap() == over);
+}
