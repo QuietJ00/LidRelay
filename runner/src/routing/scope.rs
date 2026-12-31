@@ -107,7 +107,7 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
         .replace_all(&raw, " ")
         .into_owned();
     // English words match from their beginning: "improve" is not "prove".
-    let has = |words: &[&str]| {
+    let matches_words = |text: &str, words: &[&str]| {
         words.iter().any(|w| {
             text.match_indices(w).any(|(at, _)| {
                 !w.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -115,6 +115,7 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
             })
         })
     };
+    let has = |words: &[&str]| matches_words(&text, words);
     let code = has(&[
         "function",
         "함수",
@@ -141,18 +142,22 @@ pub(super) fn assess(s: &Value, visual: bool) -> (Scope, &'static str) {
     } else {
         "text"
     };
-    let split = has(&[
-        "independent agents",
-        "different ais",
-        "서로 다른 ai",
-        "parallel implementations",
-        "separate workstreams",
-        "cross-check sources",
-        "병렬로",
-        "두 ai",
-        "분업",
-        "협업해",
-    ]);
+    let split_text = super::course::instruction(&text);
+    let split = matches_words(
+        &split_text,
+        &[
+            "independent agents",
+            "different ais",
+            "서로 다른 ai",
+            "parallel implementations",
+            "separate workstreams",
+            "cross-check sources",
+            "병렬로",
+            "두 ai",
+            "분업",
+            "협업해",
+        ],
+    );
     if split {
         return (Split, kind);
     }
