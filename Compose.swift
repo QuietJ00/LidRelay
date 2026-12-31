@@ -470,7 +470,7 @@ struct ComposeView: View {
                         .background {
                             // On the menu itself, the shortcut would show up beside every item.
                             Button(action: choose) { EmptyView() }
-                                .keyboardShortcut("o", modifiers: .command).frame(width: 0, height: 0)
+                                .buttonStyle(.plain).keyboardShortcut("o", modifiers: .command).frame(width: 0, height: 0)
                                 .accessibilityHidden(true).disabled(capturing || draft.pending != nil || sending)
                         }
                 }
@@ -491,7 +491,7 @@ struct ComposeView: View {
                     ExecutionPicker(draft:draft, width:inputWidth, canPlan:canSend && !queuing, review:reviewPlan)
                         .background {
                             Button(action:reviewPlan) { EmptyView() }
-                                .keyboardShortcut(.return, modifiers:[.command,.shift]).frame(width:0,height:0)
+                                .buttonStyle(.plain).keyboardShortcut(.return, modifiers:[.command,.shift]).frame(width:0,height:0)
                                 .accessibilityHidden(true).disabled(!canSend || queuing)
                         }
                 }

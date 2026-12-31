@@ -714,6 +714,12 @@ fn word_tables_are_measured_in_the_file() {
     // Sections with another width leave open which one applies.
     let wide = r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="16838" w:h="11906"/><w:pgMar w:left="1304" w:right="1304"/></w:sectPr></w:pPr></w:p>"#;
     assert!(!note(&format!("{wide}{}", table(full))).contains(archive::TABLES));
+    // In several text columns a table has less room than the page.
+    let columns = r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1304" w:right="1304"/><w:cols w:num="NUM"/></w:sectPr></w:pPr></w:p>"#;
+    for (num, measured) in [("1", true), ("2", false)] {
+        let found = note(&format!("{}{}", columns.replace("NUM", num), table(full)));
+        assert_eq!(found.contains(whole), measured, "{num}: {found}");
+    }
     // Absurd numbers must not overflow.
     let huge = table(r#"<w:tblW w:w="9223372036854775807" w:type="dxa"/>"#)
         .replace("6000", "9223372036854775807");

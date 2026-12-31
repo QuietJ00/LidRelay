@@ -438,7 +438,12 @@ struct AgentNetwork: View {
 
     private static let base: CGFloat = 252, crew: CGFloat = 76
     private var scale: CGFloat { backdrop ?? stage ?? (large ? 1.6 : 1) }
-    private var height: CGFloat { (Self.base + (current.nodes.contains { $0.kind == .agent } ? Self.crew : 0)) * scale }
+    /// In its own place the picture is lower, to leave room for the conversation.
+    private static let tight: CGFloat = 214
+    private var base: CGFloat { stage == nil ? Self.base : Self.tight }
+    /// The lowest row stays free while a tool can still appear, so that nothing moves then.
+    private var spare: CGFloat { finished && !current.nodes.contains { $0.kind == .tool } ? base * 0.2 * scale : 0 }
+    private var height: CGFloat { (base + (current.nodes.contains { $0.kind == .agent } ? Self.crew : 0)) * scale }
 
     private func show(_ seconds: Double) {
         guard let replay else { return }
@@ -457,7 +462,8 @@ struct AgentNetwork: View {
     private func leave() { playing = false; replay = nil; frame = nil; moment = 0 }
 
     /// Agents above their AI, AIs above LidRelay, tools below it, the request on the left and the result on the right.
-    static func position(_ node: AgentGraph.Node, in graph: AgentGraph, size: CGSize, scale k: CGFloat = 1) -> CGPoint {
+    static func position(_ node: AgentGraph.Node, in graph: AgentGraph, size: CGSize, scale k: CGFloat = 1, base: CGFloat = base) -> CGPoint {
+        let edge = base < Self.base ? 41 * k : 48 * k
         let top = size.height - base * k
         let middle = top + base * k / 2
         switch node.kind {
@@ -469,12 +475,12 @@ struct AgentNetwork: View {
             let index = CGFloat(row.firstIndex(of: node) ?? 0)
             let gap = min(k < 1 ? 160 * k : 120 * k * k, (size.width - 72 * k) / CGFloat(max(1, row.count - 1)))
             let x = size.width / 2 + (index - CGFloat(row.count - 1) / 2) * gap
-            return CGPoint(x: x, y: node.kind == .ai ? top + 48 * k : size.height - 48 * k)
+            return CGPoint(x: x, y: node.kind == .ai ? top + edge : size.height - edge)
         case .agent:
             // Centered above the AIs that started them, but always inside the picture.
             let row = graph.nodes.filter { $0.kind == .agent }
             let owners = row.compactMap { agent in graph.nodes.first { $0.id == agent.parent } }
-            let center = owners.map { position($0, in: graph, size: size, scale: k).x }.reduce(0, +) / CGFloat(max(1, owners.count))
+            let center = owners.map { position($0, in: graph, size: size, scale: k, base: base).x }.reduce(0, +) / CGFloat(max(1, owners.count))
             let count = CGFloat(row.count - 1), gap = count > 0 ? min(64 * k, (size.width - 56 * k) / count) : 0
             let start = min(max(28 * k, center - count * gap / 2), size.width - 28 * k - count * gap)
             return CGPoint(x: start + CGFloat(row.firstIndex(of: node) ?? 0) * gap, y: 42 * k)
@@ -570,7 +576,7 @@ struct AgentNetwork: View {
                 if above { name(node) }
                 orb(node, chosen: open)
                 .overlay(alignment: .bottomTrailing) {
-                    if big { name(node).fixedSize().offset(x: large ? 80 : 58, y: large ? 4 : 1) }
+                    if big { name(node).fixedSize().offset(x: large ? 88 : 68, y: large ? 4 : 1) }
                 }
                 if !above && !big { name(node) }
             }.contentShape(Rectangle())
@@ -588,7 +594,7 @@ struct AgentNetwork: View {
     /// Slow clouds in the colors of the AIs that work, behind a field of stars.
     private func sky(_ context: GraphicsContext, _ size: CGSize, _ time: Double) {
         let dark = scheme == .dark, k = scale
-        let hub = CGPoint(x: size.width / 2, y: size.height - Self.base * k / 2), reach = max(size.width, Self.base * k) * 0.62
+        let hub = CGPoint(x: size.width / 2, y: size.height - base * k / 2), reach = max(size.width, base * k) * 0.62
         if graph.moving {
             let busy = graph.nodes.filter { $0.kind == .ai && $0.state == .active }
             let clouds = busy.isEmpty ? [color(.active)] : busy.map { tint($0) }
@@ -691,6 +697,9 @@ struct AgentNetwork: View {
         }.buttonStyle(.plain).named(LocalizedStringKey(title))
     }
 
+    /// While a run goes on there is only one button. In a small place it needs no row of its own.
+    private var corner: Bool { stage != nil && replay == nil && !finished }
+
     /// The row below the picture. A replay is offered once the run has ended.
     @ViewBuilder private var controls: some View {
         HStack(spacing: 8) {
@@ -766,7 +775,7 @@ struct AgentNetwork: View {
     }
 
     private func picture(_ size: CGSize) -> some View {
-        let spots = Dictionary(graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size, scale: scale)) }, uniquingKeysWith: { first, _ in first })
+        let spots = Dictionary(graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size, scale: scale, base: base)) }, uniquingKeysWith: { first, _ in first })
         return ZStack {
             ForEach(graph.links, id: \.to) { link in
                 // The request flows into LidRelay, everything else starts there.
@@ -812,10 +821,11 @@ struct AgentNetwork: View {
         VStack(alignment: .leading, spacing: stage == nil ? 10 : 2) {
             GeometryReader { geo in picture(geo.size) }
                 .frame(maxWidth: stage.map { 640 * $0 }).frame(maxWidth: .infinity)
-                .frame(height: height)
+                .frame(height: height).frame(height: height - spare, alignment: .top)
                 .background { field }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: graph)
-            controls
+                .overlay(alignment: .bottomTrailing) { if corner { controls } }
+            if !corner { controls }
             if stage == nil || selected != nil { details.font(.callout) }
         }
         .onAppear { settled = true }

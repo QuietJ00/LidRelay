@@ -134,7 +134,7 @@ extension View {
         defer { UserDefaults.standard.removePersistentDomain(forName: "org.lidrelay.ui-check.\(getpid())") }
         for (name, low, live, moment) in [("stage-live", false, true, 19.0 as Double?), ("stage-low", true, true, 19), ("stage-ended", false, false, nil)] {
             _ = render(name, placed(.stage, VStack(spacing: 0) { NetworkStage(graph: whole, events: past, live: live, low: low, moment: moment); sample }
-                .frame(width: 748, height: 760).background(WindowCanvas())), width: 748, height: 760, keys: [])
+                .frame(width: 748, height: 760).background(WindowCanvas())), width: 748, height: 760, keys: [], settle: 0.6)
         }
         let blank = Studio(), draft = blank.draft
         let kept = (draft.text, draft.files, draft.reference, draft.forkID, draft.pending)
@@ -485,6 +485,32 @@ extension View {
             // A long conversation is read at its end, and that text stays where it is.
             precondition(heights.count == 2 && tops.count <= (lines > 30 ? 1 : 2), "The conversation moves while the network opens: " + moves)
         }
+        // The text stays under the network and over the input. A wide scroller would push it aside.
+        scroll.scrollerStyle = .legacy
+        NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+        wait(0.2)
+        precondition(scroll.scrollerStyle == .overlay)
+        precondition(abs(text.convert(text.bounds, to: nil).midX - place().midX) <= 1, "The conversation is off center")
+
+        // While a job goes on, a new tool must not move the conversation. This is the next job,
+        // because the network of the one above was folded by hand.
+        func now(_ status: String, _ events: [RunEvent]) {
+            studio.jobs = [Conversation(id: "next", thread: "network", folder: "", title: "Sample", status: status, label: "", profile: "balanced",
+                                        pinned: false, archived: false, finished: status != "running", time: 1)]
+            var next = Turn(id: "next", request: turn.request, answer: turn.answer, attachments: [], files: [])
+            next.events = events
+            next.streamText = next.answer
+            studio.turns = [next]
+            wait(0.8)
+        }
+        now("running", events)
+        let area = place().height, end = text.convert(text.bounds, to: nil).minY
+        let command = events + [RunEvent(title: "명령 실행", detail: "파일 읽기 · CODEX · model", state: "ok", time: "2026-01-01T00:00:41Z", ended: "2026-01-01T00:00:42Z")]
+        precondition(AgentGraph(events: command, phase: nil, live: true, finished: false, succeeded: false).nodes.contains { $0.kind == .tool })
+        now("running", command)
+        precondition(place().height == area && abs(text.convert(text.bounds, to: nil).minY - end) <= 0.5, "A tool moves the conversation")
+        now("agent_done", events)
+        precondition(place().height > area + 100, "The network stays open after the job")
         window.close()
     }
 }

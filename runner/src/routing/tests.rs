@@ -962,6 +962,33 @@ fn the_working_ai_decides_after_reading_the_task() {
 }
 
 #[test]
+fn a_review_the_user_wants_is_never_replaced_by_working_alone() {
+    let said = |asked: Value| {
+        let mut view = judgment("single", "low", json!([]));
+        view["handling"]["asked"] = asked;
+        view
+    };
+    for (asked, single, kept) in [
+        (json!(false), true, json!(false)),
+        (Value::Null, true, Value::Null),
+        (json!(true), false, json!(true)),
+        // Only a real yes or no is kept.
+        (json!({"note":"x"}), true, Value::Null),
+    ] {
+        let mut s = course_state("실적 PPT를 만들어줘");
+        course::hear(&mut s, &said(asked));
+        assert_eq!(course::single(&s), single);
+        assert_eq!(s["info"]["course"]["asked"], kept);
+    }
+    // The author can also notice the wish later.
+    let mut s = course_state("실적 PPT를 만들어줘");
+    course::hear(&mut s, &said(json!(false)));
+    course::hear(&mut s, &said(json!(true)));
+    assert_eq!(s["info"]["course"]["mode"], "review");
+    assert_eq!(s["info"]["course"]["escalated"], true);
+}
+
+#[test]
 fn a_single_run_must_show_its_check_and_a_clean_course() {
     let start = || {
         let mut s = course_state("실적 PPT를 만들어줘");

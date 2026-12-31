@@ -15,9 +15,28 @@ struct LiveAnswer: View {
         let replace: String?
     }
 
+    /// The answer without a formula or mark that has only half arrived. Shown as they are, they
+    /// would flash as raw signs and change the height of the line a moment later.
+    static func steady(_ text: String) -> String {
+        guard text.components(separatedBy: "```").count % 2 == 1 else { return text }
+        var out = text[...]
+        for (open, close) in [("\\(", "\\)"), ("\\[", "\\]")] {
+            // A long rest is not a formula on its way, so it stays visible.
+            if let start = out.range(of: open, options: .backwards), out[start.upperBound...].range(of: close) == nil,
+               out[start.upperBound...].count < 400 { out = out[..<start.lowerBound] }
+        }
+        if out.hasSuffix("\\") { out = out.dropLast() }
+        let from = out.lastIndex(of: "\n").map(out.index(after:)) ?? out.startIndex
+        let line = out[from...]
+        if !line.contains("`"), line.components(separatedBy: "**").count % 2 == 0, let mark = line.range(of: "**", options: .backwards) {
+            return String(out[..<mark.lowerBound] + out[mark.upperBound...])
+        }
+        return String(out)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let value = text ?? turn.streamText, !value.isEmpty {
+            if let value = (text ?? turn.streamText).map(Self.steady), !value.isEmpty {
                 AnswerBody(text: value, board: board, deferWebView: deferWebView).equatable()
             } else if !turn.answer.isEmpty {
                 RunningSummary(text: turn.answer)
