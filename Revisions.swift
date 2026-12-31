@@ -93,14 +93,14 @@ struct RevisionPanel<Content: View>: View {
                 }.disabled(transfers.active.contains(selected.ref.run)).named("현재 버전 다운로드")
             }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 14).frame(height: 36)
             Divider()
-            if let error = transfers.errors[selected.ref.run] { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error = transfers.errors[selected.ref.run] { Text(tr(error)).font(.caption).foregroundStyle(.orange) }
             if tab.comparing, let previous, let local = tab.local {
                 HStack {
-                    Menu("기준 " + previous.label) {
+                    Menu(tr("기준 ") + previous.label) {
                         ForEach(others) { v in Button(v.label + " · " + v.ref.name) { against = v.id } }
                     }.fixedSize().menuStyle(.borderlessButton)
                     Image(systemName: "arrow.right")
-                    Text("수정 대상 " + selected.label)
+                    Text(tr("수정 대상 ") + selected.label)
                     Spacer()
                 }.font(.caption).padding(.horizontal, 14).frame(height: 32)
                 Comparison(before: previous, after: selected, current: local).id(previous.id)
@@ -187,11 +187,11 @@ struct Comparison: View {
         VStack(spacing: 6) {
             if let issue {
                 Spacer()
-                Text(issue).foregroundStyle(.secondary).padding()
+                Text(tr(issue)).foregroundStyle(.secondary).padding()
                 Spacer()
             } else if let difference {
                 ScrollView([.vertical, .horizontal]) {
-                    Text(difference).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(14)
+                    Text(tr(difference)).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(14)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if !images.isEmpty {
                 if let count = documents.map(\.pageCount).max() {
@@ -338,7 +338,7 @@ private struct DraftPreview: View {
             Divider()
             ZStack {
                 if !tab.issue.isEmpty {
-                    Text(tab.issue).foregroundStyle(.secondary)
+                    Text(tr(tab.issue)).foregroundStyle(.secondary)
                 } else if let web = tab.browser {
                     LiveWeb(web: web).frame(width: compact ? 390 : nil)
                 } else {
@@ -530,7 +530,7 @@ struct ArtifactEditor: View {
                     }
                 }
             }
-            if !failure.isEmpty { Text(failure).foregroundStyle(.red).lineLimit(2) }
+            if !failure.isEmpty { Text(tr(failure)).foregroundStyle(.red).lineLimit(2) }
             HStack {
                 Button("취소") {
                     if text == original { dismiss() } else { confirmDiscard = true }

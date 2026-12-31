@@ -186,7 +186,7 @@ extension Studio {
         func validate() throws {
             for (i, url) in files.enumerated() {
                 guard stamps.indices.contains(i), !stamps[i].isEmpty, DraftShelf.stamp(url) == stamps[i] else {
-                    throw Submission.Issue(detail: url.lastPathComponent + " 파일이 바뀌었거나 없습니다. 제거 후 다시 첨부하세요.")
+                    throw Submission.Issue(detail: url.lastPathComponent + tr(" 파일이 바뀌었거나 없습니다. 제거 후 다시 첨부하세요."))
                 }
             }
         }

@@ -58,13 +58,13 @@ struct DetailScreen:View {
             .font(.system(size:13))
             Divider()
             if let error=error {
-                Text(error+(detail == nil ? "" : " · 마지막 조회 결과")).font(.caption).foregroundStyle(.orange)
+                Text(tr(error)+(detail == nil ? "" : tr(" · 마지막 조회 결과"))).font(.caption).foregroundStyle(.orange)
             }
             if let d=detail {
                 ScrollView {
                     if let pending = d.approval {
                         VStack(alignment:.leading,spacing:16) {
-                            if !d.reason.isEmpty { Text(d.reason).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal:false,vertical:true) }
+                            if !d.reason.isEmpty { Text(tr(d.reason)).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal:false,vertical:true) }
                             PermissionCard(id:d.id,request:pending) { changed("permission",nil) }
                                 .id(pending.nonce).disabled(busy || error != nil)
                             DisclosureGroup("작업 상세") { DetailBody(d:d).padding(.top,10) }
@@ -76,18 +76,18 @@ struct DetailScreen:View {
             } else {
                 VStack(spacing:10) {
                     Text(job.name).font(.headline)
-                    Text(job.label+" · "+job.phase).foregroundStyle(.secondary)
+                    Text(tr(job.label)+" · "+tr(job.phase)).foregroundStyle(.secondary)
                     if !busy {Button("다시 시도",action:reload).buttonStyle(.bordered)}
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
             if let d=detail,d.finished==true {
                 Divider()
-                if let msg=actionError {Text(msg).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)}
+                if let msg=actionError {Text(tr(msg)).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)}
                 ReviewActions(approved:d.approvedAt != nil,archived:d.archived==true,busy:busy || sending || error != nil,submit:submit)
             }
             Divider()
             HStack {
-                Text(time.map{"조회 "+stamp($0,"HH:mm:ss")} ?? Endpoint.hostLabel).foregroundStyle(.secondary)
+                Text(time.map{tr("조회 ")+stamp($0,"HH:mm:ss")} ?? tr(Endpoint.hostLabel)).foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()

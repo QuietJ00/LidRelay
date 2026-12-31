@@ -336,7 +336,7 @@ fn snapshot(s: &Settings, id: &str) -> Result<Value> {
     if !storage::exact(&dir) {
         return Err(ERROR.into());
     }
-    let data = storage::json(&dir.join("checkpoint.json"), 64 * 1024 * 1024)?.ok_or(ERROR)?;
+    let data = storage::json(&dir.join("checkpoint.json"), 128 * 1024 * 1024)?.ok_or(ERROR)?;
     if data["info"]["run_id"] != id {
         return Err("체크포인트 ID 불일치".into());
     }
@@ -372,7 +372,12 @@ fn suggest(s: &Settings, req: &Value) -> Result<Value> {
     ids.sort_unstable();
     let (mut related, mut reqs) = (Vec::new(), Vec::new());
     for id in ids.into_iter().rev().take(5) {
-        let state = snapshot(s, id)?;
+        let state = match snapshot(s, id) {
+            Ok(state) => state,
+            // One damaged record must not hide what the other runs need.
+            Err(_) if run.is_none() => continue,
+            Err(error) => return Err(error),
+        };
         if state["kind"] == "run" {
             for tool in recommendations(&state) {
                 if !related.contains(&tool) {
@@ -581,6 +586,19 @@ mod tests {
         .unwrap();
         assert_eq!(answer["recommendations"], json!(["node", "rust", "docker"]));
         assert_eq!(answer["requestedTools"], json!(["pnpm@9"]));
+        // A newer run without a readable record leaves the suggestions of the others alone.
+        let gone = "dev-20250102-000000-abcdef";
+        storage::write(
+            &s.base.join("projects.json"),
+            json!({"runs":{id:"thread",gone:"thread"},"threads":{"thread":{"folder":"f"}}})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        let again = json!({"action":"toolchain","packages":"suggest","folder":"f"});
+        assert_eq!(api(&s, &again).unwrap(), answer);
+        let one = json!({"action":"toolchain","packages":"suggest","run":gone});
+        assert!(api(&s, &one).is_err());
         assert!(api(
             &s,
             &json!({"action":"toolchain","update":"../command","confirm":"../command"})

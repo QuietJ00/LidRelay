@@ -32,7 +32,7 @@ struct FilePatch: Identifiable {
       var start = data.startIndex
       var result = [Data]()
       for i in data.indices where data[i] == 10 {
-        result.append(data[start...i])
+        result.append(data[start..<i])
         start = i + 1
       }
       if start < data.endIndex { result.append(data[start...]) }
@@ -46,14 +46,17 @@ struct FilePatch: Identifiable {
         (h.old.lowerBound - 1)..<(h.old.upperBound - 1),
         with: right[(h.new.lowerBound - 1)..<(h.new.upperBound - 1)])
     }
-    return left.reduce(into: Data()) { $0.append($1) }
+    // Line ends are put back here. A last line without one must not run into a line that follows it now.
+    var text = Data(left.joined(separator: [10]))
+    if before.last == 10, !left.isEmpty { text.append(10) }
+    return text
   }
 }
 
 enum ApplyChanges {
   struct Conflict: LocalizedError {
     let name: String
-    var errorDescription: String? { "파일이 변경됐거나 안전하게 적용할 수 없습니다. " + name }
+    var errorDescription: String? { tr("파일이 변경됐거나 안전하게 적용할 수 없습니다. ") + tr(name) }
   }
   struct Entry: Codable {
     let name: String, old: String?, new: String, mode: Int
@@ -249,7 +252,7 @@ struct ChangeSheet: View {
         LazyVStack(alignment: .leading, spacing: 10) {
           ForEach($patches) { $patch in
             Toggle(
-              patch.id + (patch.before == nil ? " · 새 파일" : patch.labels.isEmpty ? " · 전체" : ""),
+              patch.id + (patch.before == nil ? tr(" · 새 파일") : patch.labels.isEmpty ? tr(" · 전체") : ""),
               isOn: $patch.enabled)
             if patch.enabled {
               ForEach(patch.labels.indices, id: \.self) { i in
@@ -270,7 +273,7 @@ struct ChangeSheet: View {
       }
       Divider()
       HStack {
-        Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(3).help(message)
+        Text(tr(message)).font(.caption).foregroundStyle(.secondary).lineLimit(3).help(tr(message))
         Spacer()
         Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
         Button("선택 적용") {
@@ -303,7 +306,7 @@ struct ChangeSheet: View {
           patches = files
           message =
             skipped.isEmpty
-            ? "적용 전 사본을 맥북에 보관합니다." : "충돌 또는 용량 초과로 제외 · " + skipped.joined(separator: ", ")
+            ? "적용 전 사본을 맥북에 보관합니다." : tr("충돌 또는 용량 초과로 제외 · ") + skipped.joined(separator: ", ")
         } catch { message = error.localizedDescription }
       }
   }
@@ -345,7 +348,7 @@ struct RestoreSheet: View {
           }
         }.padding(.trailing, 16).padding(.vertical, 4)
       }.frame(height: min(CGFloat(plan.record.pending.count) * 32 + 8, 240))
-      if !errorText.isEmpty { Text(errorText).foregroundStyle(.red).lineLimit(3) }
+      if !errorText.isEmpty { Text(tr(errorText)).foregroundStyle(.red).lineLimit(3) }
       HStack {
         Text("\(selected.count) / \(plan.record.pending.count)").monospacedDigit().foregroundStyle(.secondary)
         Spacer()
@@ -377,7 +380,7 @@ struct ChangeMenu: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.prompt = "폴더 선택"
+        panel.prompt = tr("폴더 선택")
         if panel.runModal() == .OK { root = panel.url?.resolvingSymlinksInPath() }
       }
       Button("최근 적용 되돌리기…") {
@@ -398,7 +401,7 @@ struct ChangeMenu: View {
     .alert("변경사항", isPresented: Binding(get: { !issue.isEmpty }, set: { if !$0 { issue = "" } })) {
       Button("확인") {}
     } message: {
-      Text(issue)
+      Text(tr(issue))
     }
   }
 }

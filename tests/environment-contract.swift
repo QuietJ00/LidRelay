@@ -166,6 +166,11 @@ func checkEnvironmentContract() throws {
     precondition(patch.output() == Data("처음\n같음\n완료\n".utf8))
     patch.selected = []
     precondition(patch.output() == patch.before)
+    // Neither file ends with a line break. The line added below must stay a line of its own.
+    var tail = FilePatch("test", Data("처음\n같음\n끝".utf8), Data("시작\n같음\n끝\n추가".utf8))
+    precondition(tail.sections.count == 2)
+    tail.selected = [1]
+    precondition(tail.output() == Data("처음\n같음\n끝\n추가".utf8))
     try checkPartialRestore()
     let active = try JSONDecoder().decode(Conversation.self, from: Data("""
         {"id":"job","thread":"t","folder":"","title":"Test","status":"running","label":"running",

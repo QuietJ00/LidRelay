@@ -109,7 +109,7 @@ fn mode(base: &Path, s: &Value) -> Result<String, ()> {
     if !modes.as_object().unwrap().values().all(valid) {
         return Err(());
     }
-    let db = read("projects.json", 8 * 1024 * 1024)?.unwrap_or(Value::Null);
+    let db = read("projects.json", 16 * 1024 * 1024)?.unwrap_or(Value::Null);
     let folder = s["info"]["run_id"]
         .as_str()
         .and_then(|run| db["runs"][run].as_str())

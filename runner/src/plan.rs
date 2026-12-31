@@ -19,6 +19,24 @@ fn lines(rows: &Value, limit: usize) -> Result<Vec<String>, String> {
         })
         .collect()
 }
+
+/// Questions are optional. A surplus or odd one must not cost the user a good plan.
+fn questions(rows: &Value) -> Vec<String> {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| lines(&json!([row]), 1).ok()?.pop())
+        .take(3)
+        .collect()
+}
+
+#[test]
+fn a_plan_keeps_its_steps_when_questions_are_odd() {
+    let rows = json!(["하나?", 4, "", "둘?", "셋?", "넷?"]);
+    assert_eq!(questions(&rows), ["하나?", "둘?", "셋?"]);
+    assert!(questions(&Value::Null).is_empty() && questions(&json!("text")).is_empty());
+}
+
 pub fn run(base: &Path) -> Result<(), String> {
     let mut bytes = Vec::new();
     io::stdin()
@@ -108,12 +126,12 @@ pub fn run(base: &Path) -> Result<(), String> {
                 continue;
             };
             if intent != "plan" {
-                let answer = reply["summary"]
-                    .as_str()
-                    .filter(|v| {
-                        !v.trim().is_empty() && v.len() <= 32000 && !crate::stream::sensitive(v)
-                    })
-                    .ok_or("Invalid preview answer")?;
+                // Another provider can still answer when one returns nothing usable.
+                let Some(answer) = reply["summary"].as_str().filter(|v| {
+                    !v.trim().is_empty() && v.len() <= 32000 && !crate::stream::sensitive(v)
+                }) else {
+                    continue;
+                };
                 println!("{}", json!({"summary":answer,"provider":key}));
                 return Ok(());
             }
@@ -124,11 +142,7 @@ pub fn run(base: &Path) -> Result<(), String> {
             if steps.len() < 2 {
                 continue;
             }
-            let questions = if reply["questions"].is_null() {
-                vec![]
-            } else {
-                lines(&reply["questions"], 3)?
-            };
+            let questions = questions(&reply["questions"]);
             println!(
                 "{}",
                 json!({"steps":steps,"questions":questions,"provider":key})

@@ -19,6 +19,7 @@ for path in [*Path('.').glob('*.py'), *Path('tools').glob('*.py')]:
     ast.parse(path.read_text(), filename=str(path))
 PY
 python3 -I -B tests/no_ruby.py
+python3 -I -B tests/translations.py
 python3 receipt_test.py
 python3 -I -B tests/project_design.py
 python3 -I -B tests/project_bundle.py

@@ -15,7 +15,7 @@ struct DetailBody: View {
                     .font(.system(size: 15, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Text(d.label).fixedSize()
+                Text(tr(d.label)).fixedSize()
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(tint(d.label))
             }

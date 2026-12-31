@@ -224,9 +224,9 @@ struct PermissionCard: View {
                     .top, 5)
             }.font(.caption).foregroundStyle(.secondary)
             if install, let reason = request.impact, reason.hasPrefix("설치 확인 실패") {
-                Text(reason).font(.caption).foregroundStyle(.orange)
+                Text(trReply(reason)).font(.caption).foregroundStyle(.orange)
             }
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
+            if !error.isEmpty { Text(tr(error)).font(.caption).foregroundStyle(.orange) }
             Divider()
             HStack(spacing: 10) {
                 Button("거절") { decide(false) }.buttonStyle(.plain).foregroundStyle(.secondary).help(

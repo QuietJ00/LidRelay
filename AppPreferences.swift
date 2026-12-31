@@ -248,7 +248,7 @@ private struct EnvironmentEditor: View {
         let ai = suggestions?.requestedTools ?? []
         let items = ai + (suggestions?.recommendations ?? []).filter { !ai.contains($0) }
         return VStack(alignment:.leading,spacing:6) {
-            if !scopedError.isEmpty { Text(scopedError).foregroundStyle(.orange) }
+            if !scopedError.isEmpty { Text(tr(scopedError)).foregroundStyle(.orange) }
             else if suggestions == nil { ProgressView().controlSize(.small) }
             else if items.isEmpty { Text("추천할 도구가 없습니다.").foregroundStyle(.secondary) }
             ForEach(items,id:\.self) { name in
@@ -375,7 +375,7 @@ private struct EnvironmentEditor: View {
                     }.foregroundStyle(.secondary).frame(minHeight: 22)
                 }
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.orange).lineLimit(3) }
+            if !error.isEmpty { Text(tr(error)).foregroundStyle(.orange).lineLimit(3) }
             if data == nil { Spacer(minLength: 0) }
         }.font(.callout)
     }

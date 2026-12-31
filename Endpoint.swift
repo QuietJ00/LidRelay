@@ -123,11 +123,11 @@ enum Endpoint {
         alert.informativeText = tr("터미널에서 연결을 확인한 SSH 호스트 별칭을 입력하세요. 사용자와 키는 ~/.ssh/config에서 읽습니다. 변경하면 앱을 종료합니다.")
         if initial { alert.informativeText = tr("터미널에서 연결을 확인한 SSH 호스트 별칭을 입력하세요. 계정과 키는 ~/.ssh/config에서 읽습니다.") }
         let field = NSTextField(string: savedHost ?? "")
-        field.placeholderString = "예: studio"
+        field.placeholderString = tr("예: studio")
         field.frame.size = NSSize(width: 300, height: 24)
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: initial ? "연결" : "저장 후 종료")
+        alert.addButton(withTitle: tr(initial ? "연결" : "저장 후 종료"))
         alert.addButton(withTitle: tr("취소"))
         while alert.runModal() == .alertFirstButtonReturn {
             if let value = validated(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) {

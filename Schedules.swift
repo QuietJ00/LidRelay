@@ -221,7 +221,7 @@ struct ScheduleEditor: View {
                 if otherZone { Text("시각은 실행 Mac의 시간대를 따릅니다.").foregroundStyle(.orange) }
                 Text("실행할 때마다 AI 사용량이 듭니다. 승인이 필요한 작업은 직접 승인할 때까지 기다립니다.")
             }.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !error.isEmpty { Text(verbatim: error).font(.callout).foregroundStyle(.orange).lineLimit(3) }
+            if !error.isEmpty { Text(verbatim: tr(error)).font(.callout).foregroundStyle(.orange).lineLimit(3) }
             HStack {
                 Spacer()
                 Button("취소", action: cancel).keyboardShortcut(.cancelAction)
@@ -325,7 +325,7 @@ struct ScheduleSheet: View {
                     editing = rule
                 }.disabled(schedules.items == nil)
             }
-            if !schedules.error.isEmpty { Text(verbatim: schedules.error).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            if !schedules.error.isEmpty { Text(verbatim: tr(schedules.error)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             if let items = schedules.items {
                 if items.isEmpty {
                     VStack(spacing: 6) {

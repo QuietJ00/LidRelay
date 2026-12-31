@@ -165,7 +165,7 @@ private struct ProbeRecording: View {
                 }.disabled(clip == nil)
                 Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.secondary) }
+            if !error.isEmpty { Text(tr(error)).foregroundStyle(.secondary) }
             if let clip { OfflineVideo(clip: clip) }
             else if error.isEmpty { ProgressView() }
         }.padding(16).frame(width: 360, height: 570).task {

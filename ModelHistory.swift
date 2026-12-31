@@ -64,7 +64,7 @@ struct ModelHistoryView: View {
                     Image(systemName: "arrow.clockwise").frame(width: 22, height: 22).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(loading).help("새로고침").accessibilityLabel("새로고침")
             }
-            if !error.isEmpty { Text(verbatim: error).foregroundStyle(.orange).lineLimit(2) }
+            if !error.isEmpty { Text(verbatim: tr(error)).foregroundStyle(.orange).lineLimit(2) }
             if let history {
                 if history.models.isEmpty {
                     Text("최근 30일 동안 실행한 기록이 없습니다.").foregroundStyle(.secondary)

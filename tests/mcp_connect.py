@@ -20,6 +20,9 @@ for line in sys.stdin:
         if "cursor" in m["params"]: r={"tools":[{"name":"write"},{"name":"bad name"}]}
         else: r={"tools":[{"name":"look","annotations":{"readOnlyHint":True}}],"nextCursor":"2"}
     elif m["params"]["name"]=="write": r={"isError":True,"content":[{"type":"text","text":"refused"}]}
+    elif "q" not in m["params"]["arguments"]:
+        print(json.dumps({"jsonrpc":"2.0","id":m["id"],"error":{"code":-32602,"message":"q is required"}}),flush=True)
+        continue
     else: r={"content":[{"type":"text","text":"found "+m["params"]["arguments"]["q"]}]}
     print(json.dumps({"jsonrpc":"2.0","id":m["id"],"result":r}),flush=True)
 '''
@@ -66,6 +69,7 @@ def main(binary):
 
         assert json.loads(call("look", q="it").stdout) == ["found it"]
         assert "refused" in call("write").stderr
+        assert "q is required" in call("look").stderr, "a protocol error names its reason"
         assert [t["name"] for t in json.loads(call("tools/list").stdout)] == ["look"]
         assert call("other").returncode == 1, "a tool that was not chosen stays closed"
         gone = menu(action="mcpRemove", revision=made["revision"], name="demo")

@@ -947,7 +947,7 @@ struct StudioView: View {
                     actions(c)
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 24, height: 26).contentShape(Rectangle())
-                        .accessibilityLabel(c.title + " 작업 메뉴")
+                        .accessibilityLabel(c.title + tr(" 작업 메뉴"))
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             ), running: c.isActive, mark: ConversationState.mark(c.status), unseen: model.needsLook(c)
         ).contextMenu { actions(c) }
@@ -1017,7 +1017,7 @@ struct StudioView: View {
         }
     }
     private func outputRow(_ job: Conversation, _ name: String) -> some View {
-        let subtitle = model.folderName(job.folder) + " · " + String(job.id.suffix(6))
+        let subtitle = tr(model.folderName(job.folder)) + " · " + String(job.id.suffix(6))
         return Button {
             showOutput(job, name: name)
         } label: {
@@ -1299,7 +1299,7 @@ struct StudioView: View {
             if let parent = t.parent, let i = model.turns.firstIndex(where: { $0.id == parent }),
                 i + 1 < model.turns.count, model.turns[i + 1].id != t.id
             {
-                Label("이전 작업에서 분기 · " + String(parent.suffix(6)), systemImage: "arrow.triangle.branch").font(.caption)
+                Label(tr("이전 작업에서 분기 · ") + String(parent.suffix(6)), systemImage: "arrow.triangle.branch").font(.caption)
                     .foregroundStyle(.secondary)
             }
             if running {
@@ -1361,7 +1361,7 @@ struct StudioView: View {
                 }.controlSize(.small).disabled(model.sending)
             }
             if t.approval == nil, let check = t.check {
-                Text(check).font(.callout).foregroundStyle(.secondary)
+                Text(tr(check)).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             if let c, c.id == model.current?.id, model.turns.last?.id == t.id,
@@ -1370,7 +1370,7 @@ struct StudioView: View {
                 ResultDecision(model: model, item: model.draft, store: store, job: c,
                                blocked: t.check == "검증 환경 확인 필요" ? true : nil).id(t.id)
             } else if let issue = t.issue, issue != "사용자 결정 또는 환경 확인 필요" || (c?.label != "승인 완료" && model.turns.last?.id == t.id) {
-                Label(issue, systemImage: "exclamationmark.circle")
+                Label(tr(issue), systemImage: "exclamationmark.circle")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             if let c, c.id == model.current?.id, t.approval == nil, ConversationState.mark(c.status) == .failed {

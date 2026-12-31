@@ -263,6 +263,7 @@ class Packet:
         """A stored project file must not stop every new job. Protected content is not sent."""
         kept = [len(rows) for rows in (self.items, self.skip, self.images, self.blocked)]
         size, reason = self.visual_bytes, ""
+        used = self.total, self.count, self.expanded
         try:
             self.file(p, p.name)
             if len(self.blocked) > kept[3]:
@@ -273,6 +274,11 @@ class Packet:
             for rows, count in zip((self.items, self.skip, self.images, self.blocked), kept):
                 del rows[count:]
             self.visual_bytes = size
+            # The next file takes the same ID and must not pay for this one.
+            self.total, self.count, self.expanded = used
+            for path in Path(self.spool.name).iterdir():
+                if int(path.name[1:]) > len(self.items):
+                    path.unlink()
             self.skip.append(f"프로젝트 자료 제외 · {display_name(p.name)} · {reason}")
 
     def add(self, n, b, spec=None, depth=0, lines=None):

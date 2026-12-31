@@ -204,6 +204,19 @@ class Documents(unittest.TestCase):
         self.assertEqual(report["failed"], [])
         return report, Image.open(self.dir / report["sheets"][0]["file"]).convert("RGB")
 
+    def test_an_unusual_slide_does_not_hide_the_others(self):
+        deck = Presentation()
+        for _ in range(2):
+            slide = deck.slides.add_slide(deck.slide_layouts[6])
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = RGBColor(0, 0, 0)
+        slide._element.find(".//" + qn("a:srgbClr")).set("val", "zzzzzz")
+        deck.save(self.dir / "document.pptx")
+        result = self.script("runner/src/pipeline/office_preview.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual([report["failed"], report["sheets"][0]["slides"]], [[2], [1]])
+
     def test_slide_preview_shows_what_is_on_the_slide(self):
         def build(shapes):
             box = shapes.add_shape(1, Pt(0), Pt(0), Pt(360), Pt(270))

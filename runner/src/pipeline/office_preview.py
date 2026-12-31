@@ -485,7 +485,11 @@ def main():
         numbers = list(shown)[start:start + PER_SHEET]
         images = []
         for number in numbers:
-            page = Slide(deck, slides[number - 1], number)
+            try:
+                page = Slide(deck, slides[number - 1], number)
+            except Exception:
+                failed.append(number)
+                continue
             try:
                 images.append((number, page.run()))
             except Exception:

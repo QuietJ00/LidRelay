@@ -495,7 +495,7 @@ struct CompareSheet: View {
                 }
                 Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            if !error.isEmpty { Text(verbatim: error).foregroundStyle(.orange) }
+            if !error.isEmpty { Text(verbatim: tr(error)).foregroundStyle(.orange) }
             if failure == .unsettled {
                 HStack(alignment: .top, spacing: 10) {
                     Text("접수 여부를 확인하지 못해 기록을 남겼습니다. 실행 Mac 연결과 실행기 버전을 확인하세요. 확인 없이 삭제하면 늦게 도착한 요청이 실행될 수 있습니다.")
