@@ -51,6 +51,61 @@ static EXPLICIT_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
     re(r"(?i)(?:파일명|filename)\s*[:：]\s*([\p{L}\p{N}_. -]+?\.(?:pdf|docx|pptx|xlsx|png|jpg))\b")
 });
 
+/// The files that a code request asks for besides what its program reads or writes.
+pub(super) fn besides_program(text: &str) -> Result<Value> {
+    static IMAGE: LazyLock<regex::Regex> =
+        LazyLock::new(|| re(r"(?i)이미지|사진|그림|\b(?:photo|image|picture)s?\b"));
+    static AFTER: LazyLock<regex::Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)\A([^.,!?\n]{0,40}?)(?:기능|버튼|메뉴|옵션|함수|메서드|클래스|모듈|파서|엔드포인트|스크립트|프로그램|코드|지원|하도록|되도록|하게|되게|\b(?:api|export|import|upload|download|parser|reader|writer|button|endpoint|support|option|feature|function|script)\b)",
+        )
+    });
+    static BEFORE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)\b(?:parser|reader|writer|function|method|class|module|feature|button|endpoint|script|command|option|program|support)\b([^!?;\n]{0,80})\z",
+        )
+    });
+    // Another step starts here, so the words after it say nothing about this file.
+    static STEP: LazyLock<regex::Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)하고|해서|하여|한\s*(?:뒤|다음|후)|어서|만들|[해어]\s*(?:줘|주)|\.\s|\b(?:and|then)\b",
+        )
+    });
+    let mut kept = String::with_capacity(text.len());
+    let mut end = 0;
+    let mut hits: Vec<_> = MENTION
+        .find_iter(text)
+        .chain(IMAGE.find_iter(text))
+        .map(|m| m.range())
+        .collect();
+    hits.sort_by_key(|r| r.start);
+    let mut html = false;
+    for hit in hits {
+        if hit.start < end {
+            continue;
+        }
+        let near = |pattern: &regex::Regex, part: &str| {
+            pattern
+                .captures(part)
+                .is_some_and(|c| !STEP.is_match(&c[1]))
+        };
+        if near(&AFTER, &text[hit.end..]) || near(&BEFORE, &text[..hit.start]) {
+            kept.push_str(&text[end..hit.start]);
+            end = hit.end;
+        } else {
+            html |= text[hit.clone()].to_ascii_lowercase().contains("html");
+        }
+    }
+    kept.push_str(&text[end..]);
+    let req = requirements(&kept)?;
+    // An interactive screen can be written in any source language of the project.
+    Ok(if req["interactive"] == true && !html {
+        json!({})
+    } else {
+        req
+    })
+}
+
 /// Infer file requirements from the current turn when the caller has not classified it yet.
 pub fn requirements(text: &str) -> Result<Value> {
     static ROUTE: LazyLock<regex::Regex> =

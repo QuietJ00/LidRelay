@@ -856,33 +856,30 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
             }
         })
         .collect();
-    // A format in a code request usually names what the program does: "CSV로 저장하는 기능".
+    // "CSV로 저장하는 기능" names what the program does. A file named in any other way is still due.
     let program = s["kind"] == "run"
         && changes
             .iter()
             .any(|(n, v)| !v.is_empty() && is_source(&ext(n)));
-    if (!program
-        && requirements(turn)
-            .and_then(|req| validate_requirements(&req, &names))
-            .is_err())
+    let due = if program {
+        deliverables::besides_program(turn)
+    } else {
+        requirements(turn)
+    };
+    if due
+        .and_then(|req| validate_requirements(&req, &names))
+        .is_err()
         || validate_requirements(&s["deliverables"], &names).is_err()
     {
         reasons.push("요청 파일 형식·이름·개수".into());
     }
-    if s["kind"] == "run"
-        && files.is_empty()
-        && re(
-            r"(?i)(?:수정|구현|추가|개발|제작)해\s*(?:줘|주세요)|^(?:implement|create|write|fix)\b",
-        )
-        .is_match(turn.trim())
-        && !re(r"(?i)하지\s*마|설명|방법|어떻게|있으면|있다면|필요하면|필요한\s*(?:경우|부분|곳)|\bif\s+(?:any|needed|necessary|there)\b").is_match(turn)
-    {
+    if s["kind"] == "run" && files.is_empty() && changes_code(turn) {
         reasons.push("코드 변경".into());
     }
     if files.is_empty()
         && (summary.trim().is_empty()
             || summary == "사람 검토 필요"
-            || (acts(turn) && admits_failure(summary)))
+            || admits_failure(turn, summary))
     {
         reasons.push("실행 결과".into())
     }
@@ -919,16 +916,86 @@ fn is_source(ext: &str) -> bool {
     )
 }
 
-/// The user asked for something to be made or run, not for an explanation.
+/// The request needs a code change. "버그가 있으면 고쳐줘" can end without one.
+fn changes_code(turn: &str) -> bool {
+    let optional = re(
+        r"(?i)(?:(?:버그|문제|오류|에러|결함|이슈|취약점|실수|오타|틀린|잘못)[^.!?\n]{0,12}(?:있으면|있다면|있을\s*경우|나오면|보이면|발견되면|발견하면)|필요(?:하면|하다면|한\s*경우|\s*시))[^.!?\n]{0,16}?(?:수정|고쳐|고치|해결)\s*(?:해)?\s*(?:줘|주세요)|\b(?:fix|correct|repair)\s+(?:any|possible)\s+(?:bugs?|issues?|problems?|errors?)\b|\b(?:fix|correct|change|update)\s+(?:it|them|that|this)?\s*if\s+(?:needed|necessary)\b|\bif\s+(?:there\s+(?:are|is)|you\s+(?:find|see))\s+(?:any\s+|an?\s+)?(?:bugs?|issues?|problems?|errors?)\b[^.!?\n]{0,12}\b(?:fix|correct|repair)\b|\b(?:fix|correct|repair)\s+(?:it|them)\s+if\s+(?:there\s+(?:are|is)|you\s+(?:find|see))\s+(?:any\s+|an?\s+)?(?:bugs?|issues?|problems?|errors?)\b",
+    );
+    let turn = optional.replace_all(turn, " ");
+    re(r"(?i)(?:수정|구현|추가|개발|제작)해\s*(?:줘|주세요)|^(?:implement|create|write|fix)\b")
+        .is_match(turn.trim())
+        && !re(r"(?i)하지\s*마|설명|방법|어떻게").is_match(&turn)
+}
+
+/// The user asked for work, not for an explanation.
 fn acts(turn: &str) -> bool {
-    re(r"(?i)(?:만들어|뽑아|고쳐|내보내|(?:빌드|구현|개발|제작|생성|실행|테스트|수정|저장|변환|출력|설치|배포|추가)(?:까지|도|를|을)?\s*(?:진행)?\s*해)\s*(?:줘|주세요|주십시오|봐|라)|(?:^|[.!?\n]\s*|\b(?:please|and|then)\s+)(?:build|make|create|generate|produce|export|run|execute|fix|implement|install|deploy|convert)\b")
+    re(r"(?i)(?:만들|뽑|고쳐|내보내|돌려|써|그려|정리|작성|빌드|구현|개발|제작|생성|실행|테스트|수정|저장|변환|출력|설치|배포|추가|수행|진행)(?:까지|도|를|을|좀)?\s*(?:진행)?\s*(?:해|하고|어|아)?\s*(?:줘|주세|주십|주시|주실|줄\s*(?:래|수)|봐|라|부탁)|(?:^|[.!?\n]\s*|\b(?:please|and|then|(?:can|could|would|will)\s+you)\s+)(?:build|make|create|generate|produce|export|run|execute|test|write|draw|fix|implement|add|install|deploy|convert|save)\b")
         .is_match(turn.trim())
 }
 
-/// The answer says that this work was not done. A general "할 수 없습니다" is an ordinary fact.
-fn admits_failure(summary: &str) -> bool {
-    re(r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청).{0,24}(?:하지\s*못했|할\s*수\s*없었|하지\s*않았|실패했)|(?:요청하신|요청한|이\s*작업은|이\s*작업을|해당\s*작업을).{0,30}할\s*수\s*없|\b(?:I|we)\s+(?:could\s+not|couldn't|was\s+unable\s+to|were\s+unable\s+to|am\s+unable\s+to|cannot|can't|failed\s+to)\s+(?:build|produce|create|execute|run|complete|deliver|make|generate|export)\b")
+/// The answer says that the requested work was not done. In doubt the result is not called done,
+/// but the answer to a question may state that something is impossible or has failed.
+fn admits_failure(turn: &str, summary: &str) -> bool {
+    if re(r"(?:요청하신|요청한)[^.!?\n]{0,30}(?:수(?:가|는)?\s*없|지\s*못했|실패했)")
         .is_match(summary)
+    {
+        return true;
+    }
+    let work = acts(turn);
+    if !work
+        && re(r"(?i)왜|이유|원인|어떻게|방법|설명|요약|번역|\b(?:why|how|explain|summari[sz]e|translate)\b")
+            .is_match(turn)
+    {
+        return false;
+    }
+    // "12개 중 2개가 실패했습니다" is the result of a run, not a failure to run.
+    let counted = re(r"[0-9]+\s*(?:개|건)\s*(?:가|이|는|은|만)?\s*실패했");
+    let summary = counted.replace_all(summary, " ");
+    if re(r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청|배포|설치|변환|작성).{0,24}(?:하지\s*못했|할\s*수(?:가|는)?\s*없었|실패했)|(?:만들|고치|돌리|그리|내보내)지\s*못했|(?:작업|수행)[^.!?\n]{0,24}(?:수행|진행|완료|시작)하지\s*않았|\b(?:could\s+not|couldn['’]t|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:build|built|produced?|created?|executed?|run|completed?|deliver(?:ed)?|make|made|generated?|exported?|write|written|installed?|deploy(?:ed)?)\b")
+        .is_match(&summary)
+    {
+        return true;
+    }
+    if !work && turn.trim_end().ends_with('?') {
+        return false;
+    }
+    // "할 수 없습니다" is an ordinary fact unless it is about the work that was asked for.
+    const WORK: [(&str, &str); 9] = [
+        (
+            r"만들|생성|제작|작성|써|그려|뽑|정리|\b(?:build|create|make|generate|write|produce|draw)\b",
+            r"만들|생성|제작|작성|그릴|뽑을|build|built|created?|make|made|generated?|write|written|produced?|draw",
+        ),
+        (
+            r"실행|돌려|테스트|수행|\b(?:run|test|execute)\b",
+            r"실행|돌릴|테스트|수행|run|test(?:ed)?|executed?",
+        ),
+        (r"빌드|\b(?:build|compile)\b", r"빌드|build|built|compiled?"),
+        (
+            r"저장|내보내|출력|변환|파일|pdf|pptx?|docx|xlsx?|csv|엑셀|\b(?:save|export|convert)\b",
+            r"저장|내보낼|출력|변환|saved?|exported?|convert(?:ed)?",
+        ),
+        (
+            r"구현|개발|추가|수정|고쳐|\b(?:implement|add|fix|change)\b",
+            r"구현|개발|추가|수정|고칠|implement(?:ed)?|add(?:ed)?|fix(?:ed)?|changed?",
+        ),
+        (r"설치|\binstall\b", r"설치|install(?:ed)?"),
+        (r"배포|\bdeploy\b", r"배포|deploy(?:ed)?"),
+        (
+            r"파일|보내|첨부|제공|전달|\b(?:send|attach)\b",
+            r"제공|첨부|전달|send|sent|attach(?:ed)?",
+        ),
+        (
+            r".",
+            r"요청|작업을\s*(?:수행|진행|완료)|수행|complete(?:\s+(?:this|the))",
+        ),
+    ];
+    WORK.iter().any(|(asked, failed)| {
+        re(&format!("(?i){asked}")).is_match(turn)
+            && re(&format!(
+                r"(?i)(?:{failed})[^.!?\n]{{0,6}}?(?:수(?:가|는)?\s*없|지\s*않았)|\b(?:cannot|can\s+not|can['’]t)\s+(?:be\s+)?(?:{failed})\b"
+            ))
+            .is_match(&summary)
+    })
 }
 
 fn failed_verification(info: &Value) -> bool {

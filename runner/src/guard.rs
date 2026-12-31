@@ -311,7 +311,14 @@ fn decision(
         // A code job with one owner can finish without the declined request.
         let owned = state["kind"] == "run" && state["flow"] == 2 && !is_install;
         // Declining only the APK build must not discard the code that was written before it.
-        let written = approved["tool"] == "android" && state["files"] != state["original"];
+        let written = approved["tool"] == "android"
+            && [
+                &state["files"],
+                &state["last_pass"]["files"],
+                &state["best_checked"]["files"],
+            ]
+            .iter()
+            .any(|files| files.is_object() && **files != state["original"]);
         continues = (owned || written) && answer == "deny";
         if truth(&state["finished"])
             || (state["kind"] != "agent" && !is_install && !owned)

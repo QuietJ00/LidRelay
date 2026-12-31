@@ -622,6 +622,48 @@ fn only_a_request_for_the_file_starts_an_apk_build() {
         "Build the APK and explain how to install it",
         "Fix the crash, then build a debug APK",
         "Please create an installable APK.",
+        "APK 만들어 주세요",
+        "apk로 빌드해서 줘",
+        "APK 파일 하나 만들어 줄래?",
+        "APK 만들어줄 수 있어?",
+        "앱 만들고 apk 파일도 줘",
+        "apk 파일 줘",
+        "APK 좀 만들어줘",
+        "설치용 apk를 만들어줘",
+        "APK 파일을 생성해 줘",
+        "apk도 같이 만들어줘",
+        "apk도 함께 빌드해줘",
+        "APK까지 빌드 부탁드립니다",
+        "APK 빌드 부탁해요",
+        "코드 수정한 다음에 APK 뽑아주세요",
+        "apk로 내보내기 해줘",
+        "APK 빌드해",
+        "apk 빌드하자",
+        "APK빌드해주세요",
+        "app-debug.apk 만들어줘",
+        "안드로이드 앱 만들어서 apk로 줘",
+        "APK 형태로 만들어줘",
+        "APK 형식으로 뽑아줘",
+        "apk 추출해줘",
+        "APK를 최신 코드로 다시 빌드해줘",
+        "APK가 필요해. 빌드해줘",
+        "이 앱 빌드해서 APK 파일 제공해줘",
+        "APK 새로 하나 뽑아줘",
+        "APK 빌드한 뒤 알려줘",
+        "Build an APK for me",
+        "Could you build the APK?",
+        "Can you make an APK",
+        "I need an APK of this app",
+        "Build the app and give me the APK",
+        "Package the app as an APK",
+        "Compile the app into an APK",
+        "Generate a signed debug build APK",
+        "Build it as an apk",
+        "Create APKs for both flavors",
+        "Build the APK file",
+        "Explain what you changed and build the APK",
+        "Fix what is broken and build the APK",
+        "Make the build output an APK",
     ] {
         assert!(android::requested(text), "{text}");
     }
@@ -640,6 +682,41 @@ fn only_a_request_for_the_file_starts_an_apk_build() {
         "Create an APK analyzer",
         "How do I build an APK?",
         "Explain how to build an APK",
+        "APK를 분석하는 앱을 만들어줘",
+        "APK와 관련된 문서를 만들어줘",
+        "APK 다운로드 페이지를 만들어줘",
+        "APK 파일로 설치하는 방법을 만들어줘",
+        "APK와 IPA를 비교하는 표를 만들어줘",
+        "APK 빌드하고 나서 나는 오류 고쳐줘",
+        "APK 빌드하고 있는데 오류가 나",
+        "APK 생성 하는 스크립트 만들어줘",
+        "apk 만들고 싶은데 어떻게 해?",
+        "APK 생성 버튼을 만들어줘",
+        "APK를 만들어 주는 CI 워크플로를 작성해줘",
+        "APK를 빌드하지 말고 코드만 줘",
+        "APK는 만들 필요 없어",
+        "APK 빌드는 하지 않아도 돼",
+        "APK 빌드 없이 코드만 고쳐줘",
+        "APK 업로드 기능을 만들어줘",
+        "APK와 서명 원리를 설명하는 글을 만들어줘",
+        "APK, AAB 구조를 정리한 문서를 만들어줘",
+        "APK 만들어 봤는데 실행이 안 돼",
+        "APK 만들어서 설치했더니 튕겨",
+        "APK 빌드 완료 알림 기능 추가해줘",
+        "Without building an APK, fix the bug",
+        "Do not try to build an APK",
+        "No need to build the APK",
+        "Create a CI workflow to build the APK",
+        "Write docs. Create APK documentation",
+        "Build an APK downloader",
+        "Create an APK upload page",
+        "Create an APK comparison table",
+        "Make an APK signing guide",
+        "Write a script that will build the APK",
+        "Add a button to export an APK",
+        "Fix the error I get when I build the APK",
+        "The command to build the APK fails",
+        "Don’t build the APK",
     ] {
         assert!(!android::requested(text), "{text}");
     }
@@ -647,15 +724,22 @@ fn only_a_request_for_the_file_starts_an_apk_build() {
 
 #[test]
 fn declining_an_apk_build_keeps_written_code() {
-    for (files, status) in [
-        (json!({"a.kt":"new"}), "queued"),
-        (json!({"a.kt":"old"}), "agent_denied"),
+    for (files, earlier, status) in [
+        (json!({"a.kt":"new"}), Value::Null, "queued"),
+        (json!({"a.kt":"old"}), Value::Null, "agent_denied"),
+        // A later attempt went back to the original, but a checked version exists.
+        (
+            json!({"a.kt":"old"}),
+            json!({"files":{"a.kt":"new"}}),
+            "queued",
+        ),
     ] {
         let f = Fixture::new();
         let mut s = f.state();
         s["kind"] = json!("run");
         s["original"] = json!({"a.kt":"old"});
         s["files"] = files;
+        s["last_pass"] = earlier;
         android::ask(&mut s, &json!({"tool":"android","mode":"build","sdk":35})).unwrap();
         checkpoint(&f.job(), &mut s).unwrap();
         let code = s["pending"]["nonce"].as_str().unwrap().to_owned();

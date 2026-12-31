@@ -1045,6 +1045,146 @@ fn ordinary_answers_and_code_about_files_are_not_failures() {
 }
 
 #[test]
+fn work_that_was_not_done_is_never_called_done() {
+    let judge = |kind: &str, turn: &str, body: &str, file: &str| {
+        let files = Files::from([(file.to_owned(), vec![1])]);
+        let files = if file.is_empty() { Files::new() } else { files };
+        let mut s = json!({"kind":kind,"turn_text":turn,"info":{"status":"agent_done"}});
+        delivery_gate(&mut s, body, &files, &Files::new());
+        s["info"]["status"] == "agent_done"
+    };
+    for (turn, body) in [
+        ("앱을 빌드해줘", "이 환경에서는 앱을 빌드할 수 없습니다."),
+        (
+            "테스트를 실행해줘",
+            "권한이 없어 테스트를 실행할 수 없습니다.",
+        ),
+        (
+            "보고서를 PDF로 만들어줘",
+            "도구가 없어 파일을 생성할 수 없습니다.",
+        ),
+        (
+            "이 보고서 만들어줘",
+            "자료가 없어 보고서를 만들 수 없습니다.",
+        ),
+        (
+            "이 스크립트 실행해줘",
+            "샌드박스 제한 때문에 실행할 수 없어 결과가 없습니다.",
+        ),
+        ("서버를 배포해줘", "인증 정보가 없어 배포하지 못했습니다."),
+        ("테스트 돌려줘", "테스트를 실행하지 못했습니다."),
+        ("빌드하고 결과 알려줘", "빌드에 실패했습니다."),
+        ("이 코드 실행하고 결과 알려줘", "실행하지 못했습니다."),
+        ("테스트 실행 부탁해", "테스트를 실행하지 못했습니다."),
+        ("보고서 작성해줘", "파일 생성에 실패했습니다."),
+        (
+            "보고서 써줘",
+            "보고서 작업을 완료하지 못했습니다. 파일을 생성하지 못했습니다.",
+        ),
+        ("이미지 그려줘", "이미지를 생성하지 못했습니다."),
+        ("표로 정리해줘", "요청하신 작업을 수행하지 못했습니다."),
+        ("Run the tests", "The tests could not be run."),
+        ("Can you run the tests?", "I could not run the tests."),
+        (
+            "Build the app",
+            "Unable to build the app because Node is missing.",
+        ),
+        ("Build the app", "Failed to build the app."),
+        (
+            "Please run the script",
+            "The script cannot be executed here.",
+        ),
+        ("Write a report", "I was unable to create the report."),
+        ("Build the app", "I couldn’t build the app."),
+    ] {
+        assert!(!judge("agent", turn, body, ""), "{turn} / {body}");
+    }
+    for (turn, body, file) in [
+        (
+            "매출을 계산해서 결과를 result.csv로 저장해줘",
+            "저장했습니다.",
+            "calc.py",
+        ),
+        (
+            "매출 분석해서 결과를 엑셀 파일로 만들어줘",
+            "만들었습니다.",
+            "calc.py",
+        ),
+        ("이 자료로 PPT 3개 만들어줘", "만들었습니다.", "calc.py"),
+        ("소개 자료를 PDF로 만들어줘", "만들었습니다.", "index.html"),
+        (
+            "report.md 와 result.csv 만들어줘",
+            "만들었습니다.",
+            "notes.md",
+        ),
+        (
+            "utils.py와 README.md를 만들어줘",
+            "만들었습니다.",
+            "calc.py",
+        ),
+        ("export the results to results.json", "done", "calc.py"),
+        ("필요한 부분에 로그인 기능을 구현해줘", "구현했습니다.", ""),
+        (
+            "로그인을 구현해줘. 토큰이 있으면 재사용하게 해줘",
+            "구현했습니다.",
+            "",
+        ),
+        ("Fix the crash if there is no network", "Fixed.", ""),
+        (
+            "CSV로 저장하는 기능을 추가하고 결과를 report.xlsx로 저장해줘",
+            "완료",
+            "calc.py",
+        ),
+        (
+            "Write a script and export the results to results.json",
+            "done",
+            "calc.py",
+        ),
+        (
+            "로그인을 구현해줘. 버그가 있으면 고쳐줘",
+            "구현했습니다.",
+            "",
+        ),
+    ] {
+        assert!(!judge("run", turn, body, file), "{turn} / {file}");
+    }
+    for (turn, body) in [
+        (
+            "테스트를 실행해줘",
+            "테스트 12개를 실행했고 2개가 실패했습니다.",
+        ),
+        (
+            "명령을 실행해줘",
+            "실행했습니다. 파일은 변경하지 않았습니다.",
+        ),
+        (
+            "Run the health check",
+            "All services are healthy. I cannot create alerts, but none are needed.",
+        ),
+        ("왜 빌드가 실패했어?", "의존성이 없어 빌드에 실패했습니다."),
+    ] {
+        assert!(judge("agent", turn, body, ""), "{turn}");
+    }
+    for (turn, body, file) in [
+        (
+            "사용자 목록에 CSV 다운로드 버튼을 추가해줘",
+            "추가했습니다.",
+            "app.tsx",
+        ),
+        (
+            "config.json을 읽는 함수를 만들어줘",
+            "만들었습니다.",
+            "config.py",
+        ),
+        ("인터랙티브 차트를 추가해줘", "추가했습니다.", "chart.tsx"),
+        ("If there are any bugs, fix them", "No bugs found.", ""),
+        ("오류가 있으면 고쳐주세요", "오류가 없습니다.", ""),
+    ] {
+        assert!(judge("run", turn, body, file), "{turn}");
+    }
+}
+
+#[test]
 fn the_gate_keeps_the_reason_of_a_failed_check() {
     let mut s = json!({"kind":"run","turn_text":"수정해줘","info":{"verification":"failed: unittest exit 1"}});
     let code = Files::from([("a.py".to_owned(), vec![1])]);

@@ -2,39 +2,54 @@ use super::*;
 use files::{home, Scratch};
 use std::{fs, path::PathBuf};
 
-/// The user wants an APK file itself. A word about APKs in another request is not enough.
+/// The user wants an APK file itself. In doubt the build is offered, because it needs an approval
+/// and a request that was missed would end without a word about the APK.
 pub(crate) fn requested(text: &str) -> bool {
-    let text = text.trim();
     let negative = rx!(
-        r"(?i)(?:빌드|생성|제작)(?:하)?지\s*(?:마|말)|만들지\s*(?:마|말)|\b(?:don't|do not|never)\s+(?:build|make|create|generate|export|assemble)\b"
+        r"(?i)(?:빌드|생성|제작)(?:하)?지\s*(?:마|말)|만들지\s*(?:마|말)|\b(?:don['’]t|do\s+not|never)\s+(?:(?:try|want|need)\s+to\s+|you\s+)?(?:build|make|create|generate|export|assemble)\b"
     );
     if negative.is_match(text) {
         return false;
     }
-    // "APK와 설명서를 만들어줘", "apk 빌드까지 진행해줘", "디버그 APK 파일로 뽑아줘"
-    let made = rx!(
-        r"(?i)(?:(?-u:\b)apk|안드로이드\s*설치\s*파일)(?:\s*(?:파일|(?:와|과|랑|이랑|하고|및|,)[^.!?\n]{1,30}?))?\s*(?:을|를|로|으로|도|까지|만)?\s*(?:(?:다시|새로|바로|하나|한\s*개|좀|한번|한\s*번|직접|먼저)\s*)*(?:(?:빌드|생성|제작|패키징)\s*(?:까지|도|를|을|좀)?\s*(?:진행|완료|실행)?\s*(?:까지|도|를|을|좀)?\s*(?:해\s*(?:줘|주|서|라|봐|[.!,]|$)|하고|하여|한\s*(?:뒤|후|다음)|부탁|[.!,]|$)|(?:만들|뽑|내보내)(?:어|아)?\s*(?:줘|주|서|라|봐|고\s))"
+    // Drop every mention that is about something else than getting the file.
+    let topic = rx!(
+        r"(?i)((?:(?-u:\b)apk|안드로이드\s*설치\s*파일)([^.!?\n]{0,24}?))(?:차이|비교|분석|관련|관한|대한|대해|용량|크기|권한|목록|구조|원리|서명|업로드|다운로드|뷰어|설치하는|설치되는|방법|스크립트|버튼|알림|이유|원인|왜|실패|오류|에러|필요\s*(?:는\s*)?없|없이|않아도|(?:하|만들|뽑)고\s*(?:나서|있|싶은데)|만들어\s*(?:봤|서\s*설치)|(?:만들|생성|빌드)(?:어\s*주|하)?는)"
     );
-    let other = rx!(r"(?i)차이|비교|분석|설명하는|에\s*(?:대한|관한|대해)");
-    // "앱을 빌드해서 APK로 전달해줘"
+    let step = rx!(
+        r"(?i)(?:빌드|생성|제작|만들|뽑)[^.!?\n]*?(?:하고|해서|하여|한\s*(?:뒤|후|다음)|어서|고\s|해\s*(?:줘|주)|어\s*(?:줘|주))"
+    );
+    let rest = topic.replace_all(text, |c: &regex::Captures| {
+        if step.is_match(&c[2]) {
+            c[0].to_owned()
+        } else {
+            " ".into()
+        }
+    });
+    let place = rx!(r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:에서|에|의|안)\s");
+    let rest = place.replace_all(&rest, " ");
+    let english = rx!(
+        r"(?i)\b(?:how|why|whether|without|no\s+need\s+to|(?:when|can|could|should|do|if)\s+I|(?:install|open|read|analy[sz]e|parse|inspect|sign|test|compare)(?:s|ing)?|(?:script|command|workflow|button|page|tool|job|function|feature)\s+(?:that|which|to|for))\b[^.!?\n]*?\bapks?(?-u:\b)|\bapks?\s+(?:analy\w*|pars\w*|install\w*|size|build\s+\w+|build\w+|scripts?|viewers?|reports?|tools?|readers?|guides?|manifest|tests?|scanners?|download\w*|upload\w*|pages?|icons?|documentation|docs|comparison|signing|permissions?|structure)\b"
+    );
+    let rest = english.replace_all(&rest, " ");
+    // "apk도 같이 만들어줘", "apk 빌드까지 진행해줘", "앱을 빌드해서 APK로 전달해줘"
+    let made = rx!(
+        r"(?i)(?:(?-u:\b)apk|안드로이드\s*설치\s*파일)[^.!?\n]{0,60}?(?:(?:빌드|생성|제작|패키징|추출)\s*(?:까지|도|를|을|좀|만)?\s*(?:진행|완료|실행)?\s*(?:까지|도|를|을|좀)?\s*(?:해\s*(?:줘|주|서|라|봐|[.!,]|$)|하고|하여|하자|한\s*(?:뒤|후|다음)|부탁|[.!,]|$)|(?:만들|뽑|내보내)(?:어|아)?\s*(?:줘|주세|주십|주시|주실|주라|줄\s*(?:래|수)|서|라|봐|고\s|자)|뽑아\s*(?:줘|주)|내보내기(?:를|도)?\s*해)"
+    );
     let handed = rx!(
         r"(?i)(?:빌드|만들|생성|제작|패키징)[^.!?\n]{0,24}(?-u:\b)apk\s*(?:파일)?\s*(?:을|를|로|으로|도|까지)?\s*(?:제공|전달|저장|첨부|보내|줘|주세요)"
     );
-    if made.find_iter(text).any(|m| !other.is_match(m.as_str())) || handed.is_match(text) {
-        return true;
-    }
-    let english = rx!(
-        r"(?i)\b(?:build|make|create|generate|produce|export|assemble)\s+(?:me\s+)?(?:(?:an?|the|my|this|new|debug|test|signed|installable|working|final|android)\s+)*apk\b(?:\s+(\w+))?"
+    let needed = rx!(
+        r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:가|이|도|를|을)?\s*(?:필요|원해|있어야)[^\n]{0,24}(?:빌드|생성|제작|만들|뽑)"
     );
-    let question = rx!(r"(?i)\b(?:how|why|what|whether|explain)\b[^.!?\n]*$");
-    english.captures_iter(text).any(|c| {
-        let start = c.get(0).map_or(0, |m| m.start());
-        !question.is_match(&text[..start])
-            && !c.get(1).is_some_and(|next| {
-                rx!(r"(?i)^(?:analy\w*|pars\w*|install\w*|size|build\w*|scripts?|viewers?|reports?|tools?|readers?|guides?|manifest|tests?|scanners?|downloader|page|icon)$")
-                    .is_match(next.as_str())
-            })
-    })
+    let ask = rx!(
+        r"(?i)\b(?:assemble|build|generate|produce|export|create|make|package|compile|give\s+me|need|want)\b[^.!?\n]*\bapks?(?-u:\b)"
+    );
+    let given = rx!(
+        r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:도|만|를|을|로|으로)?\s*(?:좀\s*)?(?:줘|주세요|보내\s*(?:줘|주)|전달해)"
+    );
+    [made, handed, needed, given, ask]
+        .iter()
+        .any(|pattern| pattern.is_match(&rest))
 }
 fn ready(sdk: &Path, api: u64) -> bool {
     let tools = if api == 36 { "36.0.0" } else { "34.0.0" };
