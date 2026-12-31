@@ -119,6 +119,7 @@ private struct WorkProof: View {
 }
 
 struct WorkPanel: View {
+    @AppStorage(NetworkPlace.key) private var networkPlace = NetworkPlace.stage
     let run: String
     @ObservedObject var model: Studio
     @ObservedObject var feed: WorkFeed
@@ -240,10 +241,10 @@ struct WorkPanel: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(events.isEmpty)
                 if running { LiveBrowserPanel(run:run).id(run) }
-                if !AgentTrace.lanes(events).isEmpty {
+                if networkPlace != .hidden, AgentGraph.running(job, turn: turn), !AgentTrace.lanes(events).isEmpty {
                     AgentNetwork(graph:AgentGraph(run:job,turn:turn),events:events).id(run)
-                    if history { AgentTrace(events:events,live:running) }
                 }
+                if history && !AgentTrace.lanes(events).isEmpty { AgentTrace(events:events,live:running) }
                 if !history, let last {
                     draft(last, ended: true)
                     Divider()

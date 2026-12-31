@@ -92,8 +92,7 @@ extension View {
                                          ("network-command",[work[0]],"격리 명령 실행",true),
                                          ("network-agents",[steps[1]],"구현",true),
                                          ("network-crowd",steps,"구현",true),
-                                         ("network-talk",steps + work,"세부 작업",true),
-                                         ("network-done",[work[0]],"종료",false)] {
+                                         ("network-talk",steps + work,"세부 작업",true)] {
             let sub = [SubAgent(id:"1",provider:"CODEX",state:"ok",name:"reader",task:"원본 표 읽기"),
                        SubAgent(id:"2",provider:"CODEX",state:"running",name:"checker",task:"합계 검산"),
                        SubAgent(id:"3",provider:"CODEX",state:"running",task:"표현 확인")]
@@ -104,7 +103,7 @@ extension View {
             let graph = AgentGraph(events:events,agents:name == "network-agents" ? sub : name == "network-crowd" ? more : [],talk:talk,phase:phase,live:live,finished:!live,succeeded:true)
             _ = render(name, AgentNetwork(graph:graph,events:events).padding(10).frame(width:340),width:340,height:560,keys:[])
         }
-        // A moment inside the replay, from recorded times.
+        // Live activity and the final network use the same view.
         let past = [RunEvent(title:"세부 작업",detail:"CLAUDE · model",state:"ok",time:"2026-01-01T00:00:00Z",ended:"2026-01-01T00:00:30Z"),
                     RunEvent(title:"세부 작업",detail:"CODEX · model",state:"ok",time:"2026-01-01T00:00:05Z",ended:"2026-01-01T00:00:40Z"),
                     RunEvent(title:"세부 작업",detail:"ANTIGRAVITY · model",state:"ok",time:"2026-01-01T00:00:05Z",ended:"2026-01-01T00:00:20Z"),
@@ -112,9 +111,8 @@ extension View {
         let words = [PeerMessage(from:"CLAUDE",to:["CODEX","ANTIGRAVITY"],text:"제 계산은 42입니다.",time:"2026-01-01T00:00:12Z"),
                      PeerMessage(from:"CODEX",to:["CLAUDE"],text:"저도 42입니다.",time:"2026-01-01T00:00:18Z")]
         let whole = AgentGraph(events:past,talk:words,phase:"종료",live:false,finished:true,succeeded:true)
-        _ = render("network-ended", AgentNetwork(graph:whole,events:past).padding(10).frame(width:340),width:340,height:560,keys:[])
-        _ = render("network-replay", AgentNetwork(graph:whole,events:past,moment:19).padding(10).frame(width:340),width:340,height:560,keys:[])
-        _ = render("network-large", AgentNetwork(graph:whole,events:past,large:true,moment:19).padding(10).frame(width:820),width:820,height:760,keys:[])
+        let active = AgentGraph(events:steps + work,talk:words,phase:"세부 작업",live:true,finished:false,succeeded:false)
+        _ = render("network-large", AgentNetwork(graph:active,events:steps + work,large:true).padding(10).frame(width:820),width:820,height:760,keys:[])
         // The same picture behind a conversation, while the AIs work and after they ended.
         let sample = VStack(alignment: .leading, spacing: 14) {
             Text("세 지역의 매출을 비교해 주세요.").padding(12).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
@@ -132,9 +130,9 @@ extension View {
             return view.defaultAppStorage(own)
         }
         defer { UserDefaults.standard.removePersistentDomain(forName: "org.lidrelay.ui-check.\(getpid())") }
-        for (name, low, live, moment) in [("stage-live", false, true, 19.0 as Double?), ("stage-low", true, true, 19), ("stage-ended", false, false, nil)] {
-            _ = render(name, placed(.stage, VStack(spacing: 0) { NetworkStage(graph: whole, events: past, live: live, low: low, moment: moment); sample }
-                .frame(width: 748, height: 760).background(WindowCanvas())), width: 748, height: 760, keys: [], settle: 0.6)
+        for (name, low, live) in [("stage-live", false, true), ("stage-low", true, true), ("stage-ended", false, false)] {
+            _ = render(name, placed(.stage, VStack(spacing: 0) { NetworkStage(graph: live ? active : whole, events: live ? steps + work : past, low: low); sample }
+                .frame(width: 748, height: 760).background(WindowCanvas())), width: 748, height: 760, keys: live ? ["network-toggle"] : [], settle: 0.6)
         }
         let blank = Studio(), draft = blank.draft
         let kept = (draft.text, draft.files, draft.reference, draft.forkID, draft.pending)
@@ -147,7 +145,7 @@ extension View {
             StarterRequests(draft: draft)
         }.padding(30).frame(width: 748, height: 330).background(WindowCanvas())
         _ = render("home", home, width: 748, height: 330, keys: [], settle: 1.2)
-        for (name, graph) in [("backdrop-live", AgentReplay(events: past, talk: words)!.graph(at: 19)), ("backdrop-ended", whole)] {
+        for (name, graph) in [("backdrop-live", active), ("backdrop-ended", whole)] {
             _ = render(name, placed(.behind, sample.frame(width: 748, height: 620).background { NetworkBackdrop(graph: graph) }.background(WindowCanvas())), width: 748, height: 620, keys: [])
         }
         let general = render("settings", settingsFixture(store), width: 672, height: 480,
@@ -464,11 +462,14 @@ extension View {
         let text = find(TranscriptScrollView.self, in: host)!, scroll = text.enclosingScrollView!
         func place() -> CGRect { scroll.convert(scroll.bounds, to: nil) }
         func top() -> CGFloat { text.convert(text.bounds, to: nil).maxY }
-        for opening in [true, false] {
-            let before = place(), button = CGPoint(x: before.midX - 200, y: before.maxY + (opening ? 14 : 0))
-            // The header is the lowest row above the conversation while folded, and the highest one when open.
-            let header = opening ? button : CGPoint(x: button.x, y: folded.y)
-            if opening { folded = header }
+        // A completed run leaves no toggle. Start a live run to test folding.
+        let idle = place()
+        studio.jobs = [Conversation(id: "network", thread: "network", folder: "", title: "Sample", status: "running",
+                                   label: "", profile: "balanced", pinned: false, archived: false, finished: false, time: 1)]
+        wait(0.8)
+        let header = CGPoint(x: idle.midX - 200, y: idle.maxY - 14)
+        for opening in [false, true, false] {
+            let before = place()
             for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 window.sendEvent(NSEvent.mouseEvent(with: kind, location: header, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
@@ -485,6 +486,7 @@ extension View {
             // A long conversation is read at its end, and that text stays where it is.
             precondition(heights.count == 2 && tops.count <= (lines > 30 ? 1 : 2), "The conversation moves while the network opens: " + moves)
         }
+        let collapsedHeight = place().height
         // The text stays under the network and over the input. A wide scroller would push it aside.
         scroll.scrollerStyle = .legacy
         NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
@@ -510,8 +512,7 @@ extension View {
         now("running", command)
         precondition(place().height == area && abs(text.convert(text.bounds, to: nil).minY - end) <= 0.5, "A tool moves the conversation")
         now("agent_done", events)
-        precondition(place().height > area + 100, "The network stays open after the job")
+        precondition(place().height > collapsedHeight + 20, "A folded network row remains after completion")
         window.close()
     }
 }
-@MainActor private var folded = CGPoint.zero

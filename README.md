@@ -5,7 +5,7 @@
 
 ## English
 
-**17.3 · Watch a run again** — The network view gives every AI its own light and shows a finished run again with its recorded times and messages. Drag the timeline to any moment, or enlarge the picture. The main window has a place for the network above the conversation. The display settings can move it faintly behind the text or hide it. When Claude, GPT and Gemini all took part in one exchange, the task says that they checked each other and that no independent review took place.
+**17.3 · Live task network** — See which AI is working and how the agents exchange messages. Enlarge the network, place it above or behind the conversation, or hide it. It disappears when execution stops.
 
 **17.2 · Slides are checked on screen** — The runner draws a finished PowerPoint file and the reviewer checks its layout and content in one call. Word and Excel get their first screen when macOS can draw it. Charts and fonts in the slide preview are approximate. Steps that use Codex now continue one conversation instead of sending the whole context again.
 
@@ -101,7 +101,7 @@ Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs o
 
 ## 한국어
 
-**17.3 · 작업 과정 다시 재생** — 연결망에서 AI마다 다른 빛이 흐르고, 끝난 작업을 기록된 시각과 메시지 그대로 다시 볼 수 있습니다. 시간표를 끌어 원하는 순간으로 이동하거나 그림을 크게 볼 수 있습니다. 메인 창에는 대화 위에 연결망 자리가 있습니다. 표시 설정에서 글 뒤의 옅은 배경으로 옮기거나 숨길 수 있습니다. Claude, GPT, Gemini가 모두 대화에 참여한 작업은 서로 확인했다는 점과 독립 검토는 없었다는 점을 표시합니다.
+**17.3 · 실시간 작업 연결망** — 어느 AI가 작업 중이고 누구와 메시지를 주고받는지 보여줍니다. 연결망을 확대하거나 대화 위 또는 배경에 표시하고, 필요 없을 때는 숨길 수 있습니다. 실행이 끝나면 연결망은 사라집니다.
 
 **17.2 · 슬라이드를 화면으로 검토** — 완성된 PowerPoint 파일을 실행기가 그림으로 그리고, 검토 AI가 배치와 내용을 한 번에 확인합니다. Word와 Excel은 macOS가 그릴 수 있을 때 첫 화면을 확인합니다. 슬라이드 미리보기의 차트와 글꼴은 실제와 조금 다를 수 있습니다. Codex가 맡은 단계는 매번 전체 내용을 다시 보내지 않고 한 대화를 이어 갑니다.
 

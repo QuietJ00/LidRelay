@@ -77,56 +77,18 @@ pub(super) fn api(base: &Path, req: &Value) -> Reply<Value> {
     } else {
         Box::new(Cursor::new(string(&item["text"]).as_bytes()))
     };
-    let extract = lines(&mut *reader, line, 24_000)?;
+    let offset = match req.get("offset") {
+        None => 0,
+        Some(v) => string(v)
+            .parse::<usize>()
+            .ok()
+            .filter(|n| *n <= 512 * 1024 * 1024)
+            .ok_or(PROJECT_ERROR)?,
+    };
+    let page = crate::reference_page::read(&mut *reader, line, offset, 24_000, clean_str)?;
     Ok(
-        json!({"extract":{"id":id,"line":line,"nextLine":extract.0,"text":extract.1,"name":clean(&item["name"],200)}}),
+        json!({"extract":{"id":id,"line":line,"nextLine":page.next_line.filter(|_| page.next_offset.is_none()),"nextOffset":page.next_offset,"text":page.text,"name":clean(&item["name"],200)}}),
     )
-}
-
-fn lines(reader: &mut dyn BufRead, from: u64, limit: usize) -> Reply<(Option<u64>, String)> {
-    let mut number = 1;
-    let mut continued = false;
-    let mut total = 0;
-    let mut rows = Vec::new();
-    let mut bytes = Vec::new();
-    loop {
-        bytes.clear();
-        if read_line_chunk(reader, &mut bytes, 65_536).map_err(|_| PROJECT_ERROR)? == 0 {
-            break;
-        }
-        let first = !continued;
-        continued =
-            !bytes.ends_with(b"\n") && !reader.fill_buf().map_err(|_| PROJECT_ERROR)?.is_empty();
-        if first && number >= from {
-            if bytes.ends_with(b"\n") {
-                bytes.pop();
-            }
-            if bytes.ends_with(b"\r") {
-                bytes.pop();
-            }
-            let mut text = clean_str(&String::from_utf8_lossy(&bytes), limit);
-            if !rows.is_empty() && (total + text.len() > limit || rows.len() >= 160) {
-                return Ok((Some(number), rows.join("\n")));
-            }
-            if text.len() > limit || continued || bytes.len() > limit {
-                let end = (0..=limit.min(text.len()))
-                    .rev()
-                    .find(|&n| text.is_char_boundary(n))
-                    .unwrap_or(0);
-                text.truncate(end);
-                text.push('…');
-            }
-            total += text.len();
-            rows.push(format!("{number}  {text}"));
-        }
-        if !continued {
-            number += 1;
-        }
-    }
-    if rows.is_empty() {
-        return Err("해당 줄에 추출된 텍스트가 없습니다.".into());
-    }
-    Ok((None, rows.join("\n")))
 }
 
 pub(super) fn citations(s: &Value, answer: &str) -> Vec<String> {

@@ -38,7 +38,29 @@ pub(super) fn search(job: &Path, items: &[Value], query: &str) -> Vec<Value> {
     let mut extracts = Vec::new();
     let mut reserved = 0usize;
     let sample = (16000 / items.len().max(1)).clamp(1, 100);
-    for (index, item) in items.iter().enumerate() {
+    // Budget only real bytes. A missing extract or a short note should not
+    // hide the tail of a document that otherwise fits within the search limit.
+    let allowance = (remaining / items.len().max(1)).min(32 * 1024);
+    let reservations: Vec<_> = items
+        .iter()
+        .map(|item| {
+            let id = text(&item["id"]);
+            if !reference_id(id) {
+                return 0;
+            }
+            if item["stored"].is_string() {
+                open_regular(&job.join("refs").join(id), false)
+                    .ok()
+                    .and_then(|file| file.metadata().ok())
+                    .map_or(0, |m| m.len().min(allowance as u64) as usize)
+            } else {
+                text(&item["text"]).len().min(allowance)
+            }
+        })
+        .collect();
+    let mut later_bytes: usize = reservations.iter().sum();
+    for (item, reserved_bytes) in items.iter().zip(reservations) {
+        later_bytes -= reserved_bytes;
         let id = text(&item["id"]);
         if remaining == 0 {
             break;
@@ -47,10 +69,10 @@ pub(super) fn search(job: &Path, items: &[Value], query: &str) -> Vec<Value> {
             continue;
         }
         let mut buf = Vec::new();
-        // Reserve a sample for later attachments without increasing either budget.
-        let later = items.len() - index - 1;
-        let reserve = |budget: usize, sample: usize| later * sample.min(budget / (later + 1));
-        let cap = (remaining - reserve(remaining, 32 * 1024)).min(512 * 1024);
+        let cap = remaining.saturating_sub(later_bytes).min(512 * 1024);
+        if cap == 0 {
+            continue;
+        }
 
         if item["stored"].is_string() {
             let Ok(file) = open_regular(&job.join("refs").join(id), false) else {
@@ -191,4 +213,17 @@ fn empty_attachment_does_not_displace_last_row() {
     ];
     let hits = search(Path::new("."), &rows, "finalmatch");
     assert_eq!(hits[0]["line"], 16000);
+}
+
+#[test]
+fn empty_attachment_does_not_displace_last_bytes() {
+    let padding = " ".repeat(512 * 1024 - 16);
+    let mut rows: Vec<_> = (1..=15)
+        .map(|n| json!({"id":format!("R{n}"),"text":format!("{padding}a")}))
+        .collect();
+    rows.push(json!({"id":"R16","text":format!("{padding}targetvalue")}));
+    rows.push(json!({"id":"R17","text":""}));
+    rows.push(json!({"id":"R18","stored":"missing"}));
+    let hits = search(Path::new("."), &rows, "targetvalue");
+    assert!(hits.iter().any(|h| h["id"] == "R16"));
 }

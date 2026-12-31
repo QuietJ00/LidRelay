@@ -307,7 +307,11 @@ fn extract_checks_digests_and_paginates_and_timeline_renders_citations() {
     let mut s = f.job(ID, "review_incomplete", true);
     let refs = f.dir(ID).join("refs");
     fs::create_dir(&refs).unwrap();
-    let sample = format!("first\n둘째\n{}", "line\n".repeat(161));
+    let sample = format!(
+        "first\n둘째\n{}{}끝",
+        "line\n".repeat(161),
+        "가".repeat(8000)
+    );
     let manifest = json!({"items":[{"id":"R1","name":"sample","text":"","stored":sha(&sample)}]});
     let raw = manifest.to_string();
     fs::write(refs.join("R1"), &sample).unwrap();
@@ -327,6 +331,14 @@ fn extract_checks_digests_and_paginates_and_timeline_renders_citations() {
     let page = extract("2");
     assert!(string(&page["extract"]["text"]).starts_with("2  둘째\n"));
     assert_eq!(page["extract"]["nextLine"], 162);
+    let long = extract("164");
+    assert_eq!(long["extract"]["nextOffset"], 24000);
+    assert!(long["extract"]["nextLine"].is_null());
+    let more = |offset: &str| {
+        f.project(json!({"action":"extract","thread":ID,"id":"R1","line":"164","offset":offset}))
+    };
+    assert_eq!(more("24000")["extract"]["text"], "164  끝");
+    assert!(more("1").get("error").is_some());
     fs::write(refs.join("R1"), "changed").unwrap();
     assert_eq!(extract("2")["error"], "자료가 변경됐습니다.");
     assert!(f

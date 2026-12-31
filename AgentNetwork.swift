@@ -13,45 +13,6 @@ struct PeerMessage: Equatable, Decodable {
     var time: String? = nil
 }
 
-/// A finished run played again from the times that the runner recorded. Calls start and end and
-/// messages appear in their real order. Only the speed differs.
-struct AgentReplay: Equatable {
-    struct Span: Equatable { let event: RunEvent, from: Double, to: Double }
-    let spans: [Span]
-    let words: [(at: Double, message: PeerMessage)]
-    let length: Double
-    static func == (a: Self, b: Self) -> Bool { a.spans == b.spans && a.words.map(\.message) == b.words.map(\.message) }
-
-    /// Without two known moments there is nothing to play.
-    init?(events: [RunEvent], talk: [PeerMessage]) {
-        let known = events.compactMap { event in event.timestamp.map { (event, $0) } }.sorted { $0.1 < $1.1 }
-        guard let first = known.first?.1 else { return nil }
-        let at = { (date: Date) in max(0, date.timeIntervalSince(first)) }
-        spans = known.enumerated().map { i, item in
-            // An older runner does not report the end, so the call lasts until the next one.
-            let next = known.dropFirst(i + 1).first { $0.1 > item.1 }?.1
-            let end = RunEvent.date(item.0.ended) ?? next ?? item.1
-            return Span(event: item.0, from: at(item.1), to: max(at(item.1), at(end)))
-        }
-        words = talk.compactMap { message in RunEvent.date(message.time).map { (at($0), message) } }
-        length = spans.map(\.to).max() ?? 0
-        guard length >= 1 else { return nil }
-    }
-    /// Seconds of the run that pass in one second. A replay takes 8 to 24 seconds.
-    var speed: Double { length / min(24, max(8, length / 4)) }
-
-    /// The calls that had started by then, in the state that they had.
-    func events(at now: Double) -> [RunEvent] {
-        spans.filter { $0.from <= now }.map { span in
-            now < span.to ? RunEvent(title: span.event.title, detail: span.event.detail, state: "running", time: span.event.time) : span.event
-        }
-    }
-    func graph(at now: Double) -> AgentGraph {
-        AgentGraph(events: events(at: now), talk: words.filter { $0.at <= now }.map(\.message), phase: nil,
-                          live: true, finished: false, succeeded: false)
-    }
-}
-
 /// The parts of one run and how they are connected. The runner calls every AI and every tool, so
 /// both hang on LidRelay. AIs are connected to each other only after they exchanged messages.
 /// Only parts that the runner reported are shown.
@@ -70,6 +31,7 @@ struct AgentGraph: Equatable {
         var id: String { a + "-" + b }
         var out = false, back = false, state = State.done
     }
+    let isLive: Bool
     let nodes: [Node]
     let peers: [Peers]
     let talk: [PeerMessage]
@@ -108,6 +70,7 @@ struct AgentGraph: Equatable {
     }
 
     init(events: [RunEvent], agents: [SubAgent] = [], talk: [PeerMessage] = [], phase: String?, live: Bool, finished: Bool, succeeded: Bool) {
+        isLive = live && !finished
         let command = live && phase == "격리 명령 실행"
         let external = live && phase == "외부 요청 실행"
         var ais = [Node](), used = [Node]()
@@ -388,7 +351,7 @@ private struct NetworkOrb<Icon: View>: View {
 
 /// Light moves only along links that work right now.
 struct AgentNetwork: View {
-    let current: AgentGraph
+    let graph: AgentGraph
     let events: [RunEvent]
     let large: Bool
     /// The size of the picture behind a conversation. It has no names, controls or sky of its own.
@@ -400,41 +363,28 @@ struct AgentNetwork: View {
     @PanelState private var selected: String?
     @PanelState private var hovered: String?
     @PanelState private var settled = false
-    @PanelState private var replay: AgentReplay?
-    @PanelState private var frame: AgentGraph?
-    @PanelState private var moment = 0.0
-    @PanelState private var playing = false
     @PanelState private var enlarged = false
 
-    /// `moment` opens the picture inside the replay, at that second of the run.
-    init(graph: AgentGraph, events: [RunEvent], large: Bool = false, moment: Double? = nil) {
-        current = graph
+    init(graph: AgentGraph, events: [RunEvent], large: Bool = false) {
+        self.graph = graph
         self.events = events
         self.large = large
-        guard let moment, let start = AgentReplay(events: events, talk: graph.talk) else { return }
-        _replay = PanelState(initialValue: start)
-        _frame = PanelState(initialValue: start.graph(at: moment))
-        _moment = PanelState(initialValue: moment)
     }
 
-    /// The picture with names and a replay, for `NetworkStage`.
-    fileprivate init(stage graph: AgentGraph, events: [RunEvent], scale: CGFloat, moment: Double? = nil) {
-        self.init(graph: graph, events: events, moment: moment)
+    fileprivate init(stage graph: AgentGraph, events: [RunEvent], scale: CGFloat) {
+        self.init(graph: graph, events: events)
         stage = scale
     }
 
     /// The picture alone, for `NetworkBackdrop`.
     fileprivate init(backdrop graph: AgentGraph, scale: CGFloat) {
-        current = graph
+        self.graph = graph
         events = []
         large = scale > 1.3
         backdrop = scale
     }
 
-    /// The run as it is now, or the shown moment of its replay.
-    private var graph: AgentGraph { frame ?? current }
-    private var shown: [RunEvent] { replay.map { $0.events(at: moment) } ?? events }
-    private var finished: Bool { current.nodes.last?.state != .idle }
+    private var finished: Bool { graph.nodes.last?.state != .idle }
 
     private static let base: CGFloat = 252, crew: CGFloat = 76
     private var scale: CGFloat { backdrop ?? stage ?? (large ? 1.6 : 1) }
@@ -442,24 +392,9 @@ struct AgentNetwork: View {
     private static let tight: CGFloat = 214
     private var base: CGFloat { stage == nil ? Self.base : Self.tight }
     /// The lowest row stays free while a tool can still appear, so that nothing moves then.
-    private var spare: CGFloat { finished && !current.nodes.contains { $0.kind == .tool } ? base * 0.2 * scale : 0 }
-    private var height: CGFloat { (base + (current.nodes.contains { $0.kind == .agent } ? Self.crew : 0)) * scale }
+    private var spare: CGFloat { finished && !graph.nodes.contains { $0.kind == .tool } ? base * 0.2 * scale : 0 }
+    private var height: CGFloat { (base + (graph.nodes.contains { $0.kind == .agent } ? Self.crew : 0)) * scale }
 
-    private func show(_ seconds: Double) {
-        guard let replay else { return }
-        moment = min(replay.length, max(0, seconds))
-        let next = moment >= replay.length ? nil : replay.graph(at: moment)
-        if next != frame { frame = next }
-    }
-    private func play() {
-        if replay == nil { replay = AgentReplay(events: events, talk: current.talk); moment = 0 }
-        guard let replay else { return }
-        selected = nil
-        if moment >= replay.length { moment = 0 }
-        show(moment)
-        playing = true
-    }
-    private func leave() { playing = false; replay = nil; frame = nil; moment = 0 }
 
     /// Agents above their AI, AIs above LidRelay, tools below it, the request on the left and the result on the right.
     static func position(_ node: AgentGraph.Node, in graph: AgentGraph, size: CGSize, scale k: CGFloat = 1, base: CGFloat = base) -> CGPoint {
@@ -632,82 +567,12 @@ struct AgentNetwork: View {
         .accessibilityHidden(true)
     }
 
-    private static func clock(_ seconds: Double) -> String {
-        String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
-    }
-
-    /// When every AI worked and when messages were sent. Drag to any moment of the run.
-    private func schedule(_ replay: AgentReplay) -> some View {
-        let lanes = AgentTrace.lanes(replay.spans.map(\.event))
-        return GeometryReader { geo in
-            let x = { (seconds: Double) in geo.size.width * CGFloat(seconds / replay.length) }
-            ZStack(alignment: .topLeading) {
-                ForEach(lanes.indices, id: \.self) { row in
-                    let key = lanes[row], hue = Look.accent
-                    Capsule().fill(Color.primary.opacity(0.07)).frame(height: 6).offset(y: CGFloat(row) * 11)
-                    ForEach(replay.spans.indices, id: \.self) { i in
-                        let span = replay.spans[i]
-                        if AgentTrace.key(span.event) == key {
-                            Capsule().fill(hue.opacity(span.from <= moment ? 1 : 0.35))
-                                .frame(width: max(4, x(span.to) - x(span.from)), height: 6)
-                                .offset(x: min(x(span.from), geo.size.width - 4), y: CGFloat(row) * 11)
-                        }
-                    }
-                    ForEach(replay.words.indices, id: \.self) { i in
-                        if replay.words[i].message.from == key {
-                            Circle().fill(voice).frame(width: 6, height: 6).overlay(Circle().stroke(.white, lineWidth: 1))
-                                .offset(x: x(replay.words[i].at) - 3, y: CGFloat(row) * 11)
-                        }
-                    }
-                }
-                Capsule().fill(Color.primary).frame(width: 2, height: CGFloat(lanes.count) * 11 + 3)
-                    .offset(x: x(moment) - 1, y: -4)
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
-                playing = false
-                show(Double(drag.location.x / max(1, geo.size.width)) * replay.length)
-            })
-        }
-        .frame(height: CGFloat(lanes.count) * 11)
-        .accessibilityElement().accessibilityLabel(tr("작업 시간표")).accessibilityValue(Self.clock(moment))
-        .accessibilityAdjustableAction { change in
-            playing = false
-            show(moment + (change == .increment ? 1 : -1) * replay.length / 20)
-        }
-    }
-
     private func control(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24)
                 .background(.ultraThinMaterial, in: Circle()).overlay(Circle().strokeBorder(Color.primary.opacity(0.12)))
                 .contentShape(Circle())
         }.buttonStyle(.plain).named(LocalizedStringKey(title))
-    }
-
-    /// While a run goes on there is only one button. In a small place it needs no row of its own.
-    private var corner: Bool { stage != nil && replay == nil && !finished }
-
-    /// The row below the picture. A replay is offered once the run has ended.
-    @ViewBuilder private var controls: some View {
-        HStack(spacing: 8) {
-            if let replay {
-                control(playing ? "pause.fill" : "play.fill", playing ? "일시 정지" : "계속 재생") { if playing { playing = false } else { play() } }
-                schedule(replay)
-                Text(Self.clock(moment) + " / " + Self.clock(replay.length)).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                control("xmark", "재생 끝내기") { leave() }
-            } else {
-                if finished && AgentReplay(events: events, talk: current.talk) != nil {
-                    Button { play() } label: {
-                        Label("작업 과정 다시 재생", systemImage: "play.fill").font(.caption.weight(.medium))
-                            .padding(.horizontal, 10).frame(height: 24).background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12))).contentShape(Capsule())
-                    }.buttonStyle(.plain)
-                }
-                Spacer(minLength: 0)
-            }
-            if !large { control("arrow.up.left.and.arrow.down.right", "연결망 크게 보기") { playing = false; enlarged = true } }
-        }
     }
 
     private func facts(_ title: String, _ detail: String) -> some View {
@@ -730,7 +595,7 @@ struct AgentNetwork: View {
     /// The selected part, or everything that works right now.
     @ViewBuilder private var details: some View {
         if let node = graph.nodes.first(where: { $0.id == selected }) {
-            let mine = Array(AgentGraph.events(node.id, shown).suffix(3).reversed())
+            let mine = Array(AgentGraph.events(node.id, events).suffix(3).reversed())
             VStack(alignment: .leading, spacing: 8) {
                 facts([tr(node.title), node.note.isEmpty || node.kind == .agent ? nil : tr(node.note), status(node)]
                     .compactMap { $0 }.joined(separator: " · "), node.kind == .agent ? node.note : "")
@@ -744,7 +609,7 @@ struct AgentNetwork: View {
             let now = graph.nodes.filter { $0.state == .active }
             ForEach(now) { node in
                 if node.kind == .agent { facts(tr(node.title), node.note) } else {
-                let event = node.kind == .ai ? AgentGraph.events(node.id, shown).last { $0.state == "running" } : nil
+                let event = node.kind == .ai ? AgentGraph.events(node.id, events).last { $0.state == "running" } : nil
                 facts([tr(node.title), node.note.isEmpty ? nil : tr(node.note)].compactMap { $0 }.joined(separator: " · "),
                       event?.displayDetail ?? "")
                 }
@@ -806,25 +671,14 @@ struct AgentNetwork: View {
                 .frame(height: height).frame(height: height - spare, alignment: .top)
                 .background { field }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: graph)
-                .overlay(alignment: .bottomTrailing) { if corner { controls } }
-            if !corner { controls }
+                .overlay(alignment: .bottomTrailing) {
+                    if !large {
+                        control("arrow.up.left.and.arrow.down.right", "연결망 크게 보기") { enlarged = true }
+                    }
+                }
             if stage == nil || selected != nil { details.font(.callout) }
         }
         .onAppear { settled = true }
-        .task(id: playing) {
-            guard playing, let replay else { return }
-            var last = Date()
-            while !Task.isCancelled && moment < replay.length {
-                try? await Task.sleep(for: .milliseconds(50))
-                let now = Date()
-                guard !Task.isCancelled else { return }
-                show(moment + now.timeIntervalSince(last) * replay.speed)
-                last = now
-            }
-            if !Task.isCancelled { playing = false }
-        }
-        // A run that goes on is more important than its past.
-        .onChange(of: finished) { _, ended in if !ended { leave() } }
         .sheet(isPresented: $enlarged) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -832,7 +686,7 @@ struct AgentNetwork: View {
                     Spacer()
                     Button("닫기") { enlarged = false }.keyboardShortcut(.cancelAction)
                 }
-                ScrollView { AgentNetwork(graph: current, events: events, large: true) }
+                ScrollView { AgentNetwork(graph: graph, events: events, large: true) }
             }.padding(20).frame(width: 860, height: 640)
         }
         .accessibilityElement(children: .contain).accessibilityLabel("작업 연결망")
@@ -840,9 +694,14 @@ struct AgentNetwork: View {
 }
 
 extension AgentGraph {
+    static func running(_ job: Conversation?, turn: Turn?) -> Bool {
+        guard let job, let turn else { return false }
+        return job.id == turn.id && job.status == "running" && !job.finished && turn.approval == nil
+    }
+
     /// The network of one run, the same in the work panel and behind the conversation.
     init(run job: Conversation?, turn: Turn?) {
-        let running = job?.status == "running" && job?.finished == false && turn?.approval == nil
+        let running = Self.running(job, turn: turn)
         self.init(events: turn?.events ?? [], agents: turn?.agents ?? [], talk: turn?.talk ?? [], phase: job?.phase,
                   live: running, finished: job?.finished == true, succeeded: JobAlerts.notice(job?.status ?? "") == "작업 완료")
     }
@@ -854,24 +713,21 @@ enum NetworkPlace: String {
     static let key = "networkPlace"
 }
 
-/// The network in its own place above the conversation, so that no text covers it. It is open
-/// while the AIs work and folds to one line when they end.
+/// Only a running task occupies space above the conversation.
 struct NetworkStage: View {
-    let graph: AgentGraph, events: [RunEvent], live: Bool
+    let graph: AgentGraph, events: [RunEvent]
     /// A low window gets a smaller picture.
     var low = false
-    var moment: Double? = nil
     @AppStorage(NetworkPlace.key) private var place = NetworkPlace.stage
-    @PanelState private var chosen: Bool?
-    private var open: Bool { chosen ?? (live || moment != nil) }
+    @PanelState private var open = true
 
     var body: some View {
-        if place == .stage {
+        if graph.isLive && place == .stage {
             VStack(spacing: 0) {
                 Button {
                     // The place changes in one step. If it slid, the conversation below would be laid
                     // out again for every frame and tremble. Only the picture fades in.
-                    chosen = !open
+                    open.toggle()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "point.3.connected.trianglepath.dotted").font(.caption)
@@ -880,8 +736,11 @@ struct NetworkStage: View {
                         Spacer(minLength: 0)
                     }.foregroundStyle(.secondary).frame(height: 26).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityValue(tr(open ? "펼쳐짐" : "접힘"))
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("network-toggle")
+                #endif
                 if open {
-                    AgentNetwork(stage: graph, events: events, scale: low ? 0.62 : 0.84, moment: moment)
+                    AgentNetwork(stage: graph, events: events, scale: low ? 0.62 : 0.84)
                         .padding(.top, 4).padding(.bottom, 8).modifier(FadeIn())
                 }
             }
@@ -906,7 +765,7 @@ struct NetworkBackdrop: View {
     }
 
     var body: some View {
-        if place == .behind && !solid && contrast == .standard {
+        if graph.isLive && place == .behind && !solid && contrast == .standard {
             GeometryReader { geo in
                 let scale = min(2.1, geo.size.width / 400, geo.size.height / 400)
                 AgentNetwork(backdrop: graph, scale: scale)

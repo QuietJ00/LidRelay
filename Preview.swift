@@ -14,18 +14,23 @@ import WebKit
     @Published var displayPDF: URL?
     @Published var excerpt: EvidenceExcerpt?
     var evidenceRun: String?
-    func loadEvidence(_ run: String, id: String, line: String) {
+    func loadEvidence(_ run: String, id: String, line: String, offset: Int? = nil) {
+        worker?.cancel()
+        issue = ""
         evidenceRun = run
         title = id
         loading = true
         worker = Task { [weak self] in
             do {
-                let reply = try await libraryCall(["action":"extract","thread":run,"id":id,"line":line])
+                var request = ["action":"extract","thread":run,"id":id,"line":line]
+                if let offset { request["offset"] = String(offset) }
+                let reply = try await libraryCall(request)
+                try Task.checkCancellation()
                 guard let self, !self.closed else { return }
                 self.excerpt = reply.extract
                 self.title = reply.extract?.name ?? id
                 self.loading = false
-            } catch { self?.failed(error) }
+            } catch { if !Task.isCancelled { self?.failed(error) } }
         }
     }
     @Published var source: String?
@@ -534,12 +539,12 @@ private struct PreviewContent: View {
                 HStack {
                     Text(verbatim: "\(row.id) · L\(row.line)").font(.caption.monospacedDigit())
                     Spacer()
-                    if let next = row.nextLine {
-                        Button("다음 부분") { tab.loadEvidence(run, id: row.id, line: String(next)) }
+                    if let next = row.nextOffset == nil ? row.nextLine : row.line {
+                        Button("다음 부분") { tab.loadEvidence(run, id: row.id, line: String(next), offset: row.nextOffset) }
                     }
                 }.padding(.horizontal, 12).frame(height: 38)
                 Divider()
-                SourcePages(text: row.text, target: tab.target).id(row.line)
+                SourcePages(text: row.text, target: tab.target).id(row.text)
             } else if let text = tab.source {
                 SourcePages(text: text, target: tab.target)
             } else if let url = tab.local, tab.imageFile {
