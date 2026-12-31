@@ -46,20 +46,11 @@ public partial class Main : Window
     void ModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (Editor == null) return;
-        if (Mode.SelectedIndex == 2) Info.Text = "작업에 따라 감지된 모든 AI에 대화와 첨부 내용이 전달될 수 있습니다.";
+        if (Author.Items.Count == 0) Info.Text = "";
+        else if (Mode.SelectedIndex == 2) Info.Text = "작업에 따라 감지된 모든 AI에 대화와 첨부 내용이 전달될 수 있습니다.";
         else if (Author.Items.Count > 0) Info.Text = "선택한 AI에 메시지와 최근 대화, 첨부 내용이 전달됩니다.";
         Editor.Visibility = Arrow.Visibility = Mode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
         if (Mode.SelectedIndex == 1 && Editor.SelectedIndex == Author.SelectedIndex) Editor.SelectedIndex = Author.SelectedIndex == 0 ? 1 : 0;
-    }
-    void Scan(object sender, RoutedEventArgs e)
-    {
-        var available = Provider.Find().Where(p => prefs.Get(p.Name).Enabled).Select(prefs.Configure).ToList();
-        Author.Visibility = Mode.Visibility = available.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        NoProvider.Visibility = available.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Author.ItemsSource = available; Editor.ItemsSource = available.ToList();
-        Author.SelectedIndex = 0; Editor.SelectedIndex = 1; Mode.SelectedIndex = 0; Mode.IsEnabled = available.Count > 1;
-        Info.Text = available.Count == 0 ? "Windows에 Codex, Claude Code 또는 agy CLI를 설치하고 로그인한 뒤 앱을 다시 실행하세요." : "이 PC에서 실행 · 선택한 AI에 메시지와 최근 대화, 첨부 내용이 전달됩니다.";
-        Send.IsEnabled = !current.Trashed && available.Count > 0;
     }
     void Pick(object sender, RoutedEventArgs e)
     {
@@ -98,7 +89,7 @@ public partial class Main : Window
     void Render()
     {
         Input.IsEnabled = Attach.IsEnabled = !current.Trashed; Send.IsEnabled = !current.Trashed && Author.SelectedItem != null; Messages.Children.Clear(); Delete.IsEnabled = current.Turns.Count > 0;
-        if (current.Turns.Count == 0) Messages.Children.Add(new TextBlock { Text = "무엇을 도와드릴까요?", FontSize = 26, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 96, 0, 0) });
+        UpdateSurface();
         for (int index = 0; index < current.Turns.Count; index++)
         {
             var t = current.Turns[index]; Messages.Children.Add(new TextBlock { Text = t.Question, TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new(4, 12, 4, 16) });
@@ -163,7 +154,7 @@ public partial class Main : Window
         var controls = new Control[] { Prefs, Search, Projects, Folder, Actions, ClearFiles, History, Input, NewChat, Refresh, Author, Mode, Editor, Delete, Attach };
         var enabled = controls.Select(c => c.IsEnabled).ToArray();
         foreach (var c in controls) c.IsEnabled = false;
-        Send.Content = "중지"; TaskbarItemInfo = new() { ProgressState = System.Windows.Shell.TaskbarItemProgressState.Indeterminate }; Busy.IsIndeterminate = true; Busy.Visibility = Visibility.Visible;
+        UpdateSurface(); Send.Content = "중지"; TaskbarItemInfo = new() { ProgressState = System.Windows.Shell.TaskbarItemProgressState.Indeterminate }; Busy.IsIndeterminate = true; Busy.Visibility = Visibility.Visible;
         var info = Info.Text;
         try
         {
@@ -184,7 +175,7 @@ public partial class Main : Window
         {
             TaskbarItemInfo = null; running = null; Info.Text = info; Send.Content = "보내기"; Busy.Visibility = Visibility.Hidden; Busy.IsIndeterminate = false;
             for (int i = 0; i < controls.Length; i++) controls[i].IsEnabled = enabled[i];
-            Delete.IsEnabled = Actions.IsEnabled = current.Turns.Count > 0; Input.Focus();
+            Delete.IsEnabled = Actions.IsEnabled = current.Turns.Count > 0; UpdateSurface(); Input.Focus();
         }
     }
 }

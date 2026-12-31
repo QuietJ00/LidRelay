@@ -102,6 +102,7 @@ public partial class Main
     void Clear(object s, RoutedEventArgs e) { files.Clear(); UpdateFiles(); }
     void DropFiles(object sender, DragEventArgs e)
     {
+        if (Composer.Visibility != Visibility.Visible) { e.Handled = true; return; }
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) { AddFiles(paths); e.Handled = true; }
     }
     void Keys(object sender, KeyEventArgs e)
@@ -109,6 +110,6 @@ public partial class Main
         if (Keyboard.Modifiers != ModifierKeys.Control || running != null) return;
         if (e.Key == Key.F) { Search.Focus(); Search.SelectAll(); e.Handled = true; }
         if (e.Key == Key.N) { New(this, new()); e.Handled = true; }
-        if (e.Key == Key.V && Clipboard.ContainsFileDropList()) { AddFiles(Clipboard.GetFileDropList().Cast<string>().ToArray()); e.Handled = true; }
+        if (e.Key == Key.V && Composer.Visibility == Visibility.Visible && Clipboard.ContainsFileDropList()) { AddFiles(Clipboard.GetFileDropList().Cast<string>().ToArray()); e.Handled = true; }
     }
 }

@@ -37,6 +37,20 @@ void Check(bool ok, string label)
 var a = new Provider("GPT", Environment.ProcessPath!, "fixture");
 var b = new Provider("Claude", Environment.ProcessPath!, "fixture");
 var chat = new Chat();
+var probe = Directory.CreateTempSubdirectory("relay-probe-");
+try
+{
+    File.WriteAllText(Path.Combine(probe.FullName,"codex.cmd"),"");
+    Check(Provider.Discover([probe.FullName]).Count == 0, "Ignore unknown command wrappers");
+    var module = probe.CreateSubdirectory("node_modules/@anthropic-ai/claude-code");
+    File.WriteAllText(Path.Combine(module.FullName,"claude.exe"),"");
+    Check(Provider.Discover([probe.FullName,probe.FullName]).Single().Name=="Claude","Claude native npm package");
+    File.WriteAllText(Path.Combine(probe.FullName,"agy.exe"),"");
+    File.WriteAllText(Path.Combine(probe.FullName,"node.exe"),"");
+    File.WriteAllText(Path.Combine(probe.CreateSubdirectory("node_modules/@openai/codex/bin").FullName,"codex.js"),"");
+    Check(Provider.Discover([probe.FullName]).Count == 3,"Mixed native and npm providers");
+}
+finally { probe.Delete(true); }
 Check(new Provider("Gemini", "").Decode("""{"event":"result","result":{"status":"SUCCESS","response":"verified"}}""") == "verified", "Gemini final event");
 Check(a.Decode("""{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"partial"}}""") == "", "No partial success");
 Check(a.Decode("""{"type":"item.completed","item":{"type":"command_execution","text":"secret"}}""") == "", "No command output");

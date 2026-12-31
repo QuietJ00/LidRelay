@@ -12,7 +12,12 @@ try {
     }
     if ($p.MainWindowTitle -ne "LidRelay Local"){throw "Main window missing"}
     $root=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-    foreach($id in @("History","Refresh","Prefs","Input","Send","Attach")){
+    $ids = @("History","Refresh","Prefs","NewChat")
+    $filter = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,"NoProvider")
+    $offline = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$filter)
+    if ($offline -and !$offline.Current.IsOffscreen) { $ids += "WelcomeTitle" }
+    else { $ids += @("Input","Send","Attach") }
+    foreach($id in $ids){
         $filter=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
         $item=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$filter)
         if(!$item -or $item.Current.IsOffscreen){throw "Missing or hidden: $id"}

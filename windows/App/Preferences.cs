@@ -27,7 +27,7 @@ public partial class Main
     }
     void Settings(object sender, RoutedEventArgs e)
     {
-        var window = new Window { Title = "설정", Owner = this, Width = 556, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
+        var window = new Window { Title = "설정", Owner = this, Width = 588, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
         var panel = new StackPanel { Margin = new(24) };
         window.Content = panel;
         ComboBox Field(string title, string[] values, int index, double width)
@@ -40,9 +40,10 @@ public partial class Main
         row.Children.Add(new TextBlock { Text = "화면 모드", VerticalAlignment = VerticalAlignment.Center }); panel.Children.Add(row);
         var list = Provider.Find();
         var actions = new List<Action<Options>>();
+        panel.Children.Add(new TextBlock { Text = "AI 도구", FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new(0,22,0,6) });
         if (list.Count > 0)
         {
-            var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 26, 0, 0) };
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 6, 0, 0) };
             foreach (var (label, width) in new[] { ("사용할 AI", 115), ("모델", 242), ("추론 강도", 130) })
                 header.Children.Add(new TextBlock { Width = width, Text = label, Opacity = .75 });
             panel.Children.Add(header);
@@ -60,7 +61,16 @@ public partial class Main
             r.Children.Add(use); r.Children.Add(model); r.Children.Add(effort); panel.Children.Add(r);
             actions.Add(p => p.Choices[name] = new(use.IsChecked == true, models[model.SelectedIndex], efforts[effort.SelectedIndex]));
         }
-        var save = new Button { Content = "저장", IsDefault = true, Margin = new(0, 24, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (var item in Catalog.Where(x => !list.Any(p => p.Name == x.Name)))
+        {
+            var line = new DockPanel { Margin = new(0,10,0,0) };
+            var guide = GuideButton(item.Name, item.Guide);
+            DockPanel.SetDock(guide, Dock.Right); line.Children.Add(guide);
+            line.Children.Add(new TextBlock { Text = item.Name, Width = 115, VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(new TextBlock { Text = item.Tool + "  ·  찾지 못함", VerticalAlignment = VerticalAlignment.Center, Opacity = .7 });
+            panel.Children.Add(line);
+        }
+        var save = new Button { Content = "저장", MinWidth = 88, IsDefault = true, Margin = new(0, 24, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
         save.Click += (_, _) =>
         {
             var settings = prefs.WithTheme(theme.SelectedIndex);

@@ -12,16 +12,32 @@ public record Provider(string Name, string Exe, string? Script = null)
     public static List<Provider> Find()
     {
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-            .Select(x => x.Trim().Trim('"')).Concat([Path.Combine(home,".local","bin"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"npm")])
-            .Where(Path.IsPathFullyQualified).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        string? Locate(string file) => dirs.Select(d => Path.Combine(d, file)).FirstOrDefault(File.Exists);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string[] paths = [
+            Environment.GetEnvironmentVariable("PATH") ?? "",
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "",
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine) ?? ""
+        ];
+        var dirs = paths.SelectMany(path => path.Split(Path.PathSeparator))
+            .Select(x => Environment.ExpandEnvironmentVariables(x.Trim().Trim('"')))
+            .Concat([Path.Combine(home,".local","bin"), Path.Combine(home,"scoop","shims"),
+                Path.Combine(local,"Microsoft","WinGet","Links"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"npm")]);
+        return Discover(dirs);
+    }
+
+    public static List<Provider> Discover(IEnumerable<string> searchPaths)
+    {
+        var dirs = searchPaths.Where(d => Path.IsPathFullyQualified(d) && !d.StartsWith(@"\\"))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        string? Locate(string file) => dirs.Select(d => Path.Combine(d,file)).FirstOrDefault(File.Exists);
         var found = new List<Provider>();
         foreach (var (label, cli, script) in new[]{("GPT","codex","@openai/codex/bin/codex.js"),
             ("Claude","claude","@anthropic-ai/claude-code/cli.js"),("Gemini","agy","")})
         {
             if (Locate(cli + ".exe") is string native) found.Add(new(label, native));
+            else if (label == "Claude" && Locate("node_modules/@anthropic-ai/claude-code/claude.exe") is string packaged)
+                found.Add(new(label, packaged));
             else if (script != "" && Locate("node.exe") is string node && Locate("node_modules/" + script) is string js)
                 found.Add(new(label, node, js));
         }

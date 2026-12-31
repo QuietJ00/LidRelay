@@ -23,7 +23,10 @@ public static class Program
         {
             window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             window.UpdateLayout();
-            foreach (var id in new[] { "History", "Search", "Send", "Input", "Prefs", "Attach", "Actions", "Delete" })
+            var ids = new List<string> { "History", "Search", "Prefs", "Refresh", "NewChat" };
+            if (name == "start" || name == "compact") ids.AddRange(["Welcome", "SetupRows"]);
+            else ids.AddRange(["Send", "Input", "Attach", "Actions", "Delete"]);
+            foreach (var id in ids)
             {
                 var item = Get<FrameworkElement>(id);
                 var pt = item.TranslatePoint(new Point(), window);
@@ -38,6 +41,10 @@ public static class Program
             using var stream = File.Create(name + ".png"); encoder.Save(stream);
         }
         Capture("start");
+        if (Get<StackPanel>("SetupRows").Children.Count != 3 || Get<TextBox>("Input").IsVisible || Get<Button>("Delete").IsVisible)
+            throw new Exception("Disconnected controls");
+        window.Width = 948; window.Height = 580; Click("Refresh"); Capture("compact");
+        if (Get<TextBlock>("ScanStatus").Text.Length == 0) throw new Exception("No scan status");
         var history = Get<ListBox>("History"); if (history.Items.Count != 1) throw new Exception("Initial list " + history.Items.Count);
         history.SelectedIndex = 0;
         if (!Get<Button>("Delete").IsEnabled) throw new Exception("Conversation not selected");
@@ -57,6 +64,7 @@ public static class Program
         File.Copy(Path.Combine(mock,"Tests.exe"),Path.Combine(mock,"codex.exe"),true);
         Environment.SetEnvironmentVariable("PATH",mock+Path.PathSeparator+Environment.GetEnvironmentVariable("PATH"));
         Click("Refresh");Click("NewChat");
+        if (Get<StackPanel>("SetupRows").Children.Count != 0) throw new Exception("Stale onboarding");
         input.Text="한글";Click("Send");
         var until=DateTime.UtcNow.AddSeconds(25);
         while(!input.IsEnabled && DateTime.UtcNow<until){
