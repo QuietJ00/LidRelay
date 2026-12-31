@@ -241,7 +241,8 @@ pub(super) fn resumable(s: &Value) -> bool {
         .iter()
         .all(|key| !truth(&s[key]))
         && (!truth(&s["authorized"])
-            || (s["info"]["status"] == "interrupted" && s["authorized"]["tool"] == "homebrew"))
+            || (s["info"]["status"] == "interrupted"
+                && matches!(string(&s["authorized"]["tool"]), "homebrew" | "android")))
         && matches!(
             string(&s["info"]["status"]),
             "interrupted" | "failed" | "paused_quota"

@@ -169,6 +169,20 @@ pub(super) fn commit(
         // signed APK without generating another disposable signing key.
         let mut intent = s.clone();
         intent["finished"] = json!(false);
+        intent["approved"] = json!(false);
+        intent["info"]["status"] = json!("running");
+        intent["info"]["approved"] = json!(false);
+        intent["info"]["phase"] = json!("결과 저장");
+        for key in [
+            "delivery",
+            "final_action",
+            "final_answer",
+            "stop_reason",
+            "artifacts",
+            "finished_utc",
+        ] {
+            remove(&mut intent["info"], key);
+        }
         intent["pipeline_publication"] = json!({"apk_manifest":sha(manifest.as_bytes()),"apk_report":sha(report.as_bytes()),"apk_tests":tests.as_ref().map(|t|sha(t.as_bytes())), "accepted":s["approved"]});
         save(base, &intent)?;
     }

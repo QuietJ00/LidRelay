@@ -944,6 +944,10 @@ fn published_apk_is_recovered_only_when_unchanged() {
         &std::fs::read(f.work("").parent().unwrap().join("checkpoint.json")).unwrap(),
     )
     .unwrap();
+    assert_eq!(interrupted["info"]["status"], "running");
+    assert_eq!(interrupted["info"]["approved"], false);
+    assert_eq!(interrupted["approved"], false);
+    assert!(interrupted["info"]["artifacts"].is_null());
     let mut restored = interrupted.clone();
     assert!(recover_apk(&f.0, &mut restored).unwrap());
     assert_eq!(restored["finished"], true);

@@ -539,11 +539,17 @@ fn start(base: &Path, args: &[String]) -> Result<(), String> {
         && liveness::worker_exited(&s, &job.join("checkpoint.json"));
     // We hold the run lock, so a call that is still running has lost its worker.
     liveness::stop_orphans(&job);
+    let retry_android = s["authorized"]["tool"] == "android"
+        && (stale
+            || (args.get(1).map(String::as_str) == Some("--attempt")
+                && matches!(status, Some("queued" | "interrupted"))));
     let mut keep_quota = stale && status == Some("waiting_reset");
     if args.get(1).map(String::as_str) == Some("--attempt") {
         let token = args.get(2).ok_or("실행 ID 오류")?;
         if (!s["attempt_id"].is_null() && s["attempt_id"] != *token)
-            || (!s["authorized"].is_null() && !(stale && s["authorized"]["tool"] == "homebrew"))
+            || (!s["authorized"].is_null()
+                && !retry_android
+                && !(stale && s["authorized"]["tool"] == "homebrew"))
             || !s["inflight"].is_null()
             || !s["active_command"].is_null()
             || !(stale
@@ -593,7 +599,7 @@ fn start(base: &Path, args: &[String]) -> Result<(), String> {
     let _cli = (!publishing)
         .then(|| settings::guard_cli_updates(base))
         .transpose()?;
-    if stale && s["authorized"]["tool"] == "android" {
+    if retry_android {
         for field in ["authorized", "authorized_digest", "install_grant"] {
             s.as_object_mut().unwrap().remove(field);
         }
