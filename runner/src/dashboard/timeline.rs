@@ -213,7 +213,7 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
             "approval":state::approval(base,&s),"requestedTools":i["requested_tools"],
             "permission":if s["kind"]=="agent" { state::permission(base,&s) } else { "manual" },
             "parent":s["parent_run"],"events":events(&s),"agents":crate::stream::agents(&base.join("runs").join(id)),"talk":crate::peer::talk(&base.join("runs").join(id)),"steering":steering,"id":id,"request":clean_str(prompt,30_000),
-            "answer":clean_str(&answer,48_000),"attachments":either(&s["turn_files"],&json!([])),
+            "answer":crate::bounded_answer(clean_str(&answer,crate::ANSWER_LIMIT + 1)),"attachments":either(&s["turn_files"],&json!([])),
             "files":files});
         if let Value::Object(data) = data {
             row.extend(data);

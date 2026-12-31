@@ -36,6 +36,34 @@ class Intake(unittest.TestCase):
                 run.assert_called_once()
                 return json.loads(run.call_args.kwargs["input"].split(b"\n", 1)[1])
 
+    def test_crc_failure_preserves_other_entries(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as z:
+            z.writestr("before.py", b"print(1)")
+            z.writestr("broken.txt", b"bad-CRC")
+            z.writestr("after.csv", b"x,y")
+        damaged = archive.getvalue().replace(b"bad-CRC", b"bad-crc", 1)
+        packet = self.send({"kit.zip": damaged})
+        self.assertEqual(packet["omitted"], 1)
+        self.assertIn("broken.txt", packet["attachment_notes"][0])
+        self.assertEqual([(i["id"], i["text"]) for i in packet["items"]],
+                         [("R1", "print(1)"), ("R2", "x,y")])
+
+    def test_broken_optional_image_keeps_document_text_and_next_image(self):
+        from PIL import Image
+        archive, png = io.BytesIO(), io.BytesIO()
+        Image.new("RGB", (4, 4), "blue").save(png, "PNG")
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("word/document.xml", "<document><p><t>keep this paragraph</t></p></document>")
+            z.writestr("word/media/image1.png", b"not an image")
+            z.writestr("word/media/image2.png", png.getvalue())
+        packet = self.send({"part.docx":archive.getvalue(), "z.txt":b"tail"})
+        self.assertEqual(packet["omitted"], 1)
+        self.assertIn("keep this paragraph", packet["items"][0]["text"])
+        self.assertIn("손상", packet["attachment_notes"][0])
+        self.assertEqual(packet["images"][0]["source"], "R1 word/media/image2.png")
+        self.assertEqual(packet["items"][1]["id"], "R2")
+
     def test_package(self):
         data = {f"m/{i}/__init__.py": b"" for i in range(5)}
         data["m/main.py"] = b"print(42)"

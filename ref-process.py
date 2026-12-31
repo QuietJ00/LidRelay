@@ -332,14 +332,23 @@ class Packet:
                     )
                 parts.append((loc, v))
 
-        omitted_visuals = 0
+        omitted_visuals = damaged_visuals = 0
 
         def pic(load, loc, optional=False):
-            nonlocal omitted_visuals
+            nonlocal omitted_visuals, damaged_visuals
             if args.text_only:
                 return
             if len(self.images) < MAX_VISUALS and self.visual_bytes < MAX_VISUAL_BYTES:
-                if self.image(load(), idx + " " + loc):
+                try:
+                    if self.image(load(), idx + " " + loc):
+                        return
+                except (OSError, SyntaxError, pdf.PdfiumError, zipfile.BadZipFile,
+                        EOFError, zlib.error, lzma.LZMAError, NotImplementedError) as exc:
+                    # Preserve readable pages. Never mask a host I/O failure,
+                    # a mandatory image failure or a safety/size check.
+                    if not optional or (isinstance(exc, OSError) and exc.errno is not None):
+                        raise
+                    damaged_visuals += 1
                     return
             if optional:
                 omitted_visuals += 1
@@ -476,7 +485,7 @@ class Packet:
             if depth:
                 self.skip.append(display_name(n) + " · 중첩 압축")
                 return
-            import bz2, lzma
+            import bz2
 
             read = {
                 ".gz": gzip.open,
@@ -513,7 +522,7 @@ class Packet:
                 for r in range(sheet.nrows):
                     put(sheet.name + " row " + str(r + 1), str(sheet.row_values(r)))
         elif ext == ".hwp":
-            import olefile, zlib
+            import olefile
 
             mode = "HWP5-text"
             with olefile.OleFileIO(stream) as ole:
@@ -635,6 +644,10 @@ class Packet:
                     v = ""
             if not re.search("[\x00-\x08\x0e-\x1f]", v):
                 put("", v)
+        if damaged_visuals:
+            if parts or len(self.images) > start:
+                put("첨부 처리 내역", f"시각 자료 {damaged_visuals}개는 손상 또는 형식 문제로 읽지 못했습니다.")
+            self.skip.append(display_name(n) + f" ({damaged_visuals}) · 시각 자료 손상 또는 형식 미지원")
         if omitted_visuals:
             notice = f"시각 자료 {omitted_visuals}개는 전송 한도로 분석에서 제외되었습니다."
             if parts or len(self.images) > start:
@@ -642,7 +655,7 @@ class Packet:
             self.skip.append(display_name(n) + f" ({omitted_visuals}) · 시각 자료 전송 한도")
         txt = "\n".join(("[" + k + "]\n" if k else "") + v for k, v in parts)
         if not txt and len(self.images) == start:
-            if omitted_visuals:
+            if omitted_visuals or damaged_visuals:
                 return
             self.skip.append(display_name(n) + " · 읽을 내용 없음/미지원")
             return

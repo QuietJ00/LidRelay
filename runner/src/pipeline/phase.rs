@@ -730,7 +730,10 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
     }
     if ix == 3 {
         if let Some(summary) = nonempty(&a["summary"]) {
-            s["info"]["final_answer"] = json!(clean_note(summary, 48_000));
+            s["info"]["final_answer"] = json!(crate::bounded_answer(clean_note(
+                summary,
+                crate::ANSWER_LIMIT + 1
+            )));
         }
         cycle::record(s);
         cycle::mission_verdict(s, &mut a);

@@ -585,7 +585,7 @@ pub(super) fn closing(
                     && !text(&a["summary"]).trim().is_empty() =>
             {
                 (
-                    clean(text(&a["summary"]), 48000),
+                    crate::bounded_answer(clean(text(&a["summary"]), crate::ANSWER_LIMIT + 1)),
                     informational && a["complete"] == true,
                 )
             }

@@ -13,7 +13,8 @@ enum Endpoint {
             printf 'true}'
         done
         """#
-        task.arguments = ["-c",starts == 2 ? "echo unsupported" : script]
+        let drop = "printf 'ready 1 1\\n'; read -r line; printf 'data 11\\n{\"ok\":true}'; sleep 0.08"
+        task.arguments = ["-c", starts == 2 ? "echo unsupported" : (starts == 4 ? drop : script)]
         return nil
     }
 }
@@ -31,5 +32,11 @@ precondition(session.read("jobs",body:nil) == nil && !session.live)
 precondition(session.read("jobs",body:nil) == nil && Endpoint.starts == 2)
 session.reset()
 precondition(session.read("jobs",body:nil) == ok && Endpoint.starts == 3)
+session.reset()
+precondition(session.read("jobs",body:nil) == ok && Endpoint.starts == 4)
+let deadline = Date().addingTimeInterval(2)
+while session.live && Date() < deadline { Thread.sleep(forTimeInterval:0.01) }
+precondition(!session.live, "Idle EOF left the worker marked live")
+precondition(session.read("jobs",body:nil) == ok && Endpoint.starts == 5)
 session.reset()
 print("PASS session reuse, fragmented replies, legacy fallback and reconnect")
