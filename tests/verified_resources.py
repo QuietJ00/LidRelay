@@ -54,6 +54,13 @@ class Resources(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.receive([Reply(b"",302,Location=location)])
 
+    def test_small_hub_file(self):
+        def redirect():
+            return Reply(b"",307,**{"X-Linked-Etag":'"'+"a"*40+'"',"Location":"/api/resolve-cache/models/data.json"})
+        self.assertFalse(self.receive([redirect(),Reply(b"{}")],"data.json")["matched"])
+        with self.assertRaises(ValueError):
+            self.receive([redirect(),Reply(b"{}")],"data.json","c"*64)
+
     def test_text(self):
         self.assertFalse(self.receive([Reply(b"x,y\n1,2")],"table.csv")["matched"])
         for reply in [Reply(b"x"*1025),Reply(b"[]",**{"Content-Length":"3"}),Reply(b"<html>"),

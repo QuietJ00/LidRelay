@@ -43,7 +43,7 @@ def fetch(url):
     conn._create_connection = lambda *args, **kw: socket.create_connection((address, 443), 20)
     try:
         conn.request("GET", target.path + ("?" + target.query if target.query else ""),
-                     headers={"User-Agent": "LidRelay/17.6", "Accept-Encoding": "identity"})
+                     headers={"User-Agent": "LidRelay/17.7", "Accept-Encoding": "identity"})
         return conn, conn.getresponse()
     except BaseException:
         conn.close()
@@ -115,15 +115,21 @@ def download(request, dest):
         try:
             if urlsplit(url).hostname == "huggingface.co":
                 pin = response.getheader("X-Linked-Etag", "").strip('"')
-                if pin:
+                # Small Git blobs have a 40-digit object ID, not a SHA-256.
+                # Never treat that ID as a digest pin or replace a supplied pin.
+                if pin and not (ext in TEXT and re.fullmatch("[0-9a-f]{40}", pin)):
                     require(re.fullmatch("[0-9a-f]{64}", pin) and (not expected or pin == expected))
                     expected = pin
                 if response.getheader("X-Linked-Size"):
                     advertised = int(response.getheader("X-Linked-Size"))
                     require(0 < advertised <= limit)
             if response.status in (301, 302, 303, 307, 308):
-                url = urljoin(url, response.getheader("Location") or "")
-                require(origin == "huggingface.co" and urlsplit(url).hostname in HF_CDN | {origin})
+                location = response.getheader("Location")
+                require(location and origin == "huggingface.co" and urlsplit(url).hostname == origin)
+                url = urljoin(url, location)
+                target = urlsplit(url)
+                require((target.hostname == origin and target.path.startswith("/api/resolve-cache/"))
+                        or (target.hostname in HF_CDN and expected))
                 continue
             require(response.status == 200 and response.getheader("Content-Encoding", "identity") == "identity")
             require(ext in TEXT or expected)

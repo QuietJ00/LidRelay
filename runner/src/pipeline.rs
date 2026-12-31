@@ -327,7 +327,10 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
         && visual_delivered
     {
         "verified"
-    } else if next["info"]["review_mode"] == "none" && yes(&next["approved"]) {
+    } else if yes(&next["approved"])
+        && (next["info"]["review_mode"] == "none"
+            || (!retained && visual_delivered && reviewed_resource_answer(&next)))
+    {
         next["info"]["delivery"] = json!("answer");
         "agent_done"
     } else {
@@ -646,4 +649,32 @@ fn checked_path(path: &Path) -> bool {
 }
 fn executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+// Reading data produces an answer, not a build or a verified source change.
+fn reviewed_resource_answer(s: &Value) -> bool {
+    let i = &s["info"];
+    let steps = list(&s["steps"]);
+    s["kind"] == "run"
+        && i["verification"] == "not run: no file changes"
+        && yes(&i["independent_review"])
+        && i["final_action"] == "accept"
+        && !str_at(&i["final_answer"]).trim().is_empty()
+        && s["files"] == s["original"]
+        && steps.iter().any(|a| a["tool"] == "download")
+        && steps.last().is_some_and(|a| a["tool"] == "shell")
+        && steps
+            .iter()
+            .all(|a| a["result"]["exit"] == 0 && !yes(&a["result"]["timed_out"]))
+}
+
+#[test]
+fn resource_answer_requires_successful_inspection_and_review() {
+    let mut s = json!({"kind":"run","info":{"verification":"not run: no file changes","independent_review":true,"final_action":"accept","final_answer":"31 labels"},"steps":[{"tool":"download","result":{"exit":0}},{"tool":"shell","result":{"exit":0}}]});
+    assert!(reviewed_resource_answer(&s));
+    s["info"]["independent_review"] = json!(false);
+    assert!(!reviewed_resource_answer(&s));
+    s["info"]["independent_review"] = json!(true);
+    s["steps"][1]["result"]["exit"] = json!(1);
+    assert!(!reviewed_resource_answer(&s));
 }
