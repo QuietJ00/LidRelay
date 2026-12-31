@@ -132,6 +132,8 @@ if name=='codex':
             (root/'refused').touch()
             sys.exit(1)
     else: assert listed is None
+    # A question of the model would never be answered.
+    assert 'tools.experimental_request_user_input.enabled=false' in sys.argv,sys.argv
     # Without open features the model must not look for tools of its own.
     talks=any('lidrelay_peers' in a for a in sys.argv)
     assert ('Never call them' in (start['params'].get('baseInstructions') or ''))==(not talks)==('skills.include_instructions=false' in sys.argv)

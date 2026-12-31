@@ -950,6 +950,9 @@ impl Request<'_> {
             return Err("이미지를 모두 읽지 못했습니다.".into());
         }
         let text = decoder.done.as_deref().ok_or(NO_ANSWER)?;
+        if text.trim().is_empty() {
+            receipt["cause"] = json!("error: empty answer");
+        }
         let answer =
             tag == "agent-1" && images.is_empty() && crate::routing::answer_recovery(state);
         let answer = response(text, answer)?;

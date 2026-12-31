@@ -78,6 +78,9 @@ impl Features {
         for name in ["apps", "plugins", "image_generation", "sleep_tool", "goals"] {
             all.push(format!("features.{name}=false"));
         }
+        // Nobody answers in this conversation. A model that was refused here asked again and
+        // again and then ended with an empty reply.
+        all.push("tools.experimental_request_user_input.enabled=false".into());
         all
     }
 }
@@ -583,6 +586,7 @@ mod tests {
             "web_search=\"disabled\"",
             "agents.enabled=false",
             "features.shell_tool=false",
+            "tools.experimental_request_user_input.enabled=false",
             "features.apps=false",
             "features.plugins=false",
         ] {
