@@ -36,6 +36,7 @@ pub(super) fn external_request(action: &Value) -> Result<Value, String> {
                 "body": if method == "GET" { json!({}) } else { body },
             }))
         }
+        Some("download") => super::resource::request(action),
         Some("web") => Ok(json!({"tool": "web", "url": url(&action["url"])?})),
         _ => Err("허용되지 않은 API 요청".into()),
     }
@@ -289,6 +290,7 @@ pub(super) fn check_description(description: &str) -> Result<(), String> {
 
 pub(super) fn impact(request: &Value) -> &'static str {
     match request["tool"].as_str() {
+        Some("download") => "공개 파일을 검사한 뒤 이 작업에서만 읽을 수 있도록 저장합니다.",
         Some("mcp") => "연결된 외부 도구에 입력을 전달합니다. 계정 데이터가 변경될 수 있습니다.",
         Some("browser") => "격리 브라우저에서 화면과 동작을 확인합니다.",
         _ if mutating(request) => {
@@ -311,6 +313,14 @@ pub(super) fn dispatch(
     state: &mut Value,
     request: &Value,
 ) -> Result<Value, Failure> {
+    if request["tool"] == "download" {
+        return match super::resource::fetch(job, state, request) {
+            Err(Failure::Io(_)) => {
+                Ok(json!({"exit":1,"output":"다운로드 저장 경로를 확인하세요."}))
+            }
+            other => other,
+        };
+    }
     let extension = matches!(request["tool"].as_str(), Some("mcp" | "browser"));
     let browser = request["tool"] == "browser";
     if extension && !extension_request(base, state, request, job).is_ok_and(|v| v == *request) {

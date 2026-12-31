@@ -5,6 +5,8 @@
 
 ## English
 
+**17.7 · Verified downloads** — In agent and single-owner code runs, the AI can request one public file at a time. Review the full address and choose Download and continue. Even Turbo waits for confirmation. Files stay read-only for this run and are not installed or bundled. Shell networking stays off. Direct HTTPS only, without credentials or queries. SafeTensors up to 512 MiB requires a SHA-256 pin or a Hugging Face published digest. PNG/JPEG/PDF up to 32 MiB require a pin. UTF-8 TXT, Markdown, CSV, TSV, JSON and JSONL up to 8 MiB allow an unpinned download with a recorded digest. Up to eight files per run. Verify the publisher and license yourself. Format checks and a matching hash do not certify safety.
+
 **17.5 · Android builds** — Ask for a debug APK in an Android code task. With Homebrew Gradle 8 and OpenJDK 17, the runner supports an app module targeting compile SDK 35 or 36. Approve once to install missing Google packages and resume the build. Only the fixed build toolchain is prepared online. Project scripts run offline with a fresh cache, so extra dependencies may prevent a build. The runner checks the APK signature before delivery. This does not test the app on a device. Completion checks also cover requested file formats, names, counts and failed verification.
 
 **17.4 · Developer tools** — Both installation paths reuse cached Homebrew bottles (up to 2 GiB retained). Official checksums and GitHub attestations are checked again. Up to three packages are verified concurrently. Installation stays sequential. Local fingerprints detect changes since the first check, including changes by other installers. A network connection is still required.
@@ -110,6 +112,10 @@ The interface is available in Korean and English. The [English guide](docs/engli
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**17.7 · 외부 파일 다운로드** — 자율 실행과 단일 담당 코드 작업에서 AI가 파일별로 승인을 요청합니다. 출처를 확인하고 ‘다운로드 후 계속’을 누르세요. 터보에서도 직접 승인이 필요합니다. 실행 명령의 인터넷 연결은 계속 차단되며 받은 파일은 이 작업에서만 읽을 수 있습니다. 자동 설치하거나 앱에 포함하지 않습니다.
+
+인증 정보와 쿼리가 없는 공개 HTTPS 주소를 지원합니다. SafeTensors(512MiB)는 SHA-256 지정 또는 Hugging Face의 공개 해시가 필요하고 PNG·JPEG·PDF(32MiB)는 SHA-256을 지정해야 합니다. UTF-8 TXT·MD·CSV·TSV·JSON·JSONL(8MiB)는 해시를 지정하지 않으면 형식 검사 후 해시만 기록합니다. 작업당 최대 8개입니다. 파일 검사로 안전성이 보장되지는 않으므로 출처와 사용 조건을 확인하세요.
 
 **17.5 · Android 빌드** — Android 코드 작업에서 디버그 APK를 요청하세요. Homebrew Gradle 8과 OpenJDK 17이 필요하며 app 모듈의 compile SDK 35·36을 지원합니다. Google 패키지가 없으면 한 번 승인해 설치부터 빌드까지 진행합니다. 정해진 빌드 도구를 온라인으로 준비한 뒤 프로젝트는 별도 캐시로 오프라인에서 빌드하므로 추가 의존성이 있으면 실패할 수 있습니다. 전달 전 APK 서명을 확인하며 기기 실행은 별도입니다. 완료 판정에 요청한 파일 형식·이름·수량과 검증 실패 여부도 반영합니다.
 

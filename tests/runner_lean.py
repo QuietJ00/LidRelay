@@ -177,6 +177,31 @@ def measured(binary, home):
     assert (changes / 'model.py').read_text() == MODEL
 
 
+def download_denied(binary, home):
+    request = dict(tool='download', url='https://example.org/corpus.csv', summary='table')
+    job = Job(binary, home, [
+        ['CODEX', request], ['CODEX', request], ['CODEX', final('자료 없이 계속합니다.')],
+        ['CLAUDE', OK]], permission={'run': IDENT, 'id': 'a'*24, 'mode': 'turbo'})
+    state = job.start()
+    assert state['info']['status'] == 'awaiting_action' and not (job.dir/'verified').exists()
+    pending = state['pending']
+    assert pending['action']['name'] == 'corpus.csv'
+    assert json.loads(job.run('menu','detail',IDENT))['approval']['nonce'] == pending['nonce']
+    state = job.decide('deny')
+    assert state['finished'] and not state.get('steps') and not (job.dir/'verified').exists(), state['info']
+
+
+def download_link(binary, home):
+    job = Job(binary, home, [
+        ['CODEX', dict(tool='download',url='https://example.org/numbers.txt',summary='table')],
+        ['CODEX', final('No download.')], ['CLAUDE', OK]])
+    job.start()
+    (job.dir/'verified').symlink_to(home, target_is_directory=True)
+    state = job.decide('allow')
+    assert state['steps'][0]['result']['exit'] != 0 and not list(home.glob('*numbers.txt'))
+    assert state['finished'] and job.calls().count('CODEX') == 2
+
+
 def declined(binary, home):
     job = Job(binary, home, [
         ['CODEX', shell('echo should-not-run > ran.txt', files={'model.py': MODEL})],
@@ -439,7 +464,7 @@ def without_apk(binary, home):
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
     chosen = sys.argv[2:]
-    cases = [measured, declined, answered, corrected, contained, repaired, repeated, unresolved,
+    cases = [download_denied, download_link, measured, declined, answered, corrected, contained, repaired, repeated, unresolved,
              current, document, focused, refused, scoped, unsaved, partial, legacy, without_apk]
 
     def case(function):

@@ -40,6 +40,7 @@ fi
 if wants runner; then
 python3 -I -B tests/android_build.py
 python3 -I -B tests/android_preview.py
+python3 -I -B tests/verified_resources.py
 cargo fmt --manifest-path runner/Cargo.toml -- --check
 cargo test --manifest-path runner/Cargo.toml --locked
 cargo build --manifest-path runner/Cargo.toml --locked

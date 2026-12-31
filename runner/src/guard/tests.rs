@@ -1071,3 +1071,17 @@ fn declining_an_apk_build_keeps_written_code() {
         assert!(next["authorized"].is_null());
     }
 }
+
+#[test]
+fn resource_approval_cannot_be_widened_or_retargeted() {
+    let f = Fixture::new();
+    let mut s = f.approval(
+        &mut f.state(),
+        &json!({"tool":"download","url":"https://example.org/sample.txt"}),
+    );
+    let code = s["pending"]["nonce"].as_str().unwrap().to_owned();
+    assert!(decision(f.base(), ID, &code, "allow", Some("turbo"), no_launch).is_err());
+    s["pending"]["action"]["url"] = json!("https://example.org/other.txt");
+    checkpoint(&f.job(), &mut s).unwrap();
+    assert!(decision(f.base(), ID, &code, "allow", None, no_launch).is_err());
+}

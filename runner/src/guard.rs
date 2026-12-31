@@ -17,6 +17,7 @@ mod files;
 mod install;
 mod policy;
 mod process;
+mod resource;
 mod shell;
 
 use self::external::{
@@ -336,6 +337,9 @@ fn decision(
         }
         let sorted_digest = sha(approved.to_string());
         let audit_digest = if answer == "allow" {
+            if approved["tool"] == "download" && mode.is_some() {
+                return Err("다운로드는 매번 승인이 필요합니다.".into());
+            }
             if is_install && mode.is_some() {
                 return Err("설치는 매번 승인이 필요합니다.".into());
             }
@@ -358,7 +362,7 @@ fn decision(
             }
             if !is_install {
                 let expected = match approved["tool"].as_str() {
-                    Some("github" | "web") => external_request(&approved),
+                    Some("github" | "web" | "download") => external_request(&approved),
                     Some("browser" | "mcp") => extension_request(base, &mut state, &approved, &job),
                     Some("shell") => validate_shell(&approved).map(|_| approved.clone()),
                     _ => Err("허용되지 않은 요청입니다.".into()),
@@ -785,7 +789,7 @@ pub fn execute(base: &Path, state: &mut Value, action: &Value) -> Result<Value, 
         return shell_step(base, &job, state, text, step, seconds);
     }
     let request = match tool {
-        "web" | "github" => external_request(action),
+        "web" | "github" | "download" => external_request(action),
         "browser" | "mcp" => extension_request(base, state, action, &job),
         _ => return Err("허용되지 않은 도구입니다.".into()),
     };

@@ -14,6 +14,7 @@ const PROFILE: &str = r#"
     (import "dyld-support.sb")
     (allow sysctl-read)
     (allow file-read-metadata (literal (param "PARENT")))
+    (allow file-read* (subpath (param "VERIFIED")))
     (allow file-read-metadata (literal "/Users") (literal "/Library") (literal "/System")
       (literal (param "USERHOME")) (literal (param "LOCAL")) (literal (param "SHARE"))
       (literal (param "BASE")) (literal (param "UV")) (literal (param "UVPY")))
@@ -90,6 +91,7 @@ pub(super) fn command(
         ("NODE", node.clone()),
         ("NODEBIN", node.join("bin/node")),
         ("WORK", work.clone()),
+        ("VERIFIED", job.join("verified")),
         ("PARENT", job.to_path_buf()),
         ("USERHOME", user_home.clone()),
         ("LOCAL", user_home.join(".local")),
