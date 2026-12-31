@@ -9,6 +9,22 @@ android = runpy.run_path(str(Path(__file__).resolve().parents[1] / "runner/src/g
 
 
 class AndroidTests(unittest.TestCase):
+    def test_repair_and_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "35"
+            stage = root / "stage"
+            dest.mkdir()
+            stage.mkdir()
+            (dest / "old").touch()
+            with self.assertRaises(OSError):
+                android["replace_sdk"](stage, dest)
+            self.assertTrue((dest / "old").exists())
+            (stage / "sdk").mkdir()
+            (stage / "sdk/new").touch()
+            android["replace_sdk"](stage, dest)
+            self.assertTrue((dest / "new").exists())
+
     def test_checksum_before_unpack(self):
         def corrupt(argv, check):
             self.assertEqual(argv[0], "/usr/bin/curl")

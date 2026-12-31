@@ -207,6 +207,9 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
 
 fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     crate::check(base, s)?;
+    if crate::output::recover_apk(base, s)? {
+        return Ok(());
+    }
     let mut next = s.clone();
     let selected = cycle::selected(&mut next);
     let retained = !next["info"]["retained_cycle"].is_null()

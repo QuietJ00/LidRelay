@@ -44,7 +44,7 @@ static WANT_INTERACTIVE: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 static COUNT: LazyLock<regex::Regex> = LazyLock::new(|| {
     re(
-        r"(?i)(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*정확히\s*([0-9]+)\s*개(?:야|입니다)?(?:[.!\n]|$)|(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*(?:정확히|총)?\s*([0-9]+)\s*개(?:를|로)?\s*(?:만들어|생성해|출력해|제작해|작성해|내보내)\s*(?:줘|주세요|주십시오|라)?(?:[.!?\n]|$)|([0-9]+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)|\b(?:create|generate|make|export)\s+(?:exactly\s+)?([0-9]+)\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b",
+        r"(?i)(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*정확히\s*([0-9]+)\s*개(?:야|입니다)?(?:[.!\n]|$)|(?:pdf|docx|pptx|xlsx|결과물)\s*(?:파일|문서)?\s*(?:정확히|총)?\s*([0-9]+)\s*개(?:를|로)?\s*(?:만들어|생성해|출력해|제작해|작성해|내보내)\s*(?:줘|주세요|주십시오|라)?(?:[.!?\n]|$)|([0-9]+)\s*개로\s*(?:만들|나눠|분리|저장|출력|생성)|\b(?:create|generate|make|export)\s+(?:exactly\s+)?([0-9]+)\s+(?:separate\s+)?(?:pdfs?|docx|pptx?|xlsx?|csv|html|png|jpe?g|gif|webp|txt|md|mp4|mp3|wav|tsv|json|zip|files?|documents?)\b",
     )
 });
 static EXPLICIT_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -57,7 +57,7 @@ pub fn requirements(text: &str) -> Result<Value> {
         LazyLock::new(|| re(r"(?i)/(?:codex|claude|antigravity):[\w-]+"));
     static TWO: LazyLock<regex::Regex> = LazyLock::new(|| {
         re(
-            r"(?i)(?:pdf|docx|pptx|xlsx|html|파일|문서|결과물|보고서)(?:을|를|로|으로)?\s*(?:총\s*|각각\s*)?두\s*개로|두\s*개로\s*(?:만들|저장|생성|출력|작성|제작|뽑)|두\s*개(?:의)?\s*(?:파일|문서)로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|files?|documents?)\b",
+            r"(?i)(?:pdf|docx|pptx|xlsx|html|파일|문서|결과물|보고서)(?:을|를|로|으로)?\s*(?:총\s*|각각\s*)?두\s*개로|두\s*개로\s*(?:만들|저장|생성|출력|작성|제작|뽑)|두\s*개(?:의)?\s*(?:파일|문서)로|두\s*파일로|\btwo\s+(?:separate\s+)?(?:pdfs?|docx|pptx?|xlsx?|csv|html|png|jpe?g|gif|webp|txt|md|mp4|mp3|wav|tsv|json|zip|files?|documents?)\b",
         )
     });
     static JOIN: LazyLock<regex::Regex> =

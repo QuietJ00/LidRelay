@@ -43,7 +43,23 @@ def install(root, api):
             target.parent.mkdir(parents=True)
             source.rename(target)
             unpack.rmdir()
-        (stage / "sdk").rename(root / str(api))
+        replace_sdk(stage, root / str(api))
+
+
+def replace_sdk(stage, destination):
+    previous = stage / "incomplete"
+    if destination.is_symlink():
+        raise ValueError("SDK link")
+    if destination.exists():
+        if not destination.is_dir():
+            raise ValueError("SDK path")
+        destination.rename(previous)
+    try:
+        (stage / "sdk").rename(destination)
+    except OSError:
+        if previous.exists():
+            previous.rename(destination)
+        raise
 
 
 # No project file, URL, repository, plugin or user setting participates in the online step.

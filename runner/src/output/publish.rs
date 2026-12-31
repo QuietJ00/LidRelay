@@ -164,6 +164,14 @@ pub(super) fn commit(
     }
     fs::write(&stage.root, Path::new("run.json"), manifest.as_bytes()).map_err(write_error)?;
 
+    if artifacts.contains_key("app-debug.apk") {
+        // Bind every byte before the atomic rename. A retry can adopt this exact
+        // signed APK without generating another disposable signing key.
+        let mut intent = s.clone();
+        intent["finished"] = json!(false);
+        intent["pipeline_publication"] = json!({"apk_manifest":sha(manifest.as_bytes()),"apk_report":sha(report.as_bytes()),"apk_tests":tests.as_ref().map(|t|sha(t.as_bytes())), "accepted":s["approved"]});
+        save(base, &intent)?;
+    }
     if let Err(error) = stage.commit(OsStr::new(&result_name)) {
         if error.kind() != std::io::ErrorKind::AlreadyExists {
             return Err(write_error(error));
@@ -481,4 +489,47 @@ fn report(s: &mut Value, summary: &str, changes: &Files, artifacts: &Files) -> S
         let _ = writeln!(report, "\nError: {error}");
     }
     clean(&report, 512_000)
+}
+
+pub(crate) fn recover_apk(base: &Path, s: &mut Value) -> Result<bool> {
+    let pending = &s["pipeline_publication"];
+    if !pending["apk_manifest"].is_string() {
+        return Ok(false);
+    }
+    let dest = result_path(base, id(s)?)?;
+    let root = match fs::dir(&dest, false) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(write_error(e)),
+    };
+    let read = |name: &str, limit, expected: &Value| -> Result<Vec<u8>> {
+        let data = fs::read(&root, Path::new(name), limit).map_err(write_error)?;
+        if expected != &sha(&data) {
+            return Err("저장된 빌드 결과가 변경됐습니다.".into());
+        }
+        Ok(data)
+    };
+    let info: Value = serde_json::from_slice(&read("run.json", 8 << 20, &pending["apk_manifest"])?)
+        .map_err(|e| e.to_string())?;
+    if info["run_id"] != id(s)? {
+        return Err("빌드 기록 불일치".into());
+    }
+    read("report.md", 8 << 20, &pending["apk_report"])?;
+    if pending["apk_tests"].is_string() {
+        read("tests.txt", 2 << 20, &pending["apk_tests"])?;
+    }
+    read(
+        "app-debug.apk",
+        32 << 20,
+        &info["artifacts"]["app-debug.apk"],
+    )?;
+    for (name, digest) in info["changes"].as_object().ok_or("빌드 파일 기록 오류")? {
+        read(&format!("changes/{name}"), MAX_BYTES, digest)?;
+    }
+    s["info"] = info;
+    s["approved"] = s["info"]["approved"].clone();
+    s["finished"] = json!(true);
+    remove(s, "pipeline_publication");
+    save(base, s)?;
+    Ok(true)
 }

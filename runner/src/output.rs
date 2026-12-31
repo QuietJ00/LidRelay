@@ -561,10 +561,12 @@ fn store(
     info["agent_summary"] = json!(summary);
     info["finished_utc"] = json!(utc());
     if !direct {
-        info["verification"] = json!(format!(
-            "실행 기록 {display_count}건 · 결과 파일 {}개",
-            files.len()
-        ));
+        if !failed_verification(info) {
+            info["verification"] = json!(format!(
+                "실행 기록 {display_count}건 · 결과 파일 {}개",
+                files.len()
+            ));
+        }
         info["changes"] = json!(hashes(files));
     }
     delivery_gate(&mut next, summary.as_str(), files, &Files::new());
@@ -869,11 +871,7 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
         re(r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|생성하|수행).{0,24}(?:하지 못했|할 수 없었|하지 않았|할 수 없|실패했)|\b(?:could not|unable to|failed to) (?:build|produce|create|execute|complete|deliver)\b").is_match(summary)){
         reasons.push("실행 결과".into())
     }
-    if s["info"]["verification"]
-        .as_str()
-        .is_some_and(|v| v.starts_with("failed:") || v.starts_with("blocked:"))
-        || s["info"]["check_state"] == "failed"
-    {
+    if failed_verification(&s["info"]) {
         reasons.push("검증".into())
     }
     if reasons.is_empty() {
@@ -892,3 +890,12 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
     i["check_state"] = json!("failed");
     i["verification"] = json!(format!("failed: {message}"));
 }
+
+fn failed_verification(info: &Value) -> bool {
+    info["verification"]
+        .as_str()
+        .is_some_and(|v| v.starts_with("failed:") || v.starts_with("blocked:"))
+        || info["check_state"] == "failed"
+}
+
+pub(crate) use publish::recover_apk;

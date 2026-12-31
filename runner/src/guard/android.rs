@@ -4,15 +4,21 @@ use std::{fs, path::PathBuf};
 
 pub(crate) fn requested(text: &str) -> bool {
     let text = text.trim();
-    if rx!(r"(?i)(?:이유|방법|원인|왜|설명|안됨|오류|실패)").is_match(text)
-        && !rx!(r"(?i)(?:빌드|생성|만들|제작|뽑아|내보내)(?:\s*진행)?(?:해|어)?\s*(?:줘|주세요)")
-            .is_match(text)
-    {
-        return false;
-    }
-    rx!(r"(?i)(?:\bapk(?-u:\b)|안드로이드\s*설치\s*파일)").is_match(text)
- && rx!(r"(?i)빌드|생성|만들|뽑아|내보내|패키징|\b(?:assemble|build|generate|produce|export|create|make)\b").is_match(text)
- && !rx!(r"(?i)(?:빌드|생성|제작)(?:하)?지\s*(?:마|말)|만들지\s*(?:마|말)|방법만|^왜|이유만|설명만|분석만|\b(?:why|how|don't|do not|explain)\b").is_match(text)
+    let apk = rx!(r"(?i)(?:\bapk(?-u:\b)|안드로이드\s*설치\s*파일)");
+    let create = rx!(
+        r"(?i)빌드|생성|제작|만들|뽑아|내보내|패키징|\b(?:assemble|build|generate|produce|export|create|make)\b"
+    );
+    let question = rx!(r"(?i)이유|방법|원인|왜|설명|안됨|오류|실패|\b(?:why|how|explain)\b");
+    let imperative = rx!(
+        r"(?i)(?:빌드|생성|만들|제작|뽑아|내보내)(?:\s*진행)?(?:해|어)?\s*(?:줘|주세요|하고|고)|^(?:please\s+)?(?:build|generate|make|create|export|assemble)\b"
+    );
+    let negative = rx!(
+        r"(?i)(?:빌드|생성|제작)(?:하)?지\s*(?:마|말)|만들지\s*(?:마|말)|\b(?:don't|do not|never)\s+(?:build|make|create|generate|export|assemble)\b"
+    );
+    apk.is_match(text)
+        && create.is_match(text)
+        && !negative.is_match(text)
+        && (!question.is_match(text) || imperative.is_match(text))
 }
 fn ready(sdk: &Path, api: u64) -> bool {
     let tools = if api == 36 { "36.0.0" } else { "34.0.0" };

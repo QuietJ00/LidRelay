@@ -411,7 +411,9 @@ fn decision(
             push(&mut state, "declined", approved["tool"].clone())?;
             state["info"]["status"] = json!("queued");
         } else if answer == "deny" {
-            let reason = if is_install {
+            let reason = if approved["tool"] == "android" && approved["mode"] != "install" {
+                "APK 빌드를 거절했습니다."
+            } else if is_install {
                 "개발 도구 설치를 거절했습니다."
             } else {
                 "사용자가 외부 요청을 거절했습니다."
