@@ -129,12 +129,24 @@ class Documents(unittest.TestCase):
         cases = [("=-A1^2", 4), ("=2*(A1+3)%", .1), ("=ROUND(2.5*A1,0)", 5), ("=ROUND(-A1/4,0)", -1),
                  ('=COUNTIF(A1:C1,">2")', 2), ('=SUMIF(A1:C1,">=3",A1:C1)', 7), ("=IFERROR(A1/0,-1)", -1),
                  ('=A1&"개"', "2개"), ("=MEDIAN(A1:C1)", 3), ("=AND(A1=2,B1<>C1)", True), ("=10-A1-B1", 5),
-                 ("=COUNTA(A1:E1)", 4)]
+                 ("=COUNTA(A1:E1)", 4), ('=SUMIFS(A1:C1,A1:C1,">2",A1:C1,"<4")', 3), ('=COUNTIFS(A1:C1,">2")', 2),
+                 ('=AVERAGEIFS(A1:C1,A1:C1,">2")', 3.5), ('=SUMIFS(A1:C1,A1:C1,">9")', 0)]
         for formula, expected in cases:
             key = ("S", 2, 1)
             result = sheet_formulas.calculate({"S": [[2, 3, 4, "x", None], [formula]]}, {key: formula})
             self.assertAlmostEqual(result[key], expected, msg=formula) if type(expected) is float \
                 else self.assertEqual(result[key], expected, formula)
+
+    def test_a_blank_row_separates_two_tables(self):
+        self.sheet([["지역", "상태", "금액"], ["북부", "정상", 10], ["북부", "취소", 5], [], ["합계", '=SUMIFS(C2:C3,A2:A3,"북부",B2:B3,"정상")']])
+        self.assertEqual(load_workbook(self.dir / "document.xlsx", data_only=True).active["B5"].value, 10)
+        self.assertIn('"value": "10"', self.script("doc-render.py", "xlsx").stdout)
+        self.sheet([[], ["값"]], error="row 1 in sheet")
+
+    def test_conditions_need_equal_ranges(self):
+        for formula in ('=SUMIFS(A1:C1,A1:B1,">2")', '=SUMIFS(A1:C1,A1:C1)', '=COUNTIFS(A1:C1)'):
+            with self.assertRaises(ValueError, msg=formula):
+                sheet_formulas.calculate({"S": [[2, 3, 4], [formula]]}, {("S", 2, 1): formula})
 
     def test_long_running_balance(self):
         rows = [["잔액"], [1]] + [[f"=A{n}+1"] for n in range(2, 2000)]

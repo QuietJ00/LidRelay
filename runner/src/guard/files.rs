@@ -93,8 +93,10 @@ pub(super) fn lock(path: &Path, busy: &str) -> Result<File, String> {
 fn private_file(file: &File, enforce_mode: bool) -> Result<(), String> {
     let meta = file.metadata().map_err(error)?;
     // SAFETY: getuid takes no arguments and cannot fail.
+    // A file to read may be replaced right after it was opened. A lock must stay in place.
     if !meta.is_file()
-        || meta.nlink() != 1
+        || meta.nlink() > 1
+        || (!enforce_mode && meta.nlink() == 0)
         || meta.uid() != unsafe { libc::getuid() }
         || (enforce_mode && meta.mode() & 0o077 != 0)
     {

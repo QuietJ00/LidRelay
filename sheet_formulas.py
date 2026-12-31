@@ -17,7 +17,8 @@ TOKEN = re.compile(r"""\s*(?:
 )""", re.X | re.I)
 REFERENCE = re.compile(r"(?<![A-Za-z0-9_])\$?[A-Za-z]{1,2}\$?[1-9]\d{0,3}(?![A-Za-z0-9_(])")
 FUNCTIONS = {"SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "MEDIAN", "ROUND", "ABS", "INT", "SQRT",
-             "IF", "IFERROR", "AND", "OR", "NOT", "SUMIF", "COUNTIF", "AVERAGEIF"}
+             "IF", "IFERROR", "AND", "OR", "NOT", "SUMIF", "COUNTIF", "AVERAGEIF",
+             "SUMIFS", "COUNTIFS", "AVERAGEIFS"}
 
 
 class CellError(Exception):
@@ -286,7 +287,22 @@ class Book:
                 return self.scalar(args[0], sheet)
             except CellError:
                 return self.scalar(args[1], sheet)
-        if name in ("SUMIF", "AVERAGEIF", "COUNTIF"):
+        if name in ("SUMIFS", "AVERAGEIFS", "COUNTIFS"):
+            tests = args if name == "COUNTIFS" else args[1:]
+            if len(tests) < 2 or len(tests) % 2:
+                raise ValueError(f"{name} 인수 개수")
+            picked = self.values(args[0], sheet)
+            kept = [True] * len(picked)
+            for area, condition in zip(tests[::2], tests[1::2]):
+                tested, wanted = self.values(area, sheet), self.scalar(condition, sheet)
+                if len(tested) != len(picked):
+                    raise ValueError(f"{name} 범위 크기가 다릅니다")
+                kept = [k and matches(t, wanted) for k, t in zip(kept, tested)]
+            if name == "COUNTIFS":
+                return sum(kept)
+            name = name[:-3]
+            values = [v for k, v in zip(kept, picked) if k and numeric(v)]
+        elif name in ("SUMIF", "AVERAGEIF", "COUNTIF"):
             tested = self.values(args[0], sheet)
             wanted = self.scalar(args[1], sheet)
             picked = self.values(args[2], sheet) if len(args) == 3 else tested

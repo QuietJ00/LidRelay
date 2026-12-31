@@ -120,7 +120,9 @@ pub(super) fn open_regular(path: &Path, single_link: bool) -> io::Result<File> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || (single_link && metadata.nlink() != 1) {
+    // Another job may replace a shared file right after it was opened. The opened copy is
+    // complete and has no link left. Only an additional link is unsafe.
+    if !metadata.is_file() || (single_link && metadata.nlink() > 1) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "파일 경로 오류",
@@ -173,4 +175,35 @@ pub(super) fn atomic_file(
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+#[test]
+fn a_shared_file_can_be_replaced_while_it_is_read() {
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("replaced-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("projects.json");
+    fs::write(&path, "{}").unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let wrong = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let next = dir.join("next");
+                fs::write(&next, "{}").unwrap();
+                fs::rename(&next, &path).unwrap();
+            }
+        });
+        let wrong = (0..20_000)
+            .filter(|_| !matches!(read_bytes(&path, 9, true), Ok(b) if b == b"{}"))
+            .count();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        wrong
+    });
+    fs::hard_link(&path, dir.join("second")).unwrap();
+    let linked = read_bytes(&path, 9, true);
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(wrong, 0);
+    assert!(linked.is_err(), "a second link stays refused");
 }

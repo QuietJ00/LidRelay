@@ -69,10 +69,10 @@ Choose a visual argument, not a default business theme. For narrative material o
     ][ix];
     format!(
         r##"{role} Use the user's language. Deliver the actual content. Respect lengths and exact slide counts. Do not invent sources. Preserve accepted work on revisions. Use plain text with no markup and no filenames except document.json.
-One object contains title, optional subtitle, theme (marine, ink, amber, forest or plum) and arrays for requested formats. Choose one palette for the audience and keep it consistent across related files. Use headings that summarize the result. Place evidence next to the argument and supply units and column labels for data.
+One object contains title, optional subtitle, theme (marine, ink, amber, forest or plum) and, directly beside title, the arrays for the requested formats. Choose one palette for the audience and keep it consistent across related files. Use headings that summarize the result. Place evidence next to the argument and supply units and column labels for data.
 pdf/docx/md/txt use sections:[{{"heading":"...","paragraphs":["..."],"bullets":["..."],"table":[["header"],["value"]]}}]. For a section with a visual include a concise caption giving its implication and source. Each section needs content; tables are rectangular and at most six columns.
 {deck}
-xlsx uses sheets:[{{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}}]. Use up to 30 columns. Prefer live formulas for totals, ratios and changes. Formulas may use cell references, ranges, other sheets ('Sheet name'!B2), + - * / ^ & %, comparisons and SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, MEDIAN, ROUND, ABS, INT, SQRT, IF, IFERROR, AND, OR, NOT, SUMIF, COUNTIF and AVERAGEIF. The runner calculates them and rejects circular references, division by zero and text in arithmetic. Write literal formula text with a leading apostrophe. Optional formats:{{"C":"0.0%"}} sets the number format per column: 0, 0.0, 0.00, #,##0, #,##0.0, #,##0.00, 0%, 0.0%, 0.00%, "₩"#,##0, "$"#,##0.00, yyyy-mm-dd or @. No external links.
+xlsx uses sheets:[{{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}}]. Use up to 30 columns. Prefer live formulas for totals, ratios and changes. Formulas may use cell references, ranges, other sheets ('Sheet name'!B2), + - * / ^ & %, comparisons and SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, MEDIAN, ROUND, ABS, INT, SQRT, IF, IFERROR, AND, OR, NOT, SUMIF, COUNTIF, AVERAGEIF, SUMIFS, COUNTIFS and AVERAGEIFS. SUMIF tests one condition only: when rows such as cancelled or duplicate entries are excluded, test their status as well with SUMIFS. The runner calculates them and rejects circular references, division by zero and text in arithmetic. Write literal formula text with a leading apostrophe. Optional formats:{{"C":"0.0%"}} sets the number format per column: 0, 0.0, 0.00, #,##0, #,##0.0, #,##0.00, 0%, 0.0%, 0.00%, "₩"#,##0, "$"#,##0.00, yyyy-mm-dd or @. No external links.
 For PDF/DOCX sections, PPTX slides and XLSX sheets supply an optional visual when useful and always include requested visuals. Use a verified image {{"kind":"image","id":"V1"}}, bar/line chart {{"kind":"bar","title":"...","labels":["A","B"],"values":[3,7]}}, flow {{"kind":"flow","title":"...","labels":["first","next"]}}, timing diagram {{"kind":"timing","title":"Cycles","labels":["load","use"],"rows":[["IF","EX"],["","IF"]]}}, paths with 2–4 nodes per row, or bit fields {{"kind":"fields","title":"Address","labels":["Tag","Set","Byte"],"widths":[22,6,4]}}. Use only supplied IDs, never paths. Use real values, units and short labels. Use specific, clear sentences even with visuals. If the editorial checks flag a weakness, address it on the actual slide, section or sheet when warranted. Keep supporting detail in notes. Do not rely on notes for key evidence.
 {format}"##
     )
@@ -180,11 +180,35 @@ pub(super) fn writes(answer: &Value) -> Result<Files> {
     if !value.is_object() {
         return Err("Expected a document object".into());
     }
+    let value = flat(value);
     validate_content(&value)?;
     Ok(BTreeMap::from([(
         "document.json".into(),
         value.to_string(),
     )]))
+}
+
+/// Some models put the content of a format below its name, as in {"xlsx":{"sheets":[]}}.
+fn flat(mut doc: Value) -> Value {
+    for format in FORMATS {
+        let Some(inner) = doc[format].as_object().cloned() else {
+            continue;
+        };
+        if inner.is_empty()
+            || !inner.iter().all(|(key, v)| {
+                matches!(key.as_str(), "sheets" | "sections" | "slides")
+                    && v.is_array()
+                    && doc[key].is_null()
+            })
+        {
+            continue;
+        }
+        remove(&mut doc, format);
+        for (key, v) in inner {
+            doc[key.as_str()] = v;
+        }
+    }
+    doc
 }
 
 fn validate_content(v: &Value) -> Result<()> {
@@ -355,11 +379,15 @@ fn slide_count(task: &str) -> Option<usize> {
 
 pub(super) fn verify(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     remove(s, "rendered");
+    remove(s, "calculated");
     remove(&mut s["info"], "artifacts");
     let result = render(base, job, s);
     crate::check(base, s)?;
     match result {
-        Ok((dir, raw_digest, artifacts, message)) => {
+        Ok((dir, raw_digest, artifacts, message, calculated)) => {
+            if !list(&calculated).is_empty() {
+                s["calculated"] = calculated;
+            }
             s["rendered"] = json!({"dir": folder_name(&dir)?, "digest": raw_digest});
             s["info"]["artifacts"] = json!(artifacts);
             s["info"]["verification"] = json!(message);
@@ -374,7 +402,7 @@ pub(super) fn verify(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     Ok(())
 }
 
-type Rendered = (PathBuf, String, BTreeMap<String, String>, String);
+type Rendered = (PathBuf, String, BTreeMap<String, String>, String, Value);
 fn render(base: &Path, job: &Path, s: &Value) -> Result<Rendered> {
     validate_options(s)?;
     let raw = s["files"]["document.json"]
@@ -444,7 +472,16 @@ fn render(base: &Path, job: &Path, s: &Value) -> Result<Rendered> {
         digest(raw.as_bytes()),
         artifacts,
         format!("passed: {detail}"),
+        calculated(&output.out),
     ))
+}
+
+/// The results of the formulas, as the renderer computed them.
+fn calculated(out: &str) -> Value {
+    out.lines()
+        .find_map(|line| line.strip_prefix("calculated "))
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default()
 }
 
 pub(super) fn render_folder(s: &Value) -> Result<String> {
@@ -591,6 +628,12 @@ mod tests {
             "보고서"
         );
         assert!(writes(&json!({"files":{"output.txt":"data"}})).is_err());
+        let named =
+            json!({"files":{"document.json":{"title":"표","xlsx":{"sheets":[{"name":"a"}]}}}});
+        let doc: Value = serde_json::from_str(&writes(&named).unwrap()["document.json"]).unwrap();
+        assert_eq!(doc, json!({"title":"표","sheets":[{"name":"a"}]}));
+        let own = json!({"title":"표","sheets":[],"xlsx":{"sheets":[1]}});
+        assert_eq!(flat(own.clone()), own, "never replace content");
         assert!(writes(&json!({"files":{"document.json":{"title":"invalid\u{0000}"}}})).is_err());
         assert_eq!(slide_count("PPT 총 12장으로 만들어줘"), Some(12));
         assert_eq!(slide_count("Make a 3-slide presentation"), Some(3));
