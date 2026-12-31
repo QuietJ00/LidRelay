@@ -30,6 +30,19 @@
    <UniformGrid x:Name="Manage" DockPanel.Dock="Bottom" Rows="1" Margin="0,8,0,10"><Button x:Name="Actions" Content="대화 관리" Click="Menu" HorizontalAlignment="Stretch" Margin="0,0,4,0"/><Button x:Name="Delete" Content="휴지통으로" Click="Remove" Margin="4,0,0,0" HorizontalAlignment="Stretch"/></UniformGrid>
    <Grid>
     <ListBox x:Name="History" AutomationProperties.Name="대화 기록" SelectionChanged="SelectChat" ScrollViewer.HorizontalScrollBarVisibility="Disabled" BorderThickness="0" Background="Transparent">
+     <ListBox.ItemContainerStyle>
+      <Style TargetType="ListBoxItem">
+       <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+        <Border Name="Row" Background="Transparent" CornerRadius="7" Padding="10,6" Margin="0,1"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#18888888"/></Trigger>
+         <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#32888888"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+         <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{Binding Foreground,RelativeSource={RelativeSource TemplatedParent}}"/><Setter TargetName="Row" Property="BorderThickness" Value="1"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Setter.Value></Setter>
+      </Style>
+     </ListBox.ItemContainerStyle>
      <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" ToolTip="{Binding Project}" TextTrimming="CharacterEllipsis" Margin="0,5"/></DataTemplate></ListBox.ItemTemplate>
     </ListBox>
     <TextBlock Text="표시할 대화가 없습니다" HorizontalAlignment="Center" Margin="0,20" Opacity=".6" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding HasItems,ElementName=History}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
@@ -60,10 +73,18 @@
   <StackPanel Grid.Row="2">
    <TextBlock x:Name="Info" TextWrapping="Wrap" FontSize="12" Opacity=".75" Margin="2,6,0,0"/>
    <ProgressBar Height="3" x:Name="Busy" Visibility="Hidden" Margin="0,5"/>
-   <Border x:Name="Composer" CornerRadius="14" Padding="10" BorderBrush="#55888888" BorderThickness="1" Background="#0B888888">
+   <Border x:Name="Composer" CornerRadius="14" Padding="10" BorderThickness="1" Background="#0B888888">
+    <Border.Style><Style TargetType="Border">
+     <Setter Property="BorderBrush" Value="#55888888"/>
+     <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{Binding Foreground,ElementName=Brand}"/></Trigger></Style.Triggers>
+    </Style></Border.Style>
     <StackPanel>
      <Grid>
-      <TextBox x:Name="Input" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160" Padding="6" Background="Transparent" BorderThickness="0" VerticalScrollBarVisibility="Auto" FontSize="15" AutomationProperties.Name="메시지" PreviewKeyDown="KeyPressed"/>
+      <TextBox x:Name="Input" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160" Padding="6" Background="Transparent" BorderThickness="0" VerticalScrollBarVisibility="Auto" FontSize="15" AutomationProperties.Name="메시지" PreviewKeyDown="KeyPressed">
+       <TextBox.Template><ControlTemplate TargetType="TextBox">
+        <Border Background="Transparent" Padding="{TemplateBinding Padding}"><ScrollViewer x:Name="PART_ContentHost" VerticalScrollBarVisibility="Auto"/></Border>
+       </ControlTemplate></TextBox.Template>
+      </TextBox>
       <TextBlock x:Name="PromptHint" Style="{StaticResource Hint}" DataContext="{Binding ElementName=Input}" Margin="8,6" Text="메시지를 입력하세요" FontSize="15"/>
      </Grid>
      <DockPanel Margin="0,6,0,0">

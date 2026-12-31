@@ -19,12 +19,12 @@ public static class Program
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(window.Dispatcher));
         T Get<T>(string id) where T : FrameworkElement => (T)window.FindName(id) ?? throw new Exception(id);
         void Click(string id) => Get<Button>(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        void Capture(string name)
+        void Capture(string name, Window dialog = null)
         {
             window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             window.UpdateLayout();
             var ids = new List<string> { "History", "Search", "Prefs", "Refresh", "NewChat" };
-            if (name == "start" || name == "compact") ids.AddRange(["Welcome", "SetupRows"]);
+            if (Get<StackPanel>("SetupRows").IsVisible) ids.AddRange(["Welcome", "SetupRows"]);
             else ids.AddRange(["Send", "Input", "Attach", "Actions", "Delete"]);
             foreach (var id in ids)
             {
@@ -32,11 +32,12 @@ public static class Program
                 var pt = item.TranslatePoint(new Point(), window);
                 if (!item.IsVisible || item.ActualHeight < 15 || pt.X < 0 || pt.Y < 0 || pt.X + item.ActualWidth > window.ActualWidth + 1 || pt.Y + item.ActualHeight > window.ActualHeight + 1) throw new Exception("Clipping: " + id);
             }
-            var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var target = dialog ?? window;
+            var image = new RenderTargetBitmap((int)target.ActualWidth, (int)target.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             var baseLayer = new DrawingVisual();
             using (var ctx = baseLayer.RenderOpen()) ctx.DrawRectangle(SystemColors.WindowBrush, null, new Rect(0, 0, window.ActualWidth, window.ActualHeight));
             image.Render(baseLayer);
-            image.Render(window);
+            image.Render(target);
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
             using var stream = File.Create(name + ".png"); encoder.Save(stream);
         }
@@ -45,6 +46,16 @@ public static class Program
             throw new Exception("Disconnected controls");
         window.Width = 948; window.Height = 580; Click("Refresh"); Capture("compact");
         if (Get<TextBlock>("ScanStatus").Text.Length == 0) throw new Exception("No scan status");
+        window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => {
+            var settings = window.OwnedWindows.Cast<Window>().Single();
+            Capture("settings",settings);
+            settings.Close();
+        }));
+        Click("Prefs");
+#pragma warning disable WPF0001
+        app.ThemeMode = ThemeMode.Dark;
+#pragma warning restore WPF0001
+        Capture("dark");
         var history = Get<ListBox>("History"); if (history.Items.Count != 1) throw new Exception("Initial list " + history.Items.Count);
         history.SelectedIndex = 0;
         if (!Get<Button>("Delete").IsEnabled) throw new Exception("Conversation not selected");
@@ -74,6 +85,13 @@ public static class Program
         if(input.Text!="" || !Directory.GetFiles(folder,"*.json").Any(f=>System.Text.Json.JsonSerializer.Deserialize<Chat>(File.ReadAllText(f))?.Turns.Last().Answer=="초안"))
             throw new Exception("UI to CLI round-trip failed");
         Capture("sent");
+        File.Copy(Path.Combine(mock,"Tests.exe"), Path.Combine(mock,"claude.exe"),true);
+        Click("Refresh");
+        Get<ComboBox>("Mode").SelectedIndex = 1;
+        Click("Refresh");
+        if(Get<ComboBox>("Mode").SelectedIndex != 1 || Get<ComboBox>("Author").SelectedIndex == Get<ComboBox>("Editor").SelectedIndex)
+            throw new Exception("Provider refresh reset collaboration");
+        Capture("team");
         window.Close(); app.Shutdown(); Console.WriteLine("PASS Windows WPF interactions");
     }
 }

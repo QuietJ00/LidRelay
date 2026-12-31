@@ -68,7 +68,7 @@ public partial class Main
                 SetupRows.Children.Add(new Border { CornerRadius = new(10), Background = new SolidColorBrush(Color.FromArgb(20,128,128,128)), Padding = new(18,10,14,10), Margin = new(0,3,0,3), Child = line });
             }
         }
-        ScanStatus.Text = sender == Refresh ? $"검색 완료  ·  도구 {found.Count}개 발견  ·  {DateTime.Now:HH:mm:ss}" : "";
+        ScanStatus.Text = !ready && sender == Refresh ? $"검색 완료  ·  도구 {found.Count}개 발견  ·  {DateTime.Now:HH:mm:ss}" : "";
         Send.IsEnabled = !current.Trashed && ready;
         UpdateSurface();
     }

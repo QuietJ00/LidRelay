@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace Desktop;
 
@@ -92,8 +93,14 @@ public partial class Main : Window
         UpdateSurface();
         for (int index = 0; index < current.Turns.Count; index++)
         {
-            var t = current.Turns[index]; Messages.Children.Add(new TextBlock { Text = t.Question, TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new(4, 12, 4, 16) });
-            Messages.Children.Add(new TextBlock { Text = t.Source, Opacity = .72, Margin = new(4, 0, 0, 6) });
+            var t = current.Turns[index];
+            Messages.Children.Add(new Border {
+                Background = new SolidColorBrush(Color.FromArgb(30,128,128,128)),
+                CornerRadius = new(14), Padding = new(16,11,16,11), Margin = new(52,8,0,20),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Child = new TextBlock { Text = t.Question, FontSize = 15, TextWrapping = TextWrapping.Wrap }
+            });
+            Messages.Children.Add(new TextBlock { Text = t.Source, FontWeight = FontWeights.SemiBold, Margin = new(4,0,0,6) });
             Messages.Children.Add(Answer(t.Answer));
             var row = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 26) };
             var copy = new Button { Content = "답변 복사" }; copy.Click += (_, _) => { try { Clipboard.SetText(t.Answer); copy.Content = "복사됨"; } catch (Exception ex) { Warn(ex.Message); } };
