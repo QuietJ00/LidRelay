@@ -64,13 +64,13 @@ pub(super) fn besides_program(text: &str) -> Result<Value> {
     // "a parser that converts to JSON"
     static BEFORE: LazyLock<regex::Regex> = LazyLock::new(|| {
         re(
-            r"(?i)\b(?:parser|reader|writer|function|method|class|module|feature|button|endpoint|script|command|option|program|support)\s+(?:that|which|to|for)\b([^,!?;\n]{0,80})\z",
+            r"(?i)(?:\b(?:write|create|add|make|implement)\s+an?\s+(?:\w+\s+){0,2}(?:parser|reader|writer|function|method|class|module|feature|button|endpoint|script|command|option|program)\s+(?:that|which|to)|\badd\s+support\s+for)\b([^,!?;\n]{0,80})\z",
         )
     });
     // Another step or another result starts here, so the words after it say nothing about this file.
     static STEP: LazyLock<regex::Regex> = LazyLock::new(|| {
         re(
-            r"(?i)하고|해서|하여|한\s*(?:뒤|다음|후)|어서|만들|[해어]\s*(?:줘|주)|\.\s|\A\s*(?:파일|문서|보고서|발표\s*자료)?\s*(?:와|과|랑|이랑|및)\s|\b(?:and|then|also|plus|with|using)\b",
+            r"(?i)하고|해서|하여|(?:^|\s|한)(?:뒤|다음|후)\s|면서|어서|만들|[해어]\s*(?:줘|주)|\.\s|\A\s*(?:파일|문서|보고서|발표\s*자료)?\s*(?:와|과|랑|이랑|및)\s|\b(?:and|then|also|plus|with|using)\b",
         )
     });
     static NEXT: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -99,8 +99,9 @@ pub(super) fn besides_program(text: &str) -> Result<Value> {
         };
         // "CSV와 JSON으로 저장하는 기능": the last format of a list decides for all of them.
         let mut last = hit.end;
-        while let Some(joined) = NEXT.find(&text[last..]) {
-            last += joined.end();
+        // The limit keeps a pasted list fast.
+        for _ in 0..10 {
+            last += NEXT.find(&text[last..]).map_or(0, |joined| joined.end());
         }
         let mut from = hit.start.saturating_sub(300);
         while !text.is_char_boundary(from) {
