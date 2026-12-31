@@ -1,4 +1,5 @@
 """Regressions for generated documents. Run with doc-runtime Python on a Mac. No network."""
+import datetime
 import importlib.util
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ from zipfile import ZipFile
 
 from docx import Document
 from docx.oxml.ns import qn
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from PIL import Image
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
@@ -97,6 +98,33 @@ class Documents(unittest.TestCase):
         done = self.sheet([["가", "합"], [1, "'=SUM(A2:A2)"], [2, "'=== 메모"]])
         rows = json.loads(done.stdout.split("calculated ", 1)[1].splitlines()[0])
         self.assertEqual(rows, [{"cell": "표!B2", "formula": "=SUM(A2:A2)", "shown_as_text": True}])
+
+    def test_a_workbook_without_results_gets_them(self):
+        path = self.dir / "made.xlsx"
+
+        def make(*rows):
+            book = Workbook()
+            for row in rows:
+                book.active.append(row)
+            book.save(path)
+            return path.read_bytes()
+
+        make(["값", 20, 22], ["합", "=SUM(B1:C1)", '=IF(B2>40,"예","아니오")'])
+        done = self.script("sheet_formulas.py", path)
+        self.assertEqual((done.returncode, done.stdout), (0, "2\n"), done.stderr)
+        self.assertEqual([c.value for c in load_workbook(path, data_only=True).active[2]], ["합", 42, "예"])
+        self.assertEqual(load_workbook(path).active["B2"].value, "=SUM(B1:C1)")
+        kept = path.read_bytes()
+        # Finished, faulty and unknown formulas, and dates, leave the file as it is.
+        self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0)
+        self.assertEqual(path.read_bytes(), kept)
+        for cell in ("=1/A2", "=A1+B1/A2", "=VLOOKUP(1,A1:B1,2)"):
+            before = make([1, 2], [0, cell])
+            self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0, cell)
+            self.assertEqual(path.read_bytes(), before)
+        before = make([datetime.date(2026, 1, 2), "=A1+1"])
+        self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0)
+        self.assertEqual(path.read_bytes(), before)
 
     def test_formulas_are_calculated_and_stored(self):
         self.sheet([["품목", "수량", "단가", "금액", "비율"],

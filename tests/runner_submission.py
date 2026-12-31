@@ -232,6 +232,9 @@ elif mode=='parallel':
     text=json.loads(sys.stdin.readline())['message']['content']
     assert '구역 1 합계는 10' in text and '구역 2 합계는 20' in text and 'not_done' in text and '"split":{"mode"' not in text
     action={'tool':'finish','summary':'구역 1은 10, 구역 2는 20입니다. 구역 3은 확인하지 못했습니다.','files':[]}
+elif mode=='solo-book':
+    action={'tool':'finish','summary':'합계는 42입니다.','files':['sales.xlsx']} if prior else {
+        'tool':'shell','command':(root/'deck-command').read_text(),'summary':'엑셀 작성'}
 elif mode=='slides' and not prior:
     action={'tool':'shell','command':(root/'deck-command').read_text(),'summary':'슬라이드 작성'}
 elif mode=='slides' and len(prior)==1:
@@ -270,6 +273,7 @@ if mode in ('solo-sheet','solo-right','solo-text'):
     # The start of the turn holds the prompt. The replies are those of a real model.
     n=len(prior)
     if n==2 and mode=='solo-sheet': assert 'not one complete JSON object' in asked,asked[-600:]
+    if n==(3 if mode=='solo-sheet' else 2): assert '"current_reply":"취소한 A2와 중복된 A3를 뺐습니다."' in asked.replace('": "','":"'),asked[-900:]
     if n==3 and mode=='solo-sheet': assert '"value":"3900"' in asked.replace(' ','') and 'Work out the expected results' in asked,asked[-900:]
     for event in json.loads((root/'events').read_text()):
         if event.get('method')=='item/completed':event['params']['item']['text']=json.loads((root/'replies').read_text())[n]
@@ -299,6 +303,14 @@ def deck_command():
     text=base64.b64encode(packed.getvalue()).decode()
     return f'printf %s {text} | base64 -D | tar xJf - && zip -qr deck.pptx "[Content_Types].xml" _rels docProps ppt && ls -l deck.pptx'
 
+def book_command():
+    """A job command that writes a real workbook. Its formulas have no stored results, as openpyxl leaves them."""
+    from openpyxl import Workbook
+    book,saved=Workbook(),io.BytesIO()
+    for row in (['항목','값'],['가',20],['나',22],['합계','=SUM(B2:B3)']): book.active.append(row)
+    book.save(saved)
+    return f'printf %s {base64.b64encode(saved.getvalue()).decode()} | base64 -D > sales.xlsx && ls -l sales.xlsx'
+
 def sheet_replies(right=False,text=False):
     '''A missing brace below a format name, then a blank row and sums that count excluded rows, then the correction.'''
     orders=[['구분','주문 ID','지역','금액(천원)','상태'],['주문','A1','북부',1200,'정상'],['주문','A2','남부',2100,'취소'],['주문','A3','북부',1350,'정상'],
@@ -306,13 +318,13 @@ def sheet_replies(right=False,text=False):
     def answer(formula,nested=False):
         sheets=[{'name':'주문 및 집계','rows':orders+[['매출',x,formula.format(row=9+n)] for n,x in enumerate(('북부','남부','서부'))]}]
         doc={'title':'지역별 매출 집계','theme':'marine',**({'xlsx':{'sheets':sheets}} if nested else {'sheets':sheets})}
-        return json.dumps({'summary':'매출 집계','decisions':[],'remaining':[],'checks':[],'files':{'document.json':doc}},ensure_ascii=False)
+        return json.dumps({'summary':'취소한 A2와 중복된 A3를 뺐습니다.','decisions':[],'remaining':[],'checks':[],'files':{'document.json':doc}},ensure_ascii=False)
     wrong,good='=SUMIF(C2:C7,B{row},D2:D7)','=SUMIFS(D2:D7,C2:C7,B{row},E2:E7,"정상")'
     start=json.dumps({'tool':'handoff','target':'document','formats':['xlsx'],'summary':'엑셀 작성'},ensure_ascii=False)
     # A needless apostrophe turns every formula into text.
     if text: return [start,answer("'"+good),answer(good)]
     # The check of the values finds nothing to change.
-    if right: return [start,answer(good),json.dumps({'summary':'값을 확인했습니다.','decisions':[],'remaining':[],'checks':[],'files':{}},ensure_ascii=False)]
+    if right: return [start,answer(good),json.dumps({'summary':'취소한 A2와 중복된 A3를 뺐습니다.','decisions':[],'remaining':[],'checks':[],'files':{}},ensure_ascii=False)]
     return [start,
             answer(wrong,True)[:-1],answer(wrong,True),answer(good)]
 
@@ -329,7 +341,7 @@ def test(home,edition,scenario):
     python=base/'doc-runtime/bin/python'
     python.parent.mkdir(parents=True)
     shutil.copyfile(Path(sys.prefix)/"pyvenv.cfg", python.parent.parent/"pyvenv.cfg")
-    if scenario in ('slides','slides-single','solo-sheet','solo-right','solo-text'):
+    if scenario in ('slides','slides-single','solo-sheet','solo-right','solo-text','solo-book'):
         # The preview runs in a sandbox that cannot follow links into another environment.
         for name in ('python','python3'):
             python.with_name(name).symlink_to(os.path.realpath(sys.executable))
@@ -341,6 +353,8 @@ def test(home,edition,scenario):
     (home/'scenario').write_text(scenario)
     if scenario in ('slides','slides-single'):
         (home/'deck-command').write_text(deck_command())
+    if scenario=='solo-book':
+        (home/'deck-command').write_text(book_command())
     for name in ['agy','codex','claude']:
         fake=bin_dir/name
         fake.write_text('#!'+sys.executable+'\n'+FAKE)
@@ -371,7 +385,7 @@ def test(home,edition,scenario):
     def menu(route,**fields):
         return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-code':('CODEX','gpt-test','codex'),'solo-late':('CODEX','gpt-test','codex'),'solo-login':('CODEX','gpt-test','codex'),'solo-sheet':('CODEX','gpt-test','codex'),'solo-right':('CODEX','gpt-test','codex'),'solo-text':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
-          'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
+          'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-book':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
     task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘',
         'slides':'합계를 PPT 1장으로 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
@@ -403,6 +417,8 @@ def test(home,edition,scenario):
         if scenario in ('solo-sheet','solo-right','solo-text'):
             req['text']='주문: A1 북부 1200 정상, A2 남부 2100 취소, A3 북부 1350 정상, A4 서부 880 정상, A3 북부 1350 정상(중복 입력), A5 남부 1750 정상. 취소와 중복을 뺀 지역별 매출을 수식이 살아 있는 엑셀 sales.xlsx로 만들어줘.'
             (home/'replies').write_text(json.dumps(sheet_replies(scenario=='solo-right',scenario=='solo-text')))
+        if scenario=='solo-book':
+            req['text']='합계를 수식이 살아 있는 엑셀 sales.xlsx 파일로 저장해줘'
         (home/'events').write_text(json.dumps(stream))
         catalog=menu('models',solo=True)
         if scenario=='solo-gemini':
@@ -449,7 +465,16 @@ def test(home,edition,scenario):
         assert (home/'starts').read_text().split()==['start'],diagnostic()
         print('PASS',edition,scenario,flush=True)
         return
+    if scenario=='solo-book':
+        from openpyxl import load_workbook
+        files=list(result_root.rglob('sales.xlsx'))
+        assert len(files)==1,(files,diagnostic())
+        stored,live=(load_workbook(files[0],data_only=v).active['B4'].value for v in (True,False))
+        assert (stored,live)==(42,'=SUM(B2:B3)'),(stored,live)
+        print('PASS',edition,scenario,flush=True)
+        return
     if scenario in ('solo-sheet','solo-right','solo-text'):
+        assert info['final_answer']=='취소한 A2와 중복된 A3를 뺐습니다.',info['final_answer']
         from openpyxl import load_workbook
         assert info['status']=='review_required' and not info.get('independent_review'),diagnostic()
         assert (home/'requests').read_text().split()==['codex']*(4 if scenario=='solo-sheet' else 3),(diagnostic(),info['stages'])
@@ -580,5 +605,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in sys.argv[2:] or ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text','solo-book','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

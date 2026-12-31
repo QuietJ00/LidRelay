@@ -38,7 +38,7 @@ pub(super) fn prompt(s: &Value, ix: usize, data: &mut Value, format: &str) -> St
             s["slide_runs"].clone()
         };
         let format = if ix < 2 {
-            r#"Return JSON only {"summary":"brief","decisions":[],"remaining":[],"checks":[],"files":{"document.json":{"edits":{"ID":"replacement text"}}}}. Supply the complete cumulative map of changed runs only, or files:{} if unchanged."#
+            r#"Return JSON only {"summary":"reply to the user","decisions":[],"remaining":[],"checks":[],"files":{"document.json":{"edits":{"ID":"replacement text"}}}}. Supply the complete cumulative map of changed runs only, or files:{} if unchanged."#
         } else {
             format
         };
@@ -51,7 +51,7 @@ pub(super) fn prompt(s: &Value, ix: usize, data: &mut Value, format: &str) -> St
         }
     }
     let format = if ix < 2 {
-        r#"Return JSON only {"summary":"brief","decisions":[],"remaining":[],"checks":[],"files":{"document.json":{"title":"..."}}}. Replace the title example with the complete document object. Return files:{} if no further changes are needed."#
+        r#"Return JSON only {"summary":"reply to the user","decisions":[],"remaining":[],"checks":[],"files":{"document.json":{"title":"..."}}}. Replace the title example with the complete document object. Return files:{} if no further changes are needed. The user reads summary beside the file. Say there what was made, and answer everything that the request asks to be told, such as key results, reasons or excluded items, even if the file has it too. Keep the rest short."#
     } else {
         format
     };

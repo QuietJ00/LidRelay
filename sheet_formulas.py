@@ -467,3 +467,44 @@ def store(path, order, values):
         os.unlink(staged)
         raise ValueError("Formula results could not be stored")
     os.replace(staged, path)
+
+
+def fill(path):
+    """Store the results in a finished workbook that has none, as a library that only writes formulas leaves it.
+
+    Programs that show a file without calculating would present empty cells. Returns the
+    number of results. Anything outside the supported formulas raises and changes nothing.
+    """
+    import mimetypes
+    mimetypes.knownfiles = []  # openpyxl reads these system files, which the sandbox denies.
+    from openpyxl import load_workbook
+    book, stored = load_workbook(path), load_workbook(path, data_only=True)
+    if book.chartsheets:
+        raise ValueError("chart sheet")
+    sheets, formulas, size = {}, {}, 0
+    for sheet in book.worksheets:
+        size += sheet.max_row * sheet.max_column
+        if size > 300_000:
+            raise ValueError("too large")
+        rows = sheets[sheet.title] = []
+        for cells in sheet.iter_rows():
+            rows.append([cell.value for cell in cells])
+            for cell in cells:
+                if cell.data_type == "f" and isinstance(cell.value, str):
+                    if stored[sheet.title][cell.coordinate].value is not None:
+                        raise ValueError("already calculated")
+                    formulas[sheet.title, cell.row, cell.column] = cell.value
+                elif cell.data_type == "e" or not isinstance(cell.value, (str, int, float, type(None))):
+                    raise ValueError("unsupported value")
+    results = calculate(sheets, formulas)
+    if results:
+        store(path, book.sheetnames, results)
+    return len(results)
+
+
+if __name__ == "__main__":
+    import sys
+    try:
+        print(fill(sys.argv[1]))
+    except Exception as error:
+        sys.exit(str(error)[:300])

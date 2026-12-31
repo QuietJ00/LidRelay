@@ -877,6 +877,34 @@ pub(crate) struct OfficePreview {
 
 /// Pictures of a finished Office file for the reviewer. Slides are drawn without network or
 /// host access, because a model wrote the program that made them.
+/// A workbook made by a command often has formulas without results. Programs that only show
+/// a file would present empty cells, so the results are stored. None leaves the file as it is.
+pub(crate) fn workbook_results(
+    base: &Path,
+    job: &Path,
+    s: &Value,
+    bytes: &[u8],
+) -> Option<Vec<u8>> {
+    const SCRIPT: &str = include_str!("../../../sheet_formulas.py");
+    let dir = temp_dir(job, "sheet").ok()?;
+    let result = (|| {
+        let path = dir.join("document.xlsx");
+        write_new(&path, bytes)?;
+        write_new(&dir.join("fill.py"), SCRIPT.as_bytes())?;
+        let (exe, roots) = verify::python_roots(base)?;
+        let roots: Vec<_> = roots.iter().map(PathBuf::as_path).collect();
+        let args = ["-I", "-B", "fill.py", "document.xlsx"].map(Into::into);
+        let cmd = process::sandbox(&dir, &roots, &exe, &args)?;
+        let out = process::capture(cmd, &dir, "fill", 20, || crate::check(base, s))?;
+        if out.code != Some(0) || out.out.trim() == "0" {
+            return Err("No results to store".to_string());
+        }
+        read_file(&path, 32 * 1024 * 1024)
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    result.ok()
+}
+
 pub(crate) fn office_images(
     base: &Path,
     job: &Path,

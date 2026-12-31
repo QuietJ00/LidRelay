@@ -127,6 +127,9 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         if s["turn_text"].is_string() {
             data["latest_request"] = s["turn_text"].clone();
         }
+        if ix == 1 && s["current_reply"].is_string() {
+            data["current_reply"] = s["current_reply"].clone();
+        }
         if ix == 1 && !list(&s["declined"]).is_empty() {
             data["declined_by_user"] = s["declined"].clone();
         }
@@ -701,6 +704,7 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
     if lean::active(s) && ix == 1 {
         s["author_answer"] = json!(clean_note(str_at(&a["summary"]), 46_000));
         s["question"] = json!(clean_note(str_at(&a["question"]), 1_000));
+        remove(s, "current_reply");
     }
     s["files"] = json!(candidate);
     s["original"] = json!(original);
