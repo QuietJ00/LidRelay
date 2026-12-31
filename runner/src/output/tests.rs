@@ -889,3 +889,32 @@ fn answer_limit_marks_only_real_truncation() {
     assert!(over.ends_with("앞부분만 포함됩니다.]"));
     assert!(summary(&over).unwrap() == over);
 }
+
+#[test]
+fn completion_requires_actual_delivery() {
+    for turn in [
+        "apk 빌드 진행해줘",
+        "Create two separate PDF files",
+        "PDF로 만들어줘",
+        "Build the APK",
+    ] {
+        let mut s = json!({"turn_text":turn,"approved":true,"info":{"final_action":"accept"}});
+        let mut changes = Files::new();
+        changes.insert("app-debug.apk".into(), b"not an apk".to_vec());
+        delivery_gate(&mut s, "done", &changes, &Files::new());
+        assert_eq!(s["info"]["status"], "tests_failed", "{turn}");
+        assert_eq!(s["approved"], false);
+    }
+    for turn in [
+        "APK 빌드 실패 이유 설명",
+        "How do I build an APK?",
+        "What is a PDF?",
+    ] {
+        let mut s = json!({"turn_text":turn,"info":{"status":"agent_done"}});
+        delivery_gate(&mut s, "Explanation", &Files::new(), &Files::new());
+        assert_eq!(s["info"]["status"], "agent_done");
+    }
+    let mut s = json!({"turn_text":"test","info":{"verification":"failed: tests"}});
+    delivery_gate(&mut s, "done", &Files::new(), &Files::new());
+    assert_eq!(s["info"]["final_action"], "needs_user");
+}

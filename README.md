@@ -5,6 +5,8 @@
 
 ## English
 
+**17.5 · Android builds** — Ask for a debug APK in an Android code task. With Homebrew Gradle 8 and OpenJDK 17, the runner supports an app module targeting compile SDK 35 or 36. Approve once to install missing Google packages and resume the build. Only the fixed build toolchain is prepared online. Project scripts run offline with a fresh cache, so extra dependencies may prevent a build. The runner checks the APK signature before delivery. This does not test the app on a device. Completion checks also cover requested file formats, names, counts and failed verification.
+
 **17.4 · Developer tools** — Both installation paths reuse cached Homebrew bottles (up to 2 GiB retained). Official checksums and GitHub attestations are checked again. Up to three packages are verified concurrently. Installation stays sequential. Local fingerprints detect changes since the first check, including changes by other installers. A network connection is still required.
 
 **17.3 · Live task network** — See which AI is working and how the agents exchange messages. Enlarge the network, place it above or behind the conversation, or hide it. It disappears when execution stops.
@@ -102,6 +104,8 @@ The interface is available in Korean and English. The [English guide](docs/engli
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**17.5 · Android 빌드** — Android 코드 작업에서 디버그 APK를 요청하세요. Homebrew Gradle 8과 OpenJDK 17이 필요하며 app 모듈의 compile SDK 35·36을 지원합니다. Google 패키지가 없으면 한 번 승인해 설치부터 빌드까지 진행합니다. 정해진 빌드 도구를 온라인으로 준비한 뒤 프로젝트는 별도 캐시로 오프라인에서 빌드하므로 추가 의존성이 있으면 실패할 수 있습니다. 전달 전 APK 서명을 확인하며 기기 실행은 별도입니다. 완료 판정에 요청한 파일 형식·이름·수량과 검증 실패 여부도 반영합니다.
 
 **17.4 · 개발 도구** — 설정과 승인 후 설치 모두 Homebrew 파일을 최대 2GiB까지 재사용합니다. 공식 체크섬과 GitHub 빌드 증명은 매번 확인합니다. 최대 세 패키지를 동시에 검증하고 설치는 순서대로 진행합니다. 설치 파일은 처음 기록한 상태와 비교하므로 다른 설치 도구가 변경한 경우에도 중단될 수 있습니다. 인터넷 연결이 필요합니다.
 

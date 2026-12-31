@@ -227,6 +227,14 @@ extension View {
                                        files: 0, listing: listing, retry: {}, cancel: {}, send: { _ in })
             _ = render("compare-pick-\(name)", picker, width: 460, height: 360, keys: [])
         }
+        for mode in ["install", "compat", "build"] {
+            let raw = try! JSONSerialization.data(withJSONObject: ["tool":"android","mode":mode,"sdk":mode == "compat" ? 36 : 35,"buildTools":mode == "compat" ? "36.0.0" : "34.0.0"])
+            let desc = String(decoding:raw,as:UTF8.self)
+            let summary = RequestSummary(desc)
+            precondition(summary.onceOnly && !summary.canAuto && summary.isInstall == (mode == "install"))
+            let card = PermissionCard(id:"r",request:PendingRequest(description:desc,nonce:"n"),completed:{})
+            _ = render("android-" + mode,card.frame(width:340),width:340,height:460,keys:["deny","allow"])
+        }
         // One approval covers the commands of a job, so the card shows the whole first command.
         let command = "python - <<'PY'\nfrom demo import evaluate\nprint('RMSE before and after with a long line that wraps', evaluate())\nPY\npython -m unittest -v"
         let raw = try! JSONSerialization.data(withJSONObject: ["tool": "shell", "command": command, "seconds": 120, "summary": long])

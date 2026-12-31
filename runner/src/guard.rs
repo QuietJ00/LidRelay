@@ -11,6 +11,7 @@ macro_rules! rx {
     }};
 }
 
+pub(crate) mod android;
 mod external;
 mod files;
 mod install;
@@ -306,7 +307,7 @@ fn decision(
         let (mut state, _) = snapshot(&job)?.ok_or("체크포인트를 찾지 못했습니다.")?;
         let pending = state["pending"].clone();
         approved = pending["action"].clone();
-        is_install = approved["tool"] == "homebrew";
+        is_install = approved["tool"] == "homebrew" || approved["tool"] == "android";
         // A code job with one owner can finish without the declined request.
         let owned = state["kind"] == "run" && state["flow"] == 2 && !is_install;
         continues = owned && answer == "deny";
@@ -429,12 +430,16 @@ fn decision(
             if let Some((mut state, _)) = snapshot(&job)? {
                 if state["authorized"] == approved && state["info"]["status"] == "queued" {
                     install::clear_grant(&mut state);
-                    install::request(
-                        &mut state,
-                        approved["packages"].clone(),
-                        "설치 확인 실패 · 실행기를 시작할 수 없습니다.",
-                        approved["upgrades"].clone(),
-                    )?;
+                    if approved["tool"] == "android" {
+                        android::ask(&mut state, &approved)?;
+                    } else {
+                        install::request(
+                            &mut state,
+                            approved["packages"].clone(),
+                            "설치 확인 실패 · 실행기를 시작할 수 없습니다.",
+                            approved["upgrades"].clone(),
+                        )?;
+                    }
                     checkpoint(&job, &mut state)?;
                 }
             }

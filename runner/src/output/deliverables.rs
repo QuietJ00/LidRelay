@@ -14,7 +14,7 @@ static MENTION: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 static BEFORE: LazyLock<regex::Regex> = LazyLock::new(|| {
     re(
-        r#"(?i)(?:\b(?:save|export|convert|render|write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)\s+(?:an?\s+)?|\b(?:save|write|export|create|generate|produce|deliver|return|make|give)\s+(?:me\s+)?(?:an?\s+)?(?:(?:exactly\s+)?[0-9]+\s+(?:separate\s+)?)?|(?:파일명|filename|결과물|output)\s*[:：]\s*[^\n,]{0,180})["'`]*\z"#,
+        r#"(?i)(?:\b(?:save|export|convert|render|write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)\s+(?:an?\s+)?|\b(?:save|write|export|create|generate|produce|deliver|return|make|give)\s+(?:me\s+)?(?:an?\s+)?(?:(?:exactly\s+)?(?:[0-9]+|two)\s+(?:separate\s+)?)?|(?:파일명|filename|결과물|output)\s*[:：]\s*[^\n,]{0,180})["'`]*\z"#,
     )
 });
 static AFTER: LazyLock<regex::Regex> = LazyLock::new(|| {

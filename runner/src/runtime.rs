@@ -111,6 +111,11 @@ fn failure(s: &mut Value, msg: &str) {
     let uncertain = s["inflight"].is_object() || !s["active_command"].is_null();
     let authorized = !s["authorized"].is_null();
     let stopped = msg == "작업 중지";
+    if s["pipeline_publication"].is_object() || s["output_commit"].is_object() {
+        s["approved"] = json!(false);
+        s["info"]["approved"] = json!(false);
+        s["info"]["final_action"] = json!("needs_user");
+    }
     let i = &mut s["info"];
     i.as_object_mut().unwrap().remove("wake_at");
     if let Some(rows) = i["stages"].as_array_mut() {
@@ -588,6 +593,11 @@ fn start(base: &Path, args: &[String]) -> Result<(), String> {
     let _cli = (!publishing)
         .then(|| settings::guard_cli_updates(base))
         .transpose()?;
+    if stale && s["authorized"]["tool"] == "android" {
+        for field in ["authorized", "authorized_digest", "install_grant"] {
+            s.as_object_mut().unwrap().remove(field);
+        }
+    }
     if stale
         && s["authorized"]["tool"] == "homebrew"
         && s["inflight"].is_null()

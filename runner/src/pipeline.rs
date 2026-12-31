@@ -84,6 +84,20 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
     validate_files(&file_map(&s["files"])?)?;
     validate_files(&file_map(&s["original"])?)?;
     document::validate_options(s)?;
+    // Build-only follow-ups must not depend on a model editing an unchanged source tree.
+    if s["kind"] == "run"
+        && s["next"] == 0
+        && s["files"]["app/src/main/AndroidManifest.xml"].is_string()
+        && matches_regex(
+            r"(?i)^(?:apk(?:를)?\s*(?:빌드|생성)(?:\s*진행)?(?:해줘|해|해주세요)?|build (?:an? |the )?(?:debug )?apk)[.! ]*$",
+            str_at(&s["turn_text"]).trim(),
+        )
+    {
+        s["next"] = json!(4);
+        s["pipeline_publication"] = json!({"build_only":true});
+        crate::save(base, s)?;
+        return finish_publication(base, &job, s);
+    }
     lean::begin(s);
     if lean::active(s) && s["authorized"].is_object() {
         lean::approved(base, &job, s)?;
@@ -186,7 +200,7 @@ pub fn resume(base: &Path, s: &mut Value) -> Result<()> {
     }
     crate::check(base, s)?;
     // Persist the completed candidate before the result folder can be changed.
-    s["pipeline_publication"] = json!({"error": s["info"]["error"]});
+    s["pipeline_publication"] = json!({"error": s["info"]["error"], "accepted":s["approved"] == true && s["info"]["final_action"] == "accept"});
     crate::save(base, s)?;
     finish_publication(base, &job, s)
 }
@@ -216,13 +230,68 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
         next["verification_log"] = selected["verification_log"].clone();
     }
     delivered_screens(&mut next, &selected, retained);
+    let mut selected = selected;
+    let mut apk = None;
+    if s["kind"] == "run" && crate::guard::android::requested(crate::output::request(s)) {
+        validate_files(&file_map(&selected["files"])?)?;
+        match crate::guard::android::build(base, s, &selected["files"]) {
+            Ok(None) => return Ok(()),
+            Ok(Some(bytes)) => {
+                apk = Some(bytes);
+                let accepted = s["pipeline_publication"]["build_only"] == true
+                    || (s["pipeline_publication"]["accepted"] == true
+                        && !retained
+                        && s["pipeline_publication"]["error"].is_null()
+                        && next["info"]["check_state"] != "failed"
+                        && !str_at(&next["info"]["verification"]).starts_with("failed:"));
+                for key in ["authorized", "authorized_digest", "install_grant"] {
+                    remove(&mut next, key);
+                }
+                next["info"]["android_sha"] = s["info"]["android_sha"].clone();
+                next["info"]["android_sdk"] = s["info"]["android_sdk"].clone();
+                if accepted {
+                    next["info"]["verification"] =
+                        json!("passed: assembleDebug · apksigner verify");
+                    next["info"]["check_state"] = json!("passed");
+                    next["info"]["final_action"] = json!("accept");
+                    next["info"]["approved"] = json!(true);
+                    next["approved"] = json!(true);
+                    next["info"]["platform_checks"] = json!([{"target":"Android","status":"passed","note":"assembleDebug · apksigner verify"}]);
+                    next["info"]["stop_reason"] = json!("APK 빌드 및 서명 확인 완료");
+                } else {
+                    next["approved"] = json!(false);
+                    next["info"]["approved"] = json!(false);
+                    next["info"]["final_action"] = json!("needs_user");
+                }
+                let summary=json!(format!("Android SDK {}로 디버그 APK를 생성하고 서명을 확인했습니다. 기기 실행은 확인하지 않았습니다.",s["info"]["android_sdk"]));
+                next["info"]["final_answer"] = summary.clone();
+                selected["info"]["final_answer"] = summary;
+            }
+            Err(reason) => {
+                crate::check(base, s)?;
+                for k in ["authorized", "authorized_digest", "install_grant"] {
+                    remove(s, k);
+                }
+                s["approved"] = json!(false);
+                s["info"]["approved"] = json!(false);
+                s["info"]["final_action"] = json!("needs_user");
+                s["info"]["verification"] = json!(format!("failed: {reason}"));
+                s["info"]["stop_reason"] = json!(reason);
+                s["info"]["final_answer"] = json!(reason);
+                return Err(reason);
+            }
+        }
+    }
     let verification = str_at(&next["info"]["verification"]);
     let visual_delivered = list(&next["info"]["references"]["visuals"]).is_empty()
         || list(&next["info"]["stages"])
             .iter()
             .any(|row| row["status"] == "ok" && !list(&row["visual_input"]).is_empty());
     let passed = verification.starts_with("passed:");
-    let status = if verification.starts_with("failed:") || (next["kind"] == "pilot" && !passed) {
+    let status = if apk.is_some() && yes(&next["approved"]) {
+        next["info"]["delivery"] = json!("files");
+        "agent_done"
+    } else if verification.starts_with("failed:") || (next["kind"] == "pilot" && !passed) {
         "tests_failed"
     } else if passed
         && !retained
@@ -251,7 +320,7 @@ fn finish_publication(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
     }
     // The publisher accepts a matching existing result after a crash between
     // its atomic rename and the final checkpoint write.
-    publish(base, job, &mut next, selected)?;
+    publish(base, job, &mut next, selected, apk)?;
     *s = next;
     Ok(())
 }
@@ -314,7 +383,13 @@ fn initialize(s: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn publish(base: &Path, job: &Path, s: &mut Value, selected: Value) -> Result<()> {
+fn publish(
+    base: &Path,
+    job: &Path,
+    s: &mut Value,
+    selected: Value,
+    apk: Option<Vec<u8>>,
+) -> Result<()> {
     let mut changes = BTreeMap::new();
     let mut digests = Map::new();
     let mut original = Map::new();
@@ -331,7 +406,10 @@ fn publish(base: &Path, job: &Path, s: &mut Value, selected: Value) -> Result<()
         }
         changes.insert(p, data.into_bytes());
     }
-    let artifacts = document::outputs(job, &selected)?;
+    let mut artifacts = document::outputs(job, &selected)?;
+    if let Some(bytes) = apk {
+        artifacts.insert("app-debug.apk".into(), bytes);
+    }
     s["info"]["changes"] = Value::Object(digests);
     s["info"]["base_digests"] = Value::Object(original);
     s["info"]["file_history"] = phase::file_history(s);

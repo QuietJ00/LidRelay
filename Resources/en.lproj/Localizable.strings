@@ -1352,3 +1352,13 @@
 "검증 중" = "Verifying";
 
 "캐시 확인 중" = "Checking cache";
+
+"SDK 설치 후 APK를 빌드할까요?" = "Install the SDK and build the APK?";
+"디버그 APK를 빌드할까요?" = "Build the debug APK?";
+"복사본의 SDK를 35에서 36으로 변경합니다." = "The copy will use SDK 36 instead of 35.";
+"프로젝트 복사본에서 빌드하고 APK 서명을 확인합니다." = "Build a copy and verify the APK signature.";
+"빌드 도구 다운로드 후 프로젝트 코드는 오프라인에서 실행됩니다." = "Build tools download first. Project code runs offline.";
+"Android SDK 라이선스 약관" = "Android SDK license terms";
+"약관 동의 및 설치" = "Accept and install";
+"빌드 허용" = "Allow build";
+"APK 빌드 승인 대기" = "Awaiting APK build approval";

@@ -74,6 +74,13 @@ pub(super) fn commit(
     }
     let allow_image_bleed = s["kind"] == "document" && !s["slide_source"].is_null();
     for (key, bytes) in artifacts {
+        if key == "app-debug.apk"
+            && s["kind"] == "run"
+            && s["info"]["android_sha"] == sha(bytes)
+            && bytes.starts_with(b"PK\x03\x04")
+        {
+            continue;
+        }
         if !artifact_path(key) {
             return Err(format!("잘못된 문서 결과 경로: {}", clean(key, 180)));
         }
@@ -83,7 +90,9 @@ pub(super) fn commit(
 
     s["info"]["changes"] = json!(hashes(changes));
     if !artifacts.is_empty() || s["info"]["mode"] == "document" || s["kind"] == "document" {
-        s["info"]["mode"] = json!("document");
+        if !artifacts.contains_key("app-debug.apk") {
+            s["info"]["mode"] = json!("document");
+        }
         s["info"]["artifacts"] = json!(hashes(artifacts));
     } else {
         remove(&mut s["info"], "artifacts");

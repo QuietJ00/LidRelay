@@ -212,6 +212,7 @@ pub(super) fn phase(s: &Value, library: bool) -> Option<&str> {
     if truth(&s["pending"]) {
         return Some(match string(&s["pending"]["action"]["tool"]) {
             "homebrew" => "설치 승인 대기",
+            "android" => "APK 빌드 승인 대기",
             "shell" => "실행 승인 대기",
             _ => "외부 요청 확인",
         });
