@@ -317,7 +317,7 @@ pub(super) fn check_values(s: &mut Value) -> bool {
     }
     let mut next = s.clone();
     next["values_checked"] = turn;
-    let answer = json!({"action":"revise","fixes":["Work out the expected results from user_request yourself, without the formulas, and compare them with calculated_values, which the runner computed from your formulas. Correct every formula that counts a wrong, cancelled or duplicate row. Return files:{} if all values are right."]});
+    let answer = json!({"action":"revise","fixes":["Work out the expected results from user_request yourself, without the formulas, and compare them with calculated_values, which the runner computed from your formulas. Correct every formula that counts a wrong, cancelled or duplicate row. A cell with shown_as_text is never calculated: remove its leading apostrophe unless user_request asks to show the formula itself. Return files:{} if all values are right."]});
     if advance(&mut next, &answer).is_err() || !next["info"]["stop_reason"].is_null() {
         return false;
     }

@@ -45,9 +45,10 @@ class Documents(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
+        return result
 
     def sheet(self, rows, error=None, **extra):
-        self.render({"sheets": [{"name": "표", "rows": rows, **extra}]}, "xlsx", error=error)
+        return self.render({"sheets": [{"name": "표", "rows": rows, **extra}]}, "xlsx", error=error)
 
     def test_pdf_keeps_units_and_symbols(self):
         text = "25℃, CO₂ 400 ppm, 84㎡, 10Ω, 5μm, 측정 ①"
@@ -91,6 +92,11 @@ class Documents(unittest.TestCase):
                     self.assertEqual([c.tag.split("}")[1] for c in style], ["solidFill", "latin", "ea"])
                     count += 1
         self.assertGreater(count, 5)
+
+    def test_a_formula_kept_as_text_is_reported(self):
+        done = self.sheet([["가", "합"], [1, "'=SUM(A2:A2)"], [2, "'=== 메모"]])
+        rows = json.loads(done.stdout.split("calculated ", 1)[1].splitlines()[0])
+        self.assertEqual(rows, [{"cell": "표!B2", "formula": "=SUM(A2:A2)", "shown_as_text": True}])
 
     def test_formulas_are_calculated_and_stored(self):
         self.sheet([["품목", "수량", "단가", "금액", "비율"],

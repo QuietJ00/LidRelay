@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::LazyLock};
 
 pub(super) const FORMATS: [&str; 6] = ["pdf", "docx", "pptx", "xlsx", "md", "txt"];
 
@@ -72,7 +72,7 @@ Choose a visual argument, not a default business theme. For narrative material o
 One object contains title, optional subtitle, theme (marine, ink, amber, forest or plum) and, directly beside title, the arrays for the requested formats. Choose one palette for the audience and keep it consistent across related files. Use headings that summarize the result. Place evidence next to the argument and supply units and column labels for data.
 pdf/docx/md/txt use sections:[{{"heading":"...","paragraphs":["..."],"bullets":["..."],"table":[["header"],["value"]]}}]. For a section with a visual include a concise caption giving its implication and source. Each section needs content; tables are rectangular and at most six columns.
 {deck}
-xlsx uses sheets:[{{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}}]. Use up to 30 columns. Prefer live formulas for totals, ratios and changes. Formulas may use cell references, ranges, other sheets ('Sheet name'!B2), + - * / ^ & %, comparisons and SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, MEDIAN, ROUND, ABS, INT, SQRT, IF, IFERROR, AND, OR, NOT, SUMIF, COUNTIF, AVERAGEIF, SUMIFS, COUNTIFS and AVERAGEIFS. SUMIF tests one condition only: when rows such as cancelled or duplicate entries are excluded, test their status as well with SUMIFS. The runner calculates them and rejects circular references, division by zero and text in arithmetic. Write literal formula text with a leading apostrophe. Optional formats:{{"C":"0.0%"}} sets the number format per column: 0, 0.0, 0.00, #,##0, #,##0.0, #,##0.00, 0%, 0.0%, 0.00%, "₩"#,##0, "$"#,##0.00, yyyy-mm-dd or @. No external links.
+xlsx uses sheets:[{{"name":"...","rows":[["column","amount"],["item",100],["total","=SUM(B2:B2)"]]}}]. Use up to 30 columns. Prefer live formulas for totals, ratios and changes. Formulas may use cell references, ranges, other sheets ('Sheet name'!B2), + - * / ^ & %, comparisons and SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, MEDIAN, ROUND, ABS, INT, SQRT, IF, IFERROR, AND, OR, NOT, SUMIF, COUNTIF, AVERAGEIF, SUMIFS, COUNTIFS and AVERAGEIFS. SUMIF tests one condition only: when rows such as cancelled or duplicate entries are excluded, test their status as well with SUMIFS. The runner calculates them and rejects circular references, division by zero and text in arithmetic. Start every formula with = and nothing before it. A leading apostrophe turns it into text that is never calculated, so use one only when the request asks to show the formula itself. Optional formats:{{"C":"0.0%"}} sets the number format per column: 0, 0.0, 0.00, #,##0, #,##0.0, #,##0.00, 0%, 0.0%, 0.00%, "₩"#,##0, "$"#,##0.00, yyyy-mm-dd or @. No external links.
 For PDF/DOCX sections, PPTX slides and XLSX sheets supply an optional visual when useful and always include requested visuals. Use a verified image {{"kind":"image","id":"V1"}}, bar/line chart {{"kind":"bar","title":"...","labels":["A","B"],"values":[3,7]}}, flow {{"kind":"flow","title":"...","labels":["first","next"]}}, timing diagram {{"kind":"timing","title":"Cycles","labels":["load","use"],"rows":[["IF","EX"],["","IF"]]}}, paths with 2–4 nodes per row, or bit fields {{"kind":"fields","title":"Address","labels":["Tag","Set","Byte"],"widths":[22,6,4]}}. Use only supplied IDs, never paths. Use real values, units and short labels. Use specific, clear sentences even with visuals. If the editorial checks flag a weakness, address it on the actual slide, section or sheet when warranted. Keep supporting detail in notes. Do not rely on notes for key evidence.
 {format}"##
     )
@@ -390,6 +390,10 @@ pub(super) fn verify(base: &Path, job: &Path, s: &mut Value) -> Result<()> {
             }
             s["rendered"] = json!({"dir": folder_name(&dir)?, "digest": raw_digest});
             s["info"]["artifacts"] = json!(artifacts);
+            let names = requested_names(s);
+            if !names.is_empty() {
+                s["info"]["requested_names"] = json!(names);
+            }
             s["info"]["verification"] = json!(message);
         }
         Err(e) => {
@@ -476,6 +480,39 @@ fn render(base: &Path, job: &Path, s: &Value) -> Result<Rendered> {
     ))
 }
 
+/// The file names that the user chose for new documents, by format. A name that is only
+/// mentioned, such as an input, does not count, and neither do two names for one format.
+fn requested_names(s: &Value) -> BTreeMap<String, String> {
+    static NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let name = r"([\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,50}?)\.(pdf|docx|pptx|xlsx|md|txt)";
+        let make = "만들|만든|저장|작성|생성|출력|내보내|변환|제작|정리";
+        regex::Regex::new(&format!(
+            r#"(?i)(?:^|[\s"'`“‘(]){name}["'`”’)]*\s*(?:파일|문서)?\s*(?:으?로|[을를])\s*(?:\S+\s+){{0,2}}?(?:{make})|\b(?:as|to|into|named|called)\s+["'`“‘]?{name}\b"#
+        ))
+        .unwrap()
+    });
+    let text = s["turn_text"].as_str().unwrap_or(str_at(&s["task"]));
+    let mut found: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for hit in NAME.captures_iter(text) {
+        let (Some(stem), Some(ext)) = (hit.get(1).or(hit.get(3)), hit.get(2).or(hit.get(4))) else {
+            continue;
+        };
+        let stem = Some(stem.as_str().to_string());
+        found
+            .entry(ext.as_str().to_lowercase())
+            .and_modify(|old| {
+                if *old != stem {
+                    *old = None;
+                }
+            })
+            .or_insert(stem);
+    }
+    found
+        .into_iter()
+        .filter_map(|(ext, stem)| Some((ext, stem?)))
+        .collect()
+}
+
 /// The results of the formulas, as the renderer computed them.
 fn calculated(out: &str) -> Value {
     out.lines()
@@ -530,6 +567,28 @@ pub(super) fn outputs(job: &Path, s: &Value) -> Result<BTreeMap<String, Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_chosen_file_name_is_found_and_a_mentioned_one_is_not() {
+        let names = |text: &str| json!(requested_names(&json!({"turn_text":text})));
+        assert_eq!(
+            names(
+                "취소를 뺀 매출을 수식이 살아 있는 엑셀 sales.xlsx로 만들고, 제외한 주문을 알려줘."
+            ),
+            json!({"xlsx":"sales"})
+        );
+        assert_eq!(
+            names("Save it as report-2.docx and report-2.pdf로 저장해줘"),
+            json!({"docx":"report-2","pdf":"report-2"})
+        );
+        for text in [
+            "sales.xlsx 요약해서 발표 자료 만들어줘",
+            "엑셀로 만들어줘",
+            "a.xlsx로 저장하고 b.xlsx로 저장해줘",
+            "../x/.xlsx로 만들어줘",
+        ] {
+            assert_eq!(names(text), json!({}), "{text}");
+        }
+    }
     #[test]
     fn preview_stops_at_the_changed_slide_and_checks_base() {
         let files = json!({"document.json":json!({"slides":[{"title":"before"},{"title":"two"}]}).to_string()});

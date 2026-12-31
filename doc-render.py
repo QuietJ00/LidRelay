@@ -501,7 +501,7 @@ def xlsx(path):
     from openpyxl.utils import get_column_letter
     wb=Workbook();wb.remove(wb.active)
     calc=formulas()
-    contents,sources={},{}
+    contents,sources,literal={},{},[]
     body=Font(name=font,size=11)
     for s in seq(d.get('sheets'),25,'top-level sheets'):
         name=string(s['name'])
@@ -520,7 +520,9 @@ def xlsx(path):
                 # Excel keeps 15 digits. Longer numbers are identifiers.
                 if type(v) is int and abs(v)>=10**15: v=row[j-1]=str(v)
                 formula=isinstance(v,str) and calc.looks_like_formula(v)
-                if isinstance(v,str) and v.startswith("'="): v=row[j-1]=v[1:]
+                if isinstance(v,str) and v.startswith("'="):
+                    v=row[j-1]=v[1:]
+                    if calc.looks_like_formula(v): literal.append((name,i,j,v))
                 c=ws.cell(i,j,v)
                 if isinstance(v,str):
                     check(len(v)<=3000,'Cell too long')
@@ -557,10 +559,12 @@ def xlsx(path):
         cell=wb[name].cell(i,j)
         if isinstance(value,float) and cell.number_format=='General': cell.number_format='#,##0.00##'
     wb.save(path)
-    if results:
-        calc.store(path,wb.sheetnames,results)
-        cells=[{'cell':f'{name}!{get_column_letter(j)}{i}','formula':sources[name,i,j][:160],'value':calc.display(value)[:80]}
-               for (name,i,j),value in list(results.items())[:80]]
+    if results: calc.store(path,wb.sheetnames,results)
+    if results or literal:
+        # Text that looks like a formula is often one with a needless apostrophe. The author sees it here.
+        cells=[{'cell':f'{name}!{get_column_letter(j)}{i}','formula':v[:160],'shown_as_text':True} for name,i,j,v in literal[:40]]
+        cells+=[{'cell':f'{name}!{get_column_letter(j)}{i}','formula':sources[name,i,j][:160],'value':calc.display(value)[:80]}
+               for (name,i,j),value in list(results.items())[:80-len(cells)]]
         print('calculated',json.dumps(cells,ensure_ascii=False))
     loaded=load_workbook(path)
     check(all(not s.get("visual") or sheet._images for s,sheet in zip(d["sheets"],loaded.worksheets)),"Missing sheet figure")
