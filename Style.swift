@@ -98,3 +98,13 @@ struct Entrance: ViewModifier {
             .onAppear { withAnimation(.smooth(duration: 0.55).delay(delay)) { here = true } }
     }
 }
+
+/// Appears without moving or changing its size.
+struct FadeIn: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @PanelState private var here = false
+    func body(content: Content) -> some View {
+        content.opacity(here || reduceMotion ? 1 : 0)
+            .onAppear { withAnimation(.easeOut(duration: 0.35)) { here = true } }
+    }
+}

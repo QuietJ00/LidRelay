@@ -433,5 +433,59 @@ extension View {
             }
         }
     }
+    checkNetworkOpening(store)
     print("PASS layout", edition, language, "light and dark")
 }
+
+/// Opening the network in the main window moves the conversation at most once. It must not
+/// slide or tremble while the picture appears.
+@MainActor func checkNetworkOpening(_ store: Store) {
+    func find<V: NSView>(_ type: V.Type, in view: NSView) -> V? {
+        (view as? V) ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    }
+    let events = [RunEvent(title: "세부 작업", detail: "CLAUDE · model", state: "ok", time: "2026-01-01T00:00:00Z", ended: "2026-01-01T00:00:30Z"),
+                  RunEvent(title: "세부 작업", detail: "CODEX · model", state: "ok", time: "2026-01-01T00:00:05Z", ended: "2026-01-01T00:00:40Z")]
+    for lines in [3, 60] {
+        let studio = Studio()
+        let done = Conversation(id: "network", thread: "network", folder: "", title: "Sample", status: "agent_done",
+                                label: "완료", profile: "balanced", pinned: false, archived: false, finished: true, time: 1)
+        studio.jobs = [done]
+        studio.open(done, refreshNow: false)
+        var turn = Turn(id: "network", request: "Sample", answer: (1...lines).map { "Line \($0) of the answer" }.joined(separator: "\n"), attachments: [], files: [])
+        turn.events = events
+        studio.turns = [turn]
+        let host = NSHostingView(rootView: StudioView(model: studio, store: store))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        wait(0.8)
+        let text = find(TranscriptScrollView.self, in: host)!, scroll = text.enclosingScrollView!
+        func place() -> CGRect { scroll.convert(scroll.bounds, to: nil) }
+        func top() -> CGFloat { text.convert(text.bounds, to: nil).maxY }
+        for opening in [true, false] {
+            let before = place(), button = CGPoint(x: before.midX - 200, y: before.maxY + (opening ? 14 : 0))
+            // The header is the lowest row above the conversation while folded, and the highest one when open.
+            let header = opening ? button : CGPoint(x: button.x, y: folded.y)
+            if opening { folded = header }
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: kind, location: header, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            }
+            var tops = [top()], heights = [before.height]
+            for _ in 0..<90 {
+                wait(0.008)
+                if abs(top() - tops.last!) > 0.5 { tops.append(top()) }
+                if abs(place().height - heights.last!) > 0.5 { heights.append(place().height) }
+            }
+            let moves = "\(lines) lines, \(opening ? "open" : "fold"): text \(tops.map { Int($0) }), area \(heights.map { Int($0) })"
+            print("network", moves)
+            precondition(abs(heights.last! - before.height) > 100, "The network did not \(opening ? "open" : "fold")")
+            // A long conversation is read at its end, and that text stays where it is.
+            precondition(heights.count == 2 && tops.count <= (lines > 30 ? 1 : 2), "The conversation moves while the network opens: " + moves)
+        }
+        window.close()
+    }
+}
+@MainActor private var folded = CGPoint.zero

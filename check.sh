@@ -35,6 +35,7 @@ SWIFT
 cat ConversationState.swift tests/conversation-state.swift | /usr/bin/swift -
 cat SlashToken.swift tests/composer-commands.swift | /usr/bin/swift -
 cat RelaySession.swift tests/session-client.swift | /usr/bin/swift -
+/usr/bin/swift tests/answer-markdown.swift
 fi
 if wants runner; then
 cargo fmt --manifest-path runner/Cargo.toml -- --check

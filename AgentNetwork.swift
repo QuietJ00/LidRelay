@@ -195,7 +195,7 @@ private struct Curve: Shape {
 /// One clock for the light and for the circle that it reaches, so that both stay in step.
 private enum Beat {
     static let length = 2.2, lights = 2
-    static let clock = AnimationTimelineSchedule(minimumInterval: 1 / 45)
+    static let clock = AnimationTimelineSchedule(minimumInterval: 1 / 30)
     /// 0 when a light leaves and 1 when it arrives. It starts and ends gently.
     static func phase(_ date: Date, _ light: Int) -> Double {
         let t = (date.timeIntervalSinceReferenceDate / length + Double(light) / Double(lights))
@@ -801,7 +801,7 @@ struct AgentNetwork: View {
         if backdrop != nil {
             GeometryReader { geo in picture(geo.size) }
                 .frame(height: height)
-                .animation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.22), value: graph)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: graph)
                 .onAppear { settled = true }
         } else {
             panel
@@ -814,9 +814,7 @@ struct AgentNetwork: View {
                 .frame(maxWidth: stage.map { 640 * $0 }).frame(maxWidth: .infinity)
                 .frame(height: height)
                 .background { field }
-                // Without tools the lowest row is empty.
-                .frame(height: stage != nil && !current.nodes.contains { $0.kind == .tool } ? height * 0.79 : height, alignment: .top)
-                .animation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.22), value: graph)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: graph)
             controls
             if stage == nil || selected != nil { details.font(.callout) }
         }
@@ -872,7 +870,6 @@ struct NetworkStage: View {
     var low = false
     var moment: Double? = nil
     @AppStorage(NetworkPlace.key) private var place = NetworkPlace.stage
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @PanelState private var chosen: Bool?
     private var open: Bool { chosen ?? (live || moment != nil) }
 
@@ -880,7 +877,9 @@ struct NetworkStage: View {
         if place == .stage {
             VStack(spacing: 0) {
                 Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { chosen = !open }
+                    // The place changes in one step. If it slid, the conversation below would be laid
+                    // out again for every frame and tremble. Only the picture fades in.
+                    chosen = !open
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "point.3.connected.trianglepath.dotted").font(.caption)
@@ -891,7 +890,7 @@ struct NetworkStage: View {
                 }.buttonStyle(.plain).accessibilityValue(tr(open ? "펼쳐짐" : "접힘"))
                 if open {
                     AgentNetwork(stage: graph, events: events, scale: low ? 0.62 : 0.84, moment: moment)
-                        .padding(.top, 4).padding(.bottom, 8).transition(.opacity)
+                        .padding(.top, 4).padding(.bottom, 8).modifier(FadeIn())
                 }
             }
             .frame(maxWidth: 688).padding(.horizontal, 20).frame(maxWidth: .infinity).clipped()

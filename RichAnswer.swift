@@ -22,13 +22,16 @@ struct AnswerBody: View, Equatable {
                 if height > 0 {
                     Color.clear.frame(height: height)
                 } else {
-                    Text(verbatim: text).lineSpacing(6).fixedSize(horizontal: false, vertical: true).hidden()
+                    Text(verbatim: text).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(maxWidth: .infinity)
             .overlay {
                 if !deferWebView || nearViewport {
                     AnswerWeb(text: text, board: board, height: $height, failed: $failed)
+                        // Until the page knows its height, the plain text stays visible.
+                        .opacity(height > 0 ? 1 : 0)
                 }
             }
             .onGeometryChange(for: Bool.self) { geometry in
