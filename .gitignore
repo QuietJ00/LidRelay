@@ -16,3 +16,6 @@ doc-runtime/
 projects.json
 studio-library/
 /runner/target/
+
+/windows/**/bin/
+/windows/**/obj/

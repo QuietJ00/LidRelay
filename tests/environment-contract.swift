@@ -17,6 +17,25 @@ func checkSteadyAnswer() {
 }
 func checkEnvironmentContract() throws {
     checkSteadyAnswer()
+    precondition(CLIInstaller(rawValue: "codex;bad") == nil)
+    for item in CLIInstaller.allCases {
+        precondition(item.digest.count == 64 && item.source.hasPrefix("https://"))
+        precondition(item.script(host:"-oProxyCommand=bad") == nil)
+        #if LOCAL_ONLY
+        let script = item.script(host:nil)!
+        precondition(!script.contains("/usr/bin/ssh") && item.script(host:"studio") == nil)
+        #else
+        let script = item.script(host:"studio")!
+        precondition(script.contains("-oStrictHostKeyChecking=yes") && script.contains("-oForwardAgent=no"))
+        precondition(item.script(host:nil) == nil && item.script(host:"a;bad") == nil)
+        #endif
+        precondition(script.contains(item.digest) && script.contains(item.source))
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath:"/bin/sh")
+        shell.arguments = ["-n", "-c", script]
+        try shell.run(); shell.waitUntilExit()
+        precondition(shell.terminationStatus == 0)
+    }
     #if !LOCAL_ONLY
     let testVideoFrame = Data([0,1,103,0,1,104,0,0,0,1,101])
     precondition(VideoPacket(testVideoFrame) != nil)

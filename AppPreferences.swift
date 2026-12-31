@@ -325,6 +325,26 @@ private struct EnvironmentEditor: View {
         return managed
     }
 
+    @MainActor private func installCLI(_ tool: CLIInstaller) async {
+        guard installing.isEmpty else { return }
+        installing = "install-" + tool.rawValue
+        error = ""
+        var failure: String?
+        do {
+            try await tool.launch()
+        } catch CLIInstaller.Failure.timeout {
+            failure = tr("터미널에서 설치 상태를 확인하고 새로고침하세요.")
+        } catch {
+            failure = tr("설치하지 못했습니다. 터미널에서 오류를 확인하세요.")
+        }
+        installing = ""
+        await refresh()
+        if let failure { error = failure }
+        else if error.isEmpty && data?.clients.first(where: { $0.key == tool.rawValue })?.version == nil {
+            error = tr("설치 후 버전을 확인할 수 없습니다. 실행 경로를 확인하세요.")
+        }
+    }
+
     private func cliRow(_ cli: CLIUpdateStatus) -> some View {
         HStack(spacing:8) {
             BrandMark(key:cli.brand).frame(width:16)
@@ -342,7 +362,13 @@ private struct EnvironmentEditor: View {
                     selected = DevTool(id:cli.key,name:cli.name,found:true)
                 }.controlSize(.small).disabled(!installing.isEmpty)
             } else if cli.state == "unknown" { Text("확인 불가") }
-            else if cli.version == nil { Text("미감지") }
+            else if cli.version == nil, let installer = CLIInstaller(rawValue: cli.key) {
+                if installing == "install-" + cli.key { Text(tr("설치 중")) }
+                else {
+                    Button("설치") { selected = DevTool(id: cli.key, name: cli.name, found: false) }
+                        .controlSize(.small).disabled(!installing.isEmpty).help(installer.source)
+                }
+            }
             else if cli.latest == nil { Text("확인 불가") }
             else if cli.latest == cli.version { Text("최신 버전") }
             else { Text("설치 버전이 더 높음") }
@@ -588,6 +614,12 @@ private struct EnvironmentEditor: View {
         .onChange(of:tab) { _, value in if value == 2 { openedModels = true } }
         .alert(item:$selected) { tool in
             if ["claude","codex","agy"].contains(tool.id) {
+                if !tool.found, let installer = CLIInstaller(rawValue: tool.id) {
+                    return Alert(title:Text(tr("설치") + " · " + tool.name),
+                        message:Text(verbatim:installer.target + "\n" + tr("터미널에서 공식 설치 프로그램을 실행합니다.") + "\n" + installer.source),
+                        primaryButton:.default(Text("설치")) { Task { await installCLI(installer) } },
+                        secondaryButton:.cancel())
+                }
                 return Alert(title:Text("CLI를 업데이트할까요?"),
                       message:Text(verbatim:Endpoint.hostLabel + " · " + tool.name + "\n" + tr("진행 중인 작업이 끝나면 업데이트합니다. 저장한 모델은 유지됩니다.")),
                       primaryButton:.default(Text("업데이트")) { Task { await refresh(tool.id) } },
