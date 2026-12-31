@@ -124,6 +124,31 @@ public static class Program
         if(Get<ComboBox>("Mode").SelectedIndex != 1 || Get<ComboBox>("Author").SelectedIndex == Get<ComboBox>("Editor").SelectedIndex)
             throw new Exception("Provider refresh reset collaboration");
         Capture("team");
+        Get<ComboBox>("Author").SelectedIndex=1;
+        if(Get<ComboBox>("Editor").SelectedIndex==1) throw new Exception("Duplicate reviewer");
+        Get<ComboBox>("Author").SelectedIndex=0;
+        input.Text="한글"; Click("Send");
+        until=DateTime.UtcNow.AddSeconds(25);
+        while(!input.IsEnabled && DateTime.UtcNow<until){
+            window.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+            Thread.Sleep(20);
+        }
+        if(!input.IsEnabled || !Directory.GetFiles(folder,"*.json").Any(f=>System.Text.Json.JsonSerializer.Deserialize<Chat>(File.ReadAllText(f))?.Turns.Last().Answer=="검토됨"))
+            throw new Exception("Collaboration round-trip failed");
+        var large = new Chat { Title = "long-thread", Turns = Enumerable.Range(1,500).Select(i=>new Turn($"Q{i}","text","GPT")).ToList() };
+        large.Save(folder);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var reopened = new Desktop.Main(); reopened.Show();
+        var list=(ListBox)reopened.FindName("History");
+        list.SelectedItem=list.Items.Cast<Chat>().Single(chat=>chat.Id==large.Id);
+        reopened.UpdateLayout();
+        var stack=(StackPanel)reopened.FindName("Messages");
+        Console.WriteLine($"BENCH WPF reopen500 ms={timer.ElapsedMilliseconds} children={stack.Children.Count}");
+        if(stack.Children.Count > 120 || stack.Children[0] is not Button earlier) throw new Exception("Unbounded conversation startup");
+        int initial=stack.Children.Count;
+        earlier.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(stack.Children.Count<=initial) throw new Exception("Previous turns hidden");
+        reopened.Close();
         window.Close(); app.Shutdown(); Console.WriteLine("PASS Windows WPF interactions");
     }
 }

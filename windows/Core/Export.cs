@@ -65,7 +65,12 @@ public static class Export
         foreach (var line in lines)
         {
             var row = new X.Row();
-            var fields = line.TrimStart().StartsWith('|') ? line.Trim().Trim('|').Split('|') : line.Split('\t');
+            var table = line.TrimStart().StartsWith('|');
+            var content = line.Trim();
+            if (table) content = content.Length > 1 && content.EndsWith('|') ? content[1..^1] : content[1..];
+            var fields = table ? content.Split('|') : line.Split('\t');
+            if (table && fields.All(f => System.Text.RegularExpressions.Regex.IsMatch(f.Trim(), @"^:?-{3,}:?$"))) continue;
+            if (fields.Length > 16384) throw new IOException("열 개수 초과");
             foreach (var field in fields)
             {
                 if (field.Length > 32767) throw new IOException("셀 길이 초과");

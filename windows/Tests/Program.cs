@@ -2,7 +2,7 @@ using Relay;
 using System.Text.Json;
 using System.Text;
 
-if (args.Length > 0 && (args[0] == "fixture" || Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="codex"))
+if (args.Length > 0 && (args[0] == "fixture" || Path.GetFileNameWithoutExtension(Environment.ProcessPath) is "codex" or "claude"))
 {
     Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
     var text = await Console.In.ReadToEndAsync();
@@ -161,3 +161,65 @@ updated.Choices["GPT"]=new(true);
 Check(!Options.Parse(JsonSerializer.Serialize(updated)).Get("Gemini").Enabled && !disabled.Get("GPT").Enabled,"Preserve disabled provider across rediscovery");
 var longChat=new Chat{Turns=[new("previous",new string('x',28000)+"tail-marker","GPT")]};
 Check(longChat.Prompt("next","").Contains("tail-marker"),"Long turn retains bounded context");
+
+var bench = Directory.CreateTempSubdirectory();
+try
+{
+    var history = new Chat { Turns = Enumerable.Range(0,500).Select(i=>new Turn($"질문 {i}",new string('답',1000),"GPT")).ToList() };
+    void Measure(string label, Action action)
+    {
+        action();
+        var samples = new List<double>();
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<9;i++) {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            action();
+            samples.Add(timer.Elapsed.TotalMilliseconds);
+        }
+        Console.WriteLine($"BENCH {label} median_ms={samples.Order().ElementAt(4):F2} bytes={(GC.GetAllocatedBytesForCurrentThread()-start)/9}");
+    }
+    Measure("save500",()=>history.Save(bench.FullName));
+    Measure("prompt500",()=>history.Prompt("요청",""));
+    var chats = Enumerable.Range(0,5000).Select(i=>new Chat {Turns=[new($"질문 {i}\n내용","답변","GPT")]}).ToList();
+    Measure("search5000",()=>chats.Count(c=>c.Matches("없는 문장",0,null)));
+    var excel = Path.Combine(bench.FullName,"report.xlsx");
+    Export.Write(excel,"|a|b|\n|---|---|\n|1|2|");
+    var sheet = Inputs.Read(excel);
+    Check(!sheet.Contains("---") && sheet.Contains("1") && sheet.Contains("2"),"Excel table has no separator row");
+    var saved = JsonSerializer.Deserialize<Chat>(File.ReadAllBytes(bench.GetFiles("*.json").Single().FullName))!;
+    Check(saved.Turns.SequenceEqual(history.Turns), "All 500 turns reopened");
+    Check(new Chat{Turns=[new("one\r\ntwo","text","GPT")]}.ToString()=="one","Windows first line title");
+    var blank = Path.Combine(bench.FullName,"empty.pptx");
+    using(var zip=System.IO.Compression.ZipFile.Open(blank,System.IO.Compression.ZipArchiveMode.Create))
+    using(var w=new StreamWriter(zip.CreateEntry("ppt/slides/slide1.xml").Open())) w.Write("<root><p/></root>");
+    try { Inputs.Read(blank); throw new Exception("Empty slide accepted"); } catch(IOException){ Check(true,"Office filenames alone do not count as content"); }
+    var phases = new List<string>();
+    var solo = await Pipeline.Run(chat,"한글","",[a],phases.Add,default);
+    Check(solo.Answer=="초안" && phases.Count==1,"Single enabled provider uses a single call");
+    var recovered = await Pipeline.Run(chat,"한글","",[b with {Exe=Path.Combine(bench.FullName,"missing")},a],phases.Add,default);
+    Check(recovered.Answer=="초안" && phases.Count==3,"Planner startup failure recovered without another planning loop");
+    try { a.Decode("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"partial\"}}\n{\"type\":\"turn.failed\"}"); throw new Exception("Failed GPT accepted"); }
+    catch(IOException){Check(true,"Failure overrides earlier partial output");}
+    var broken = Path.Combine(bench.FullName,"broken.xlsx");
+    using(var zip=System.IO.Compression.ZipFile.Open(broken,System.IO.Compression.ZipArchiveMode.Create))
+    using(var w=new StreamWriter(zip.CreateEntry("xl/worksheets/sheet1.xml").Open())) w.Write("<root><c t='s'><v>45</v></c></root>");
+    try { Inputs.Read(broken); throw new Exception("Invalid cell accepted"); } catch(IOException){ Check(true,"Invalid shared cell blocked"); }
+}
+finally {bench.Delete(true);}
+
+var library = Directory.CreateTempSubdirectory();
+try
+{
+    var request = new Turn("요청",string.Concat(Enumerable.Repeat("답 ",2000)),"GPT");
+    for(int i=0;i<1000;i++)
+        new Chat { Title=$"t{i}", Turns=Enumerable.Repeat(request,i==0 ? 1001 : 1).ToList() }.Save(library.FullName);
+    File.WriteAllText(Path.Combine(library.FullName,Guid.NewGuid()+".json"),"{");
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var rows = Chat.Load(library.FullName).ToList();
+    var load = watch.Elapsed.TotalMilliseconds;
+    watch.Restart();
+    var hits = rows.Count(row=>row.Matches("요청",0,null));
+    Console.WriteLine($"BENCH library2000 load_ms={load:F2} search_ms={watch.Elapsed.TotalMilliseconds:F2}");
+    Check(rows.Count==1000 && rows.Sum(c=>c.Turns.Count)==2000 && hits==1000,"One damaged record does not hide healthy chats");
+}
+finally {library.Delete(true);}

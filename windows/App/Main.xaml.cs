@@ -21,16 +21,7 @@ public partial class Main : Window
         InitializeComponent();
         try
         {
-            Directory.CreateDirectory(root);
-            foreach (var f in new DirectoryInfo(root).GetFiles("*.json").OrderByDescending(x => x.LastWriteTimeUtc))
-            {
-                try
-                {
-                    var c = JsonSerializer.Deserialize<Chat>(File.ReadAllText(f.FullName));
-                    if (c?.Turns is { Count: > 0 } && c.Title != null && c.Project != null && c.Id + ".json" == f.Name && c.Turns.All(t => t?.Question != null && t.Answer != null)) records.Add(c);
-                }
-                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { continue; }
-            }
+            records.AddRange(Chat.Load(root));
         }
         catch (Exception e) { Warn(e.Message); }
         Closing += (_,e)=>{
@@ -46,7 +37,7 @@ public partial class Main : Window
     void Warn(string text) => MessageBox.Show(this, text, "LidRelay Local", MessageBoxButton.OK, MessageBoxImage.Information);
     void ModeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (Editor == null) return;
+        if (Editor == null || Author == null || Info == null || Arrow == null) return;
         if (Author.Items.Count == 0) Info.Text = "";
         else if (Mode.SelectedIndex == 2) Info.Text = "작업에 따라 감지된 모든 AI에 대화와 첨부 내용이 전달될 수 있습니다.";
         else if (Author.Items.Count > 0) Info.Text = "선택한 AI에 메시지와 최근 대화, 첨부 내용이 전달됩니다.";
@@ -87,11 +78,23 @@ public partial class Main : Window
         }
         catch (Exception ex) { Warn(ex.Message); }
     }
-    void Render()
+    void Render(int visibleTurns = 24)
     {
         Input.IsEnabled = Attach.IsEnabled = !current.Trashed; Send.IsEnabled = !installing && !current.Trashed && Author.SelectedItem != null; Messages.Children.Clear(); Delete.IsEnabled = current.Turns.Count > 0;
         UpdateSurface();
-        for (int index = 0; index < current.Turns.Count; index++)
+        var first = Math.Max(0, current.Turns.Count-visibleTurns);
+        if (first > 0)
+        {
+            var earlier = new Button { Content = $"이전 대화 더 보기 · {first}", Style=(Style)FindResource("Plain") };
+            earlier.Click += (_,_) => {
+                var offset = Scroll.VerticalOffset; var height = Scroll.ExtentHeight;
+                Render(visibleTurns+24);
+                Scroll.UpdateLayout();
+                Scroll.ScrollToVerticalOffset(offset + Scroll.ExtentHeight-height);
+            };
+            Messages.Children.Add(earlier);
+        }
+        for (int index = first; index < current.Turns.Count; index++)
         {
             var t = current.Turns[index];
             Messages.Children.Add(new Border {
@@ -148,7 +151,7 @@ public partial class Main : Window
             foreach (Button action in row.Children) action.Style = (Style)FindResource("Plain");
             Messages.Children.Add(row);
         }
-        Scroll.ScrollToEnd();
+        if (visibleTurns == 24) Scroll.ScrollToEnd();
     }
     void KeyPressed(object sender, KeyEventArgs e)
     {
@@ -179,8 +182,8 @@ public partial class Main : Window
             cancel.Token.ThrowIfCancellationRequested();
             if (paths.Length > 0) t = t with { Question = q + "\n📎 " + string.Join(", ", paths.Select(Path.GetFileName)) };
             drafts.Remove(current.Id); current.Turns.Add(t); Input.Clear(); Clear(this, new());
-            Render();
             try { Persist(current); } catch (Exception ex) { Warn("대화 저장 실패 · " + ex.Message); }
+            Render();
         }
         catch (OperationCanceledException) { info = cancel.IsCancellationRequested ? "중지했습니다." : "응답 시간이 초과됐습니다."; }
         catch (Exception ex) { info = cancel.IsCancellationRequested ? "중지했습니다." : ex.Message; }

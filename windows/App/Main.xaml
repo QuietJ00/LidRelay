@@ -143,7 +143,7 @@
       <Button x:Name="Attach" DockPanel.Dock="Left" Style="{StaticResource Plain}" AutomationProperties.Name="파일 첨부" Click="Pick"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE723;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" VerticalAlignment="Center"/><TextBlock Text="파일 첨부" Margin="7,0,0,0"/></StackPanel></Button>
       <WrapPanel HorizontalAlignment="Right" VerticalAlignment="Center">
      <ComboBox Background="Transparent" BorderThickness="0" x:Name="Mode" Width="144" SelectedIndex="0" SelectionChanged="ModeChanged" AutomationProperties.Name="작업 모드"><ComboBoxItem Content="솔로"/><ComboBoxItem Content="협업"/><ComboBoxItem Content="오케스트레이터"/></ComboBox>
-     <ComboBox Background="Transparent" BorderThickness="0" x:Name="Author" Width="105" Margin="6,0" AutomationProperties.Name="답변 작성"/>
+     <ComboBox Background="Transparent" BorderThickness="0" x:Name="Author" SelectionChanged="ModeChanged" Width="105" Margin="6,0" AutomationProperties.Name="답변 작성"/>
      <TextBlock x:Name="Arrow" Text="→" VerticalAlignment="Center"/>
      <ComboBox Background="Transparent" BorderThickness="0" x:Name="Editor" Width="105" Margin="6,0" AutomationProperties.Name="교차 검토"/>
       </WrapPanel>
