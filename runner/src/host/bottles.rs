@@ -85,6 +85,16 @@ impl Session {
         if !private(&dir) {
             return Err("설치 캐시 권한을 확인하세요.".into());
         }
+        // Only the toolchain lock holder writes these nonce-named staging files.
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            if name.len() == 32
+                && name.as_bytes().iter().all(u8::is_ascii_hexdigit)
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
         let _ = fs::remove_file(dir.join("progress"));
         Ok(Self {
             dir,
@@ -104,7 +114,7 @@ impl Session {
         if stage == "verified" {
             state.done += 1;
             state.active.remove(token);
-        } else if stage != "install" {
+        } else {
             state.active.insert(token.into(), stage.into());
         }
         // A short parallel check can finish while a large archive is still downloading.
@@ -117,7 +127,13 @@ impl Session {
         } else {
             (token, stage)
         };
-        let detail = json!({"package":package,"stage":phase,"done":state.done,"total":self.total});
+        self.publish(package, phase, state.done, self.total);
+    }
+    pub fn installing(&self, package: &str, index: usize, total: usize) {
+        self.publish(package, "install", index, total);
+    }
+    fn publish(&self, package: &str, phase: &str, done: usize, total: usize) {
+        let detail = json!({"package":package,"stage":phase,"done":done,"total":total});
         let v = json!({"owner":self.owner,"pid":std::process::id(),"detail":detail});
         let _ = atomic(&self.dir.join("progress"), v.to_string().as_bytes());
     }
@@ -323,7 +339,14 @@ mod tests {
         assert!(s.hit(file, &info, digest).is_some());
         info["bottle"]["stable"]["files"]["all"]["sha256"] = json!("new");
         assert!(s.hit(file, &info, digest).is_none());
+        s.installing("tree", 1, 1);
+        assert_eq!(progress(&base, "tree").unwrap()["total"], 1);
+        let leftover = s.dir.join(crate::nonce().unwrap());
+        fs::write(&leftover, b"incomplete").unwrap();
         drop(s);
+        let _next = Session::new(&base, "tree", 1).unwrap();
+        assert!(!leftover.exists());
+        drop(_next);
         assert!(progress(&base, "tree").is_none());
         fs::remove_dir_all(base).unwrap();
     }

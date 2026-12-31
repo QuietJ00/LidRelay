@@ -490,13 +490,14 @@ fn apply(
     if installed(brew)? != inventory {
         return Err("설치 버전을 확인하세요.".to_owned().into());
     }
-    for token in crate::host::order(&deps, name) {
-        if changes.contains_key(token) || !inventory.contains_key(token) {
-            let b = &bottles[token];
-            session.report(token, "install");
-            crate::host::pour(&b.path, &b.sha, |args| brew.command(args))?;
-            session.check(brew.prefix(), token, &b.version, &b.sha)?;
-        }
+    let planned: Vec<_> = crate::host::order(&deps, name)
+        .filter(|&token| changes.contains_key(token) || !inventory.contains_key(token))
+        .collect();
+    for (index, &token) in planned.iter().enumerate() {
+        let b = &bottles[token];
+        session.installing(token, index + 1, planned.len());
+        crate::host::pour(&b.path, &b.sha, |args| brew.command(args))?;
+        session.check(brew.prefix(), token, &b.version, &b.sha)?;
     }
     let inventory = installed(brew)?;
     for (token, bottle) in &bottles {

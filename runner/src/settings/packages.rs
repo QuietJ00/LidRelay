@@ -445,16 +445,18 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
             return Err("설치 파일이 변경되었습니다.".into());
         }
     }
-    for token in crate::host::order(&raw, op.token) {
-        if (op.verb == "upgrade" && token == op.token)
-            || changes.contains_key(token)
-            || !initial.contains_key(&format!("formula:{token}"))
-        {
-            let b = &bottles[token];
-            session.report(token, "install");
-            crate::host::pour(&b.path, &b.sha, |args| brew.call(args))?;
-            session.check(&prefix, token, &b.version, &b.sha)?;
-        }
+    let planned: Vec<_> = crate::host::order(&raw, op.token)
+        .filter(|&token| {
+            (op.verb == "upgrade" && token == op.token)
+                || changes.contains_key(token)
+                || !initial.contains_key(&format!("formula:{token}"))
+        })
+        .collect();
+    for (index, &token) in planned.iter().enumerate() {
+        let b = &bottles[token];
+        session.installing(token, index + 1, planned.len());
+        crate::host::pour(&b.path, &b.sha, |args| brew.call(args))?;
+        session.check(&prefix, token, &b.version, &b.sha)?;
     }
     let after = brew.installed("formula")?;
     let mut checked = BTreeMap::new();
