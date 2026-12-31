@@ -3,6 +3,7 @@ from pathlib import Path
 import base64
 import runpy
 import unittest
+import tempfile
 
 preview = runpy.run_path(str(Path(__file__).resolve().parents[1] / "Resources/android_preview.py"))
 gesture = preview["gesture"]
@@ -18,6 +19,27 @@ class Preview(unittest.TestCase):
         self.assertFalse(ready(b"0", b"1", b""))
         self.assertFalse(ready(b"1"))
         self.assertFalse(ready(b"0", b"0"))
+
+    def test_stable_image_order(self):
+        with tempfile.TemporaryDirectory() as root:
+            def add(version):
+                path = Path(root, "system-images", "android-" + version, "google_apis", "arm64-v8a")
+                path.mkdir(parents=True)
+                (path / "system.img").touch()
+                return path
+            for v in ("9", "28", "Baklava"):
+                add(v)
+            self.assertIsNone(preview["select_image"](Path(root)))
+            latest = add("36")
+            add("30")
+            self.assertEqual(preview["select_image"](Path(root)), latest)
+
+    def test_frame_backlog(self):
+        buf = bytearray(b"old--new--par")
+        self.assertEqual(preview["newest_frame"](buf, b"--"), b"new")
+        self.assertIsNone(preview["newest_frame"](buf, b"--"))
+        buf.extend(b"t--")
+        self.assertEqual(preview["newest_frame"](buf, b"--"), b"part")
 
     def test_scaled_coordinates(self):
         self.assertEqual(gesture("tap 0 0"), ["input", "tap", "0", "0"])

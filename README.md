@@ -98,7 +98,7 @@ Choose a base model and reasoning effort for each provider under **Settings → 
 
 Open a trusted APK (up to 32 MiB) in the side panel and select **Run in Emulator**. Click, drag, or scroll inside the phone. Use the controls below it for Back, Home, Recents, and reopening the app. Stopping the emulator or closing the panel discards the temporary device and its data. Network access in the device is disabled by default.
 
-The execution Mac needs Android Emulator, Android SDK Platform-Tools and a default or Google APIs ARM64 system image. LidRelay looks for the SDK at `~/.local/share/lidrelay-preview/sdk` and then `~/Library/Android/sdk`. In remote mode, install these on the remote Mac. Screen and input travel over SSH.
+The execution Mac needs Android Emulator, Android SDK Platform-Tools and a default or Google APIs ARM64 system image (numeric API 30 or later). LidRelay looks for the SDK at `~/.local/share/lidrelay-preview/sdk` and then `~/Library/Android/sdk`. In remote mode, install these on the remote Mac. Screen and input travel over SSH.
 
 ### Run here or hand off to another Mac
 
@@ -208,7 +208,7 @@ AI 추천을 요청하면 설정된 실행기를 통해 현재 모델 또는 프
 
 사이드창에서 신뢰할 수 있는 APK(최대 32MiB)를 열고 **에뮬레이터에서 실행**을 누르세요. 화면을 클릭하거나 드래그하고 스크롤할 수 있습니다. 아래 버튼으로 뒤로 가기, 홈, 최근 앱, 앱 다시 열기를 사용할 수 있습니다. 에뮬레이터를 종료하거나 패널을 닫으면 임시 기기와 데이터가 삭제됩니다. 기기 네트워크는 기본적으로 꺼져 있습니다.
 
-실행할 Mac에 Android Emulator, Android SDK Platform-Tools, 기본 또는 Google APIs ARM64 시스템 이미지가 필요합니다. SDK는 `~/.local/share/lidrelay-preview/sdk`, `~/Library/Android/sdk` 순서로 찾습니다. 원격판에서는 원격 Mac에 설치하세요. 화면과 입력은 SSH로 전송합니다.
+실행할 Mac에 Android Emulator, Android SDK Platform-Tools, 기본 또는 Google APIs ARM64 시스템 이미지(API 30 이상, 정식 숫자 버전)가 필요합니다. SDK는 `~/.local/share/lidrelay-preview/sdk`, `~/Library/Android/sdk` 순서로 찾습니다. 원격판에서는 원격 Mac에 설치하세요. 화면과 입력은 SSH로 전송합니다.
 
 ### 맥북을 덮어도 집에 있는 Mac에서 계속 실행
 

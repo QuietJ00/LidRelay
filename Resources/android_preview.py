@@ -94,10 +94,30 @@ def offline(adb):
             and re.search(rb"(?m)^ *Active default network: none *$", adb("shell", "dumpsys connectivity")) is not None)
 
 
+def select_image(sdk):
+    choices = []
+    for image in (sdk / "system-images").glob("android-*/*/arm64-v8a"):
+        level = re.fullmatch(r"android-([0-9]{1,3})(?:[.]([0-9]{1,3}))?", image.parent.parent.name)
+        if not level or int(level[1]) < 30 or image.parent.name not in ("default", "google_apis"):
+            continue
+        if (image / "system.img").is_file():
+            choices.append((int(level[1]), int(level[2] or 0), image))
+    return max(choices)[2] if choices else None
+
+
+def newest_frame(buf, marker):
+    end = buf.rfind(marker)
+    if end < 0:
+        return None
+    prev = buf.rfind(marker, 0, end)
+    frame = bytes(buf[prev + len(marker) if prev >= 0 else 0:end])
+    del buf[:end + len(marker)]
+    return frame
+
+
 def preview(root, sdk, apk):
     name = "Relay" + secrets.token_hex(6)
-    image = next((p for p in sorted((sdk / "system-images").glob("android-*/**/arm64-v8a"), reverse=True)
-                  if (p / "system.img").is_file() and p.parent.name in ("default", "google_apis")), None)
+    image = select_image(sdk)
     if not image:
         return state("sdk")
     avd = root / (name + ".avd")
@@ -207,11 +227,9 @@ tag.id={image.parent.name}
             buf.extend(chunk)
             if len(buf) > 5000000:
                 return state("frameFail")
-            pos = buf.find(marker)
-            if pos < 0:
+            frame = newest_frame(buf, marker)
+            if frame is None:
                 continue
-            frame = bytes(buf[:pos])
-            del buf[:pos+len(marker)]
             if frame != last and ACK.is_set() and frame.startswith((b"\xff\xd8", b"\x89PNG")):
                 ACK.clear()
                 write(b"F" + frame)
