@@ -165,7 +165,7 @@ async function enhanceCode(pre,index){
     await use('highlight.min');if(hljs.getLanguage(lang))hljs.highlightElement(code);
   }
 }
-let lastHeight=0,drawing=false;
+let lastHeight=0,drawing=0;
 function measure(){
   // While formulas and code are still being drawn, the height is not the final one.
   if(!root.hasChildNodes()||(drawing&&lastHeight))return;
@@ -175,7 +175,7 @@ function measure(){
 new ResizeObserver(measure).observe(root);
 async function renderAnswer(source){
   const math=[];
-  drawing=true;
+  drawing++;
   try {
     if(window.Chart) root.querySelectorAll('canvas').forEach(c=>window.Chart.getChart(c)?.destroy());
     root.innerHTML=markdown(source,math);
@@ -199,5 +199,5 @@ async function renderAnswer(source){
     await Promise.allSettled([...root.querySelectorAll('pre')].map(enhanceCode));
     if(!root.textContent.trim()&&!root.querySelector('canvas,svg'))throw Error('empty');
   }catch{root.innerText=source}
-  drawing=false;measure();return true;
+  drawing--;measure();return true;
 }

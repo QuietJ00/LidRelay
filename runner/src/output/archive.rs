@@ -430,32 +430,70 @@ struct TableWidth {
 
 #[derive(Default)]
 struct WordTables {
-    page: i64,
-    margins: i64,
+    /// Page width and side margins of every section.
+    sections: Vec<(i64, i64)>,
     rows: Vec<TableWidth>,
+    /// The outermost open table, and an element whose content does not count.
+    table: Option<usize>,
+    skip: Option<usize>,
 }
 
 pub(super) const TABLES: &str = "Table widths stored in the file";
 
 impl WordTables {
     fn observe(&mut self, tag: &Xml<'_>) {
-        let number = |key: &str| attr(tag.attrs, key).and_then(|v| v.parse::<i64>().ok());
-        match (tag.parent, tag.local) {
-            (_, "pgSz") => self.page = number("w:w").unwrap_or(0),
-            (_, "pgMar") => {
-                self.margins =
-                    number("w:left").unwrap_or(0).max(0) + number("w:right").unwrap_or(0).max(0);
+        for open in [&mut self.table, &mut self.skip] {
+            if open.is_some_and(|depth| tag.depth <= depth) {
+                *open = None;
             }
-            (_, "tbl") if self.rows.len() < 40 => self.rows.push(TableWidth::default()),
+        }
+        if self.skip.is_some() {
+            return;
+        }
+        // Damaged files can hold any number. No page is wider than this.
+        let number = |key: &str| {
+            attr(tag.attrs, key)
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0)
+                .clamp(0, 1_000_000)
+        };
+        match (tag.parent, tag.local) {
+            // The layout from before a tracked change.
+            (_, change) if change.ends_with("Change") => self.skip = Some(tag.depth),
+            (_, "sectPr") => self.sections.push((0, 0)),
+            ("sectPr", "pgSz") => {
+                if let Some(section) = self.sections.last_mut() {
+                    section.0 = number("w:w");
+                }
+            }
+            ("sectPr", "pgMar") => {
+                if let Some(section) = self.sections.last_mut() {
+                    section.1 = number("w:left") + number("w:right");
+                }
+            }
+            // A table in a cell is measured against that cell, whose width is not known here.
+            (_, "tbl") if self.table.is_some() || self.rows.len() == 40 => {
+                self.skip = Some(tag.depth);
+            }
+            (_, "tbl") => {
+                self.table = Some(tag.depth);
+                self.rows.push(TableWidth::default());
+            }
             ("tblPr", "tblW") => {
                 if let Some(table) = self.rows.last_mut() {
                     table.kind = attr(tag.attrs, "w:type").unwrap_or("auto").into();
-                    table.value = number("w:w").unwrap_or(0);
+                    table.value = number("w:w");
+                    // Newer files may write "50%" instead of fiftieths of a percent.
+                    let share = attr(tag.attrs, "w:w").and_then(|v| v.strip_suffix('%'));
+                    if let Some(share) = share.and_then(|v| v.parse::<f64>().ok()) {
+                        table.kind = "pct".into();
+                        table.value = (share.clamp(0.0, 20_000.0) * 50.0) as i64;
+                    }
                 }
             }
             ("tblGrid", "gridCol") => {
                 if let Some(table) = self.rows.last_mut() {
-                    table.columns.push(number("w:w").unwrap_or(0).max(0));
+                    table.columns.push(number("w:w"));
                 }
             }
             _ => (),
@@ -463,8 +501,12 @@ impl WordTables {
     }
 
     fn note(&self) -> Option<String> {
-        let area = self.page - self.margins;
-        if area <= 0 {
+        let area = self
+            .sections
+            .first()
+            .map(|(page, margins)| page - margins)?;
+        // With different sections it is not known which one a table belongs to.
+        if area <= 0 || self.sections.iter().any(|(p, m)| p - m != area) {
             return None;
         }
         let rows: Vec<_> = self

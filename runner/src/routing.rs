@@ -4,7 +4,7 @@ use std::path::Path;
 mod cache;
 pub(crate) mod course;
 mod models;
-mod scope;
+pub(crate) mod scope;
 pub(crate) use scope::{direct_answer, fingerprint};
 mod team;
 mod workspace;

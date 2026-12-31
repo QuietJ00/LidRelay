@@ -7,7 +7,7 @@
 <key>CFBundleName</key><string>LidRelay</string>
 <key>CFBundleDisplayName</key><string>LidRelay</string>
 <key>CFBundleIdentifier</key><string>org.lidrelay.desktop</string>
-<key>CFBundleVersion</key><string>128</string>
+<key>CFBundleVersion</key><string>129</string>
 <key>CFBundleShortVersionString</key><string>17.3.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

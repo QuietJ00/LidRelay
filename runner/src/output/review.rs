@@ -19,17 +19,17 @@ fn preview_rules(inspection: &inspect::Inspection) -> String {
 
 /// Every AI took part in one exchange, so nobody is left who could review the answer. They
 /// checked each other's work, which is not an independent review and is never recorded as one.
-/// A review that the user asked for, earlier objections, goals and files still
-/// need a reviewer.
+/// A review that the user or a rule asked for, outside changes, repeated errors, earlier
+/// objections, goals and files still need a reviewer.
 fn checked_by_peers(s: &Value, files: &Files) -> bool {
     let exchange = &s["exchanged"];
     exchange["run"].is_string()
         && exchange["run"] == s["info"]["run_id"]
+        && exchange["request"] == crate::routing::scope::fingerprint(s)
         && ["CODEX", "CLAUDE", "ANTIGRAVITY"]
             .iter()
             .all(|p| strings(&exchange["by"]).any(|x| x == *p))
-        && s["info"]["course"]["by"] != "user"
-        && s["info"]["course"]["escalated"] != true
+        && crate::routing::course::optional_review(s)
         && files.is_empty()
         && rows(&s["mission"]["items"]).is_empty()
         && rows(&s["info"]["review_fixes"]).is_empty()

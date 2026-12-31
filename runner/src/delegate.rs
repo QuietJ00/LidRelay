@@ -567,7 +567,8 @@ pub fn run(base: &Path, s: &mut Value, work: &Path, action: &Value) -> Result<St
     if let Some(peer) = peer {
         // Only a complete exchange counts: every part ended well and every AI wrote.
         if results.iter().all(Result::is_ok) && peer.silent(base).is_empty() {
-            s["exchanged"] = json!({"run":s["info"]["run_id"],"by":peer.providers()});
+            s["exchanged"] = json!({"run":s["info"]["run_id"],
+                "request":crate::routing::scope::fingerprint(s),"by":peer.providers()});
         }
         lines.push(peer.record(base));
     } else {

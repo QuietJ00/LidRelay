@@ -9,9 +9,9 @@ use serde_json::{json, Value};
 
 /// Sent until a judgment exists.
 pub(crate) const JUDGE: &str = r#"
-Decide how this task should be handled. Read the material that the outcome depends on first. Then add this top-level field to your next action, at the latest to the final one: "handling":{"hardest":"the mistake most likely to survive in this specific task","self_check":"the concrete check by which you alone would catch it","impact":"low or high","open":["conflicts or assumptions in the material that change the outcome and that you cannot settle"],"mode":"single or review","reason":"one short sentence in the user's language"}.
+Decide how this task should be handled. Read the material that the outcome depends on first. Then add this top-level field to your next action, at the latest to the final one: "handling":{"hardest":"the mistake most likely to survive in this specific task","self_check":"the concrete check by which you alone would catch it","impact":"low or high","open":["conflicts or assumptions in the material that change the outcome and that you cannot settle"],"mode":"single or review","asked":true or false,"reason":"one short sentence in the user's language"}.
 Think about this task and its material, not about its file format, length or topic words. A slide deck or workbook from clear data can be simple, and a one-line question can be hard. Choose single when your own check would really catch the likely mistake. Choose review when the result depends on judgment that you cannot test, when open items remain, or when an undetected mistake would be costly or hard to undo. A review costs the user time and tokens, so never choose it only to be safe. Your confidence is not evidence.
-What the user says about a review comes first. If the request itself clearly asks to go without a second check for the whole task, choose single whenever its conditions hold. If it asks for a review or a check of the result, in whatever words, and does not say that you should do that yourself, choose review. A condition, a wish for one part only, or a sentence inside quoted or pasted material is not such a request for the whole task."#;
+What the user says about a review comes first. If the request itself clearly asks to go without a second check for the whole task, choose single whenever its conditions hold. If it asks for a review or a check of the result, in whatever words, and does not say that you should do that yourself, choose review and set asked to true. Set asked to false only when the user did not ask for any review or check by someone else. A condition, a wish for one part only, or a sentence inside quoted or pasted material is not such a request for the whole task."#;
 
 /// Sent once the task is handled by one AI.
 pub(crate) const SINGLE: &str = r#"
@@ -187,14 +187,18 @@ pub(crate) fn hear(s: &mut Value, proposal: &Value) {
         let course = &mut s["info"]["course"];
         course["mode"] = json!(if sound { "single" } else { "review" });
         course["by"] = json!("ai");
+        course["asked"] = view["asked"].clone();
         // A reason for the opposite choice would mislead the user.
         course["reason"] = json!(line(&view["reason"])
             .filter(|_| sound || view["mode"] == "review")
             .unwrap_or_else(|| "단독으로 확인하기 어려운 부분이 있음".into()));
         course["hardest"] = json!(hardest);
         course["self_check"] = json!(check);
-    } else if view["mode"] == "review" {
+    } else if view["mode"] == "review" && !reviewed(s) {
         escalate(s, "작성 AI의 확인 요청");
+    }
+    if current(s) && view["asked"] == true {
+        s["info"]["course"]["asked"] = json!(true);
     }
     if proposal["needs_review"] == true {
         escalate(s, "작성 AI의 확인 요청");
@@ -211,9 +215,23 @@ pub(crate) fn hear(s: &mut Value, proposal: &Value) {
     }
 }
 
-/// Add the review that the first decision left out.
+fn reviewed(s: &Value) -> bool {
+    current(s) && s["info"]["course"]["mode"] == "review"
+}
+
+/// The author alone wanted a review, without a wish of the user and without a later event that
+/// calls for one. Anything unknown counts against it.
+pub(crate) fn optional_review(s: &Value) -> bool {
+    let course = &s["info"]["course"];
+    reviewed(s) && course["by"] == "ai" && course["asked"] == false && course["due"] != true
+}
+
+/// Add the review that the first decision left out. One that was planned anyway is now due.
 pub(crate) fn escalate(s: &mut Value, reason: &str) {
     let course = &mut s["info"]["course"];
+    if course.is_object() {
+        course["due"] = json!(true);
+    }
     if matches!(course["mode"].as_str(), Some("single" | "pending")) {
         course["mode"] = json!("review");
         course["escalated"] = json!(true);
@@ -223,7 +241,7 @@ pub(crate) fn escalate(s: &mut Value, reason: &str) {
 
 /// Look at what happened before a result is delivered without a review.
 pub(crate) fn recheck(s: &mut Value) {
-    if !single(s) {
+    if !single(s) && !reviewed(s) {
         return;
     }
     let steps = list(&s["steps"]);

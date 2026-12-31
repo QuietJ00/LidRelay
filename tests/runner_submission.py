@@ -88,7 +88,7 @@ if (root/'scenario').read_text() in ('exchange','exchange-review'):
         reply=talk(json.loads(settings.read_text())['mcpServers']['lidrelay_peers'],text)
     else:
         assert 'LIDRELAY_PEER' not in os.environ
-        judged=dict(handling=dict(hardest='합계 누락',self_check='서로 대조',impact='low',open=[],mode='review' if (root/'scenario').read_text()=='exchange-review' else 'single',reason='값 하나'))
+        judged=dict(handling=dict(hardest='합계 누락',self_check='서로 대조',impact='low',open=[],mode='review' if (root/'scenario').read_text()=='exchange-review' else 'single',asked=False,reason='값 하나'))
         if '42' in text:
             assert text.count('합계 42')>=6,'every part heard both others'
             assert 'messages sent by each AI: CLAUDE 1, CODEX 1, ANTIGRAVITY 1.' in text and 'Do not claim that the AIs' not in text
@@ -542,6 +542,7 @@ def test(home,edition,scenario):
         peers=scenario=='exchange-review'
         assert info['review_mode']==('peers' if peers else 'single') and info.get('independent_review') is None,info
         assert '독립 검토' not in info['agent_summary'],info['agent_summary']
+        assert ('독립 검토는 하지 않았습니다' in turn.get('check','')) == peers,turn.get('check')
         servers=json.loads((home/'.gemini/config/mcp_config.json').read_text())['mcpServers']
         assert servers['mine']=={'command':'/bin/echo'} and servers['lidrelay_peers']=={'command':str(cli),'args':['peer']},servers
         assert json.loads((base/'agy-mcp-before.json').read_text())['mcpServers']=={'mine':{'command':'/bin/echo'}}

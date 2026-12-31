@@ -97,6 +97,9 @@ fn outcome(s: &Value) -> Object {
         Some("failed") => Some("검증 실패"),
         Some("blocked") => Some("검증 환경 확인 필요"),
         _ if s["kind"] != "agent" => Some("자동 테스트 미실행"),
+        _ if i["review_mode"] == "peers" => {
+            Some("작업에 참여하지 않은 AI가 남지 않아 독립 검토는 하지 않았습니다.")
+        }
         _ => None,
     };
     if let Some(check) = check {
