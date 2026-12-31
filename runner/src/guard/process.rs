@@ -68,14 +68,41 @@ pub(super) fn trusted_command(executable: &Path, cwd: &Path) -> Result<Command, 
     Ok(command)
 }
 
+/// The limit of a shell can be "unlimited". The system still has one, and no descriptor is above it.
+fn open_files(shell: libc::rlim_t, system: Option<libc::c_int>) -> libc::c_int {
+    let system = system.filter(|n| *n > 0).unwrap_or(1 << 20);
+    libc::c_int::try_from(shell).map_or(system, |shell| shell.min(system))
+}
+
+#[cfg(target_os = "macos")]
+fn system_open_files() -> Option<libc::c_int> {
+    let mut value: libc::c_int = 0;
+    let mut size = std::mem::size_of_val(&value);
+    // SAFETY: the name ends with a zero byte and the size matches the value.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"kern.maxfilesperproc".as_ptr(),
+            (&raw mut value).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (status == 0).then_some(value)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_open_files() -> Option<libc::c_int> {
+    None
+}
+
 fn close_inherited(command: &mut Command) -> io::Result<()> {
     // SAFETY: getrlimit writes to the supplied rlimit on success.
     let mut limit: libc::rlimit = unsafe { std::mem::zeroed() };
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let limit = libc::c_int::try_from(limit.rlim_cur)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid open file limit"))?;
+    let limit = open_files(limit.rlim_cur, system_open_files());
     // SAFETY: this hook uses only async-signal-safe calls before exec.
     // FD_CLOEXEC also preserves Rust's error-reporting pipe until exec.
     unsafe {
@@ -441,4 +468,14 @@ pub(super) fn launch(base: &Path, args: &[&str]) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[test]
+fn an_unlimited_shell_still_has_a_descriptor_limit() {
+    assert_eq!(open_files(256, Some(10_000)), 256);
+    assert_eq!(open_files(20_000, Some(10_000)), 10_000);
+    assert_eq!(open_files(libc::RLIM_INFINITY, Some(10_000)), 10_000);
+    assert_eq!(open_files(libc::RLIM_INFINITY, None), 1 << 20);
+    #[cfg(target_os = "macos")]
+    assert!(system_open_files().is_some_and(|n| n >= 256));
 }

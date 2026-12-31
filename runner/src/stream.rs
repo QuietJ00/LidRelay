@@ -301,7 +301,7 @@ impl Decoder {
         if part.is_none() && provider == "CODEX" && e["method"] == "item/agentMessage/delta" {
             self.remarks += e["params"]["delta"].as_str().map_or(0, str::len);
             if self.remarks > REMARKS {
-                self.failure = Some("Endless remarks".into());
+                self.failure = Some("error: endless remarks".into());
             }
         }
         if let Some((delta, reset)) = part {
@@ -311,7 +311,7 @@ impl Decoder {
             self.tail.push_str(delta);
             if self.tail.len() >= ENDLESS {
                 if repeats(self.tail.as_bytes()) {
-                    self.failure = Some("Endless reply".into());
+                    self.failure = Some("error: endless reply".into());
                 }
                 self.tail.clear();
             }
@@ -384,7 +384,7 @@ impl Decoder {
                         self.done = self.message.take();
                         if self.done.is_none() {
                             // The server stays open, so waiting longer cannot help.
-                            self.failure = Some("Codex finished without an answer".into())
+                            self.failure = Some("error: finished without an answer".into())
                         }
                     } else {
                         self.failure = Some(p["turn"]["error"]["message"].to_string())

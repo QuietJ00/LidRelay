@@ -122,8 +122,9 @@ if name=='codex':
         sys.exit(0)
     if start['method']!='thread/start':sys.exit(2)
     assert start['params']['model']=='gpt-test'
+    with (root/'starts').open('a') as out:print('start',file=out)
     listed=next((a.split('=',1)[1] for a in sys.argv if a.startswith('model_catalog_json=')),None)
-    if (root/'scenario').read_text() in ('solo-gpt','solo-code','solo-late') and not (root/'refused').exists():
+    if (root/'scenario').read_text() in ('solo-gpt','solo-code','solo-late','solo-login') and not (root/'refused').exists():
         offered=json.loads(Path(json.loads(listed)).read_text())['models']
         assert offered==[{'slug':'gpt-test','tool_mode':'direct','shell_type':'disabled','experimental_supported_tools':[],'supports_search_tool':False}],offered
         if (root/'scenario').read_text()=='solo-code':
@@ -141,9 +142,12 @@ if name=='codex':
         # Codex reads the list again for every request, long after the thread has opened.
         time.sleep(.2)
         assert Path(json.loads(listed)).is_file(),'the model list was removed too early'
+        if (root/'scenario').read_text()=='solo-login':
+            emit({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'u','status':'failed','error':{'message':'401 Unauthorized: not logged in','codexErrorInfo':'other'}}}})
+            sys.exit(0)
         if (root/'scenario').read_text()=='solo-late':
             (root/'refused').touch()
-            emit({'method':'error','params':{'error':{'message':'failed to load workspace requirements: No such file or directory (os error 2)'},'willRetry':False}})
+            emit({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'u','status':'failed','error':{'message':'failed to load workspace requirements: No such file or directory (os error 2)','codexErrorInfo':'other'}}}})
             sys.exit(0)
 elif name=='claude' and '-p' not in sys.argv: sys.exit(2)
 elif name=='agy' and sys.argv[sys.argv.index('--input-format')+1]!='stream-json': sys.exit(2)
@@ -154,9 +158,9 @@ with log.open('a') as out:print(name,file=out)
 if mode.startswith('solo') and name!='codex':
     assert sys.argv[sys.argv.index('--model')+1]==('gemini-test-high' if name=='agy' else 'sonnet')
     assert sys.argv[sys.argv.index('--effort')+1]=='high'
-if mode in ('solo-file','shell-single','shell-asked','shell-refused'): mode='shell'
+if mode in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck'): mode='shell'
 if mode=='slides-single': mode='slides'
-late=int((root/'scenario').read_text()=='shell-refused')
+late={'shell-refused':1,'shell-claimed':2,'shell-stuck':99}.get((root/'scenario').read_text(),0)
 if mode in ('repeat','repair','format','inline'):
     prompt=' '.join(sys.argv)
     if name=='claude':
@@ -237,6 +241,11 @@ elif mode=='slides':
 elif (root/'scenario').read_text()=='shell-refused' and not prior:
     # Without native tools a real AI answered that it cannot create files.
     action={'tool':'blocked','summary':'이 실행 환경에서 파일을 저장할 수 있는 도구가 제공되지 않습니다.'}
+elif late>1 and len(prior)<late:
+    # A real AI claimed a saved file four times without running anything.
+    text=sys.stdin.readline()
+    assert not prior or ('Do not return finish now' in text and 'Return the command that does the work' in text)
+    action={'tool':'finish','summary':'totals.csv 파일을 저장했습니다.','files':['totals.csv']}
 elif mode=='shell' and len(prior)==late:
     action={'tool':'shell','command':'printf "id,total\\n1,42\\n" > totals.csv','summary':'합계 계산'}
 elif mode=='shell' and len(prior)==late+1:
@@ -315,7 +324,7 @@ def test(home,edition,scenario):
     if scenario in ('slides','slides-single','delegate','parallel','exchange'):
         # The fake Antigravity cannot open the preview, so Claude reviews.
         models['economy']['providers']=['ANTIGRAVITY','ANTIGRAVITY','CLAUDE','ANTIGRAVITY']
-    if scenario in ('solo-gpt','solo-code','solo-late'):
+    if scenario in ('solo-gpt','solo-code','solo-late','solo-login'):
         (home/'.codex').mkdir()
         (home/'.codex/models_cache.json').write_text('{"models":[{"slug":"gpt-test","tool_mode":"code_mode_only","apply_patch_tool_type":"freeform"}]}')
     if scenario=='exchange':
@@ -332,9 +341,9 @@ def test(home,edition,scenario):
         return json.loads(reply.stdout)
     def menu(route,**fields):
         return send([cli,'menu',route],json.dumps(fields).encode())
-    solo={'solo-code':('CODEX','gpt-test','codex'),'solo-late':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
+    solo={'solo-code':('CODEX','gpt-test','codex'),'solo-late':('CODEX','gpt-test','codex'),'solo-login':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
+    task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘',
         'slides':'합계를 PPT 1장으로 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
@@ -402,6 +411,18 @@ def test(home,edition,scenario):
         assert len((home/'requests').read_text().splitlines())==1
         if scenario=='unwrapped': assert 'return m/60' in info['agent_summary']
         if scenario=='controls': assert 'second line' in info['agent_summary']
+    if scenario=='solo-login':
+        # Another start cannot help without a login.
+        assert info['status']=='failed' and info['error']=='로그인이 필요합니다.',diagnostic()
+        assert (home/'starts').read_text().split()==['start'],diagnostic()
+        print('PASS',edition,scenario,flush=True)
+        return
+    if scenario=='shell-stuck':
+        assert info['status']=='tests_failed' and '반복' in info['agent_summary'],diagnostic()
+        assert len((home/'requests').read_text().splitlines())==3,diagnostic()
+        assert not list(result_root.rglob('totals.csv')),diagnostic()
+        print('PASS',edition,scenario,flush=True)
+        return
     if solo:
         assert info['status']=='agent_done' and info['review_mode']=='solo',diagnostic()
         assert '독립 검토를 완료하지' not in info['agent_summary']
@@ -455,11 +476,11 @@ def test(home,edition,scenario):
         quiet=subprocess.run([cli,'peer'],input=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n',env=env,capture_output=True,timeout=10)
         assert json.loads(quiet.stdout)['result']=={'tools':[]},quiet
     elif task=='shell':
-        late=int(scenario=='shell-refused')
+        late={'shell-refused':1,'shell-claimed':2}.get(scenario,0)
         assert state['finished'] and len(state['steps'])==1+late,diagnostic()
         assert state['steps'][-1]['result']['exit']==0,diagnostic()
         # Without a judgment from the working AI the result is reviewed.
-        reviewed=scenario in ('shell','shell-asked','shell-refused')
+        reviewed=scenario in ('shell','shell-asked','shell-refused','shell-claimed')
         assert bool(info.get('independent_review'))==reviewed,diagnostic()
         assert info['status']=='agent_done',diagnostic()
         assert len((home/'requests').read_text().splitlines())==(3 if reviewed else 2)+late,diagnostic()
@@ -483,6 +504,10 @@ def test(home,edition,scenario):
         print('PASS edit, aside and reversible preference',edition,flush=True)
     if scenario in ('solo-code','solo-late'):
         assert (home/'refused').exists()
+        assert (home/'starts').read_text().split()==['start']*2,diagnostic()
+        if scenario=='solo-late':
+            # The record keeps the reason that the first attempt gave.
+            assert 'failed to load workspace requirements' in info['stages'][0]['cause'],info['stages']
         assert calls==['codex'] and 'return 2*x' in info['agent_summary'],diagnostic()
     elif solo and task=='direct':
         row=dict(action='enqueueSolo',thread=ident,parent=ident,request='a'*32,
@@ -511,5 +536,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in sys.argv[2:] or ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','solo-late','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','solo-late','solo-login','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

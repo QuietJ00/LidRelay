@@ -186,8 +186,22 @@ fn write_pipe(
 }
 
 const NO_ANSWER: &str = "최종 답변을 받지 못했습니다.";
+const UNKNOWN: &str = "AI 실행 실패";
+const SLOW_EXIT: &str = "CLI 종료 지연";
 pub(crate) const TOO_LONG: &str = "요청과 첨부가 이 모델의 입력 한도를 넘었습니다.";
 pub(crate) const CREDIT_REQUIRED: &str = "선택한 모델에 별도 사용 크레딧이 필요합니다.";
+/// The reason of a failure that has no name here. Kept in the record without private text.
+fn fail(text: &str, receipt: &mut Value) -> String {
+    let error = classify(text);
+    if error == UNKNOWN {
+        let cause = crate::guard::cause(text);
+        if !cause.is_empty() {
+            receipt["cause"] = json!(cause);
+        }
+    }
+    error
+}
+
 fn classify(text: &str) -> String {
     static ID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"request[_ -]?id["':= ]*[a-z0-9_-]+|\breq_[a-z0-9]+"#).unwrap()
@@ -245,7 +259,7 @@ fn classify(text: &str) -> String {
     {
         "timeout".into()
     } else {
-        "AI 실행 실패".into()
+        UNKNOWN.into()
     }
 }
 
@@ -480,7 +494,7 @@ impl Request<'_> {
         if let Some((text, live)) = next {
             match self.follow(live, &text, job, receipt) {
                 // The conversation broke, not the account or the job. Start a new one once.
-                Err(e) if matches!(e.as_str(), "AI 실행 실패" | NO_ANSWER | TOO_LONG) => {
+                Err(e) if matches!(e.as_str(), UNKNOWN | NO_ANSWER | TOO_LONG) => {
                     crate::check(self.base, self.state)?;
                     let spent = receipt.take();
                     let result = self.open(exe, job, receipt, Some(key));
@@ -542,7 +556,7 @@ impl Request<'_> {
                 job,
                 self.options,
             ) {
-                break Err(classify(&e));
+                break Err(fail(&e, &mut total));
             }
             if let Err(e) = write_codex(&mut live.input, &frame, self.base, self.state, deadline) {
                 break Err(e);
@@ -555,7 +569,7 @@ impl Request<'_> {
                 }
             }
             if let Some(error) = &decoder.failure {
-                break Err(classify(error));
+                break Err(fail(error, &mut total));
             }
             if let Some(text) = &decoder.done {
                 break response(text, false);
@@ -599,7 +613,8 @@ impl Request<'_> {
         );
         match result {
             // A version of Codex that cannot use the changed list still works with its own one.
-            Err(e) if !answered && !matches!(e.as_str(), "quota" | "timeout") => {
+            // A missing login, a full disk or a long request fails in the same way without it.
+            Err(e) if !answered && matches!(e.as_str(), UNKNOWN | NO_ANSWER | SLOW_EXIT) => {
                 crate::check(self.base, self.state)?;
                 self.start(exe, job, receipt, keep, None, &mut false)
             }
@@ -883,7 +898,7 @@ impl Request<'_> {
                 frame.clear();
                 decoder
                     .rpc(&e, &mut frame, model, effort, &parts, place, options)
-                    .map_err(|e| classify(&e))?;
+                    .map_err(|e| fail(&e, receipt))?;
                 write_codex(stdin, &frame, base, state, deadline)?;
             }
             workspace.observe(&e)?;
@@ -900,7 +915,7 @@ impl Request<'_> {
                 }
             }
             if let Some(error) = decoder.failure.as_ref() {
-                return Err(classify(error));
+                return Err(fail(error, receipt));
             }
             if provider == "CODEX" && decoder.done.is_some() {
                 break;
@@ -912,10 +927,11 @@ impl Request<'_> {
             loop {
                 if let Some(success) = group.exit() {
                     if !success {
-                        return Err(classify(
+                        return Err(fail(
                             &errors
                                 .recv_timeout(Duration::from_millis(100))
                                 .unwrap_or_default(),
+                            receipt,
                         ));
                     }
                     break;
@@ -924,7 +940,7 @@ impl Request<'_> {
                     if decoder.done.is_some() {
                         break;
                     }
-                    return Err("CLI 종료 지연".into());
+                    return Err(SLOW_EXIT.into());
                 }
                 thread::sleep(Duration::from_millis(20));
             }
