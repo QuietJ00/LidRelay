@@ -1,0 +1,21 @@
+name: Windows public beta download
+on:
+  push:
+    branches: [test/windows-beta1-download]
+permissions:
+  contents: read
+jobs:
+  download:
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://github.com/QuietJ00/LidRelay/releases/download/windows-v0.2.0-beta.1/LidRelay-Local-Windows-x64-0.2.0-beta.1.zip' -OutFile beta.zip
+          if ((Get-FileHash beta.zip).Hash -ne 'f4bada0b0682352160c1ae4343f474c53a14ba1b498ca443dcb09059e61455d0') { throw 'ZIP mismatch' }
+          Expand-Archive beta.zip -DestinationPath beta
+          if ((Get-FileHash beta/LidRelay.Local.exe).Hash -ne 'e5540c69d54b90fc84a48dfb82b92a6a9fea911cb2cfc95185975488d7bc979f') { throw 'Application mismatch' }
+          ./windows/test-windows.ps1 -Exe (Resolve-Path beta/LidRelay.Local.exe).Path
