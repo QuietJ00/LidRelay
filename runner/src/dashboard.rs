@@ -1,6 +1,7 @@
 use serde_json::{json, Map, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 mod bundle;
 mod evidence;
@@ -18,6 +19,17 @@ type Reply<T> = Result<T, String>;
 type Object = Map<String, Value>;
 
 const PROJECT_ERROR: &str = "프로젝트를 처리할 수 없습니다. 새로고침 후 다시 시도하세요.";
+/// A reason written for the user is shown. Internal texts are not.
+fn action_error(error: &str) -> &str {
+    if error == "Approval failed" {
+        "요청을 처리하지 못했습니다. 이미 처리됐거나 바뀐 요청일 수 있습니다. 새로고침 후 확인하세요."
+    } else if error.chars().any(|c| ('가'..='힣').contains(&c)) {
+        error
+    } else {
+        ACTION_ERROR
+    }
+}
+
 const ACTION_ERROR: &str = "처리 상태를 확인할 수 없습니다. 새로고침해 주세요.";
 
 /// The project catalogue for every other part of the runner, repaired from its backup.
@@ -26,7 +38,24 @@ pub(crate) fn catalogue(base: &Path) -> Reply<Value> {
 }
 
 pub fn result_path(base: &Path, id: &str) -> Reply<PathBuf> {
-    projects::result_path(base, id, &projects::catalog(base)?)
+    // A list asks this for every job. Reading the whole catalogue each time made the time grow
+    // with the square of the number of jobs. It is always replaced as a file, never changed in place.
+    type Known = (PathBuf, Value, Arc<Value>);
+    static LAST: Mutex<Option<Known>> = Mutex::new(None);
+    let path = base.join("projects.json");
+    let stamp = files::stamp(&path, false).unwrap_or(Value::Null);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let db = match &*last {
+        Some((p, s, db)) if *p == path && *s == stamp && !stamp.is_null() => db.clone(),
+        _ => {
+            let db = Arc::new(projects::catalog(base)?);
+            // Taken before reading: a change meanwhile only causes one more reading.
+            *last = Some((path, stamp, db.clone()));
+            db
+        }
+    };
+    drop(last);
+    projects::result_path(base, id, &db)
 }
 
 pub fn run(base: &Path, args: &[String]) -> Reply<()> {
@@ -66,7 +95,7 @@ fn dispatch(
         "action" => {
             let value = request(input, 16_384)
                 .and_then(|req| review::action(base, &req))
-                .unwrap_or_else(|_| json!({"error": ACTION_ERROR}));
+                .unwrap_or_else(|error| json!({"error": action_error(&error)}));
             write_json(output, &value)
         }
         "projects" if arg(1) == "--queue-worker" => studio::worker(base, arg(2)),
@@ -129,6 +158,23 @@ fn either<'a>(first: &'a Value, second: &'a Value) -> &'a Value {
     } else {
         second
     }
+}
+
+/// The app reads one list as a whole, so a damaged number in one record must not spoil it.
+fn count(value: &Value) -> u64 {
+    value.as_u64().unwrap_or(1)
+}
+
+fn strings(value: &Value) -> Vec<&str> {
+    array(value).iter().filter_map(Value::as_str).collect()
+}
+
+/// Rows that have all these texts. The app shows them and cannot read a part of one.
+fn complete<'a>(value: &'a Value, keys: &[&str]) -> Vec<&'a Value> {
+    array(value)
+        .iter()
+        .filter(|row| keys.iter().all(|k| row[k].is_string()))
+        .collect()
 }
 
 fn array(value: &Value) -> &[Value] {

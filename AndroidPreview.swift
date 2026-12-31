@@ -59,6 +59,8 @@ extension DesktopPipe {
         case "sdk": return "실행 Mac에 Android Emulator, 플랫폼 도구와 ARM64 시스템 이미지가 필요합니다."
         case "invalid": return "32MB 이하의 APK 파일을 선택하세요."
         case "installFail": return "앱을 설치할 수 없습니다. APK 서명과 지원 버전을 확인하세요."
+        case "bootFail": return "가상 기기를 시작할 수 없습니다. 실행 Mac의 남은 용량과 메모리를 확인하세요."
+        case "networkFail": return "가상 기기의 네트워크를 차단할 수 없어 앱을 실행하지 않았습니다."
         case "launchFail": return "실행할 수 있는 앱 화면이 없습니다."
         case "": return ""
         default: return "가상 기기 연결이 종료됐습니다."

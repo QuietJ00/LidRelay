@@ -202,18 +202,21 @@ pub(super) fn turns(base: &Path, db: &Value, root: &str) -> Reply<Value> {
             }
         }
         let mut row = outcome(&s);
-        let steering: Vec<_> = array(&s["steering"]).iter().map(|r| &r["text"]).collect();
+        let steering: Vec<_> = array(&s["steering"])
+            .iter()
+            .filter_map(|r| r["text"].as_str())
+            .collect();
         let rating = array(&ratings)
             .iter()
             .rev()
             .find(|r| r[0] == id)
             .and_then(|r| r[3].as_i64());
         let files = available_info(base, id, &s);
-        let data = json!({"wholeProject":bundle::offered(&s,&files),"rating":rating,"matches":i["matches"],"tokens":crate::meter::total(i),"webSources":crate::research::ledger(&s,&answer),"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
-            "approval":state::approval(base,&s),"requestedTools":i["requested_tools"],
+        let data = json!({"wholeProject":bundle::offered(&s,&files),"rating":rating,"matches":state::matches(i),"tokens":crate::meter::total(i),"webSources":crate::research::ledger(&s,&answer),"citations":evidence::citations(&s,&answer),"streamText":crate::stream::current(base,&s),
+            "approval":state::approval(base,&s),"requestedTools":strings(&i["requested_tools"]),
             "permission":if s["kind"]=="agent" { state::permission(base,&s) } else { "manual" },
-            "parent":s["parent_run"],"events":events(&s),"agents":crate::stream::agents(&base.join("runs").join(id)),"talk":crate::peer::talk(&base.join("runs").join(id)),"steering":steering,"id":id,"request":clean_str(prompt,30_000),
-            "answer":crate::bounded_answer(clean_str(&answer,crate::ANSWER_LIMIT + 1)),"attachments":either(&s["turn_files"],&json!([])),
+            "parent":s["parent_run"].as_str(),"events":events(&s),"agents":crate::stream::agents(&base.join("runs").join(id)),"talk":crate::peer::talk(&base.join("runs").join(id)),"steering":steering,"id":id,"request":clean_str(prompt,30_000),
+            "answer":crate::bounded_answer(clean_str(&answer,crate::ANSWER_LIMIT + 1)),"attachments":strings(&s["turn_files"]),
             "files":files});
         if let Value::Object(data) = data {
             row.extend(data);

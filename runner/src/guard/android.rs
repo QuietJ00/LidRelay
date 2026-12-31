@@ -24,7 +24,7 @@ pub(crate) fn requested(text: &str) -> bool {
     // Leave out the mentions that are only a subject, then look for a request in the rest.
     let subject = rx!(r"(?ix)
         # APK 분석 보고서를 만들어줘 / APK와 AAB 차이를 표로 만들어줘
-        (?-u:\b)apk\s*(?:파일)?\s*(?:을|를|의|로|,|와|과|랑)?\s
+        (?-u:\b)apk\s*(?:파일)?\s*(?:을|를|의|로|,|와|과|이랑|랑|하고|&)?\s
             (?P<gap>[^.!?\n]{0,30}?)
             (?:(?:분석기|뷰어|(?:리더|분석하는|비교하는)\s*앱|도구|스크립트|글|버튼|페이지|기능|워크플로|서버|화면|코드|방법)(?:을|를)?|(?:문서|보고서|표)(?:를|로)?)
            \s*(?:새로|하나|좀|다시)?\s*(?:만들|작성|추가|구현|정리)
@@ -48,7 +48,7 @@ pub(crate) fn requested(text: &str) -> bool {
     let also =
         rx!(r"(?:만들|뽑)|(?:빌드|생성|제작|추출)\s*(?:까지|도|를|을)?\s*(?:하고|해|한|부탁)");
     let later = rx!(
-        r"(?i)(?:만들어|뽑아|(?:빌드|생성)\s*해)\s*(?:줘|주)|\b(?:build|make|create|export|run)\s+(?:it|one|a\s+new\s+one|the\s+app)\b"
+        r"(?i)(?:만들어|뽑아|(?:빌드|생성)\s*해)\s*(?:줘|주)|(?:다시|새로)\s*(?:만들어|뽑아|빌드|생성|줘|주)|\b(?:build|make|create|export|run)\s+(?:it|one|a\s+new\s+one|the\s+app)\b"
     )
     .find_iter(text)
     .last()
@@ -57,7 +57,7 @@ pub(crate) fn requested(text: &str) -> bool {
         let own = c.name("gap").is_some_and(|gap| {
             let gap = gap.as_str().replace("만들어 주는", "");
             let list =
-                rx!(r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:와|과|랑|,|및|그리고|\+|하나(?:랑|와))\s")
+                rx!(r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:와|과|이랑|랑|하고|,|및|그리고|\+|&|하나(?:랑|와))\s")
                     .is_match(&c[0])
                     && !rx!(r"차이|비교|관련|구조|원리").is_match(&gap);
             list || also.is_match(&gap)

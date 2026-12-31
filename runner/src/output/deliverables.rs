@@ -141,7 +141,8 @@ pub fn requirements(text: &str) -> Result<Value> {
         LazyLock::new(|| re(r"(?i)\A\s*(?:[/,·+&]|and\b|또는|및|와|과)"));
     let turn = ROUTE.replace_all(text, "");
     let turn = turn.trim();
-    if !CREATE.is_match(turn) {
+    let delivered = |hit: regex::Match| crate::rules::delivered(turn, hit.range());
+    if !CREATE.is_match(turn) && !MENTION.find_iter(turn).any(delivered) {
         return Ok(json!({}));
     }
     let mut formats = Vec::<String>::new();
@@ -180,7 +181,7 @@ pub fn requirements(text: &str) -> Result<Value> {
             _ => token.as_str(),
         }
         .to_owned();
-        if BEFORE.is_match(before) || AFTER.is_match(after) {
+        if BEFORE.is_match(before) || AFTER.is_match(after) || delivered(whole) {
             pending.push(format);
             for format in pending.drain(..) {
                 if !formats.contains(&format) {

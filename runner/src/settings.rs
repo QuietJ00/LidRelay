@@ -47,9 +47,9 @@ pub fn profile(base: &Path, name: &str) -> Result<Value> {
     models::profile(&Settings::new(base)?, name)
 }
 
-pub fn capabilities(base: &Path, provider: &str, request: &str) -> String {
+pub fn capabilities(base: &Path, scope: &str, provider: &str, request: &str) -> String {
     Settings::new(base)
-        .map(|s| capabilities::selected(&s, provider, request))
+        .map(|s| capabilities::selected(&s, scope, provider, request))
         .unwrap_or_default()
 }
 
@@ -148,7 +148,7 @@ mod tests {
             json!(["AUTO", "AUTO", "AUTO", "AUTO"])
         );
         assert!(profile(&s.base, "../../deep").is_err());
-        assert_eq!(capabilities(&s.base, "CODEX", "without settings"), "");
+        assert_eq!(capabilities(&s.base, "", "CODEX", "without settings"), "");
         let mut out = Vec::new();
         dispatch(&s, &["models".into()], &b"{}"[..], &mut out).unwrap();
         let v: Value = serde_json::from_slice(&out).unwrap();

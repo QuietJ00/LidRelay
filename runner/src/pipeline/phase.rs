@@ -345,11 +345,18 @@ fn valid_review(a: &Value) -> bool {
 }
 
 /// Says what is wrong with a verdict, so that the same reviewer can correct it.
-fn review_problem(a: &Value) -> Option<&'static str> {
+fn review_problem(a: &Value) -> Option<String> {
     if review_shape(a) {
         return None;
     }
-    Some(if !a["review_ok"].is_boolean() {
+    let extra = crate::rules::unknown_fields(a, REVIEW_FIELDS);
+    if !extra.is_empty() {
+        return Some(format!(
+            "Unknown fields: {}. Move their content to remaining, limits or checks",
+            clean_note(&extra.join(", "), 120)
+        ));
+    }
+    let problem = if !a["review_ok"].is_boolean() {
         "review_ok must be true or false"
     } else if !a["files"].as_object().is_some_and(Map::is_empty)
         || a.get("edits")
@@ -360,29 +367,27 @@ fn review_problem(a: &Value) -> Option<&'static str> {
         "review_ok is true but remaining is not an empty list. Put disclosed limitations in limits, or set review_ok to false for a real defect"
     } else if a["review_ok"] == true {
         "review_ok is true but checks has no plain-text entry with evidence"
-    } else if !meaningful(&a["remaining"]) {
-        "review_ok is false but remaining names no defect as plain text"
     } else {
-        "Unknown fields. Use only the fields in the requested format"
-    })
+        "review_ok is false but remaining names no defect as plain text"
+    };
+    Some(problem.into())
 }
 
+const REVIEW_FIELDS: &[&str] = &[
+    "summary",
+    "decisions",
+    "remaining",
+    "checks",
+    "files",
+    "edits",
+    "review_ok",
+    "limits",
+];
+
 fn review_shape(a: &Value) -> bool {
-    a.as_object().is_some_and(|o| {
-        o.keys().all(|k| {
-            matches!(
-                k.as_str(),
-                "summary"
-                    | "decisions"
-                    | "remaining"
-                    | "checks"
-                    | "files"
-                    | "edits"
-                    | "review_ok"
-                    | "limits"
-            )
-        })
-    }) && a["files"].as_object().is_some_and(Map::is_empty)
+    a.is_object()
+        && crate::rules::unknown_fields(a, REVIEW_FIELDS).is_empty()
+        && a["files"].as_object().is_some_and(Map::is_empty)
         && a.get("edits")
             .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
         && match a["review_ok"].as_bool() {
@@ -519,7 +524,12 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
             ask(base, s, ix, stage, &request, &images, &exclude)
         };
         let a = match response {
-            Ok(a) => a,
+            Ok(mut a) => {
+                if ix == 2 {
+                    crate::rules::tidy_review(&mut a, REVIEW_FIELDS);
+                }
+                a
+            }
             // The candidate stays unreviewed. That is reported, never hidden.
             Err(err) if ix == 2 && no_answer(&err) => {
                 crate::check(base, s)?;
@@ -565,7 +575,8 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
         if !PROVIDERS.contains(&provider.as_str()) || exclude.contains(&provider) {
             return Err("Read-only independent review required".into());
         }
-        let problem = review_problem(&a).unwrap_or("Read-only independent review required");
+        let problem =
+            review_problem(&a).unwrap_or_else(|| "Read-only independent review required".into());
         // The reviewer already knows the material. Let it correct the form once before
         // another one starts from the beginning.
         if asked_again.contains(&provider) {
@@ -586,7 +597,7 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
             .and_then(|rows| rows.last_mut())
         {
             row["status"] = json!("retry_exhausted");
-            row["error"] = json!(clean_note(problem, 300));
+            row["error"] = json!(clean_note(&problem, 300));
         }
         crate::save(base, s)?;
     };
@@ -840,5 +851,65 @@ mod tests {
         assert!(valid_review(&review));
         review["files"] = json!({"document.json":"changed"});
         assert!(!valid_review(&review));
+    }
+
+    /// Four of six reviews in one real job were thrown away for forms like these.
+    #[test]
+    fn a_review_is_not_lost_for_a_harmless_form() {
+        let tidy = |mut a: Value| {
+            crate::rules::tidy_review(&mut a, REVIEW_FIELDS);
+            a
+        };
+        let a = tidy(
+            json!({"tool":"finish","question":"","confidence":0.9,"note":"iOS not run","review_ok":true,
+            "remaining":[],"checks":[{"requirement":"total","evidence":"step 3 prints 42"}]}),
+        );
+        assert!(valid_review(&a), "{a}");
+        assert_eq!(a["checks"][0], "total: step 3 prints 42");
+        assert_eq!(a["limits"], json!(["note: iOS not run"]));
+        let a = tidy(
+            json!({"review_ok":false,"files":null,"remaining":[{"location":"a.py:3","defect":"wrong sum"}]}),
+        );
+        assert!(valid_review(&a));
+        assert_eq!(a["remaining"][0], "wrong sum: a.py:3");
+
+        // An approval that hides something, or that names no evidence, is still refused.
+        let a = tidy(
+            json!({"review_ok":true,"files":{},"remaining":[],"checks":["ok: 1"],"defects":["wrong sum"]}),
+        );
+        assert!(review_problem(&a).unwrap().contains("defects"));
+        let with = |key: &str, value: Value| {
+            let mut a = json!({"review_ok":true,"files":{},"remaining":[],"checks":["a: b"]});
+            a[key] = value;
+            valid_review(&tidy(a))
+        };
+        for (key, value) in [
+            ("defects", json!("wrong sum")),
+            ("defect_count", json!(2)),
+            ("approve", json!(false)),
+            ("has_errors", json!(true)),
+            ("verdict", json!("reject")),
+        ] {
+            assert!(!with(key, value), "{key}");
+        }
+        for (key, value) in [
+            ("defects", json!("none")),
+            ("defect_count", json!(0)),
+            ("approve", json!(true)),
+            ("has_errors", json!(false)),
+            ("blocked", json!(false)),
+            ("verdict", json!("approve")),
+            ("note", json!("iOS not run")),
+        ] {
+            assert!(with(key, value), "{key}");
+        }
+        for bad in [
+            json!({"review_ok":true,"files":{},"remaining":[],"checks":[{"claim":"done"}]}),
+            json!({"review_ok":true,"files":{},"remaining":[{"defect":"x"}],"checks":["a: b"]}),
+            json!({"review_ok":true,"files":{"a.py":"x"},"remaining":[],"checks":["a: b"]}),
+            json!({"files":{},"remaining":[],"checks":["a: b"]}),
+        ] {
+            assert!(!valid_review(&tidy(bad.clone())), "{bad}");
+        }
     }
 }

@@ -323,9 +323,9 @@ fn outdated(s: &Value, step: &Value) -> Vec<String> {
         .into_iter()
         .filter(|p| now[p.as_str()] != step["versions"][p.as_str()])
         .filter(|p| {
-            let p = p.to_lowercase();
-            !p.ends_with(".md")
-                && !p.ends_with(".txt")
+            let name = p.to_lowercase();
+            !name.ends_with(".md")
+                && !name.ends_with(".txt")
                 && !list(&step["collected"]).contains(&json!(p))
         })
         .cloned()
@@ -691,6 +691,14 @@ pub(super) fn skip_review(s: &mut Value) {
 #[cfg(test)]
 mod resource_tests {
     use super::*;
+    #[test]
+    fn a_collected_result_never_counts_as_changed_code() {
+        let mut s = json!({"files":{"Result.JSON":"1","app.py":"a"},"turn_digests":{}});
+        let step = json!({"versions":{"app.py":digest(b"a")},"collected":["Result.JSON"]});
+        assert!(outdated(&s, &step).is_empty());
+        s["files"]["app.py"] = json!("b");
+        assert_eq!(outdated(&s, &step), ["app.py"]);
+    }
     #[test]
     fn review_includes_unchanged_sources_for_resource_comparisons() {
         let body = "class Scorer {}".repeat(1500);

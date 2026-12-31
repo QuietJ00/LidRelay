@@ -127,7 +127,7 @@ fn agy_windows(doc: &Value, now: i64) -> Vec<Row> {
 
 static RESET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r"(?i)\A(?:(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}) at )?([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\s+(KST|\(UTC\)|UTC)\z"
+    r"(?i)\A(?:(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}) at )?([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\s+(KST|\(UTC\)|UTC|\([A-Za-z_]+(?:/[A-Za-z0-9_+-]+)+\))\z"
 ).unwrap()
 });
 static HEADING: LazyLock<Regex> = LazyLock::new(|| {
@@ -143,15 +143,28 @@ static RESET_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bresets?
 static CLAUDE_GROUP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_ .+-]{1,35}\z").unwrap());
 static RESET_LABEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9:, .()/+\-]{1,54}\z").unwrap());
+    LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_:, .()/+\-]{1,54}\z").unwrap());
+
+/// Claude Code names the zone of this Mac. Any other zone stays unknown instead of guessed.
+fn local_zone(name: &str, now: i64) -> Option<FixedOffset> {
+    let link = std::fs::read_link("/etc/localtime").ok()?;
+    let local = link.to_str()?.split_once("zoneinfo/")?.1;
+    (local == name).then(|| {
+        use chrono::Offset;
+        chrono::Local
+            .timestamp_opt(now, 0)
+            .single()
+            .map(|t| t.offset().fix())
+    })?
+}
 
 fn claude_reset(label: &str, now: i64) -> Option<i64> {
     let m = RESET.captures(label)?;
-    let zone = FixedOffset::east_opt(if m[6].eq_ignore_ascii_case("KST") {
-        9 * 3600
-    } else {
-        0
-    })?;
+    let zone = match &m[6] {
+        "UTC" | "(UTC)" | "utc" | "(utc)" => FixedOffset::east_opt(0)?,
+        name if name.eq_ignore_ascii_case("KST") => FixedOffset::east_opt(9 * 3600)?,
+        name => local_zone(name.trim_matches(['(', ')']), now)?,
+    };
     let t = zone.timestamp_opt(now, 0).single()?;
     let hour: u32 = m[3].parse().ok()?;
     let hour = match m.get(5) {
@@ -724,6 +737,29 @@ mod tests {
             claude_reset("Jan 2 at 6am KST", now)
         );
         assert_eq!(claude_reset("Jan 2 at 6am PST", now), None);
+        assert_eq!(claude_reset("Jan 2 at 6am (Mars/Base_1)", now), None);
+        if let Some(local) = std::fs::read_link("/etc/localtime")
+            .ok()
+            .and_then(|p| Some(p.to_str()?.split_once("zoneinfo/")?.1.to_owned()))
+            .filter(|name| name.contains('/'))
+        {
+            use chrono::Offset;
+            let offset = chrono::Local.timestamp_opt(now, 0).unwrap().offset().fix();
+            let expected = offset.with_ymd_and_hms(
+                offset.timestamp_opt(now, 0).unwrap().year() + 1,
+                1,
+                2,
+                6,
+                0,
+                0,
+            );
+            let found = claude_reset(&format!("Jan 2 at 6am ({local})"), now);
+            assert!(
+                found
+                    .is_some_and(|t| (t - 60 - expected.unwrap().timestamp()) % (365 * 86400) == 0),
+                "{local}"
+            );
+        }
         let codex = codex_windows(
             &json!({"rateLimits":{"primary":{"usedPercent":50,"windowDurationMins":300,"resetsAt":now+120},
             "secondary":{"usedPercent":100,"resetsAt":now-1}}}),

@@ -132,6 +132,15 @@ def numeric(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def text_number(value):
+    """The number that Excel reads in a text such as "7", "1,000" or "5%", or None."""
+    found = re.fullmatch(r"\s*([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?(?:[eE][+-]?\d+)?|[+-]?\.\d+)\s*(%?)\s*", value, re.A)
+    if not found:
+        return None
+    number = float(found[1].replace(",", "")) / (100 if found[2] else 1)
+    return int(number) if number.is_integer() and abs(number) < 1e15 else number
+
+
 class Book:
     """sheets: {name: rows}. A cell holds a value, or a formula when formulas has its key."""
 
@@ -231,7 +240,9 @@ class Book:
         if value is None:
             return 0
         if isinstance(value, str):
-            raise CellError("#VALUE!")
+            value = text_number(value)
+            if value is None:
+                raise CellError("#VALUE!")
         return value
 
     def scalar(self, tree, sheet):
@@ -342,7 +353,19 @@ class Book:
                 if not flags:
                     raise CellError("#VALUE!")
                 return all(flags) if name == "AND" else any(flags)
-            values = [v for v in values if numeric(v)]
+            values = []
+            for tree in args:
+                if tree[0] == "ref":
+                    # In a range only real numbers count.
+                    values.extend(v for v in self.values(tree, sheet) if numeric(v))
+                    continue
+                # A value written as an argument is converted: SUM("3",TRUE) is 4.
+                value = self.scalar(tree, sheet)
+                value = text_number(value) if isinstance(value, str) else int(value or 0) if not numeric(value) else value
+                if value is not None:
+                    values.append(value)
+                elif name != "COUNT":
+                    raise CellError("#VALUE!")
             if name == "COUNT":
                 return len(values)
         if name == "SUM":
@@ -391,12 +414,24 @@ def matches(value, wanted):
     if isinstance(wanted, str):
         found = re.fullmatch(r"(<=|>=|<>|=|<|>)?(.*)", wanted, re.S)
         op, target = found[1] or "=", found[2]
-        if re.search(r"[*?~]", target):
-            raise ValueError("조건의 와일드카드는 지원하지 않습니다")
-        try:
-            target = float(target)
-        except ValueError:
-            pass
+        if re.search(r"[*?~]", target) and op in ("=", "<>"):
+            pattern = "".join(
+                re.escape(part[1]) if len(part) == 2 else {"*": ".*", "?": "."}.get(part, re.escape(part))
+                for part in re.findall(r"~[*?~]|.", target, re.S))
+            hit = isinstance(value, str) and re.fullmatch(pattern, value, re.S | re.I) is not None
+            return hit != (op == "<>")
+        if target.upper() in ("TRUE", "FALSE"):
+            target = target.upper() == "TRUE"
+        elif text_number(target) is not None:
+            target = text_number(target)
+    if target == "" and isinstance(wanted, str):
+        # An empty condition asks for blank cells, "<>" for filled ones.
+        return (value is None or value == "" and wanted == "") != (op == "<>")
+    if isinstance(value, str) and numeric(target) and op in ("=", "<>"):
+        # A number stored as text meets an equal condition, but it is never larger or smaller.
+        value = value if text_number(value) is None else text_number(value)
+    if isinstance(value, bool) != isinstance(target, bool):
+        return op == "<>"
     if value is None or isinstance(value, str) != isinstance(target, str):
         return op == "<>"
     return compare(op, value, target)
@@ -477,7 +512,10 @@ def fill(path):
     """
     import mimetypes
     mimetypes.knownfiles = []  # openpyxl reads these system files, which the sandbox denies.
+    import datetime
     from openpyxl import load_workbook
+    from openpyxl.utils.datetime import to_excel
+    dated = (datetime.date, datetime.time, datetime.timedelta)
     book, stored = load_workbook(path), load_workbook(path, data_only=True)
     if book.chartsheets:
         raise ValueError("chart sheet")
@@ -488,13 +526,15 @@ def fill(path):
             raise ValueError("too large")
         rows = sheets[sheet.title] = []
         for cells in sheet.iter_rows():
-            rows.append([cell.value for cell in cells])
+            # Excel calculates with the day number behind a date.
+            rows.append([to_excel(cell.value, book.epoch) if isinstance(cell.value, dated) else cell.value
+                         for cell in cells])
             for cell in cells:
                 if cell.data_type == "f" and isinstance(cell.value, str):
                     if stored[sheet.title][cell.coordinate].value is not None:
                         raise ValueError("already calculated")
                     formulas[sheet.title, cell.row, cell.column] = cell.value
-                elif cell.data_type == "e" or not isinstance(cell.value, (str, int, float, type(None))):
+                elif cell.data_type == "e" or not isinstance(cell.value, (str, int, float, type(None), *dated)):
                     raise ValueError("unsupported value")
     results = calculate(sheets, formulas)
     if results:

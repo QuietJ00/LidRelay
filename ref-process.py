@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from studio_library import zip_name
 from defusedxml import ElementTree as ET
+from html.parser import HTMLParser
 from PIL import Image, ImageOps
 import pillow_heif
 
@@ -84,6 +85,87 @@ def flatten(root):
         for p in root.iter()
         if tag(p) in ("p", "paragraph")
     )
+
+
+class Prose(HTMLParser):
+    """Text of an EPUB page. Its document type and entities are normal there, so XML rules do not fit."""
+
+    HIDDEN = {"head", "script", "style"}
+    BLOCKS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "blockquote", "pre"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts, self.hidden = [], None
+
+    def handle_starttag(self, name, attrs):
+        if self.hidden is None and name in self.HIDDEN:
+            self.hidden = name
+        elif name in self.BLOCKS:
+            self.parts.append("\n")
+
+    def handle_startendtag(self, name, attrs):
+        # <title/> or <script/> has no content that could be hidden.
+        if name in self.BLOCKS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, name):
+        if name == self.hidden:
+            self.hidden = None
+        elif name in ("td", "th"):
+            self.parts.append("\t")
+
+    def handle_data(self, text):
+        if self.hidden is None:
+            self.parts.append(re.sub(r"\s+", " ", text))
+
+
+def prose(data):
+    for encoding in ("utf-16",) if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp949"):
+        try:
+            page = Prose()
+            page.feed(data.decode(encoding))
+            page.close()
+            return re.sub(r" *\n\s*", "\n", "".join(page.parts)).strip()
+        except UnicodeDecodeError:
+            continue
+    raise MalformedDocument()
+
+
+def side_parts(archive, names):
+    """Text beside the main text of an Office file: comments, SmartArt and the data of charts."""
+    owners = {}
+    for name in names:
+        found = re.fullmatch(r"xl/worksheets/_rels/(sheet\d+)\.xml\.rels", name)
+        if found:
+            for link in xml(archive.read(name)).iter():
+                target = link.get("Target") or ""
+                owners[target.rsplit("/", 1)[-1]] = found[1]
+    for name in names:
+        if re.fullmatch(r"xl/(?:comments/)?comments?\d*\.xml", name):
+            sheet = owners.get(name.rsplit("/", 1)[-1], "")
+            for note in xml(archive.read(name)).iter():
+                if note.tag.endswith("}comment"):
+                    text = " ".join("".join(note.itertext()).split())
+                    yield f"comments {sheet}".strip(), f"{note.get('ref')}: {text}"
+        elif re.fullmatch(r"word/comments\.xml|ppt/comments/[^/]+\.xml|(?:word|ppt|xl)/diagrams/data\d+\.xml", name):
+            root = xml(archive.read(name))
+            lines = [" ".join("".join(p.itertext()).split()) for p in root.iter() if p.tag.endswith(("}p", "}text"))]
+            yield name, "\n".join(line for line in lines if line)
+        elif re.fullmatch(r"(?:word|ppt|xl)/charts/chart\d+\.xml", name):
+            values = [v.text for v in xml(archive.read(name)).iter() if v.tag.endswith(("}v", "}t")) and v.text]
+            yield "chart data " + name, " | ".join(values[:2000])
+
+
+def beside_slides(path):
+    """What an editor of slide texts does not list: speaker notes, comments, SmartArt, chart data."""
+    parts, seen = [], set()
+    with zipfile.ZipFile(path) as z:
+        names = sorted(z.namelist(), key=lambda n: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", n)])
+        for n in names:
+            if re.fullmatch(r"ppt/slides/slide\d+\.xml", n):
+                parts.append(("speaker notes for " + n, speaker_notes(z, n, seen)))
+        parts += side_parts(z, names)
+    return "".join(f"\n[{place}]\n{text}" for place, text in parts if text.strip())
 
 
 def speaker_notes(archive, slide, seen):
@@ -422,37 +504,51 @@ class Packet:
                         put(x, flatten(xml(z.read(x))))
                         if x.startswith("ppt/slides/"):
                             put("speaker notes for " + x, speaker_notes(z, x, seen_notes))
+                for place, text in side_parts(z, names):
+                    put(place, text)
             elif "xl/workbook.xml" in names:
                 import openpyxl
 
                 mode = "cells+formulas"
                 try:
-                    book = openpyxl.load_workbook(
-                        stream, read_only=True, data_only=False, keep_links=False
+                    book, stored = (
+                        openpyxl.load_workbook(
+                            io.BytesIO(b), read_only=True, data_only=saved, keep_links=False
+                        )
+                        for saved in (False, True)
                     )
                 except (ValueError, IndexError, TypeError) as exc:
                     from defusedxml.common import DefusedXmlException
                     if isinstance(exc, DefusedXmlException):
                         raise
                     raise MalformedDocument() from exc
-                for sheet in book:
+                for sheet in book.worksheets:
+                    results = stored[sheet.title]
                     sheet.reset_dimensions()
-                    for row in sheet.iter_rows():
+                    results.reset_dimensions()
+                    for row, known in zip(sheet.iter_rows(), results.iter_rows()):
                         put(
                             sheet.title,
                             " | ".join(
-                                f"{c.coordinate}{'' if c.data_type == 'f' else '='}{c.value}"
-                                for c in row
+                                f"{c.coordinate}{c.value}" + ("" if v.value is None else f" → {v.value}")
+                                if c.data_type == "f"
+                                else f"{c.coordinate}={c.value}"
+                                for c, v in zip(row, known)
                                 if c.value is not None
                             ),
                         )
                         check(len(parts) < 30000, "시트가 너무 큽니다")
                 book.close()
+                stored.close()
+                for place, text in side_parts(z, names):
+                    put(place, text)
             elif "content.xml" in names or ext == ".epub":
                 mode = "document-text"
                 for x in names:
-                    if x == "content.xml" or x.endswith(".xhtml"):
+                    if x == "content.xml":
                         put(x, " ".join(xml(z.read(x)).itertext()))
+                    elif x.lower().endswith((".xhtml", ".html", ".htm")):
+                        put(x, prose(z.read(x)))
             else:
                 if depth:
                     self.skip.append(display_name(n) + " · 중첩 압축")
@@ -801,6 +897,9 @@ def main():
             slide_packet["slide_path"]=str(v)
             if automatic_deck or large_deck:
                 text="\n".join(json.dumps([key,value],ensure_ascii=False) for key,value in runs.items()) if large_deck else "\n".join(runs.values())
+                beside=beside_slides(v)
+                check(not secret.search(beside), f"{display_name(v.name)} · 민감정보 의심")
+                text+=beside
                 pack.items.append(dict(id="R1",name=v.name,mode="pptx",text=text,sha256=slide_packet["slide_source"]))
                 print("PPTX · 원본 편집 또는 다른 형식으로 활용",v.name)
             else:

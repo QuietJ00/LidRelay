@@ -130,6 +130,12 @@ fn analysis_after(text: &str) -> bool {
 }
 
 fn role(before: &str, after: &str) -> Role {
+    // "PDF로 주지 말고" refuses the format, and "엑셀로 준 표" names the material.
+    if re!(r"^\s*(?:파일|문서|형식)?\s*(?:(?:으로|로|은|는|을|를)\s*)?(?:(?:주|보내|만들|하|저장하|작성하|출력하|생성하|제작하|변환하|바꾸)지\s*(?:는\s*)?(?:마|말|않)|(?:주|보내|만들|하|저장하|작성하)면\s*안)").is_match(after)
+        || re!(r"^\s*(?:파일|문서|형식)?\s*(?:으로|로)\s*(?:준|주신|받은|보낸|보내\s*준|보내주신|올린|저장된|저장한|저장해\s*둔|제공된|작성된|첨부된)\s").is_match(after)
+    {
+        return Role::Input;
+    }
     if re!(r"^\s*(?:파일|문서|형식|형태|포맷|버전|format|file)?\s*(?:으로|로)").is_match(after)
         || (re!(r"^\s*(?:[가-힣a-z0-9]*?[가-힣a-z0-9&&[^로]](?:을|를)?\s+)?(?:만들|작성|생성|제작|출력|저장|뽑아|내보내|써)").is_match(after)
             && !re!(r"^\s*[가-힣a-z0-9]*(?:에서|의)(?:\s|$)").is_match(after))
@@ -177,7 +183,11 @@ fn named(text: &str) -> Vec<&'static str> {
     for hit in &mut found {
         let before = &text[..hit.start];
         let after = &text[hit.end..];
-        hit.role = role(before, after);
+        hit.role = if crate::rules::delivered(text, hit.start..hit.end) {
+            Role::Output
+        } else {
+            role(before, after)
+        };
         if !analysis {
             continue;
         }
@@ -271,15 +281,24 @@ pub(super) fn requirements(task: &str) -> Result<Value, String> {
     let positive = re!(
         r"만들|뽑|생성|작성|저장|출력|변환|내보내|그려|제작|바꿔|합쳐|\b(?:generate|create|make|export|convert|save|draw|produce|give|write|render|output|deliver|return)\b"
     );
+    let token = re!(
+        r"(?:[\p{L}\p{N}_.-]{1,200}\.)?(pdf|pptx|docx|xlsx|txt|md|csv|tsv|json|html|png|jpg|jpeg|webp|gif|wav|mp3|mp4|zip)"
+    );
+    let given = token.find_iter(&text).chain(
+        re!(r"pptx?|power\s*point|xlsx?|excel|markdown|피디에프|워드|파워\s*포인트|피피티|엑셀|마크다운|메모장").find_iter(&text),
+    );
     if !positive
         .find_iter(&text)
         .any(|m| m.as_str() != "저장" || !re!(r"^(?:된|되어)").is_match(&text[m.end()..]))
+        && !given
+            .into_iter()
+            .any(|m| crate::rules::delivered(&text, m.range()))
         || code(&text)
     {
         return Ok(json!({}));
     }
     let mut formats = named(&text);
-    for hit in re!(r"(?:[\p{L}\p{N}_.-]{1,200}\.)?(pdf|pptx|docx|xlsx|txt|md|csv|tsv|json|html|png|jpg|jpeg|webp|gif|wav|mp3|mp4|zip)").captures_iter(&text) {
+    for hit in token.captures_iter(&text) {
         let token = hit.get(0).unwrap();
         let before = &text[..token.start()];
         let after = &text[token.end()..];
@@ -290,7 +309,8 @@ pub(super) fn requirements(task: &str) -> Result<Value, String> {
         let dest = re!(r#"\b(?:(?:save|export|convert|render)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)|(?:write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|named|called)|(?:write|output)\s+(?:(?:the|my|your)\s+)?(?:results?|summary|conclusions?|findings?|data|report|answer|output|it)\s+(?:to|into)|(?:save|write|export|create|generate|produce|deliver|return|make|give)(?:\s+me)?)\s+(?:an?\s+)?["'`]*$"#).is_match(before);
         let action = re!(r#"^["'`]*\s*(?:파일|형식)?\s*(?:으로|로|에|을|를)?\s*(?:결과(?:물)?를?\s*)?(저장|내보내|변환해|만들어|생성해|작성해|출력해|제작해)"#).find(after)
             .is_some_and(|m| !m.as_str().ends_with("저장") || !re!(r"^(?:된|되어)").is_match(&after[m.end()..]));
-        if dest || action || (!DOC_TYPES.contains(&&hit[1]) &&
+        if dest || action || crate::rules::delivered(&text, token.range()) || (!DOC_TYPES.contains(&&hit[1]) &&
+            !(crate::rules::code_value(before) && re!(r"^\s*(?:파일|형식)?\s*(?:으로|로)?\s*(?:바꿔|변환)").is_match(after)) &&
             re!(r"^\s*(?:파일|형식)?\s*(?:으로|로|를|을)?\s*(?:만들|생성|뽑|저장|출력|내보내|바꿔|변환)").find(after).is_some_and(|m| !m.as_str().ends_with("저장") || !re!(r"^(?:된|되어)").is_match(&after[m.end()..]))) {
             push_unique(&mut formats, hit.get(1).unwrap().as_str());
         }

@@ -27,6 +27,48 @@ pub(crate) static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
 static COMPONENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[\p{L}\p{N}_@(\[][\p{L}\p{N} ._@+()\[\]-]*\z").unwrap());
 
+/// In "함수의 반환값을 JSON으로 바꿔줘" the format belongs to the code, not to a file.
+pub(crate) fn code_value(before: &str) -> bool {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:함수|메서드|반환|응답|코드|변수|서버|\bapi\b)[^.!?;\n]*\z").unwrap()
+    });
+    CODE.is_match(before)
+}
+
+/// "PDF로 줘", "워드로 정리해줘", "CSV로 보내 주세요": the format is asked for without a word such as
+/// "만들어". `name` is the place of the format in the text.
+pub(crate) fn delivered(text: &str, name: std::ops::Range<usize>) -> bool {
+    let (before, after) = (&text[..name.start], &text[name.end..]);
+    let name = text[name].to_ascii_lowercase();
+    static GIVE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\A\s*(?:파일|문서|형식|버전)?\s*(?:으로|로)도?\s*(?:(?:좀|다시|깔끔하게|간단히|간단하게|보기\s*좋게)\s*)*(?:(?P<work>정리|요약|번역)\s*(?:해서|하여|해)?\s*)?(?:(?:(?:보내|옮겨|바꿔|써|(?:완성|마무리)?\s*해)\s*)?(?:줘|주세요|주십시오|줄래|부탁)|받고\s*싶|(?:다운로드|다운)\s*받|필요(?:해|합니다)(?:[^?]|\z))|\A\s*(?:파일|문서)(?:을|를|도|이|가)?\s*(?:(?:하나|한\s*개|좀|다시|새로)\s*)*(?:줘|주세요|주십시오|줄래|부탁|필요(?:해|합니다)(?:[^?]|\z))").unwrap()
+    });
+    // "이 PDF로 정리해줘" names the material.
+    static GIVEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:\A|\s)(?:이|그|저|위|해당|기존|첨부|첨부한|첨부된|올린|보낸|준)\s*\z")
+            .unwrap()
+    });
+    static OBJECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[을를]\s").unwrap());
+    let Some(found) = GIVE.captures(after) else {
+        return false;
+    };
+    let mut from = before.len().saturating_sub(240);
+    while !before.is_char_boundary(from) {
+        from += 1;
+    }
+    let clause = before[from..]
+        .rsplit(['.', '!', '?', ';', '\n'])
+        .next()
+        .unwrap_or("");
+    // "보고서 PDF로 요약해줘" can mean both, "보고서를 PDF로 요약해줘" cannot.
+    !GIVEN.is_match(clause)
+        && !(["json", "html"].iter().any(|format| name.ends_with(format)) && code_value(before))
+        && (found
+            .name("work")
+            .is_none_or(|work| work.as_str() == "정리")
+            || OBJECT.is_match(clause))
+}
+
 fn word(list: &str, value: &str) -> bool {
     list.split_ascii_whitespace().any(|x| x == value)
 }
@@ -87,6 +129,128 @@ pub fn visual_evidence(report: &serde_json::Value) -> serde_json::Value {
         map.remove("suggestions");
     }
     report
+}
+
+/// Fields of a review that the format does not have.
+pub fn unknown_fields(a: &serde_json::Value, known: &[&str]) -> Vec<String> {
+    a.as_object().map_or(Vec::new(), |o| {
+        o.keys()
+            .filter(|k| !known.contains(&k.as_str()))
+            .cloned()
+            .collect()
+    })
+}
+
+/// Bring a review into the requested form when nothing is lost by it. A discarded review costs
+/// another call and can leave a good result unreviewed. Content in an unknown field is moved to
+/// limits. A list or object there may name a defect, so an approval that has one stays invalid.
+pub fn tidy_review(a: &mut serde_json::Value, known: &[&str]) {
+    use serde_json::{json, Value};
+    let word = |v: &Value| match v {
+        Value::String(s) => Some(s.trim().to_owned()).filter(|s| !s.is_empty()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    let Some(map) = a.as_object_mut() else {
+        return;
+    };
+    for key in ["remaining", "checks", "limits", "decisions", "advisory"] {
+        for item in map
+            .get_mut(key)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let Some(fields) = item.as_object() else {
+                continue;
+            };
+            let first: &[&str] = if key == "remaining" {
+                &["defect", "issue", "problem", "summary"]
+            } else {
+                &["requirement", "check", "claim", "item"]
+            };
+            let rest = fields.iter().filter(|(k, _)| !first.contains(&k.as_str()));
+            let words: Vec<_> = first
+                .iter()
+                .filter_map(|k| fields.get(*k))
+                .chain(rest.map(|(_, v)| v))
+                .filter_map(word)
+                .collect();
+            // Evidence needs two parts, the requirement and what was seen. A defect needs one.
+            if words.len() > usize::from(key == "checks") {
+                *item = json!(words.join(": "));
+            }
+        }
+    }
+    if known.contains(&"files") && map.get("files").is_none_or(Value::is_null) {
+        map.insert("files".into(), json!({}));
+    }
+    if map.get("edits").is_some_and(Value::is_null) {
+        map.remove("edits");
+    }
+    let approved = map.get("review_ok") == Some(&json!(true));
+    let extra: Vec<_> = map
+        .keys()
+        .filter(|k| !known.contains(&k.as_str()))
+        .cloned()
+        .collect();
+    let place = ["limits", "advisory"]
+        .into_iter()
+        .find(|k| known.contains(k))
+        .unwrap_or("limits");
+    static DEFECT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)defect|issue|problem|error|bug|fix|fail|missing|concern|blocker|reject|wrong|unmet|unresolved").unwrap()
+    });
+    static PASS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)approv|accept|pass|valid|correct|(?:\A|_)ok\z").unwrap());
+    static NONE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\A\s*(?:none|no|n/?a|0|nothing|no (?:defects?|issues?|problems?|errors?)(?: found)?|없음|없습니다|해당 없음)?\s*[.!]?\s*\z").unwrap()
+    });
+    for key in extra {
+        let value = &map[&key];
+        // "review_ok":true beside "approve":false, "defects":"wrong sum" or "verdict":"reject".
+        let contradicts = match value {
+            Value::Bool(true) => DEFECT.is_match(&key),
+            Value::Bool(false) => PASS.is_match(&key),
+            Value::Number(n) => DEFECT.is_match(&key) && n.as_f64() != Some(0.0),
+            Value::String(v) => {
+                DEFECT.is_match(&key) && !NONE.is_match(v)
+                    || matches!(key.as_str(), "verdict" | "status" | "decision" | "result")
+                        && DEFECT.is_match(v)
+                        && !NONE.is_match(v)
+            }
+            _ => false,
+        };
+        if approved && contradicts {
+            continue;
+        }
+        let empty = match value {
+            Value::Array(v) => v.is_empty(),
+            Value::Object(v) => v.is_empty(),
+            Value::String(v) => v.trim().is_empty(),
+            _ => true,
+        };
+        let structured = value.is_array() || value.is_object();
+        if approved && structured && !empty {
+            continue;
+        }
+        let text = match value {
+            Value::String(v) => v.trim().to_owned(),
+            v => v.to_string(),
+        };
+        map.remove(&key);
+        if empty || matches!(key.as_str(), "tool" | "type" | "kind" | "verdict") {
+            continue;
+        }
+        let list = map.entry(place).or_insert_with(|| json!([]));
+        if list.is_null() {
+            *list = json!([]);
+        }
+        if let Some(list) = list.as_array_mut() {
+            let text: String = text.chars().take(400).collect();
+            list.push(json!(format!("{key}: {text}")));
+        }
+    }
 }
 
 #[test]

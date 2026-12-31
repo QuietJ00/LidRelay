@@ -12,6 +12,13 @@ OTHER = {"주", "ai 검토 완료", "필요", "오류", "검토", "성공", "진
 PLAIN = re.compile(r"\b(?:Text|Label)\((?:verbatim: *)?(?:error|issue|message|errorText|scopedError|failure|"
                    r"actionError|msg|\w+\.(?:problem|issue|error))[,)]")
 
+# One branch of a choice is a String, so SwiftUI does not look up the literal in the other branch.
+# "title" is a LocalizedStringKey where it is used this way.
+MIXED = re.compile(r'\b(?:Text|Label|help|accessibilityLabel|Button)\((?!verbatim|tr\()[^"]*\? *"[^"]*[가-힣][^"]*" *: *'
+                   r'(?!tr\(|title\b)[a-z][\w.]*[(,)]|labelWithString: *"[^"]*[가-힣]')
+assert MIXED.search('Text(a.isEmpty ? "선택" : name(a))') and MIXED.search('.help(a ? "선택" : a.name)')
+assert not MIXED.search('Text(a ? "선택" : "없음")') and not MIXED.search('Text(tr(a ? "선택" : name))')
+
 
 def table(language):
     text = (ROOT / f"Resources/{language}.lproj/Localizable.strings").read_text()
@@ -26,6 +33,8 @@ def main():
             place = f"{path.name}:{number}"
             if PLAIN.search(line):
                 problems.append(f"{place}: shown without tr(): {line.strip()[:90]}")
+            if MIXED.search(line):
+                problems.append(f"{place}: a String shown without tr(): {line.strip()[:90]}")
             if '#"' in line:
                 continue
             for found in STRING.finditer(line):

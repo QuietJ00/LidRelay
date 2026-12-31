@@ -16,10 +16,20 @@ pub(super) fn external_request(action: &Value) -> Result<Value, String> {
             let method = action.get("method").unwrap_or(&DEFAULT_METHOD);
             let method = method.as_str().ok_or("허용되지 않은 API 요청")?;
             let path = action["path"].as_str().unwrap_or_default();
-            if !rx!(r"\A(?:user|user/repos|repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)\z").is_match(path)
-                || path.split('/').any(|part| matches!(part, "." | ".."))
+            let path = path.strip_prefix('/').unwrap_or(path);
+            let (target, query) = path
+                .split_once('?')
+                .map_or((path, None), |(p, q)| (p, Some(q)));
+            // Only parameters that choose a page or a version of the same data.
+            let narrows = |q: &str| {
+                method == "GET"
+                    && rx!(r"\A(?:ref|sha|path|recursive|per_page|page|state|since|until|sort|direction)=[A-Za-z0-9_./:-]{1,100}(?:&(?:ref|sha|path|recursive|per_page|page|state|since|until|sort|direction)=[A-Za-z0-9_./:-]{1,100}){0,7}\z").is_match(q)
+            };
+            if !rx!(r"\A(?:user|user/repos|repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)\z").is_match(target)
+                || target.split('/').any(|part| matches!(part, "." | ".."))
+                || query.is_some_and(|q| !narrows(q))
             {
-                return Err("잘못된 API 경로".into());
+                return Err("잘못된 API 경로 · Use user, user/repos or repos/OWNER/NAME with its children. GET also takes ref, sha, path, recursive, per_page, page, state, since, until, sort and direction after a question mark. Use the web action for other public pages.".into());
             }
             let body = action.get("body").cloned().unwrap_or_else(|| json!({}));
             if !body.is_object() || !matches!(method, "GET" | "POST" | "PUT" | "PATCH") {
@@ -90,22 +100,29 @@ fn valid_policy(value: &Value) -> bool {
         && ids(&value["servers"])
 }
 
-fn load_policy(base: &Path, state: &Value) -> Result<Value, String> {
-    let all = read_settings(&base.join("capabilities.json"))?;
-    let map = all.as_object().ok_or("설정 파일을 확인하세요.")?;
-    if !map.values().all(valid_policy) {
-        return Err("설정 파일을 확인하세요.".into());
-    }
+/// The project that the run belongs to, or an empty text.
+pub(super) fn folder(base: &Path, state: &Value) -> Result<String, String> {
     let db = catalog(base)?;
     let id = state["info"]["run_id"].as_str().unwrap_or_default();
     let parent = state["parent_run"].as_str().unwrap_or_default();
     let root = db["runs"][id]
         .as_str()
         .or_else(|| db["runs"][parent].as_str());
-    let folder = root
+    Ok(root
         .and_then(|root| db["threads"][root]["folder"].as_str())
         .or_else(|| state["folder_id"].as_str())
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .to_owned())
+}
+
+fn load_policy(base: &Path, state: &Value) -> Result<Value, String> {
+    let all = read_settings(&base.join("capabilities.json"))?;
+    let map = all.as_object().ok_or("설정 파일을 확인하세요.")?;
+    if !map.values().all(valid_policy) {
+        return Err("설정 파일을 확인하세요.".into());
+    }
+    let folder = folder(base, state)?;
+    let folder = folder.as_str();
     let modes = read_settings(&base.join("team-modes.json"))?;
     if !modes.as_object().is_some_and(|obj| {
         obj.values()
@@ -300,6 +317,20 @@ pub(super) fn impact(request: &Value) -> &'static str {
     }
 }
 
+/// Why a page could not be read, in the words of our own helper. The address of a redirect
+/// loses its query, which may hold a key.
+fn web_refusal(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let line = text.lines().next_back().unwrap_or_default();
+    let line = rx!(r"(https://[^\s?#]*)[?#]\S*").replace_all(line, "$1");
+    let line = clean_note(line.trim(), 300);
+    if line.is_empty() || secret(&line) {
+        "웹 페이지를 읽지 못했습니다.".into()
+    } else {
+        format!("웹 조회 실패 · {line}")
+    }
+}
+
 pub(super) fn mutating(request: &Value) -> bool {
     request
         .get("method")
@@ -316,7 +347,7 @@ pub(super) fn dispatch(
     if request["tool"] == "download" {
         return match super::resource::fetch(job, state, request) {
             Err(Failure::Io(_)) => {
-                Ok(json!({"exit":1,"output":"다운로드 저장 경로를 확인하세요."}))
+                Ok(json!({"exit":1,"output":"다운로드 저장 경로를 확인하세요.","explained":true}))
             }
             other => other,
         };
@@ -325,11 +356,11 @@ pub(super) fn dispatch(
     let browser = request["tool"] == "browser";
     if extension && !extension_request(base, state, request, job).is_ok_and(|v| v == *request) {
         return Ok(
-            json!({"exit": 1, "output": "도구 설정 또는 입력이 변경되었습니다.", "not_started": true}),
+            json!({"exit": 1, "output": "도구 설정 또는 입력이 변경되었습니다.", "not_started": true, "explained": true}),
         );
     }
     let control = Control::new(job, state);
-    let failed = |message: &str| json!({"exit": 1, "output": message, "not_started": true});
+    let failed = |message: &str| json!({"exit": 1, "output": message, "not_started": true, "explained": true});
     let tag = if extension { "extension" } else { "external" };
     let scratch = match Scratch::file(job, tag, request.to_string().as_bytes()) {
         Ok(scratch) => scratch,
@@ -356,7 +387,11 @@ pub(super) fn dispatch(
     let result = match capture(command, control, if extension { 75 } else { 60 }, false) {
         Ok(result) => result,
         Err(Failure::Stopped) => return Err(Failure::Stopped),
-        Err(_) => return Ok(json!({"exit": 1, "output": "도구 실행 결과를 확인할 수 없습니다."})),
+        Err(_) => {
+            return Ok(
+                json!({"exit": 1, "output": "도구 실행 결과를 확인할 수 없습니다.", "explained": true}),
+            )
+        }
     };
     if request["tool"] == "mcp" && result.exit == 78 {
         return Ok(failed(
@@ -388,8 +423,15 @@ pub(super) fn dispatch(
         })();
         let _ = fs::remove_file(image);
         if stored.is_err() {
-            return Ok(json!({"exit": 1, "output": "도구 실행 결과를 확인할 수 없습니다."}));
+            return Ok(
+                json!({"exit": 1, "output": "도구 실행 결과를 확인할 수 없습니다.", "explained": true}),
+            );
         }
+    }
+    if request["tool"] == "web" && result.exit != 0 {
+        return Ok(
+            json!({"exit": result.exit, "output": web_refusal(result.err.bytes()), "explained": true}),
+        );
     }
     let bytes = if result.exit == 0 {
         result.out.bytes()

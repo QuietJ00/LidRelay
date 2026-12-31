@@ -1085,3 +1085,100 @@ fn resource_approval_cannot_be_widened_or_retargeted() {
     checkpoint(&f.job(), &mut s).unwrap();
     assert!(decision(f.base(), ID, &code, "allow", None, no_launch).is_err());
 }
+
+/// Records from real jobs: fifteen refused pages had an empty reason, and a third refused page
+/// ended the job although each page was a different one.
+#[test]
+fn a_refused_page_says_why_and_other_pages_can_still_be_tried() {
+    let f = Fixture::new();
+    f.script(
+        "doc-runtime/bin/python",
+        "case \"$(cat \"$4\")\" in *moved*) echo 'HTTP 302 · 이동한 주소: https://example.org/new?key=abc' >&2;; *) echo 'HTTP 404' >&2;; esac; exit 1",
+    );
+    let mut state = f.state();
+    state["permission"] = json!({"id":"a".repeat(24),"run":ID,"mode":"turbo"});
+    let page = |name: &str| json!({"tool":"web","url":format!("https://example.org/{name}")});
+    for name in ["a", "b", "c", "d"] {
+        let result = execute(f.base(), &mut state, &page(name)).unwrap();
+        assert_eq!(result["output"], "웹 조회 실패 · HTTP 404");
+        assert!(!truth(&state["finished"]), "{name}");
+    }
+    let result = execute(f.base(), &mut state, &page("moved")).unwrap();
+    assert_eq!(
+        result["output"],
+        "웹 조회 실패 · HTTP 302 · 이동한 주소: https://example.org/new"
+    );
+    // The same page again and again still stops.
+    let _ = execute(f.base(), &mut state, &page("moved"));
+    let _ = execute(f.base(), &mut state, &page("moved"));
+    assert_eq!(state["info"]["status"], "tests_failed");
+}
+
+#[test]
+fn a_failure_without_a_safe_line_still_tells_the_exit_code() {
+    let mut state = json!({"info":{},"steps":[]});
+    let mut result = json!({"exit":1,"output":"plain text"});
+    record_result(
+        &mut state,
+        json!({"tool":"shell","command":"x"}),
+        &mut result,
+    )
+    .unwrap();
+    assert!(result["output"].as_str().unwrap().starts_with("exit 1 ·"));
+    // The runner's own explanation stays as it is.
+    let own = "자료 저장 경로 또는 작업당 파일 한도(8개)를 확인하세요.";
+    let mut result = json!({"exit":1,"output":own,"explained":true});
+    record_result(&mut state, json!({"tool":"download"}), &mut result).unwrap();
+    assert_eq!(result, json!({"exit":1,"output":own}));
+}
+
+#[test]
+fn github_lookups_accept_page_and_version_parameters_only() {
+    let get = |path: &str| external_request(&json!({"tool":"github","path":path}));
+    for path in [
+        "repos/a/b/git/trees/main?recursive=1",
+        "repos/a/b/commits?per_page=100&page=2&sha=v3",
+        "/repos/a/b/contents/x.py?ref=main",
+    ] {
+        let request = get(path).unwrap();
+        assert_eq!(request["path"], path.trim_start_matches('/'));
+        assert_eq!(external_request(&request).unwrap(), request);
+    }
+    for path in [
+        "repos/a/b/issues?x",
+        "repos/a/b/issues?access_token=1",
+        "repos/a/b/issues?ref=a b",
+        "repos/a/b?ref=a#c",
+        "//repos/a/b",
+        "search/code?page=1",
+    ] {
+        assert!(
+            get(path).unwrap_err().contains("repos/OWNER/NAME"),
+            "{path}"
+        );
+    }
+    let write =
+        json!({"tool":"github","method":"POST","path":"repos/a/b/issues?state=open","body":{}});
+    assert!(external_request(&write).is_err());
+}
+
+#[test]
+fn an_apk_beside_another_result_or_asked_for_again_is_requested() {
+    for text in [
+        "APK 파일이랑 개발 문서 만들어줘",
+        "APK하고 안내 문서 만들어줘",
+        "APK & 안내 문서 만들어줘",
+        "APK 만들어서 설치했는데 튕겨. 고치고 다시 만들어",
+        "APK 만들어서 설치했는데 글씨가 작아. 키워서 다시 줘",
+        "APK 만들어서 설치했는데 느려. 최적화해서 다시 빌드",
+    ] {
+        assert!(android::requested(text), "{text}");
+    }
+    for text in [
+        "APK하고 AAB 차이를 표로 만들어줘",
+        "APK 분석 보고서를 다시 만들어줘",
+        "APK 만들어서 설치했더니 튕겨. 원인을 설명해줘",
+    ] {
+        assert!(!android::requested(text), "{text}");
+    }
+}
