@@ -265,6 +265,7 @@ fn a_format_asked_for_without_a_making_word_is_required() {
         ("설문 응답을 엑셀로 정리해줘", json!(["xlsx"])),
         ("자료를 엑셀로 정리해 주세요", json!(["xlsx"])),
         ("이 내용을 CSV 파일로 보내줘", json!(["csv"])),
+        ("PDF로 요리하는 법 만들어줘", json!(["pdf"])),
         ("보고서를 PDF로 번역해줘", json!(["pdf"])),
         ("결과는 PDF와 DOCX로 부탁해", json!(["pdf", "docx"])),
     ] {
@@ -277,6 +278,7 @@ fn a_format_asked_for_without_a_making_word_is_required() {
         "합치려면 PDF 파일 필요해?",
         "합치려면 PDF 파일 필요해요?",
         "PDF로 하면 용량이 얼마나 줄 수 있어?",
+        "PDF로 저장하는 법",
         "PDF로 주신 자료를 설명해줘",
         "첨부한 엑셀로 정리해줘",
         "보고서 PDF로 요약해줘",

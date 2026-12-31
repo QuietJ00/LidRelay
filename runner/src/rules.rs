@@ -148,7 +148,18 @@ pub(crate) fn wish(text: &str, name: std::ops::Range<usize>) -> Option<bool> {
         r"\A\s*(?:으로|로)\s*(?:하면|바꾸면|변환하면|저장하면)\s*(?:파일\s*)?(?:용량|크기)(?:이|가|은|는)?\s*(?:얼마나|얼마만큼|몇\s*%)?\s*줄\s*수"
     );
     let need = asks && (NEED.is_match(after) || REDUCTION.is_match(after));
-    if excluded_format(after) || need || TALK.is_match(after) || ABOUT_EN.is_match(clause) {
+    // A how-to can itself be the requested document.
+    pattern!(
+        GUIDE,
+        r"\A\s*(?:파일|문서|형식)?\s*(?:으로|로)\s*[^,;]{1,40}는\s*(?:법|방법|팁)(?:을|를)?\s*(?:만들어|작성해|제작해|보내)\s*(?:줘|주세요|주십시오|줄래)"
+    );
+    if excluded_format(after) || need || ABOUT_EN.is_match(clause) {
+        return Some(false);
+    }
+    if GUIDE.is_match(after) && !GIVEN.is_match(clause) {
+        return Some(true);
+    }
+    if TALK.is_match(after) {
         return Some(false);
     }
     let given = GIVEN.is_match(clause);
