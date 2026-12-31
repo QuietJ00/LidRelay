@@ -74,18 +74,16 @@ func checkEnvironmentContract() throws {
         precondition(talking(said,true) == [.init(a:"CLAUDE",b:"CODEX",out:true,back:true,state:.active),
                                             .init(a:"CLAUDE",b:"ANTIGRAVITY",out:true,back:false,state:.done)])
         precondition(talking(said,false).allSatisfy { $0.state == .done }, "no light after the run")
-        // A replay shows only what had really started by that second.
-        let calls = [RunEvent(title:"세부 작업",detail:"CLAUDE · model",state:"ok",time:"2026-01-01T00:00:00Z",ended:"2026-01-01T00:00:10Z"),
-                     RunEvent(title:"결과 정리",detail:"CODEX · model",state:"failed",time:"2026-01-01T00:00:12Z",ended:"2026-01-01T00:00:20Z")]
-        let note = PeerMessage(from:"CLAUDE",to:["CODEX"],text:"42",time:"2026-01-01T00:00:15Z")
-        let replay = AgentReplay(events:calls + [done],talk:[note])!
-        func working(_ at:Double) -> [String] { replay.graph(at:at).nodes.filter { $0.kind == .ai && $0.state == .active }.map(\.id) }
-        precondition(replay.length == 20 && working(5) == ["CLAUDE"] && working(11).isEmpty && working(13) == ["CODEX"])
-        precondition(replay.graph(at:14).peers.isEmpty && replay.graph(at:16).peers.count == 1)
-        precondition(replay.graph(at:20).nodes.first { $0.id == "CODEX" }?.state == .warning)
-        precondition(AgentReplay(events:[done],talk:[]) == nil, "no replay without recorded times")
-        let open = [RunEvent(title:"세부 작업",detail:"CLAUDE · model",state:"ok",time:"2026-01-01T00:00:00Z"),calls[1]]
-        precondition(AgentReplay(events:open,talk:[])!.spans[0].to == 12, "an older record lasts until the next call")
+        let networkTurn = Turn(id:"demo", request:"", answer:"", attachments:[], files:[])
+        func showsNetwork(_ status: String, finished: Bool = false) -> Bool {
+            let run = Conversation(id:"demo", thread:"demo", folder:"", title:"", status:status, label:"", profile:"",
+                                   pinned:false, archived:false, finished:finished, time:0)
+            return AgentGraph.running(run, turn: networkTurn)
+        }
+        precondition(showsNetwork("running") && !showsNetwork("running", finished:true))
+        for state in ["queued","paused_quota","awaiting_action","interrupted","failed","agent_done","verified"] {
+            precondition(!showsNetwork(state), "Network outlived execution")
+        }
         let failed = AgentGraph(events:[done],phase:"종료",live:false,finished:true,succeeded:false)
         precondition(failed.nodes.last?.state == .warning && !failed.moving)
         print("PASS desktop selection, malformed responses, stale targets and agent attribution")
@@ -568,13 +566,38 @@ func isolatedDraftRoot() throws -> URL {
     let newer = PublishedFile(name: "a.pdf", bytes: 8, sha: "second")
     let savedFile = FileDownloads.Saved(older, attachment)
     precondition(savedFile.current(older) == attachment && savedFile.current(newer) == nil)
+    let destination = attachment.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+    try Data().write(to: destination)
+    let sink = try FileHandle(forWritingTo: destination)
+    defer { try? sink.close(); try? FileManager.default.removeItem(at: destination) }
     let upload = try Submission.read([attachment])[0]
     try Data("replaced".utf8).write(to: attachment, options: .atomic)
     precondition(savedFile.current(older) == nil)
     do {
-        try upload.stream(FileHandle.nullDevice)
+        try upload.stream(sink)
         preconditionFailure("Accepted a replaced attachment")
     } catch is Submission.Issue {}
+    // Simulate a same-length save between upload blocks. EOF must be short.
+    let large = Data(repeating: 65, count: 1_048_580)
+    try large.write(to: attachment, options: .atomic)
+    let changing = try Submission.read([attachment])[0]
+    precondition(changing.bytes == large.count, "Stale size after file replacement")
+    var sent = 0
+    do {
+        try changing.stream(sink) { count in
+            sent += count
+            if sent == 1_048_576 {
+                let writer = try! FileHandle(forWritingTo: attachment)
+                try! writer.seek(toOffset: UInt64(sent))
+                try! writer.write(contentsOf: Data("BBBB".utf8))
+                try! writer.close()
+                try! FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)], ofItemAtPath: attachment.path)
+            }
+        }
+        preconditionFailure("Accepted a file modified in transit")
+    } catch is Submission.Issue { precondition(sent == 1_048_576) }
+    let delivered = try sink.offset()
+    precondition(delivered == 1_048_576)
     let available = SoloChoice.choices("CLAUDE", rows: ["model-a": ["high"]])
     precondition(SoloCatalog.fallback(available) == available.first && !available.isEmpty)
     precondition(SoloCatalog.fallback([]) == nil)

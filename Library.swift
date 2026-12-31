@@ -150,6 +150,7 @@ struct EvidenceExcerpt: Decodable {
     let name, id, text: String
     let line: Int
     let nextLine: Int?
+    let nextOffset: Int?
 }
 struct LibraryReply: Decodable {
     var history: ModelHistory?
@@ -1488,7 +1489,9 @@ struct StudioView: View {
     @PanelState private var low = false
     /// The newest run of the open conversation, once an AI took part.
     private var networkTurn: Turn? {
-        guard model.selected != nil, let turn = model.turns.last, !AgentTrace.lanes(turn.events ?? []).isEmpty else { return nil }
+        guard model.selected != nil, let turn = model.turns.last,
+              AgentGraph.running(model.byID[turn.id], turn: turn),
+              !AgentTrace.lanes(turn.events ?? []).isEmpty else { return nil }
         return turn
     }
     private var bodyPane: some View {
@@ -1565,7 +1568,7 @@ struct StudioView: View {
                 // The work panel on the right already has this picture.
                 if let turn = networkTurn, preview.current.liveRun != turn.id || !preview.visible {
                     let job = model.byID[turn.id]
-                    NetworkStage(graph: AgentGraph(run: job, turn: turn), events: turn.events ?? [], live: job?.isActive == true, low: low).id(turn.id)
+                    NetworkStage(graph: AgentGraph(run: job, turn: turn), events: turn.events ?? [], low: low).id(turn.id)
                 }
                 conversation.id(model.selected)
             }
@@ -1581,7 +1584,7 @@ struct StudioView: View {
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if let turn = networkTurn {
+                if let turn = networkTurn, preview.current.liveRun != turn.id || !preview.visible {
                     NetworkBackdrop(graph: AgentGraph(run: model.byID[turn.id], turn: turn)).id(turn.id)
                 }
             }

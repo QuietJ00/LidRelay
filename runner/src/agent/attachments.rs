@@ -12,7 +12,7 @@ const MANIFEST_LIMIT: u64 = 8 * 1024 * 1024;
 const EXTRACT_LIMIT: u64 = 512 * 1024 * 1024;
 const IMAGE_LIMIT: u64 = 8 * 1024 * 1024;
 const GUIDE: &str = r#"
-For precise citations use {"tool":"read","id":"R1","line":1,"summary":"..."} to read numbered lines. Continue at nextLine when truncated. For broad analysis enumerate references.json beyond the initial index, aggregate full data with shell, and re-query truncated output. Cite claims as @R1:L12 using actual extract lines. Never equate extraction or delivery to reading.
+For precise citations use {"tool":"read","id":"R1","line":1,"summary":"..."} to read numbered lines. Continue with line=nextLine and offset=nextOffset (default 0). A repeated line with a new offset continues a wide row. For broad analysis enumerate references.json beyond the initial index, aggregate full data with shell, and re-query truncated output. Cite claims as @R1:L12 using actual extract lines. Never equate extraction or delivery to reading.
 "#;
 
 fn reference_id(id: &str) -> bool {
@@ -87,55 +87,15 @@ pub(super) fn read(s: &Value, job: &Path, action: &Value) -> Result<Value, Strin
                 .as_bytes(),
         ))
     };
-    let mut rows = Vec::new();
-    let mut next_line = None;
-    let mut size = 0;
-    let mut number = 1;
-    let mut continuation = false;
-    let mut part = Vec::new();
-    loop {
-        part.clear();
-        if src
-            .by_ref()
-            .take(65536)
-            .read_until(b'\n', &mut part)
-            .map_err(|e| e.to_string())?
-            == 0
-        {
-            break;
-        }
-        let first = !continuation;
-        continuation =
-            part.last() != Some(&b'\n') && !src.fill_buf().map_err(|e| e.to_string())?.is_empty();
-        if first && number >= line {
-            let decoded = String::from_utf8_lossy(&part);
-            let line_text = decoded.trim_end_matches(['\n', '\r']);
-            let mut note = clean(line_text, 5400);
-            if !rows.is_empty() && (size + note.len() > 5400 || rows.len() >= 160) {
-                next_line = Some(number);
-                break;
-            }
-            if note.len() > 5400 || continuation || line_text.len() > 5400 {
-                let mut len = note.len().min(5400);
-                while !note.is_char_boundary(len) {
-                    len -= 1;
-                }
-                note.truncate(len);
-                note.push('…');
-            }
-            size += note.len();
-            rows.push(format!("{number}  {note}"));
-        }
-        if !continuation {
-            number += 1;
-        }
-    }
-    if rows.is_empty() {
-        return Err("해당 줄에 추출된 텍스트가 없습니다.".into());
-    }
+    let offset = action
+        .get("offset")
+        .map_or(Some(0), Value::as_u64)
+        .filter(|n| *n <= EXTRACT_LIMIT)
+        .ok_or("Invalid offset")?;
+    let page = crate::reference_page::read(&mut *src, line, offset as usize, 5400, clean)?;
     Ok(json!({
         "name": clean(text(&item["name"]), 200), "id": id,
-        "line": line, "nextLine": next_line, "text": rows.join("\n")
+        "line": line, "nextLine": page.next_line,"nextOffset":page.next_offset,"text": page.text
     }))
 }
 

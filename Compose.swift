@@ -23,11 +23,19 @@ struct Submission: Encodable {
                 guard let chunk = try file.read(upToCount: min(1024 * 1024, count)), !chunk.isEmpty else {
                     throw Issue(detail: "첨부 읽기가 중단됐습니다.")
                 }
+                // The worker accepts a complete byte count at EOF. Withhold
+                // the final block until both the descriptor and path still match.
+                if chunk.count == count {
+                    guard try file.read(upToCount: 1)?.isEmpty ?? true,
+                          fstat(fd, &statInfo) == 0, DraftShelf.stamp(statInfo) == stamp,
+                          DraftShelf.stamp(url) == stamp else {
+                        throw Issue(detail: "첨부가 변경됐습니다.")
+                    }
+                }
                 try pipe.write(contentsOf: chunk)
                 count -= chunk.count
                 didWrite(chunk.count)
             }
-            guard try file.read(upToCount: 1)?.isEmpty ?? true else { throw Issue(detail: "첨부가 변경됐습니다.") }
         }
     }
     let text: String
@@ -92,16 +100,17 @@ struct Submission: Encodable {
     static func read(_ urls: [URL], stamps: [String]? = nil) throws -> [Attachment] {
         var remaining = 512 * 1024 * 1024
         return try urls.enumerated().map { index, url in
-            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            // URL resource values may describe a previous save at the same path.
+            // Read type, size and identity from a single filesystem snapshot.
+            var info = stat()
+            guard url.isFileURL, lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
                 throw Issue(detail: tr("일반 파일을 선택하세요.  ") + url.lastPathComponent)
             }
-            guard let size = info.fileSize, size <= remaining else {
+            guard let size = Int(exactly: info.st_size), size >= 0, size <= remaining else {
                 throw Issue(detail: "첨부 파일의 합계 용량은 최대 512MiB입니다.")
             }
             remaining -= size
-            guard remaining >= 0 else { throw Issue(detail: "첨부 용량을 확인하세요.") }
-            let stamp = DraftShelf.stamp(url)
+            let stamp = DraftShelf.stamp(info)
             guard !stamp.isEmpty, stamps == nil || (stamps?.count == urls.count && stamps?[index] == stamp) else {
                 throw Issue(detail: "첨부가 변경됐습니다.")
             }

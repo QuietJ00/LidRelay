@@ -474,7 +474,6 @@
 "창 너비에 맞추기" = "Fit to window width";
 "처리 결과를 확인하려면 새로고침하세요." = "Refresh to see the result.";
 "첨부" = "Attach";
-"첨부 용량을 확인하세요." = "Check the attachment size.";
 "첨부 읽기가 중단됐습니다." = "Reading attachments was interrupted.";
 "첨부 파일의 합계 용량은 최대 512MiB입니다." = "Total attachment size is up to 512MiB.";
 "첨부 한도 64개에 도달해 의견만 추가했습니다." = "Reached the 64-attachment limit, so only the comment was added.";
@@ -1343,12 +1342,7 @@
 "임시 폴더를 만들 수 없습니다." = "A temporary folder could not be created.";
 "설치 확인 실패 · 이전 설치가 중단되었습니다. 다시 확인하세요." = "Installation not confirmed · The earlier one was interrupted. Check again.";
 "설치 확인 실패 · 기존 패키지 업데이트 승인이 필요합니다." = "Installation not confirmed · Updating an existing package needs approval.";
-"작업 과정 다시 재생" = "Play the run again";
-"일시 정지" = "Pause";
-"계속 재생" = "Continue";
-"재생 끝내기" = "End the replay";
 "연결망 크게 보기" = "Enlarge the network";
-"작업 시간표" = "Timeline of the run";
 "모든 AI가 함께 처리하고 서로 확인" = "All AIs worked together and checked each other";
 "작업에 참여하지 않은 AI가 남지 않아 독립 검토는 하지 않았습니다." = "No AI was left that had not taken part, so there was no independent review.";
 "자동 · AI 상호 확인" = "Automatic · AIs checked each other";

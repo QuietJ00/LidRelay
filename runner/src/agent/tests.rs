@@ -586,3 +586,35 @@ fn closing_after_web_reuses_the_recorded_candidate_without_a_direct_answer() {
     assert_eq!(saved["info"]["delivery"], "partial");
     assert_eq!(saved["finished"], true);
 }
+
+#[test]
+fn long_reference_line_keeps_its_tail_and_citation() {
+    let fixture = Fixture::new();
+    let mut s = fixture.state("Read full row");
+    let body = "한글😀".repeat(7300) + "LAST";
+    fixture.refs(
+        &mut s,
+        json!({"items":[{"id":"R1","name":"CSV","text":format!("{body}\r\nnext")}]}),
+    );
+    let mut offset = 0;
+    let mut full = String::new();
+    for _ in 0..20 {
+        let page = attachments::read(
+            &s,
+            &fixture.job,
+            &json!({"id":"R1","line":1,"offset":offset}),
+        )
+        .unwrap();
+        let chunk = text(&page["text"]).strip_prefix("1  ").unwrap();
+        full.push_str(chunk.split("\n2  ").next().unwrap());
+        if page["nextLine"] != 1 {
+            break;
+        }
+        let next = page["nextOffset"].as_u64().unwrap();
+        assert!(next > offset);
+        offset = next;
+    }
+    assert_eq!(full.len(), body.len());
+    assert!(full == body);
+    assert!(attachments::read(&s, &fixture.job, &json!({"id":"R1","line":1,"offset":1})).is_err());
+}
