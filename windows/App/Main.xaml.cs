@@ -39,8 +39,10 @@ public partial class Main : Window
     void ModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (Editor == null) return;
+        if (Mode.SelectedIndex == 2) Info.Text = "작업에 따라 감지된 모든 AI에 대화와 첨부 내용이 전달될 수 있습니다.";
+        else if (Author.Items.Count > 0) Info.Text = "선택한 AI에 메시지와 최근 대화, 첨부 내용이 전달됩니다.";
         Editor.Visibility = Arrow.Visibility = Mode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (Editor.IsVisible && Editor.SelectedIndex == Author.SelectedIndex) Editor.SelectedIndex = Author.SelectedIndex == 0 ? 1 : 0;
+        if (Mode.SelectedIndex == 1 && Editor.SelectedIndex == Author.SelectedIndex) Editor.SelectedIndex = Author.SelectedIndex == 0 ? 1 : 0;
     }
     void Scan(object sender, RoutedEventArgs e)
     {
@@ -48,53 +50,69 @@ public partial class Main : Window
         Author.ItemsSource = available; Editor.ItemsSource = available.ToList();
         Author.SelectedIndex = 0; Editor.SelectedIndex = 1; Mode.SelectedIndex = 0; Mode.IsEnabled = available.Count > 1;
         Info.Text = available.Count == 0 ? "Windows에 Codex, Claude Code 또는 agy CLI를 설치하고 로그인한 뒤 앱을 다시 실행하세요." : "이 PC에서 실행 · 선택한 AI에 메시지와 최근 대화, 첨부 내용이 전달됩니다.";
-        Send.IsEnabled = available.Count > 0;
+        Send.IsEnabled = !current.Trashed && available.Count > 0;
     }
-    void Pick(object sender,RoutedEventArgs e){
-        var d=new OpenFileDialog{Multiselect=true,Filter="문서 및 코드|*.docx;*.xlsx;*.pptx;*.txt;*.md;*.csv;*.json;*.py;*.cs;*.kt;*.rs;*.js;*.ts;*.swift;*.html;*.css;*.xml;*.java;*.go;*.cpp;*.sql|모든 파일|*.*"};
-        if(d.ShowDialog(this)==true)AddFiles(d.FileNames);
+    void Pick(object sender, RoutedEventArgs e)
+    {
+        var d = new OpenFileDialog { Multiselect = true, Filter = "문서 및 코드|*.pdf;*.docx;*.xlsx;*.pptx;*.txt;*.md;*.csv;*.json;*.py;*.cs;*.kt;*.rs;*.js;*.ts;*.swift;*.html;*.css;*.xml;*.java;*.go;*.cpp;*.sql|모든 파일|*.*" };
+        if (d.ShowDialog(this) == true) AddFiles(d.FileNames);
     }
-    void New(object sender,RoutedEventArgs e){
-        var project=ProjectFilter??"";
-        Folder.SelectedIndex=0;Search.Clear();
-        Switch(new Chat{Project=project});
+    void New(object sender, RoutedEventArgs e)
+    {
+        var project = ProjectFilter ?? "";
+        Folder.SelectedIndex = 0; Search.Clear();
+        Switch(new Chat { Project = project });
     }
-    void SelectChat(object sender,SelectionChangedEventArgs e){
-        if(!filtering&&History.SelectedItem is Chat c)Switch(c);
+    void SelectChat(object sender, SelectionChangedEventArgs e)
+    {
+        if (!filtering && History.SelectedItem is Chat c) Switch(c);
     }
-    void Remove(object sender,RoutedEventArgs e){
-        try{
-            if(!current.Trashed){
-                current.Trashed=true;Persist(current);
-            }else{
-                if(MessageBox.Show(this,"영구 삭제할까요?","LidRelay",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-                File.Delete(Path.Combine(root,current.Id+".json"));records.Remove(current);
+    void Remove(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!current.Trashed)
+            {
+                current.Trashed = true; Persist(current);
             }
-            drafts.Remove(current.Id);New(this,new());
-        }catch(Exception ex){Warn(ex.Message);}
+            else
+            {
+                if (MessageBox.Show(this, "영구 삭제할까요?", "LidRelay", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                File.Delete(Path.Combine(root, current.Id + ".json")); records.Remove(current);
+            }
+            drafts.Remove(current.Id); New(this, new());
+        }
+        catch (Exception ex) { Warn(ex.Message); }
     }
     void Render()
     {
-        Input.IsEnabled=Attach.IsEnabled=!current.Trashed;Send.IsEnabled=!current.Trashed&&Author.SelectedItem!=null;Messages.Children.Clear(); Delete.IsEnabled = current.Turns.Count > 0;
+        Input.IsEnabled = Attach.IsEnabled = !current.Trashed; Send.IsEnabled = !current.Trashed && Author.SelectedItem != null; Messages.Children.Clear(); Delete.IsEnabled = current.Turns.Count > 0;
         if (current.Turns.Count == 0) Messages.Children.Add(new TextBlock { Text = "무엇을 도와드릴까요?", FontSize = 26, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 96, 0, 0) });
-        foreach (var t in current.Turns)
+        for (int index = 0; index < current.Turns.Count; index++)
         {
-            Messages.Children.Add(new TextBlock { Text = t.Question, TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new(4, 12, 4, 16) });
+            var t = current.Turns[index]; Messages.Children.Add(new TextBlock { Text = t.Question, TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new(4, 12, 4, 16) });
             Messages.Children.Add(new TextBlock { Text = t.Source, Opacity = .72, Margin = new(4, 0, 0, 6) });
             Messages.Children.Add(new TextBox { Text = t.Answer, TextWrapping = TextWrapping.Wrap, IsReadOnly = true, Background = System.Windows.Media.Brushes.Transparent, BorderThickness = new(0), Padding = new(4), FontSize = 15 });
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 26) };
             var copy = new Button { Content = "답변 복사" }; copy.Click += (_, _) => { try { Clipboard.SetText(t.Answer); copy.Content = "복사됨"; } catch (Exception ex) { Warn(ex.Message); } };
             var save = new Button { Content = "저장", Margin = new(8, 0, 0, 0) }; save.Click += (_, _) =>
             {
-                var d = new SaveFileDialog { Filter = "Markdown|*.md|텍스트|*.txt", FileName = "LidRelay" };
-                if (d.ShowDialog(this) == true) try { File.WriteAllText(d.FileName, t.Answer); } catch (Exception ex) { Warn(ex.Message); }
+                var d = new SaveFileDialog { Filter = "Markdown|*.md|텍스트|*.txt|Word|*.docx|Excel|*.xlsx|PowerPoint|*.pptx", FileName = "LidRelay" };
+                if (d.ShowDialog(this) == true) try { Export.Write(d.FileName, t.Answer); } catch (Exception ex) { Warn(ex.Message); }
             };
             row.Children.Add(copy); row.Children.Add(save);
-            int count=current.Turns.IndexOf(t)+1;
-            if(count<current.Turns.Count && !current.Trashed){
-                var fork=new Button{Content="여기서 분기",Margin=new(8,0,0,0)};
-                fork.Click+=(_,_)=>Fork(count);row.Children.Add(fork);
-            } Messages.Children.Add(row);
+            if (t.Answer.Split("```").Length == 3 && !current.Trashed)
+            {
+                var compare = new Button { Content = "코드 비교", Margin = new(8, 0, 0, 0) };
+                compare.Click += (_, _) => Compare(t.Answer); row.Children.Add(compare);
+            }
+            int count = index + 1;
+            if (count < current.Turns.Count && !current.Trashed)
+            {
+                var fork = new Button { Content = "여기서 분기", Margin = new(8, 0, 0, 0) };
+                fork.Click += (_, _) => Fork(count); row.Children.Add(fork);
+            }
+            Messages.Children.Add(row);
         }
         Scroll.ScrollToEnd();
     }
@@ -111,23 +129,23 @@ public partial class Main : Window
         if (Mode.SelectedIndex == 1 && (b == null || a == b)) { Warn("검토할 AI를 다르게 선택하세요."); return; }
         if (q.Length > 32000) { Warn("메시지는 32,000자까지 가능합니다."); return; }
         using var cancel = new CancellationTokenSource(); running = cancel;
-        var controls = new Control[] { Search,Projects,Folder,Actions,ClearFiles,History, Input, NewChat, Refresh, Author, Mode, Editor, Delete, Attach };
+        var controls = new Control[] { Search, Projects, Folder, Actions, ClearFiles, History, Input, NewChat, Refresh, Author, Mode, Editor, Delete, Attach };
         var enabled = controls.Select(c => c.IsEnabled).ToArray();
         foreach (var c in controls) c.IsEnabled = false;
         Send.Content = "중지"; Busy.IsIndeterminate = true; Busy.Visibility = Visibility.Visible;
         var info = Info.Text;
         try
         {
-            var paths=files.ToArray();
-            var data=await Task.Run(()=>Inputs.Bundle(paths),cancel.Token);
-            Action<string> progress=x=>Info.Text=x;
-            var t=Mode.SelectedIndex==2?await Pipeline.Run(current,q,data,new[]{a}.Concat(Author.Items.Cast<Provider>().Where(x=>x!=a)).ToList(),progress,cancel.Token):
-                await Session.Run(current,q,data,a,b,progress,cancel.Token);
+            var paths = files.ToArray();
+            var data = await Task.Run(() => Inputs.Bundle(paths), cancel.Token);
+            Action<string> progress = x => Info.Text = x;
+            var t = Mode.SelectedIndex == 2 ? await Pipeline.Run(current, q, data, new[] { a }.Concat(Author.Items.Cast<Provider>().Where(x => x != a)).ToList(), progress, cancel.Token) :
+                await Session.Run(current, q, data, a, b, progress, cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
-            if(paths.Length>0)t=t with{Question=q+"\n📎 "+string.Join(", ",paths.Select(Path.GetFileName))};
-            current.Turns.Add(t);Input.Clear();Clear(this,new());
+            if (paths.Length > 0) t = t with { Question = q + "\n📎 " + string.Join(", ", paths.Select(Path.GetFileName)) };
+            drafts.Remove(current.Id); current.Turns.Add(t); Input.Clear(); Clear(this, new());
             Render();
-            try { Persist(current); }catch(Exception ex){Warn("대화 저장 실패 · "+ex.Message);}
+            try { Persist(current); } catch (Exception ex) { Warn("대화 저장 실패 · " + ex.Message); }
         }
         catch (OperationCanceledException) { info = cancel.IsCancellationRequested ? "중지했습니다." : "응답 시간이 초과됐습니다."; }
         catch (Exception ex) { info = cancel.IsCancellationRequested ? "중지했습니다." : ex.Message; }

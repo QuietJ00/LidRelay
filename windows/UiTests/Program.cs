@@ -8,40 +8,43 @@ using System.Windows.Threading;
 public static class Program
 {
     [STAThread]
-    public static void Main(){
-        var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LidRelay","Chats");
-        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Directory.Exists(folder))throw new Exception("Requires clean CI environment");
-        var app=new Desktop.App();app.InitializeComponent();app.StartupUri=null;
-        var c=new Chat{Title="분기별 매출 검토",Project="Reports",Turns=[new("가장 많이 성장한 지역은 어디인가요?","서울이 전년 대비 12% 성장했습니다.","GPT"),new("다음으로 확인할 항목은?","신규 고객과 재구매 고객을 나눠서 비교하세요.","Claude · 검토 GPT")]};
+    public static void Main()
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LidRelay", "Chats");
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || Directory.Exists(folder)) throw new Exception("Requires clean CI environment");
+        var app = new Desktop.App(); app.InitializeComponent(); app.StartupUri = null;
+        var c = new Chat { Title = "분기별 매출 검토", Project = "Reports", Turns = [new("가장 많이 성장한 지역은 어디인가요?", "서울이 전년 대비 12% 성장했습니다.", "GPT"), new("다음으로 확인할 항목은?", "신규 고객과 재구매 고객을 나눠서 비교하세요.", "Claude · 검토 GPT")] };
         c.Save(folder);
-        var window=new Desktop.Main();window.Show();
-        T Get<T>(string id)where T:FrameworkElement=>(T)window.FindName(id)??throw new Exception(id);
-        void Click(string id)=>Get<Button>(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        void Capture(string name){
-            window.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+        var window = new Desktop.Main(); window.Show();
+        T Get<T>(string id) where T : FrameworkElement => (T)window.FindName(id) ?? throw new Exception(id);
+        void Click(string id) => Get<Button>(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Capture(string name)
+        {
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             window.UpdateLayout();
-            foreach(var id in new[]{"History","Search","Send","Input","Mode","Attach","Actions","Delete"}){
-                var item=Get<FrameworkElement>(id);
-                var pt=item.TranslatePoint(new Point(),window);
-                if(!item.IsVisible||item.ActualHeight<15||pt.X<0||pt.Y<0||pt.X+item.ActualWidth>window.ActualWidth+1||pt.Y+item.ActualHeight>window.ActualHeight+1)throw new Exception("Clipping: "+id);
+            foreach (var id in new[] { "History", "Search", "Send", "Input", "Mode", "Attach", "Actions", "Delete" })
+            {
+                var item = Get<FrameworkElement>(id);
+                var pt = item.TranslatePoint(new Point(), window);
+                if (!item.IsVisible || item.ActualHeight < 15 || pt.X < 0 || pt.Y < 0 || pt.X + item.ActualWidth > window.ActualWidth + 1 || pt.Y + item.ActualHeight > window.ActualHeight + 1) throw new Exception("Clipping: " + id);
             }
-            var image=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);
+            var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             image.Render(window);
-            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));
-            using var stream=File.Create(name+".png");encoder.Save(stream);
+            var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
+            using var stream = File.Create(name + ".png"); encoder.Save(stream);
         }
         Capture("start");
-        var history=Get<ListBox>("History");history.SelectedIndex=0;
-        var input=Get<TextBox>("Input");input.Text="unfinished";
-        Click("NewChat");history.SelectedIndex=0;
-        if(input.Text!="unfinished")throw new Exception("Lost draft");
-        var search=Get<TextBox>("Search");search.Text="no match";
-        if(history.Items.Count!=0)throw new Exception("Search");
-        search.Text="12%";if(history.Items.Count!=1)throw new Exception("Full text");
-        search.Clear();window.Width=948;window.Height=580;
+        var history = Get<ListBox>("History"); history.SelectedIndex = 0;
+        var input = Get<TextBox>("Input"); input.Text = "unfinished";
+        Click("NewChat"); history.SelectedIndex = 0;
+        if (input.Text != "unfinished") throw new Exception("Lost draft");
+        var search = Get<TextBox>("Search"); search.Text = "no match";
+        if (history.Items.Count != 0) throw new Exception("Search");
+        search.Text = "12%"; if (history.Items.Count != 1) throw new Exception("Full text");
+        search.Clear(); window.Width = 948; window.Height = 580;
         Capture("conversation");
-        Click("Delete");Get<ComboBox>("Folder").SelectedIndex=2;
-        if(history.Items.Count!=1)throw new Exception("Trash");
-        window.Close();app.Shutdown();Console.WriteLine("PASS Windows WPF interactions");
+        Click("Delete"); Get<ComboBox>("Folder").SelectedIndex = 2;
+        if (history.Items.Count != 1) throw new Exception("Trash");
+        window.Close(); app.Shutdown(); Console.WriteLine("PASS Windows WPF interactions");
     }
 }
