@@ -30,7 +30,7 @@ static ANALYSIS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)검토|분석|대조|비교|확인|점검|요약|검증|읽어|읽고|피드백|평가|\b(?:review|inspect|read|check|compare|feedback|errors?|issues?|findings?|analy[sz]e|analysis|audit|summari[sz]e|summary|evaluate)\b").unwrap()
 });
 static JOIN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\A\s*(?:파일|문서|형식|files?|documents?)?\s*(?:(?:와|과|및|그리고|또는|,|/|&|\+|and|or)\s*)+(?:an?\s+|the\s+)?\z").unwrap()
+    Regex::new(r"(?i)\A\s*(?:파일|문서|형식|files?|documents?)?\s*(?:(?:와|과|이랑|랑|하고|및|그리고|또는|,|/|&|\+|and|or)\s*)+(?:an?\s+|the\s+)?\z").unwrap()
 });
 static NO_OUTPUT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|생성|저장|작성|출력|제작)지\s*마")
@@ -93,7 +93,10 @@ fn format(word: &str) -> &str {
 
 pub(super) fn requirements(turn: &str) -> Reply<Value> {
     let cleaned = SLASH.replace_all(turn, "").to_lowercase();
-    if !CREATE.is_match(&cleaned) || CODE.is_match(&cleaned) {
+    let delivered = |hit: regex::Match| crate::rules::delivered(&cleaned, hit.range());
+    if !(CREATE.is_match(&cleaned) || FORMATS.find_iter(&cleaned).any(delivered))
+        || CODE.is_match(&cleaned)
+    {
         return Ok(json!({}));
     }
     let mut matches = Vec::new();
@@ -112,10 +115,13 @@ pub(super) fn requirements(turn: &str) -> Reply<Value> {
         {
             continue;
         }
-        let excluded = NO_OUTPUT.is_match(after) || SOURCE_AFTER.is_match(after);
+        let excluded = NO_OUTPUT.is_match(after)
+            || SOURCE_AFTER.is_match(after)
+            || crate::rules::talked(&cleaned, item.range());
         let positive = !excluded
             && (OUTPUT_BEFORE.is_match(before)
                 || OUTPUT_AFTER.is_match(after)
+                || delivered(item)
                 || COUNT_AFTER.is_match(after)
                 || NAME_BEFORE.is_match(before));
         let input =
@@ -242,4 +248,43 @@ fn requested_output_fixtures() {
         assert_eq!(requirements(request).unwrap(), expected, "{request}");
     }
     assert!(requirements("PDF 21개로 만들어줘").is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn a_format_asked_for_without_a_making_word_is_required() {
+    for (turn, formats) in [
+        ("회의록을 분석해서 PDF로 줘", json!(["pdf"])),
+        ("PDF로 주지 말고 워드로 줘", json!(["docx"])),
+        ("회의록을 워드로 정리해줘", json!(["docx"])),
+        ("보고서를 PDF로 해줘", json!(["pdf"])),
+        ("회의록을 워드로 써줘", json!(["docx"])),
+        ("매출 표를 분석해서 엑셀로 받고 싶어", json!(["xlsx"])),
+        ("회의록 요약해서 PDF 파일 하나 줘", json!(["pdf"])),
+        ("이 데이터를 엑셀로 옮겨줘", json!(["xlsx"])),
+        ("설문 응답을 엑셀로 정리해줘", json!(["xlsx"])),
+        ("자료를 엑셀로 정리해 주세요", json!(["xlsx"])),
+        ("이 내용을 CSV 파일로 보내줘", json!(["csv"])),
+        ("PDF로 요리하는 법 만들어줘", json!(["pdf"])),
+        ("보고서를 PDF로 번역해줘", json!(["pdf"])),
+        ("결과는 PDF와 DOCX로 부탁해", json!(["pdf", "docx"])),
+    ] {
+        assert_eq!(requirements(turn).unwrap()["formats"], formats, "{turn}");
+    }
+    for turn in [
+        "이 PDF로 정리해줘",
+        "PDF로 해석해줘",
+        "이 PDF 파일 좀 봐줘",
+        "합치려면 PDF 파일 필요해?",
+        "합치려면 PDF 파일 필요해요?",
+        "PDF로 하면 용량이 얼마나 줄 수 있어?",
+        "PDF로 저장하는 법",
+        "PDF로 주신 자료를 설명해줘",
+        "첨부한 엑셀로 정리해줘",
+        "보고서 PDF로 요약해줘",
+        "PDF로 된 자료를 검토해줘",
+        "CSV로 준 데이터를 분석해줘",
+    ] {
+        assert_eq!(requirements(turn).unwrap(), json!({}), "{turn}");
+    }
 }

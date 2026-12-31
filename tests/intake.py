@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -105,6 +106,93 @@ class Intake(unittest.TestCase):
             self.assertEqual(packet.items[0]["id"], "R1")
         finally:
             packet.spool.cleanup()
+
+    def test_book_pages_are_read(self):
+        page = ('<?xml version="1.0"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
+                '<style>p{}</style></head><body><h1>첫&nbsp;장</h1><p>본문 &amp; 내용</p><script>no()</script></body></html>')
+        for ext in ("xhtml", "html"):
+            if ext == "html":
+                page = page.replace("</head>", "")
+            book = io.BytesIO()
+            with zipfile.ZipFile(book, "w") as z:
+                z.writestr("mimetype", "application/epub+zip")
+                z.writestr("OEBPS/ch1." + ext, page)
+            packet = self.send({"book.epub": book.getvalue(), "z.txt": b"tail"})
+            self.assertEqual(packet["items"][0]["text"], f"[OEBPS/ch1.{ext}]\n첫 장\n본문 & 내용")
+            self.assertEqual(packet["omitted"], 0)
+
+    def test_comments_smart_art_and_chart_data_are_read(self):
+        import openpyxl
+        from openpyxl.chart import BarChart, Reference
+        from openpyxl.comments import Comment
+        book, out = openpyxl.Workbook(), io.BytesIO()
+        sheet = book.active
+        for row in (["지역", "매출"], ["서울", 7]):
+            sheet.append(row)
+        sheet["B2"].comment = Comment("다시 확인", "검토자")
+        chart = BarChart()
+        chart.title = "차트 제목"
+        chart.add_data(Reference(sheet, min_col=2, min_row=1, max_row=2), titles_from_data=True)
+        sheet.add_chart(chart)
+        book.save(out)
+        text = self.send({"a.xlsx": out.getvalue()})["items"][0]["text"]
+        self.assertIn("B2: ", text)
+        self.assertIn("다시 확인", text)
+        self.assertIn("차트 제목", text)
+
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            z.writestr("word/document.xml", "<document><p><t>본문</t></p></document>")
+            z.writestr("word/comments.xml", '<w:comments xmlns:w="u"><w:comment><w:p><w:r><w:t>표현을 </w:t></w:r><w:r><w:t>바꿔 주세요</w:t></w:r></w:p></w:comment></w:comments>')
+            z.writestr("word/diagrams/data1.xml", '<d:m xmlns:d="u" xmlns:a="v"><a:p><a:r><a:t>기획 단계</a:t></a:r></a:p></d:m>')
+            z.writestr("word/charts/chart1.xml", '<c:m xmlns:c="u">' + '<c:v>1</c:v>'*2000 + '<c:v>tail-value</c:v></c:m>')
+        text = self.send({"b.docx": out.getvalue()})["items"][0]["text"]
+        for part in ("본문", "표현을 바꿔 주세요", "기획 단계", "tail-value"):
+            self.assertIn(part, text)
+
+    def test_notes_and_comments_of_a_presentation_reach_the_reader(self):
+        def send(note):
+            sent = []
+
+            def run(command, **options):
+                if "extract" in command:
+                    found = dict(slide_runs={"1": "본문"}, slide_source="a" * 64)
+                    return subprocess.CompletedProcess(command, 0, json.dumps(found).encode())
+                sent.append(options["input"])
+                return subprocess.CompletedProcess(command, 0)
+
+            with tempfile.TemporaryDirectory() as folder:
+                deck = Path(folder).resolve() / "deck.pptx"
+                with zipfile.ZipFile(deck, "w") as z:
+                    z.writestr("ppt/slides/slide1.xml", "<sld/>")
+                    z.writestr("ppt/slides/_rels/slide1.xml.rels", '<r><x Type="u/notesSlide" Target="../notesSlides/notesSlide1.xml"/></r>')
+                    z.writestr("ppt/notesSlides/notesSlide1.xml", f"<n><sp><ph type='body'/><p><t>{note}</t></p></sp></n>")
+                    z.writestr("ppt/comments/comment1.xml", '<c:l xmlns:c="u"><c:cm><c:text>제목을 줄여 주세요</c:text></c:cm></c:l>')
+                command = ["ref-process.py", "agent", "Agent", "수정", "--automatic", "--yes", "--ref", str(deck)]
+                with patch.object(sys, "argv", command), patch.object(refs.subprocess, "run", run), patch.object(sys, "stdout", io.StringIO()):
+                    try:
+                        refs.main()
+                    except SystemExit as end:
+                        self.assertFalse(end.code)
+            return json.loads(sent[-1].split(b"\n", 1)[1])["items"][0]["text"]
+
+        text = send("발표자 메모")
+        for part in ("본문", "발표자 메모", "제목을 줄여 주세요"):
+            self.assertIn(part, text)
+        with self.assertRaisesRegex(ValueError, "민감정보"):
+            send("sk-proj-" + "A1b2C3d4" * 4)
+
+    def test_formula_results_reach_the_reader(self):
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "a.xlsx"
+            book = Workbook()
+            book.active.append([2, 3, "=A1*B1", "글"])
+            book.save(path)
+            self.assertIn("C1=A1*B1 | D1=글", self.send({"a.xlsx": path.read_bytes()})["items"][0]["text"])
+            script = Path(__file__).resolve().parents[1] / "sheet_formulas.py"
+            refs.subprocess.run([sys.executable, "-I", "-B", script, path], check=True, capture_output=True)
+            self.assertIn("A1=2 | B1=3 | C1=A1*B1 → 6 | D1=글", self.send({"a.xlsx": path.read_bytes()})["items"][0]["text"])
 
     def test_finder_and_caches(self):
         packet = self.send({"__MACOSX/._file": b"meta", "src/.DS_Store": b"meta",

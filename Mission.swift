@@ -14,6 +14,7 @@ struct MissionReport: Decodable {
     let items: [Goal]?, opinions: [Opinion]?
     let used, limit, minutes: Int?
     let profile, reason: String?
+    var note: String? = nil
 }
 
 struct MissionSummary: View {
@@ -47,6 +48,7 @@ struct MissionSummary: View {
                     }
                 }
             }
+            if let note = report.note { Text(tr(note)).foregroundStyle(.secondary) }
             if let notes = report.opinions, !notes.isEmpty {
                 DisclosureGroup("교차 토론") {
                     ForEach(notes, id: \.name) { note in

@@ -164,6 +164,13 @@ if mode.startswith('solo') and name!='codex':
     assert sys.argv[sys.argv.index('--effort')+1]=='high'
 if mode in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck'): mode='shell'
 if mode=='slides-single': mode='slides'
+judged=None
+if mode=='wanted':
+    # The local rules do not see the wish in this request. The working AI is asked about it.
+    if len(prior)<2:
+        text=json.loads(sys.stdin.readline())['message']['content']
+        assert name=='agy' and '"wanted_files":{"formats"' in text and ('does not deliver' in text)==bool(prior),text[-3000:]
+    if prior: mode,prior,judged='slides',prior[1:],{'formats':['pptx'],'reason':'PPT를 원함'} if len(prior)==1 else None
 late={'shell-refused':1,'shell-claimed':2,'shell-stuck':99}.get((root/'scenario').read_text(),0)
 if mode in ('repeat','repair','format','inline'):
     prompt=' '.join(sys.argv)
@@ -235,6 +242,13 @@ elif mode=='parallel':
 elif mode=='solo-book':
     action={'tool':'finish','summary':'합계는 42입니다.','files':['sales.xlsx']} if prior else {
         'tool':'shell','command':(root/'deck-command').read_text(),'summary':'엑셀 작성'}
+elif mode=='unwanted' and not prior:
+    # The rules read a workbook here that the user does not want. Another AI has to agree.
+    action={'tool':'answer','summary':'=SUM(B2:B10)을 쓰세요.','wanted_files':{'formats':[],'reason':'수식만 필요함'}}
+elif mode=='unwanted':
+    text=json.loads(sys.stdin.readline())['message']['content'][-1]['text']
+    assert name=='claude' and '"formats_left_out"' in text and '수식만 필요함' in text,text[-3000:]
+    action=dict(review_ok=True,checks=['SUM covers B2 to B10'],remaining=[],advisory=[])
 elif mode=='slides' and not prior:
     action={'tool':'shell','command':(root/'deck-command').read_text(),'summary':'슬라이드 작성'}
 elif mode=='slides' and len(prior)==1:
@@ -264,6 +278,7 @@ else:
 if (root/'scenario').read_text() in ('shell-single','shell-asked','slides-single','delegate','parallel') and action.get('tool'):
     action.update(handling=dict(hardest='합계 누락',self_check='원본과 대조',impact='low',open=[],mode='single',reason='한 값만 옮기는 작업'))
     if action['tool']=='finish': action['checked']='원본 42와 일치'
+if judged: action['wanted_files']=judged
 msg=json.dumps(action,ensure_ascii=False)
 if mode=='unwrapped':
     msg='간단한 답변입니다.\n```python\ndef hours(m):\n    return m/60\n```'
@@ -341,7 +356,7 @@ def test(home,edition,scenario):
     python=base/'doc-runtime/bin/python'
     python.parent.mkdir(parents=True)
     shutil.copyfile(Path(sys.prefix)/"pyvenv.cfg", python.parent.parent/"pyvenv.cfg")
-    if scenario in ('slides','slides-single','solo-sheet','solo-right','solo-text','solo-book'):
+    if scenario in ('slides','slides-single','wanted','solo-sheet','solo-right','solo-text','solo-book'):
         # The preview runs in a sandbox that cannot follow links into another environment.
         for name in ('python','python3'):
             python.with_name(name).symlink_to(os.path.realpath(sys.executable))
@@ -351,7 +366,7 @@ def test(home,edition,scenario):
         python.symlink_to(sys.executable)
         (python.parent.parent/"lib").symlink_to(Path(sys.prefix)/"lib")
     (home/'scenario').write_text(scenario)
-    if scenario in ('slides','slides-single'):
+    if scenario in ('slides','slides-single','wanted'):
         (home/'deck-command').write_text(deck_command())
     if scenario=='solo-book':
         (home/'deck-command').write_text(book_command())
@@ -364,7 +379,7 @@ def test(home,edition,scenario):
     models=json.loads(Path('models.example.json').read_text())
     models['deep']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
     models['economy']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
-    if scenario in ('slides','slides-single','delegate','parallel','exchange','exchange-review'):
+    if scenario in ('slides','slides-single','wanted','unwanted','delegate','parallel','exchange','exchange-review'):
         # The fake Antigravity cannot open the preview, so Claude reviews.
         models['economy']['providers']=['ANTIGRAVITY','ANTIGRAVITY','CLAUDE','ANTIGRAVITY']
     if scenario in ('solo-gpt','solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text'):
@@ -388,7 +403,7 @@ def test(home,edition,scenario):
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-book':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
     task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck') else 'slides' if scenario=='slides-single' else 'exchange' if scenario=='exchange-review' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘',
-        'slides':'합계를 PPT 1장으로 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
+        'slides':'합계를 PPT 1장으로 만들어줘','wanted':'두 값의 합계를 정리해줘. 파일은 PPT 생각하고 있어','unwanted':'파일로 만들 필요는 없고 엑셀 수식만 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
     if scenario=='shell-asked':
         # The user's wish for a review outranks the author's judgment.
@@ -517,6 +532,15 @@ def test(home,edition,scenario):
         assert info['visual_review']['samples']==['file0.pptx.slides1'],info['visual_review']
         assert state['deliverables']['formats']==['pptx'],state['deliverables']
         assert len(list(result_root.rglob('deck.pptx')))==1
+    elif task=='wanted':
+        # The first reply left the format open, so it was returned once.
+        assert (home/'requests').read_text().split()==['agy','agy','agy','claude'],diagnostic()
+        assert info['status']=='agent_done' and state['deliverables']=={'count':1,'formats':['pptx']},(diagnostic(),state['deliverables'])
+        assert len(list(result_root.rglob('deck.pptx')))==1
+    elif task=='unwanted':
+        assert (home/'requests').read_text().split()==['agy','claude'],diagnostic()
+        assert info['status']=='agent_done' and info['independent_review'] and state['deliverables']=={},(diagnostic(),state['deliverables'])
+        assert info['wanted']['dropped']==['xlsx'],info['wanted']
     elif task=='delegate':
         assert (home/'requests').read_text().split()==['agy','agy','claude','agy'],diagnostic()
         assert info['status']=='agent_done' and state['delegated']==['CLAUDE'],diagnostic()
@@ -610,5 +634,6 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in sys.argv[2:] or ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text','solo-book','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck','slides','slides-single','delegate','parallel','exchange','exchange-review','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text','solo-book','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck','slides','slides-single','wanted','unwanted','delegate','parallel','exchange','exchange-review','solo-gemini','solo-claude','solo-gpt','solo-file']:
+            if (only:=os.environ.get('LIDRELAY_ONLY')) and mode not in only.split(','): continue
             test(Path(tmp).resolve()/variant/mode,variant,mode)

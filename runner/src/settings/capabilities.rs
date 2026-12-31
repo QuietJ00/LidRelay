@@ -581,7 +581,8 @@ pub(super) fn api(s: &Settings, req: &Value) -> Result<Value> {
     )
 }
 
-pub(super) fn selected(s: &Settings, provider: &str, request: &str) -> String {
+/// `scope` is the project of the run. Its own settings replace the general ones, as in the app.
+pub(super) fn selected(s: &Settings, scope: &str, provider: &str, request: &str) -> String {
     if !PROVIDERS.contains(&provider) {
         return String::new();
     }
@@ -591,7 +592,7 @@ pub(super) fn selected(s: &Settings, provider: &str, request: &str) -> String {
     if modes(s, &all).is_err() {
         return String::new();
     }
-    let policy = &all[""];
+    let policy = all.get(scope).unwrap_or(&all[""]);
     let Some(enabled) = policy["enabled"].as_array().filter(|a| !a.is_empty()) else {
         return String::new();
     };
@@ -693,9 +694,22 @@ mod tests {
         let mut pref = defaults();
         pref["enabled"] = json!([id]);
         let saved = api(&s,&json!({"action":"save","skillsOnly":true,"scope":"","revision":state["revision"],"policy":pref})).unwrap();
-        assert!(selected(&s, "CODEX", "use /shared:slides").contains("Example guide."));
-        assert!(selected(&s, "CODEX", "create polished designs").contains("Example guide."));
-        assert!(selected(&s, "CODEX", "use /codex:slides").is_empty());
+        assert!(selected(&s, "", "CODEX", "use /shared:slides").contains("Example guide."));
+        assert!(selected(&s, "", "CODEX", "create polished designs").contains("Example guide."));
+        assert!(selected(&s, "", "CODEX", "use /codex:slides").is_empty());
+        // A project follows the general settings until it has its own.
+        assert!(selected(&s, "p1", "CODEX", "/slides").contains("Example guide."));
+        let mut own = json!({"":defaults(),"p1":pref});
+        let put = |v: &Value| {
+            storage::write(&s.base.join("capabilities.json"), v.to_string().as_bytes()).unwrap()
+        };
+        put(&own);
+        assert!(selected(&s, "p1", "CODEX", "/slides").contains("Example guide."));
+        assert!(selected(&s, "", "CODEX", "/slides").is_empty());
+        own = json!({"":pref,"p1":defaults()});
+        put(&own);
+        assert!(selected(&s, "p1", "CODEX", "/slides").is_empty());
+        put(&json!({"":pref}));
         assert!(api(
             &s,
             &json!({"action":"teams","revision":state["revision"],"changes":{"":"off"}})
@@ -710,7 +724,7 @@ mod tests {
             "off"
         );
         storage::write(&s.base.join("skill-library/slides/SKILL.md"), b"changed").unwrap();
-        assert!(selected(&s, "CODEX", "/slides").is_empty());
+        assert!(selected(&s, "", "CODEX", "/slides").is_empty());
         assert!(meta("---\nname: team\n---\n", "").is_none());
     }
 

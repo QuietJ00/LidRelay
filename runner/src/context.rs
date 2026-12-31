@@ -3,6 +3,9 @@ use chrono::Utc;
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// One opinion is no debate, but it is no reason to lose the requested result either.
+pub const NO_DEBATE: &str = "두 개 이상의 AI에서 의견을 받지 못해 교차 토론 없이 진행했습니다.";
+
 pub fn charge(base: &Path, s: &mut Value) -> Result<(), String> {
     let m = &mut s["mission"];
     if !m.is_object() {
@@ -31,7 +34,9 @@ fn debate(base: &Path, s: &mut Value) -> Result<(), String> {
         .filter(|k| crate::provider::tool(k).is_some())
         .collect::<Vec<_>>();
     if keys.len() < 2 {
-        return Err("교차 토론에는 AI 2개 이상이 필요합니다.".into());
+        s["mission"]["note"] = NO_DEBATE.into();
+        s["mission"]["debated"] = true.into();
+        return save(base, s);
     }
     let task = s["turn_text"]
         .as_str()
@@ -92,13 +97,15 @@ fn debate(base: &Path, s: &mut Value) -> Result<(), String> {
                 }
             }
         }
+        check(base, s)?;
         let results = if critique {
             &s["mission"]["critiques"]
         } else {
             &s["panel_notes"]
         };
         if results.as_object().map_or(0, |r| r.len()) < 2 {
-            return Err("교차 검토 응답 부족".into());
+            s["mission"]["note"] = NO_DEBATE.into();
+            break;
         }
     }
     s["mission"]["debated"] = true.into();

@@ -64,7 +64,7 @@ struct DetailScreen:View {
                 ScrollView {
                     if let pending = d.approval {
                         VStack(alignment:.leading,spacing:16) {
-                            if !d.reason.isEmpty { Text(tr(d.reason)).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal:false,vertical:true) }
+                            if !d.reason.isEmpty { Text(trLines(d.reason)).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal:false,vertical:true) }
                             PermissionCard(id:d.id,request:pending) { changed("permission",nil) }
                                 .id(pending.nonce).disabled(busy || error != nil)
                             DisclosureGroup("작업 상세") { DetailBody(d:d).padding(.top,10) }

@@ -263,7 +263,9 @@ pub fn ask(
             if provider::tool(key).is_none() {
                 continue;
             }
-            let skills = settings::capabilities(base, key, s["task"].as_str().unwrap_or_default());
+            let scope = crate::guard::project_scope(base, s);
+            let skills =
+                settings::capabilities(base, &scope, key, s["task"].as_str().unwrap_or_default());
             let mut request = format!("{brief}\n{prompt}\n{instructions}\n{skills}");
             if s["kind"] == "agent"
                 && matches!(phase, 1 | 3)
@@ -353,22 +355,7 @@ pub fn ask(
             save(base, s)?;
             let valid = |v: &Value| {
                 if stage == "도구 선택" {
-                    matches!(
-                        v["tool"].as_str(),
-                        Some(
-                            "finish"
-                                | "answer"
-                                | "handoff"
-                                | "blocked"
-                                | "read"
-                                | "shell"
-                                | "github"
-                                | "mcp"
-                                | "browser"
-                                | "web"
-                                | "delegate"
-                        )
-                    )
+                    v["tool"].as_str().and_then(agent::stage_label).is_some()
                 } else if stage == "최종 답변" {
                     v["summary"].is_string()
                 } else {
@@ -391,20 +378,7 @@ pub fn ask(
                     row["actual"] = key.into();
                     if stream {
                         if let Some(tool) = v["tool"].as_str() {
-                            row["stage"] = match tool {
-                                "read" => "자료 확인",
-                                "answer" => "답변",
-                                "finish" => "결과 정리",
-                                "shell" => "명령 실행",
-                                "browser" => "브라우저",
-                                "github" => "GitHub",
-                                "web" => "웹 조회",
-                                "mcp" => "MCP",
-                                "handoff" => "작업 방식 선택",
-                                "delegate" => "세부 작업 맡기기",
-                                _ => "확인 필요",
-                            }
-                            .into()
+                            row["stage"] = agent::stage_label(tool).unwrap_or("확인 필요").into()
                         }
                     }
                     s["answer_provider"] = key.into();

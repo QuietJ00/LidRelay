@@ -119,8 +119,13 @@ fn formats(text: &str, include_media: bool) -> Vec<&'static str> {
         } else {
             before
         };
-        let mut tag = role(before, after, review, media);
-        if tag != Role::Output && context != before && role(context, after, review, media) == Role::Output {
+        let wish = crate::rules::wish(text, m.range());
+        let mut tag = match wish {
+            Some(true) => Role::Output,
+            Some(false) => Role::Input,
+            None => role(before, after, review, media),
+        };
+        if wish.is_none() && tag != Role::Output && context != before && role(context, after, review, media) == Role::Output {
             tag = Role::Output;
         }
         mentions.push(Mention {
@@ -176,7 +181,10 @@ fn formats(text: &str, include_media: bool) -> Vec<&'static str> {
 pub(super) fn requirements(task: &str) -> Result<Value, String> {
     let lowered = task.to_lowercase();
     let text = re!(r"/(?:codex|claude|antigravity):[\w-]+").replace_all(&lowered, "");
-    if !re!(r"만들|뽑|생성|작성|저장|출력|변환|내보내|그려|제작|바꿔|합쳐|\b(?:generate|create|make|export|convert|save|draw|produce|give|write|render|output|deliver|return)\b").is_match(&text) || code(&text) {
+    if !re!(r"만들|뽑|생성|작성|저장|출력|변환|내보내|그려|제작|바꿔|합쳐|\b(?:generate|create|make|export|convert|save|draw|produce|give|write|render|output|deliver|return)\b").is_match(&text)
+        && !crate::output::mentions(&text).any(|name| crate::rules::delivered(&text, name))
+        || code(&text)
+    {
         return Ok(json!({}));
     }
     let mut formats = formats(&text, true);

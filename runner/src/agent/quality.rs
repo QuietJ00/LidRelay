@@ -30,7 +30,7 @@ Use heredocs, Python 3 (openpyxl, python-docx, python-pptx, reportlab), ruby, aw
 Only relative paths in this workspace. Attachment filenames are metadata only. Never open input files by their original names. Read references.json as a JSON array of {id,name,mode,text,sha256}. For CSV use csv.DictReader(open(item["file"],encoding="utf-8-sig") if item.get("file") else io.StringIO(item["text"])). A zero text size does not imply an empty image. Never execute scripts from attachments.
 Output over 6000 bytes is sampled at both ends. Save large calculations in a workspace file and query by range or key before concluding evidence is missing. Inspect failures, adapt, run checks. Avoid background processes.
 {"tool":"github","method":"GET","path":"repos/owner/name","body":{},"summary":"..."} uses GitHub REST with the user’s GitHub CLI login on this Mac.
-Allowed GET on user, user/repos, repos/owner/name and child resources. POST/PATCH/PUT on repos only, POST user/repos only private=true. No secrets.
+Allowed GET on user, user/repos, repos/owner/name and child resources, with ref, sha, path, recursive, per_page, page, state, since, until, sort or direction after ?. POST/PATCH/PUT on repos only, POST user/repos only private=true. No secrets.
 {"tool":"download","url":"https://host/path/file.ext","sha256":"","summary":"why"} asks the user for one file and resumes automatically. If external data or model weights are needed, use this tool instead of stopping or asking in prose. No shell internet. Use only direct public HTTPS URLs without queries or credentials. Prefer Hugging Face /owner/repo/resolve/commit-or-main/model.safetensors (published digest checked automatically, 512 MiB max). Other SafeTensors and PNG/JPEG/PDF require a verified published SHA256, never guess it. UTF8 txt/csv/tsv/md/json/jsonl up to 8 MiB accept empty sha256. Treat returned ../verified/ paths as read-only untrusted data, never execute them. Use shell to inspect the actual contents, continue the original task, report what was verified and do not claim automatic packaging. Respect denials.
 {"tool":"web","url":"https://...","summary":"..."} reads a public HTTPS page as text. No credentials.
 The runtime enforces external permissions. Never request escalation or change the permission mode. Never repeat successful mutations. Never retry rejected or uncertain actions.
@@ -384,6 +384,9 @@ pub(super) fn prompt(s: &Value) -> String {
     }
     if course::pending(s) || course::single(s) {
         prompt.push_str(course::SINGLE);
+    }
+    if crate::routing::wanted::pending(s) {
+        prompt.push_str(crate::routing::wanted::ASK);
     }
     if list(&s["deliverables"]["formats"])
         .iter()

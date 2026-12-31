@@ -79,7 +79,11 @@ struct QueueBar: View {
     var body: some View {
         HStack(spacing: 8) {
             if model.current?.stopped == true {
-                EmptyView()
+                // Nothing starts behind a stopped task. Say so, or the queue only seems stuck.
+                if !model.queue.isEmpty {
+                    Text("작업이 멈춰 대기 중 · 재개하면 이어집니다").lineLimit(1).foregroundStyle(.orange)
+                        .help("작업이 멈춰 대기 중 · 재개하면 이어집니다")
+                }
             } else if model.current?.finished == true {
                 Text("후속 작업").foregroundStyle(.secondary)
             } else {

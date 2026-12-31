@@ -47,10 +47,10 @@ pub(super) fn context(base: &Path, s: &mut Value) -> Result<String, String> {
                 s["info"]["status"] = json!("paused_quota");
                 return Err("사용량 한도".into());
             }
-            if notes.len() < 2 {
-                return Err("토론에 필요한 두 개 이상의 의견을 받지 못했습니다.".into());
-            }
             for key in notes.keys().filter(|key| PROVIDERS.contains(&key.as_str())) {
+                if notes.len() < 2 {
+                    break;
+                }
                 if enabled(&s["mission"]["critiques"][key]) || enabled(&s["quota"][key]) {
                     continue;
                 }
@@ -66,7 +66,7 @@ pub(super) fn context(base: &Path, s: &mut Value) -> Result<String, String> {
                 }
             }
             if s["mission"]["critiques"].as_object().map_or(0, |c| c.len()) < 2 {
-                return Err("교차 검토 응답 부족".into());
+                s["mission"]["note"] = json!(crate::context::NO_DEBATE);
             }
             s["mission"]["debated"] = json!(true);
             crate::save(base, s)?;

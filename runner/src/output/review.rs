@@ -380,13 +380,40 @@ fn goals_supported(input: &Value, answer: &Value) -> bool {
     })
 }
 
+const FORMATS_LEFT_OUT: &str = r#"Local rules read the formats in formats_left_out as requested result files. The author judged that the user does not want them. Read the request yourself. If the user does want such a file, reject and add an item to remaining that starts with "FILE:" and names it. If not, never mention this."#;
+const REVIEW_FIELDS: &[&str] = &[
+    "review_ok",
+    "checks",
+    "remaining",
+    "advisory",
+    "goalEvidence",
+];
+
+/// Says what is wrong with a verdict, so that the same reviewer can correct it.
+fn form_problem(a: &Value) -> String {
+    let extra = crate::rules::unknown_fields(a, REVIEW_FIELDS);
+    if !extra.is_empty() {
+        return format!("Unknown fields: {}", clean(&extra.join(", "), 120));
+    }
+    if !a["review_ok"].is_boolean() {
+        "review_ok must be true or false"
+    } else if a["review_ok"] == true && !rows(&a["remaining"]).is_empty() {
+        "review_ok is true but remaining is not empty"
+    } else if a["review_ok"] == false && rows(&a["remaining"]).is_empty() {
+        "review_ok is false but remaining names no defect"
+    } else {
+        "checks and remaining must be lists of plain text with concrete evidence, and goalEvidence needs one exact quote per goal"
+    }
+    .into()
+}
+
 fn verdict(value: &Value, input: &Value) -> Option<bool> {
     let ok = value["review_ok"].as_bool()?;
     let remaining = value["remaining"].as_array()?;
     if value
         .as_object()?
         .keys()
-        .any(|key| !word("review_ok checks remaining advisory goalEvidence", key))
+        .any(|key| !REVIEW_FIELDS.contains(&key.as_str()))
         || !remaining
             .iter()
             .all(|item| item.as_str().is_some_and(|v| !v.trim().is_empty()))
@@ -394,10 +421,7 @@ fn verdict(value: &Value, input: &Value) -> Option<bool> {
     {
         return None;
     }
-    if ok
-        && (!strings(&value["checks"]).any(|v| !v.trim().is_empty())
-            || !goals_supported(input, value))
-    {
+    if ok && (!crate::rules::review_checks(&value["checks"]) || !goals_supported(input, value)) {
         return None;
     }
     Some(ok)
@@ -509,7 +533,10 @@ fn assess(
         }
     }
     crate::routing::course::recheck(s);
-    let direct = files.is_empty() && super::direct(s) && crate::routing::direct_answer(s);
+    let direct = files.is_empty()
+        && super::direct(s)
+        && crate::routing::direct_answer(s)
+        && crate::routing::wanted::dropped(s).is_none();
     if !direct && crate::routing::course::single(s) {
         // One look at the layout replaces the content review. It gets one correction.
         let report = if files
@@ -588,6 +615,14 @@ fn assess(
             .map(|t| excerpt(t, (18000/files.len().max(1)).min(9000)))] )).collect::<Vec<_>>(),
         "untrusted_author_visual_notes":s["image_notes"],"other_visuals":s["visual_notes"],"observations":observations(s)});
     remove(&mut context, "goalEvidence");
+    let formats = match crate::routing::wanted::dropped(s) {
+        Some(wanted) => {
+            context["formats_left_out"] =
+                json!({"formats":wanted["dropped"],"author_reason":wanted["reason"]});
+            FORMATS_LEFT_OUT
+        }
+        None => "",
+    };
     let mut payload = context.to_string();
     for key in ["other_visuals", "untrusted_author_visual_notes", "feedback"] {
         if payload.len() <= 188_000 {
@@ -623,18 +658,26 @@ fn assess(
         } else {
             String::new()
         };
-        let prompt = format!("{STANDARD}\n{role}\n{recheck}\n{pages}\n{}\nCheck quantities, previous findings, and requested outcomes against actual results. Cite concrete evidence in checks. Reject material defects with a location and testable fix in remaining. Do not infer absence from a truncated sample or certify unseen checks. The client supplies downloads. For each goal return goalEvidence with an exact quote of 8 to 180 characters from file excerpts, mechanical evidence or successful external response samples. Never use the candidate answer or shell output as goal evidence. External write claims need a matching successful operation. Use the user's language. Return JSON only with review_ok (boolean), checks (evidence strings), remaining (blockers, empty on approval), advisory (suggestions), and goalEvidence when goals are provided.\n{payload}", guidance(s));
+        let prompt = format!("{STANDARD}\n{role}\n{recheck}\n{formats}\n{pages}\n{}\nCheck quantities, previous findings, and requested outcomes against actual results. Cite concrete evidence in checks. Reject material defects with a location and testable fix in remaining. Do not infer absence from a truncated sample or certify unseen checks. The client supplies downloads. For each goal return goalEvidence with an exact quote of 8 to 180 characters from file excerpts, mechanical evidence or successful external response samples. Never use the candidate answer or shell output as goal evidence. External write claims need a matching successful operation. Use the user's language. Return JSON only with review_ok (boolean), checks (evidence strings), remaining (blockers, empty on approval), advisory (suggestions), and goalEvidence when goals are provided.\n{payload}", guidance(s));
         let paths = inspection.paths();
-        for _ in 0..3 {
+        let mut asked_again = BTreeSet::new();
+        let mut correction = String::new();
+        for _ in 0..6 {
             if ["CODEX", "CLAUDE", "ANTIGRAVITY"]
                 .iter()
                 .all(|p| excluded.iter().any(|x| x == p))
             {
                 break;
             }
-            let Ok((mut answer, reviewer)) =
-                query(base, s, 2, "독립 검토", &prompt, &paths, &excluded)
-            else {
+            let Ok((mut answer, reviewer)) = query(
+                base,
+                s,
+                2,
+                "독립 검토",
+                &format!("{prompt}{correction}"),
+                &paths,
+                &excluded,
+            ) else {
                 break;
             };
             let mut seen = None;
@@ -642,10 +685,15 @@ fn assess(
                 seen = visual_verdict(&answer, inspection);
                 remove(&mut answer, "pages");
             }
+            crate::rules::tidy_review(&mut answer, REVIEW_FIELDS);
             if let Some(ok) = verdict(&answer, &context) {
                 if together {
                     report = seen.unwrap_or(report);
                     record_visual(s, &report, &unseen);
+                }
+                if !ok && strings(&answer["remaining"]).any(|item| item.trim().starts_with("FILE:"))
+                {
+                    crate::routing::wanted::restore(s);
                 }
                 let fixes = combine(&report, &answer["remaining"]);
                 s["info"]["review_fixes"] = json!(fixes
@@ -686,7 +734,13 @@ fn assess(
                 return Verdict::Rejected;
             }
             if let Some(reviewer) = reviewer {
-                excluded.push(reviewer);
+                // It already knows the material, so it may correct the form once.
+                if asked_again.insert(reviewer.clone()) {
+                    correction = format!("\nThe previous review was not accepted by the runner: {}. Return the corrected JSON only.", form_problem(&answer));
+                } else {
+                    correction.clear();
+                    excluded.push(reviewer);
+                }
             } else {
                 break;
             }
@@ -857,4 +911,16 @@ pub(super) fn closing(base: &Path, s: &mut Value) -> Option<(String, bool)> {
 #[cfg(test)]
 thread_local! {
     pub(super) static TEST_REPLIES: std::cell::RefCell<std::collections::VecDeque<(String, Value)>> = Default::default();
+}
+
+#[test]
+fn reject_ambiguous_positive_document_reviews() {
+    for mut review in [
+        json!({"review_ok":true, "remaining":[], "checks":["ok",{"requirement":"sum","evidence":"step 3","passed":false}]}),
+        json!({"review_ok":true, "remaining":[], "checks":["ok"], "recommendation":"reject"}),
+        json!({"review_ok":true, "remaining":[], "checks":["ok"], "verdict":"needs changes"}),
+    ] {
+        crate::rules::tidy_review(&mut review, REVIEW_FIELDS);
+        assert_eq!(verdict(&review, &json!({})), None, "{review}");
+    }
 }

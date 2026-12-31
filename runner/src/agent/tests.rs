@@ -215,6 +215,12 @@ fn an_interrupted_lookup_can_run_again_but_a_change_cannot() {
             json!({"tool":"web","method":"GET","url":"https://example.org/"}),
             "",
         ),
+        // The guard records these two without a method.
+        (json!({"tool":"web","url":"https://example.org/"}), ""),
+        (
+            json!({"tool":"download","url":"https://example.org/a.csv","name":"a.csv","sha256":"","limit":8}),
+            "",
+        ),
     ] {
         let mut state = fixture.state("Hello");
         state["inflight"] = request;
@@ -617,4 +623,24 @@ fn long_reference_line_keeps_its_tail_and_citation() {
     assert_eq!(full.len(), body.len());
     assert!(full == body);
     assert!(attachments::read(&s, &fixture.job, &json!({"id":"R1","line":1,"offset":1})).is_err());
+}
+
+#[test]
+fn a_download_reply_is_accepted_and_matches_its_approval() {
+    for tool in [
+        "read", "answer", "handoff", "delegate", "shell", "browser", "mcp", "web", "download",
+        "github", "finish", "blocked",
+    ] {
+        assert!(stage_label(tool).is_some(), "{tool}");
+    }
+    assert!(stage_label("erase").is_none());
+    let proposal = json!({"tool":"download","url":"https://example.org/a.csv","summary":"why"});
+    let approved = json!({"tool":"download","url":"https://example.org/a.csv","name":"a.csv","sha256":"","limit":8388608});
+    assert_eq!(request_digest(&proposal), request_digest(&approved));
+    let mut other = approved.clone();
+    other["url"] = json!("https://example.org/b.csv");
+    assert_ne!(request_digest(&proposal), request_digest(&other));
+    other = approved.clone();
+    other["sha256"] = json!("a".repeat(64));
+    assert_ne!(request_digest(&proposal), request_digest(&other));
 }

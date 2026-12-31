@@ -34,6 +34,13 @@ func trReply(_ text: String, using translate: (String) -> String = tr) -> String
     return format == key ? text : String(format: format, String(text[range]))
 }
 
+/// A runner text of several sentences has one per line, and each has its own translation.
+func trLines(_ text: String, using translate: (String) -> String = tr) -> String {
+    let whole = translate(text)
+    guard whole == text else { return whole }
+    return text.components(separatedBy: "\n").map { trReply($0, using: translate) }.joined(separator: "\n")
+}
+
 enum AppAppearance {
     static let key = "interfaceAppearance"
     @MainActor static func apply(_ value:String) {

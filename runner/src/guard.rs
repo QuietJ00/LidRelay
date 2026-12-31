@@ -283,6 +283,8 @@ fn automatic(base: &Path, state: &Value, request: &Value) -> Option<&'static str
             .map(|_| mode),
         Some("github") => {
             let path = request["path"].as_str()?;
+            // The parameters only choose a page or a version in the same repository.
+            let path = path.split('?').next().unwrap_or_default();
             let repo = rx!(r"\Arepos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/(?:contents(?:/[A-Za-z0-9_.-]+)*|git/(?:trees|blobs|commits)/[A-Za-z0-9_.-]+|readme|branches(?:/[A-Za-z0-9_.-]+)?|commits(?:/[A-Za-z0-9_.-]+)?|languages|tags))?\z").captures(path)?;
             includes(&grant["repos"], &repo[1].to_ascii_lowercase()).then_some(mode)
         }
@@ -574,19 +576,33 @@ fn record_result(state: &mut Value, mut step: Value, result: &mut Value) -> Resu
     let exit = result["exit"]
         .as_i64()
         .ok_or("도구 실행 결과를 확인할 수 없습니다.")?;
+    let explained = truth(&result["explained"]);
+    remove(result, "explained");
     let last = previous_step(state);
     if exit == 0 {
         remove(state, "repair");
         remove(state, "changed_strategy");
     } else {
-        let diagnostic = sanitized_failure(result["output"].as_str().unwrap_or_default());
         let tool = step["tool"].as_str().unwrap_or_default();
+        let output = result["output"].as_str().unwrap_or_default();
+        // The runner wrote this text itself. It is no program output with unknown content.
+        let diagnostic = if explained {
+            clean_note(output, 400)
+        } else {
+            sanitized_failure(output)
+        };
         let verification = json!(format!("failed: {tool} exit {exit}"));
         let key =
             failure_key(&verification, &json!(diagnostic)).expect("failed verification has a key");
-        let same = last["failure_key"] == key;
+        // Another page or another repository is a new attempt, not the same error again.
+        let same =
+            last["failure_key"] == key && (tool == "shell" || last["request"] == step["request"]);
         let repeated = same && (!diagnostic.is_empty() || last["command"] == step["command"]);
-        result["output"] = json!(diagnostic);
+        result["output"] = if diagnostic.is_empty() {
+            json!(format!("exit {exit} · 표시할 수 있는 오류 줄이 없습니다. Print the cause as a short line with relative paths."))
+        } else {
+            json!(diagnostic)
+        };
         step["failure_key"] = json!(key);
         state["repair"] = json!([clean_note(&diagnostic, 1800)]);
         if same && !truth(&state["changed_strategy"]) {
@@ -683,6 +699,11 @@ fn shell_step(
     record_result(state, step, &mut result)?;
     checkpoint(job, state)?;
     Ok(result)
+}
+
+/// The project whose skill settings apply to a run.
+pub(crate) fn project_scope(base: &Path, state: &Value) -> String {
+    external::folder(base, state).unwrap_or_default()
 }
 
 /// Validates and executes one guard tool action. The caller supplies the

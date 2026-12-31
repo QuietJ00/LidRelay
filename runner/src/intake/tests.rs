@@ -537,3 +537,68 @@ fn followup_to_a_long_answer_keeps_the_end_and_the_full_text() {
         assert_eq!(s["previous_outputs"], json!([]));
     }
 }
+
+#[test]
+fn a_format_asked_for_without_a_making_word_is_required() {
+    for (turn, formats) in [
+        ("회의록을 분석해서 PDF로 줘", json!(["pdf"])),
+        ("회의록을 워드로 정리해줘", json!(["docx"])),
+        ("보고서를 PDF로 해줘", json!(["pdf"])),
+        ("회의록을 워드로 써줘", json!(["docx"])),
+        ("매출 표를 분석해서 엑셀로 받고 싶어", json!(["xlsx"])),
+        ("회의록 요약해서 PDF 파일 하나 줘", json!(["pdf"])),
+        ("이 데이터를 분석해서 워드 파일 하나 줘", json!(["docx"])),
+        ("이 데이터를 엑셀로 옮겨줘", json!(["xlsx"])),
+        ("설문 응답을 엑셀로 정리해줘", json!(["xlsx"])),
+        ("자료를 엑셀로 정리해 주세요", json!(["xlsx"])),
+        ("이 내용을 CSV 파일로 보내줘", json!(["csv"])),
+        ("PDF로 요리하는 법 만들어줘", json!(["pdf"])),
+        ("보고서를 PDF로 번역해줘", json!(["pdf"])),
+        ("결과는 PDF와 DOCX로 부탁해", json!(["pdf", "docx"])),
+    ] {
+        assert_eq!(
+            route::requirements(turn).unwrap()["formats"],
+            formats,
+            "{turn}"
+        );
+    }
+    for turn in [
+        "이 PDF로 정리해줘",
+        "PDF로 해석해줘",
+        "이 PDF 파일 좀 봐줘",
+        "합치려면 PDF 파일 필요해?",
+        "합치려면 PDF 파일 필요해요?",
+        "PDF로 하면 용량이 얼마나 줄 수 있어?",
+        "PDF로 저장하는 법",
+        "함수의 반환값을 JSON으로 바꿔줘",
+        "엑셀로 준 표를 설명해줘",
+        "PDF로 주신 자료를 설명해줘",
+        "첨부한 엑셀로 정리해줘",
+        "보고서 PDF로 요약해줘",
+        "PDF로 된 자료를 검토해줘",
+        "CSV로 준 데이터를 분석해줘",
+    ] {
+        assert_eq!(route::requirements(turn).unwrap(), json!({}), "{turn}");
+    }
+}
+
+#[test]
+fn a_refused_format_and_the_format_of_the_material_are_not_required() {
+    for turn in [
+        "PDF로 주지 말고 워드로 줘",
+        "PDF로 주면 안 되고 워드로 줘",
+        "PDF로 만들지 말고 워드로 만들어줘",
+        "엑셀로 준 표를 워드로 정리해줘",
+        "PDF로 저장된 회의록을 워드로 만들어줘",
+    ] {
+        assert_eq!(
+            route::requirements(turn).unwrap()["formats"],
+            json!(["docx"]),
+            "{turn}"
+        );
+    }
+    assert_eq!(
+        route::requirements("워드로 작성해서 PDF로 저장해줘").unwrap()["formats"],
+        json!(["docx", "pdf"])
+    );
+}

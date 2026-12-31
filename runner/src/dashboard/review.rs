@@ -152,6 +152,12 @@ pub(super) fn action(base: &Path, req: &Value) -> Reply<Value> {
             if truth(&next["refs_digest"]) {
                 copy_references(&dir.join("refs"), &path.join("refs"))?;
             }
+            if next["source_assets"]
+                .as_object()
+                .is_some_and(|a| !a.is_empty())
+            {
+                copy_references(&dir.join("assets"), &path.join("assets"))?;
+            }
             atomic_json(&path.join("checkpoint.json"), &next)?;
             projects::register_child(base, &next, || atomic_json(&review_path, &m))
         })();
@@ -233,6 +239,9 @@ fn revision_checkpoint(s: &Value, parent: &str, id: &str, requested: &str) -> Re
             "scopes",
             "project",
             "source_index",
+            "source_assets",
+            "supplement_digest",
+            "slide_ref",
             "indexed_refs",
             "refs_digest",
             "auto_wait",

@@ -14,7 +14,7 @@ static MENTION: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 static BEFORE: LazyLock<regex::Regex> = LazyLock::new(|| {
     re(
-        r#"(?i)(?:\b(?:save|export|convert|render|write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)\s+(?:an?\s+)?|\b(?:save|write|export|create|generate|produce|deliver|return|make|give)\s+(?:me\s+)?(?:an?\s+)?(?:(?:exactly\s+)?(?:[0-9]+|two)\s+(?:separate\s+)?)?|(?:파일명|filename|결과물|output)\s*[:：]\s*[^\n,]{0,180})["'`]*\z"#,
+        r#"(?i)(?:\b(?:save|export|convert|render|write|produce|output|create|generate|give|make|deliver|return)\b[^!?;\n]{0,120}?\b(?:as|to|into|named|called)\s+(?:an?\s+)?|\b(?:save|write|export|create|generate|produce|deliver|return|make|give)\s+(?:me\s+|it\s+)?(?:an?\s+)?(?:(?:exactly\s+)?(?:[0-9]+|two)\s+(?:separate\s+)?)?|(?:파일명|filename|결과물|output)\s*[:：]\s*[^\n,]{0,180})["'`]*\z"#,
     )
 });
 static AFTER: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -128,6 +128,54 @@ pub(super) fn besides_program(text: &str) -> Result<Value> {
     })
 }
 
+/// The file extension behind the name of a format.
+fn format_of(hit: &regex::Captures) -> String {
+    let token = hit
+        .get(1)
+        .or_else(|| hit.get(2))
+        .expect("format token")
+        .as_str()
+        .to_ascii_lowercase();
+    let compact: String = token.chars().filter(|c| !c.is_whitespace()).collect();
+    match compact.as_str() {
+        "피디에프" => "pdf",
+        "msword" | "microsoftword" | "워드" => "docx",
+        "ppt" | "powerpoint" | "파워포인트" | "피피티" => "pptx",
+        "xls" | "excel" | "엑셀" => "xlsx",
+        "markdown" | "마크다운" => "md",
+        "textfile" | "plaintextfile" | "plaintext" | "메모장" => "txt",
+        _ => token.as_str(),
+    }
+    .to_owned()
+}
+
+/// Where the text names a file format.
+pub fn mentions(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    MENTION.find_iter(text).map(|hit| hit.range())
+}
+
+/// The formats that the text names. False when its words clearly do not ask for such a file.
+pub fn mentioned(text: &str) -> Vec<(String, bool)> {
+    let mut found = Vec::<(String, bool)>::new();
+    for hit in MENTION.captures_iter(text) {
+        let format = format_of(&hit);
+        if found.iter().any(|(name, open)| *open && *name == format) {
+            continue;
+        }
+        let open = !crate::rules::talked(text, hit.get(0).expect("whole match").range());
+        match found.iter_mut().find(|(name, _)| *name == format) {
+            Some(row) => row.1 |= open,
+            None => found.push((format, open)),
+        }
+    }
+    // "Word" alone is also an ordinary word, so only its capital letter makes it a format.
+    static WORD: LazyLock<regex::Regex> = LazyLock::new(|| re(r"\bWord\b"));
+    if WORD.is_match(text) && !found.iter().any(|(name, _)| name == "docx") {
+        found.push(("docx".into(), true));
+    }
+    found
+}
+
 /// Infer file requirements from the current turn when the caller has not classified it yet.
 pub fn requirements(text: &str) -> Result<Value> {
     static ROUTE: LazyLock<regex::Regex> =
@@ -138,15 +186,17 @@ pub fn requirements(text: &str) -> Result<Value> {
         )
     });
     static JOIN: LazyLock<regex::Regex> =
-        LazyLock::new(|| re(r"(?i)\A\s*(?:[/,·+&]|and\b|또는|및|와|과)"));
+        LazyLock::new(|| re(r"(?i)\A\s*(?:[/,·+&]|and\b|또는|및|와|과|이랑|랑|하고)"));
     let turn = ROUTE.replace_all(text, "");
     let turn = turn.trim();
-    if !CREATE.is_match(turn) {
+    let delivered = |hit: regex::Match| crate::rules::delivered(turn, hit.range());
+    if !CREATE.is_match(turn) && !MENTION.find_iter(turn).any(delivered) {
         return Ok(json!({}));
     }
     let mut formats = Vec::<String>::new();
     let mut pending = Vec::<String>::new();
     let mut prior = 0;
+    let mut wished = false;
     for hit in MENTION.captures_iter(turn) {
         let whole = hit.get(0).expect("whole match");
         let after = &turn[whole.end()..];
@@ -155,32 +205,23 @@ pub fn requirements(text: &str) -> Result<Value> {
             .rsplit(['.', '!', '?', ';', '\n'])
             .next()
             .unwrap_or("");
-        if !JOIN.is_match(&turn[prior..whole.start()]) {
+        let joined = JOIN.is_match(&turn[prior..whole.start()]);
+        if !joined {
             pending.clear();
         }
         prior = whole.end();
-        if INPUT.is_match(after) || NEGATIVE.is_match(clause) {
+        if INPUT.is_match(after)
+            || NEGATIVE.is_match(clause)
+            || crate::rules::talked(turn, whole.range())
+        {
             pending.clear();
+            wished = false;
             continue;
         }
-        let token = hit
-            .get(1)
-            .or_else(|| hit.get(2))
-            .expect("format token")
-            .as_str()
-            .to_ascii_lowercase();
-        let compact: String = token.chars().filter(|c| !c.is_whitespace()).collect();
-        let format = match compact.as_str() {
-            "피디에프" => "pdf",
-            "msword" | "microsoftword" | "워드" => "docx",
-            "ppt" | "powerpoint" | "파워포인트" | "피피티" => "pptx",
-            "xls" | "excel" | "엑셀" => "xlsx",
-            "markdown" | "마크다운" => "md",
-            "textfile" | "plaintextfile" | "plaintext" | "메모장" => "txt",
-            _ => token.as_str(),
-        }
-        .to_owned();
-        if BEFORE.is_match(before) || AFTER.is_match(after) {
+        let format = format_of(&hit);
+        // "both PDF and Word": the words before the first name count for the second one too.
+        wished = delivered(whole) || (joined && wished);
+        if BEFORE.is_match(before) || AFTER.is_match(after) || wished {
             pending.push(format);
             for format in pending.drain(..) {
                 if !formats.contains(&format) {

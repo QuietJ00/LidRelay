@@ -78,13 +78,18 @@ fn results(base: &Path) -> Reply<PathBuf> {
     }))
 }
 
+/// Characters that turn the reading direction or have no width can make one name look like another.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
 fn folder_label(name: &Value) -> Reply<String> {
     let name = normalize::nfc(text(name).trim());
     if !(1..=48).contains(&name.chars().count())
         || name.starts_with('.')
         || name
             .chars()
-            .any(|c| matches!(c, '/' | '\\' | ':') || c.is_control())
+            .any(|c| matches!(c, '/' | '\\' | ':') || c.is_control() || invisible(c))
         || SECRET.is_match(&name)
     {
         return Err(
@@ -150,6 +155,7 @@ pub(super) fn result_path(base: &Path, name: &str, db: &Value) -> Reply<PathBuf>
 
 fn workspace_title(name: &Value) -> String {
     clean(name, 160)
+        .replace(invisible, "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -369,10 +375,10 @@ fn project_list(base: &Path, db: &Value, ids: &[String], stamps: &Object) -> Val
                 .collect();
             Some(
                 json!({"outputs":outputs,"id":id,"thread":root,"folder":t["folder"],"title":t["title"],
-                "solo":s["model_policy"]["solo"],"pinned":t["pinned"],"archived":m["archived"]==true,"finished":finished,"attemptID":s["attempt_id"],
-                "resumable":state::resumable(&s),"phase":state::phase(&s,true),"provider":state::live_row(i)["provider_attempted"],
+                "solo":state::solo(&s),"pinned":t["pinned"],"archived":m["archived"]==true,"finished":finished,"attemptID":s["attempt_id"].as_str(),
+                "resumable":state::resumable(&s),"phase":state::phase(&s,true),"provider":state::live_row(i)["provider_attempted"].as_str(),
                 "status":st,"label":if truth(&m["approved_at"]) {"승인 완료"} else {&label},
-                "profile":either(&s["profile"],&json!("balanced")),"time":state::run_time(&i["started_utc"]).ok()?.timestamp()}),
+                "profile":s["profile"].as_str().unwrap_or("balanced"),"time":state::run_time(&i["started_utc"]).ok()?.timestamp()}),
             )
         });
         match row {
@@ -981,4 +987,20 @@ pub(super) fn dispatch(base: &Path, req: &Value) -> Reply<Value> {
         "revoke" => revoke(base, req),
         _ => mutate(base, req),
     }
+}
+
+#[test]
+fn names_cannot_hide_or_turn_characters() {
+    assert_eq!(
+        workspace_title(&json!("\u{202e}거꾸로\u{200b} 제목")),
+        "거꾸로 제목"
+    );
+    // Joined emoji need their own invisible character.
+    assert_eq!(
+        workspace_title(&json!("👩\u{200d}💻 작업")),
+        "👩\u{200d}💻 작업"
+    );
+    assert!(folder_label(&json!("보고\u{202e}서")).is_err());
+    assert!(folder_label(&json!("\u{200b}")).is_err());
+    assert!(folder_label(&json!("👩\u{200d}💻")).is_ok());
 }
