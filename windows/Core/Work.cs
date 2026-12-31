@@ -106,7 +106,10 @@ public static class Pipeline
         int writer = 0; bool review = true;
         try
         {
-            using var doc = JsonDocument.Parse(plan);
+            var normalized=plan.Trim();
+            if(normalized.StartsWith("```")&&normalized.EndsWith("```")&&normalized.IndexOf('\n') is int pos && pos>=0 && pos<normalized.Length-4)
+                normalized=normalized[(pos+1)..^3];
+            using var doc = JsonDocument.Parse(normalized);
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("writer", out var w))
             {

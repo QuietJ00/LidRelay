@@ -14,9 +14,9 @@ public partial class Main
     {
         try
         {
-            if (File.Exists(PrefFile)) prefs = JsonSerializer.Deserialize<Options>(File.ReadAllText(PrefFile)) ?? new();
+            if (File.Exists(PrefFile)) prefs = Options.Parse(File.ReadAllText(PrefFile));
         }
-        catch (Exception e) { Warn(e.Message); }
+        catch (Exception) { prefs=Options.Disabled(); Warn("설정을 읽을 수 없습니다. 설정에서 사용할 AI를 다시 선택하세요."); }
         SetTheme();
     }
     void SetTheme()
@@ -63,9 +63,9 @@ public partial class Main
         var save = new Button { Content = "저장", IsDefault = true, Margin = new(0, 24, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
         save.Click += (_, _) =>
         {
-            var settings = new Options { Theme = theme.SelectedIndex };
+            var settings = prefs.WithTheme(theme.SelectedIndex);
             foreach (var set in actions) set(settings);
-            if (list.Count > 0 && settings.Choices.Values.All(c => !c.Enabled)) { MessageBox.Show(window, "사용할 AI를 하나 이상 선택하세요."); return; }
+            if (list.Count > 0 && list.All(c=>!settings.Get(c.Name).Enabled)) { MessageBox.Show(window, "사용할 AI를 하나 이상 선택하세요."); return; }
             try
             {
                 File.WriteAllText(PrefFile + ".tmp", JsonSerializer.Serialize(settings)); File.Move(PrefFile + ".tmp", PrefFile, true);

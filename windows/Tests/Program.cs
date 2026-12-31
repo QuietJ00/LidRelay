@@ -2,7 +2,7 @@ using Relay;
 using System.Text.Json;
 using System.Text;
 
-if (args.Length > 0 && args[0] == "fixture")
+if (args.Length > 0 && (args[0] == "fixture" || Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="codex"))
 {
     Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
     var text = await Console.In.ReadToEndAsync();
@@ -114,3 +114,8 @@ preferences.Choices["Claude"] = new(true, "sonnet", "high");
 Check(preferences.Configure(b).Model == "sonnet" && preferences.Configure(b).Effort == "high", "Saved provider selection");
 preferences.Choices["Claude"] = new(true, "--unsafe", "unknown");
 Check(preferences.Configure(b) == b, "Reject invalid model and effort");
+
+var disabled=Options.Disabled();
+var updated=disabled.WithTheme(2);
+updated.Choices["GPT"]=new(true);
+Check(!Options.Parse(JsonSerializer.Serialize(updated)).Get("Gemini").Enabled && !disabled.Get("GPT").Enabled,"Preserve disabled provider across rediscovery");

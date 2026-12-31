@@ -52,6 +52,19 @@ public static class Program
         Capture("conversation");
         Click("Delete"); Get<ComboBox>("Folder").SelectedIndex = 2;
         if (history.Items.Count != 1) throw new Exception("Trash");
+        var mock=Path.GetFullPath("Tests/bin/Release/net10.0");
+        File.Copy(Path.Combine(mock,"Tests.exe"),Path.Combine(mock,"codex.exe"),true);
+        Environment.SetEnvironmentVariable("PATH",mock+Path.PathSeparator+Environment.GetEnvironmentVariable("PATH"));
+        Click("Refresh");Click("NewChat");
+        input.Text="한글";Click("Send");
+        var until=DateTime.UtcNow.AddSeconds(25);
+        while(!input.IsEnabled && DateTime.UtcNow<until){
+            window.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+            Thread.Sleep(20);
+        }
+        if(input.Text!="" || !Directory.GetFiles(folder,"*.json").Any(f=>System.Text.Json.JsonSerializer.Deserialize<Chat>(File.ReadAllText(f))?.Turns.Last().Answer=="초안"))
+            throw new Exception("UI to CLI round-trip failed");
+        Capture("sent");
         window.Close(); app.Shutdown(); Console.WriteLine("PASS Windows WPF interactions");
     }
 }

@@ -8,6 +8,14 @@ public class Options
     public int Theme { get; set; }
     public Dictionary<string, Choice> Choices { get; set; } = new();
     public Choice Get(string name) => Choices?.GetValueOrDefault(name) ?? new();
+    public Options WithTheme(int theme) => new(){Theme=theme,Choices=new(Choices)};
+    public static Options Disabled() => new(){Choices=new(){{"GPT",new(false)},{"Claude",new(false)},{"Gemini",new(false)}}};
+    public static Options Parse(string json){
+        var options=JsonSerializer.Deserialize<Options>(json);
+        if(options?.Choices==null || options.Choices.Values.Any(c=>c==null) || options.Theme is <0 or >2)
+            throw new JsonException("Invalid preferences");
+        return options;
+    }
     public static string[] Models(string name)
     {
         var result = new List<string> { "" };

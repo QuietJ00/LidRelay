@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -61,6 +62,12 @@ public partial class Main
             }
             doc.Blocks.Add(para);
         }
-        return new RichTextBox(doc) { IsReadOnly = true, BorderThickness = new(0), Background = Brushes.Transparent, Padding = new(0), VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var box = new RichTextBox(doc) { IsReadOnly = true, BorderThickness = new(0), Background = Brushes.Transparent, Padding = new(0), VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        box.PreviewMouseWheel+=(_,e)=>{
+            if(Keyboard.Modifiers!=ModifierKeys.None)return;
+            e.Handled=true;
+            if(box.Parent is UIElement parent)parent.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice,e.Timestamp,e.Delta){RoutedEvent=UIElement.MouseWheelEvent});
+        };
+        return box;
     }
 }

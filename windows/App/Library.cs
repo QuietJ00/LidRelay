@@ -41,7 +41,7 @@ public partial class Main
         if (!current.Trashed && current.Turns.Count > 0) drafts[current.Id] = (Input.Text, files.ToArray());
         current = chat;
         Input.Clear(); files.Clear();
-        if (drafts.TryGetValue(current.Id, out var saved)) { Input.Text = saved.Text; files.AddRange(saved.Files); }
+        if (drafts.Remove(current.Id, out var saved)) { Input.Text = saved.Text; files.AddRange(saved.Files); }
         UpdateFiles(); Render(); Filter(); Input.Focus();
     }
     void Persist(Chat chat)

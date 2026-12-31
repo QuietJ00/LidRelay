@@ -32,7 +32,14 @@ public partial class Main : Window
             }
         }
         catch (Exception e) { Warn(e.Message); }
-        Closing += (_, _) => running?.Cancel();
+        Closing += (_,e)=>{
+            if(running!=null||Input.Text.Length>0||files.Count>0||drafts.Any(d=>d.Key!=current.Id&&(d.Value.Text.Length>0||d.Value.Files.Length>0))){
+                if(MessageBox.Show(this,"종료하면 실행 중인 작업과 미전송 메시지가 사라집니다. 종료할까요?","LidRelay",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes){
+                    e.Cancel=true;return;
+                }
+                running?.Cancel();
+            }
+        };
         LoadOptions(); Scan(this, new()); ModeChanged(this, null!); Filter(); Render();
     }
     void Warn(string text) => MessageBox.Show(this, text, "LidRelay Local", MessageBoxButton.OK, MessageBoxImage.Information);
