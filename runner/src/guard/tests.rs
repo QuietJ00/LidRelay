@@ -586,3 +586,23 @@ fn auto_workspace_observation_needs_no_interaction_timestamp() {
     assert!(f.job().join("called").exists());
     assert!(!truth(&state["pending"]));
 }
+
+#[test]
+fn android_approval_is_single_use_and_bound_to_source() {
+    let f = Fixture::new();
+    let mut s = f.state();
+    s["kind"] = json!("run");
+    let action = json!({"tool":"android","mode":"install","sdk":35,"source":sha("original")});
+    android::ask(&mut s, &action).unwrap();
+    checkpoint(&f.job(), &mut s).unwrap();
+    let code = s["pending"]["nonce"].as_str().unwrap();
+    assert!(decision(f.base(), ID, code, "allow", Some("turbo"), no_launch).is_err());
+    decision(f.base(), ID, code, "allow", None, || Ok(())).unwrap();
+    let (mut queued, _) = snapshot(&f.job()).unwrap().unwrap();
+    assert_eq!(queued["authorized"], action);
+    assert!(decision(f.base(), ID, code, "allow", None, no_launch).is_err());
+    let changed = json!({"app/build.gradle.kts":"compileSdk = 35"});
+    assert!(android::build(f.base(), &mut queued, &changed)
+        .unwrap_err()
+        .contains("변경"));
+}

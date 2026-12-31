@@ -472,6 +472,24 @@ fn listed(base: &Path, id: &str) -> Reply<(Vec<Published>, usize)> {
         };
         files.push(Published {file, info:json!({"key":key,"name":name,"bytes":bytes,"sha":digest,"baseSHA":info["base_digests"][&key]})});
     }
+    let apk = "app-debug.apk";
+    if !doc && info["artifacts"][apk].is_string() && info["android_sha"] == info["artifacts"][apk] {
+        let digest = string(&info["android_sha"]);
+        if hex(digest, 64) {
+            if let Ok(file) = regular(&root.join(apk)) {
+                let bytes = file.metadata().map_err(io_error)?.len();
+                files.insert(
+                    0,
+                    Published {
+                        file,
+                        info: json!({"key":apk,"name":apk,"bytes":bytes,"sha":digest}),
+                    },
+                );
+            } else {
+                lost += 1
+            }
+        }
+    }
     Ok((files, lost))
 }
 
@@ -578,7 +596,7 @@ pub(super) fn download(base: &Path, req: &Value, output: &mut dyn Write) -> Repl
     if item.info["sha"] != req["sha"] || size > 512 * 1024 * 1024 {
         return Err("Invalid download".into());
     }
-    if item.info["working"] == true {
+    if item.info["working"] == true || item.info["key"] == "app-debug.apk" {
         let mut bytes = Vec::new();
         item.file
             .take(size)

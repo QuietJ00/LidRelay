@@ -64,13 +64,26 @@ struct RequestSummary {
     var fields: [String] = []
     var onceOnly = false
     var isInstall = false
+    var androidMode: String?
     var isCommand = false
     init(_ raw: String) {
         let data = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] ?? [:]
         let method = data["method"] as? String ?? ""
         let path = data["path"] as? String ?? ""
         let parts = path.split(separator: "/").map(String.init)
-        if data["tool"] as? String == "homebrew" {
+        if data["tool"] as? String == "android" {
+            let mode = data["mode"] as? String ?? ""
+            androidMode = mode
+            isInstall = mode == "install"
+            title = tr(isInstall ? "SDK 설치 후 APK를 빌드할까요?" : "디버그 APK를 빌드할까요?")
+            target = tr(Endpoint.hostLabel) + " · Android SDK " + String(data["sdk"] as? Int ?? 0)
+                + " · Build Tools " + (data["buildTools"] as? String ?? "")
+            context = tr(mode == "compat" ? "복사본의 SDK를 35에서 36으로 변경합니다." : "프로젝트 복사본에서 빌드하고 APK 서명을 확인합니다.")
+            fields = [tr("빌드 도구 다운로드 후 프로젝트 코드는 오프라인에서 실행됩니다.")]
+            isRead = false
+            onceOnly = true
+            canAuto = false
+        } else if data["tool"] as? String == "homebrew" {
             isInstall = true
             title = tr("개발 도구를 설치하고 계속할까요?")
             target = tr(Endpoint.hostLabel) + " · Homebrew"
@@ -216,6 +229,10 @@ struct PermissionCard: View {
                     if summary.fields.count > 5 { Text("그 외 \(summary.fields.count - 5)개 항목").font(.caption) }
                 }
             }
+            if summary.androidMode == "install" {
+                Link("Android SDK 라이선스 약관", destination: URL(string: "https://developer.android.com/studio/terms")!)
+                    .font(.callout)
+            }
             DisclosureGroup("요청 세부 정보", isExpanded: $expanded) {
                 Text(verbatim: request.description).font(.system(size: 11, design: .monospaced)).textSelection(
                     .enabled
@@ -250,7 +267,7 @@ struct PermissionCard: View {
                     }
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 }
-                Button(install ? tr("설치 후 계속") : tr(summary.isCommand ? "실행 허용" : "한 번 허용")) { decide(true) }.buttonStyle(.borderedProminent)
+                Button(summary.androidMode != nil ? tr(install ? "약관 동의 및 설치" : "빌드 허용") : install ? tr("설치 후 계속") : tr(summary.isCommand ? "실행 허용" : "한 번 허용")) { decide(true) }.buttonStyle(.borderedProminent)
                 #if ENVIRONMENT_CONTRACT
                 .measureControl("allow")
                 #endif

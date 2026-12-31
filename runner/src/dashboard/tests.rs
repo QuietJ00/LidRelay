@@ -947,3 +947,11 @@ fn long_answer_survives_timeline() {
     assert_eq!(shown.chars().count(), body.chars().count());
     assert!(shown == body);
 }
+
+#[test]
+fn interrupted_android_grant_can_be_retried_but_inflight_work_cannot() {
+    let mut s = json!({"info":{"status":"interrupted"},"authorized":{"tool":"android"}});
+    assert!(state::resumable(&s));
+    s["inflight"] = json!({"request":1});
+    assert!(!state::resumable(&s));
+}

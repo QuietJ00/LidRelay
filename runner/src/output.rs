@@ -101,7 +101,7 @@ fn empty(v: &Value) -> bool {
 fn truth(v: &Value) -> bool {
     !v.is_null() && v != false
 }
-fn request(s: &Value) -> &str {
+pub(crate) fn request(s: &Value) -> &str {
     s["turn_text"]
         .as_str()
         .or_else(|| s["task"].as_str())
@@ -561,12 +561,15 @@ fn store(
     info["agent_summary"] = json!(summary);
     info["finished_utc"] = json!(utc());
     if !direct {
-        info["verification"] = json!(format!(
-            "실행 기록 {display_count}건 · 결과 파일 {}개",
-            files.len()
-        ));
+        if !failed_verification(info) {
+            info["verification"] = json!(format!(
+                "실행 기록 {display_count}건 · 결과 파일 {}개",
+                files.len()
+            ));
+        }
         info["changes"] = json!(hashes(files));
     }
+    delivery_gate(&mut next, summary.as_str(), files, &Files::new());
     let old_draft = s["checked_draft"]["folder"].as_str().map(str::to_owned);
     remove(&mut next, "checked_draft");
     remove(&mut next, "output_commit");
@@ -808,6 +811,7 @@ pub fn publish(
     artifacts: &BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
     let mut next = s.clone();
+    delivery_gate(&mut next, summary, changes, artifacts);
     publish::commit(base, &mut next, summary, changes, artifacts)?;
     save(base, &next)?;
     *s = next;
@@ -816,3 +820,84 @@ pub fn publish(
 
 #[cfg(test)]
 mod tests;
+
+/// A model verdict cannot substitute for the deliverables in the publication transaction.
+fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &Files) {
+    let turn = request(s);
+    let files: Vec<_> = changes
+        .iter()
+        .chain(artifacts)
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    let mut reasons = Vec::<String>::new();
+    if crate::guard::android::requested(turn)
+        && !artifacts
+            .get("app-debug.apk")
+            .is_some_and(|b| s["info"]["android_sha"] == sha(b) && b.starts_with(b"PK\x03\x04"))
+    {
+        reasons.push("APK".into());
+    }
+    let names: Vec<_> = files
+        .iter()
+        .filter(|(n, _)| s["kind"] != "document" || artifacts.contains_key(*n))
+        .map(|(n, _)| {
+            if artifacts.contains_key(*n) && n.starts_with("document.") {
+                let suffix = ext(n);
+                s["info"]["requested_names"][&suffix]
+                    .as_str()
+                    .map(|stem| format!("{stem}.{suffix}"))
+                    .unwrap_or_else(|| (*n).clone())
+            } else {
+                (*n).clone()
+            }
+        })
+        .collect();
+    if requirements(turn)
+        .and_then(|req| validate_requirements(&req, &names))
+        .is_err()
+        || validate_requirements(&s["deliverables"], &names).is_err()
+    {
+        reasons.push("요청 파일 형식·이름·개수".into());
+    }
+    if s["kind"] == "run"
+        && files.is_empty()
+        && re(
+            r"(?i)(?:수정|구현|추가|개발|제작)해\s*(?:줘|주세요)|^(?:implement|create|write|fix)\b",
+        )
+        .is_match(turn.trim())
+        && !re(r"(?i)하지\s*마|설명|방법|어떻게").is_match(turn)
+    {
+        reasons.push("코드 변경".into());
+    }
+    if files.is_empty() && (summary.trim().is_empty() || summary=="사람 검토 필요" ||
+        re(r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|생성하|수행).{0,24}(?:하지 못했|할 수 없었|하지 않았|할 수 없|실패했)|\b(?:could not|unable to|failed to) (?:build|produce|create|execute|complete|deliver)\b").is_match(summary)){
+        reasons.push("실행 결과".into())
+    }
+    if failed_verification(&s["info"]) {
+        reasons.push("검증".into())
+    }
+    if reasons.is_empty() {
+        return;
+    }
+    reasons.sort();
+    reasons.dedup();
+    let message = format!("완료 조건 미충족 · {}", reasons.join(", "));
+    s["approved"] = json!(false);
+    let i = &mut s["info"];
+    i["approved"] = json!(false);
+    i["final_action"] = json!("needs_user");
+    i["stop_reason"] = json!(message);
+    i["delivery"] = json!("partial");
+    i["status"] = json!("tests_failed");
+    i["check_state"] = json!("failed");
+    i["verification"] = json!(format!("failed: {message}"));
+}
+
+fn failed_verification(info: &Value) -> bool {
+    info["verification"]
+        .as_str()
+        .is_some_and(|v| v.starts_with("failed:") || v.starts_with("blocked:"))
+        || info["check_state"] == "failed"
+}
+
+pub(crate) use publish::recover_apk;

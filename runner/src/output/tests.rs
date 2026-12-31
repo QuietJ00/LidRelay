@@ -889,3 +889,80 @@ fn answer_limit_marks_only_real_truncation() {
     assert!(over.ends_with("앞부분만 포함됩니다.]"));
     assert!(summary(&over).unwrap() == over);
 }
+
+#[test]
+fn completion_requires_actual_delivery() {
+    for turn in [
+        "apk 빌드 진행해줘",
+        "Create two separate PDF files",
+        "PDF로 만들어줘",
+        "Build the APK",
+    ] {
+        let mut s = json!({"turn_text":turn,"approved":true,"info":{"final_action":"accept"}});
+        let mut changes = Files::new();
+        changes.insert("app-debug.apk".into(), b"not an apk".to_vec());
+        delivery_gate(&mut s, "done", &changes, &Files::new());
+        assert_eq!(s["info"]["status"], "tests_failed", "{turn}");
+        assert_eq!(s["approved"], false);
+    }
+    for turn in [
+        "APK 빌드 실패 이유 설명",
+        "How do I build an APK?",
+        "What is a PDF?",
+    ] {
+        let mut s = json!({"turn_text":turn,"info":{"status":"agent_done"}});
+        delivery_gate(&mut s, "Explanation", &Files::new(), &Files::new());
+        assert_eq!(s["info"]["status"], "agent_done");
+    }
+    let mut s = json!({"turn_text":"test","info":{"verification":"failed: tests"}});
+    delivery_gate(&mut s, "done", &Files::new(), &Files::new());
+    assert_eq!(s["info"]["final_action"], "needs_user");
+}
+
+#[test]
+fn multiple_files_and_build_plus_explanation() {
+    for (turn, name) in [
+        ("Create two separate DOCX files", "one.docx"),
+        ("Create 2 separate XLSX files", "one.xlsx"),
+        ("Build the APK and explain how to install it", "app.kt"),
+    ] {
+        let mut s = json!({"turn_text":turn,"info":{"final_action":"accept"}});
+        let files = Files::from([(name.to_owned(), vec![1])]);
+        delivery_gate(&mut s, "done", &files, &Files::new());
+        assert_eq!(s["info"]["status"], "tests_failed", "{turn}");
+    }
+}
+
+#[test]
+fn published_apk_is_recovered_only_when_unchanged() {
+    let f = Fixture::new();
+    let bytes = b"PK\x03\x04fixture";
+    let mut s = json!({"finished":true,"approved":true,"kind":"run","info":{"run_id":"dev-20000101-000000-abcdef","approved":true,"status":"agent_done","mode":"run","android_sha":sha(bytes)}});
+    let artifacts = Files::from([("app-debug.apk".to_string(), bytes.to_vec())]);
+    publish::commit(&f.0, &mut s, "done", &Files::new(), &artifacts).unwrap();
+    let mut interrupted: Value = serde_json::from_slice(
+        &std::fs::read(f.work("").parent().unwrap().join("checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(interrupted["info"]["status"], "running");
+    assert_eq!(interrupted["info"]["approved"], false);
+    assert_eq!(interrupted["approved"], false);
+    assert!(interrupted["info"]["artifacts"].is_null());
+    let mut restored = interrupted.clone();
+    assert!(recover_apk(&f.0, &mut restored).unwrap());
+    assert_eq!(restored["finished"], true);
+    assert_eq!(restored["info"]["status"], "agent_done");
+    std::fs::write(f.results("app-debug.apk"), "changed").unwrap();
+    assert!(recover_apk(&f.0, &mut interrupted).is_err());
+}
+
+#[test]
+fn document_delivery_uses_download_stem_and_excludes_internal_files() {
+    let mut s = json!({"kind":"document","turn_text":"엑셀 sales.xlsx로 만들어줘","info":{"requested_names":{"xlsx":"sales"},"status":"review_required"},"deliverables":{"formats":["xlsx"],"count":1,"exact":true,"names":["sales.xlsx"]}});
+    let changes = Files::from([("document.json".to_owned(), vec![1])]);
+    let artifacts = Files::from([("document.xlsx".to_owned(), vec![2])]);
+    delivery_gate(&mut s, "done", &changes, &artifacts);
+    assert_eq!(s["info"]["status"], "review_required");
+    delivery_gate(&mut s, "done", &changes, &Files::new());
+    assert_eq!(s["info"]["status"], "tests_failed");
+}

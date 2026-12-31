@@ -212,6 +212,7 @@ pub(super) fn phase(s: &Value, library: bool) -> Option<&str> {
     if truth(&s["pending"]) {
         return Some(match string(&s["pending"]["action"]["tool"]) {
             "homebrew" => "설치 승인 대기",
+            "android" => "APK 빌드 승인 대기",
             "shell" => "실행 승인 대기",
             _ => "외부 요청 확인",
         });
@@ -240,7 +241,8 @@ pub(super) fn resumable(s: &Value) -> bool {
         .iter()
         .all(|key| !truth(&s[key]))
         && (!truth(&s["authorized"])
-            || (s["info"]["status"] == "interrupted" && s["authorized"]["tool"] == "homebrew"))
+            || (s["info"]["status"] == "interrupted"
+                && matches!(string(&s["authorized"]["tool"]), "homebrew" | "android")))
         && matches!(
             string(&s["info"]["status"]),
             "interrupted" | "failed" | "paused_quota"
