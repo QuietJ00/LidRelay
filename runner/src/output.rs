@@ -4,7 +4,7 @@ pub(crate) use archive::crc_after as crc;
 mod constraints;
 pub(crate) use constraints::{inline_json, json_only};
 mod deliverables;
-pub use deliverables::requirements;
+pub use deliverables::{mentioned, mentions, requirements};
 mod fs;
 mod inspect;
 mod publish;
@@ -861,7 +861,10 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
         && changes
             .iter()
             .any(|(n, v)| !v.is_empty() && is_source(&ext(n)));
-    let due = if program {
+    // The author's reading of the formats is part of the deliverables, which are checked below.
+    let due = if crate::routing::wanted::settled(s) {
+        Ok(json!({}))
+    } else if program {
         deliverables::besides_program(turn)
     } else {
         requirements(turn)

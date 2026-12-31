@@ -385,6 +385,9 @@ pub(super) fn prompt(s: &Value) -> String {
     if course::pending(s) || course::single(s) {
         prompt.push_str(course::SINGLE);
     }
+    if crate::routing::wanted::pending(s) {
+        prompt.push_str(crate::routing::wanted::ASK);
+    }
     if list(&s["deliverables"]["formats"])
         .iter()
         .any(|f| matches!(text(f), "pptx" | "docx" | "xlsx"))

@@ -1048,3 +1048,78 @@ fn a_wish_for_a_review_outranks_the_judgment_but_not_the_reverse() {
     s["task"] = json!("다른 요청");
     assert!(!course::single(&s));
 }
+
+#[test]
+fn the_author_settles_which_files_are_wanted() {
+    let state = |task: &str| {
+        let mut s = course_state(task);
+        s["deliverables"] = crate::output::requirements(task).unwrap();
+        s
+    };
+    let view = |formats: Value| json!({"tool":"finish","files":[],"wanted_files":{"formats":formats,"reason":"요청 문장"}});
+    // Nothing to judge without a format.
+    assert!(!wanted::pending(&state("합계를 알려줘")));
+
+    // The rules missed the wish. The author adds it, and it is binding from then on.
+    let mut s = state("Word version please, thanks. PDF as well");
+    assert!(wanted::pending(&s) && wanted::unclear(&s, &json!({"tool":"answer"})));
+    wanted::hear(&mut s, &view(json!(["docx", "pdf", "mp4"])));
+    assert_eq!(
+        s["deliverables"],
+        json!({"count":2,"formats":["docx","pdf"]})
+    );
+    assert!(!wanted::pending(&s) && wanted::dropped(&s).is_none());
+    // Later replies cannot take anything back.
+    wanted::hear(&mut s, &view(json!([])));
+    assert_eq!(s["deliverables"]["formats"], json!(["docx", "pdf"]));
+
+    // The rules saw a wish that was none. Taking it back needs a reviewer, who can restore it.
+    let task = "파일로 만들 필요는 없고 엑셀 수식만 만들어줘";
+    let mut s = state(task);
+    s["deliverables"] = json!({"count":1,"formats":["xlsx"]});
+    course::hear(&mut s, &judgment("single", "low", json!([])));
+    assert!(course::single(&s));
+    wanted::hear(&mut s, &view(json!([])));
+    assert_eq!(s["deliverables"], json!({}));
+    assert!(!course::single(&s) && !course::optional_review(&s));
+    assert_eq!(wanted::dropped(&s).unwrap()["dropped"], json!(["xlsx"]));
+    wanted::restore(&mut s);
+    assert_eq!(s["deliverables"], json!({"count":1,"formats":["xlsx"]}));
+    assert!(wanted::dropped(&s).is_none());
+
+    // Plain wishes and a single AI without a reviewer keep the reading of the rules.
+    for (key, value) in [
+        ("names", json!(["a.xlsx"])),
+        ("exact", json!(true)),
+        ("solo", json!({})),
+    ] {
+        let mut s = state(task);
+        s["deliverables"] = json!({"count":1,"formats":["xlsx"]});
+        if key == "solo" {
+            s["model_policy"]["solo"] = json!({"provider":"CODEX"});
+        } else {
+            s["deliverables"][key] = value;
+        }
+        let before = s["deliverables"].clone();
+        wanted::hear(&mut s, &view(json!([])));
+        assert_eq!(s["deliverables"], before, "{key}");
+    }
+
+    // A reply that delivers every named format, or a clear question, needs no second round.
+    let s = state("PDF로 만들어줘");
+    assert!(!wanted::unclear(
+        &s,
+        &json!({"tool":"finish","files":["a.pdf"]})
+    ));
+    assert!(!wanted::unclear(
+        &state("PDF가 뭐야?"),
+        &json!({"tool":"answer"})
+    ));
+    // A request added later is judged anew.
+    let mut s = state("PDF로 만들어줘");
+    wanted::hear(&mut s, &view(json!(["pdf"])));
+    s["steering"] = json!([{"text":"엑셀도 있으면 좋겠어"}]);
+    assert!(wanted::pending(&s));
+    wanted::hear(&mut s, &view(json!(["pdf", "xlsx"])));
+    assert_eq!(s["deliverables"]["formats"], json!(["pdf", "xlsx"]));
+}

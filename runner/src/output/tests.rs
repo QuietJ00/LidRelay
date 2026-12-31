@@ -1915,3 +1915,48 @@ fn an_attempt_that_failed_is_not_an_answer() {
         json!({})
     );
 }
+
+#[test]
+fn everyday_and_unusual_wishes_for_a_file_are_read() {
+    for (request, formats) in [
+        ("PDF가 필요해", vec!["pdf"]),
+        ("결과는 PDF면 돼", vec!["pdf"]),
+        ("PDF로 떨궈줘", vec!["pdf"]),
+        ("회의록 정리해서 PDF로", vec!["pdf"]),
+        ("이번 분기 실적 PDF 한 부 부탁", vec!["pdf"]),
+        ("엑셀로 볼 수 있게 해줘", vec!["xlsx"]),
+        ("이 데이터 엑셀에 넣어줘", vec!["xlsx"]),
+        ("피피티 5장짜리 필요해", vec!["pptx"]),
+        ("PPT 만들고 PDF로도 줘", vec!["pptx", "pdf"]),
+        ("PDF랑 엑셀 둘 다 줘", vec!["pdf", "xlsx"]),
+        ("워드파일로 주시면 됩니다", vec!["docx"]),
+        ("왜 매출이 줄었는지 PDF로 정리해줘", vec!["pdf"]),
+        ("운동하는 방법을 PDF로 정리해줘", vec!["pdf"]),
+        ("PDF로 저장한 뒤 보내줘", vec!["pdf"]),
+        ("I need this as a PDF", vec!["pdf"]),
+        ("Can I get a PDF of the summary?", vec!["pdf"]),
+        ("Give me this in PDF format", vec!["pdf"]),
+        ("Write a guide on how to bake bread as a PDF", vec!["pdf"]),
+        ("PDF가 뭐야?", vec![]),
+        ("PDF로 저장이 안 되는데 왜 그래?", vec![]),
+        ("엑셀로 저장하는 법 설명해줘", vec![]),
+        ("어제 PDF로 저장한 보고서 내용 요약해줘", vec![]),
+        ("엑셀 말고 표로 답해줘", vec![]),
+        ("PDF 필요 없어", vec![]),
+        ("PDF로 만들지 말고 그냥 말해줘", vec![]),
+        ("CSV와 JSON 중 뭐가 나아?", vec![]),
+        ("이 PDF에서 핵심만 뽑아줘", vec![]),
+        ("How do I create a PDF in Word?", vec![]),
+        ("Explain how to export a CSV from Excel", vec![]),
+        ("Is it better to save as PNG or JPG?", vec![]),
+        ("No PDF please, just tell me here", vec![]),
+        ("Summarize the attached PDF", vec![]),
+    ] {
+        let found = requirements(request).unwrap();
+        let found: Vec<_> = rows(&found["formats"])
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(found, formats, "{request}");
+    }
+}

@@ -41,43 +41,160 @@ pub(crate) fn excluded_format(after: &str) -> bool {
         Regex::new(r"^\s*(?:파일|문서|형식)?\s*(?:(?:으로|로|은|는|을|를)\s*)?(?:(?:주|보내|만들|하|저장하|작성하|출력하|생성하|제작하|변환하|바꾸)지\s*(?:는\s*)?(?:마|말|않)|(?:주|보내|만들|하|저장하|작성하)면\s*안)").unwrap()
     });
     static MATERIAL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\s*(?:파일|문서|형식)?\s*(?:으로|로)\s*(?:준|주신|받은|보낸|보내\s*준|보내주신|올린|저장된|저장한|저장해\s*둔|제공된|작성된|첨부된)\s").unwrap()
+        Regex::new(r"^\s*(?:파일|문서|형식)?\s*(?:으로|로)\s*(?:(?:저장|변환|출력|작성|정리|제출|제공|첨부)(?:한|된|했던|됐던)|저장해\s*둔|준|주신|받은|보낸|보내\s*준|보내주신|올린)\s+(?P<next>[^\s.,!?]*)").unwrap()
     });
-    REFUSED.is_match(after) || MATERIAL.is_match(after)
+    // "PDF로 저장한 뒤 보내줘" is still to be made.
+    let material = MATERIAL.captures(after).is_some_and(|found| {
+        ![
+            "뒤", "다음", "후", "상태", "버전", "파일", "거", "것", "걸", "채",
+        ]
+        .iter()
+        .any(|word| found["next"].starts_with(word))
+    });
+    REFUSED.is_match(after) || material
 }
 
-/// "PDF로 줘", "워드로 정리해줘", "CSV로 보내 주세요": the format is asked for without a word such as
-/// "만들어". `name` is the place of the format in the text.
-pub(crate) fn delivered(text: &str, name: std::ops::Range<usize>) -> bool {
-    let (before, after) = (&text[..name.start], &text[name.end..]);
-    let name = text[name].to_ascii_lowercase();
-    static GIVE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\A\s*(?:파일|문서|형식|버전)?\s*(?:으로|로)도?\s*(?:(?:좀|다시|깔끔하게|간단히|간단하게|보기\s*좋게)\s*)*(?:(?P<work>정리|요약|번역)\s*(?:해서|하여|해)?\s*)?(?:(?:(?:보내|옮겨|바꿔|써|(?:완성|마무리)?\s*해)\s*)?(?:줘|주세요|주십시오|줄래|부탁)|받고\s*싶|(?:다운로드|다운)\s*받|필요(?:해(?:요)?|합니다)(?:[.!]|\s*\z))|\A\s*(?:파일|문서)(?:을|를|도|이|가)?\s*(?:(?:하나|한\s*개|좀|다시|새로)\s*)*(?:줘|주세요|주십시오|줄래|부탁|필요(?:해(?:요)?|합니다)(?:[.!]|\s*\z))").unwrap()
-    });
+/// What the words around a file format say about it: the user wants such a file (true), only
+/// talks about the format or about an existing file (false), or neither is clear.
+/// `name` is the place of the format in the text.
+pub(crate) fn wish(text: &str, name: std::ops::Range<usize>) -> Option<bool> {
+    macro_rules! pattern {
+        ($name:ident, $text:expr) => {
+            static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($text).unwrap());
+        };
+    }
+    pattern!(NEED, r"\A[^,]{0,12}필요(?:해|합니까|한가|하)[^,]{0,3}\z");
+    pattern!(END, r"[!?;\n]|\.(?:\s|\z)");
+    // "PDF로 저장하는 법", "PDF가 뭐야", "CSV와 JSON 중 뭐가", "PDF 말고", "PDF로 저장한 보고서"
+    pattern!(
+        TALK,
+        r"(?i)\A\s*(?:파일|문서|형식)?\s*(?:(?:[가-힣]{1,3}\s+)?(?:[\p{L}\p{N}]{1,6}\s*){0,2}(?:하|만드|드|쓰|여|내보내|바꾸|합치)는\s*(?:법|방법|팁|이유)|(?:(?:으로|로)\s*)?(?:저장|변환|출력|작성|편집)\s*(?:방법|(?:이|가)?\s*안\s*(?:되|돼|됩))|(?:이|가|은|는|란|이란)?\s*(?:뭐|뭔|무엇|무슨|왜\s|어떤\s*(?:형식|파일))|(?:와|과|랑|이랑|하고)?\s*[\p{L}\p{N}]{0,8}\s*(?:의\s*)?(?:차이|중\s*(?:에\s*)?(?:뭐|뭘|어느|어떤|무엇))|(?:으로|로|은|는|을|를|이|가)?\s*(?:말고|필요\s*(?:는\s*)?없|없이\s|안\s*(?:만들|줘도)|(?:만들|주|보내|저장하|생성하|작성하|출력하|변환하)지\s*(?:는\s*)?(?:말|마|않))|(?:으로|로)\s*(?:주|보내|만들|하|저장하|작성하)면\s*안|(?:으로|로)\s*(?:저장|변환|출력|작성|정리|제출|제공|첨부)(?:했|해\s*(?:둔|놓은|뒀)|되어\s*있|돼\s*있))"
+    );
+    pattern!(
+        ABOUT_EN,
+        r#"(?i)(?:\bhow\s+(?:to|do\s+(?:i|you|we)|can\s+(?:i|you|we)|should\s+(?:i|we))\s+(?:save|export|create|make|convert|generate|open|read|edit|merge|split|print)\s+(?:(?:an?|the|my|files?|to|as|into|it|this)\s+)*|\bwhat(?:\s+is|['’]s)\s+(?:an?\s+|the\s+(?:difference\s+between\s+)?)?|\bdo\s+(?:i|we)\s+(?:really\s+)?need\s+(?:an?\s+)?|\bdifference\s+between\s+(?:an?\s+)?|\b(?:is\s+it\s+better|should\s+i|which\s+is\s+better)\b[^.!?;\n]*|\bwhy\s+(?:does|do|did|is|can['’]t|won['’]t)\s+(?:the|my|this|an?)\s+|\b(?:no|not|without)\s+(?:an?\s+|any\s+)?|\b(?:do\s+not|don['’]t|never)\s+(?:give|send|make|create|need|want|write|export|save|generate|produce)\s+(?:me\s+)?(?:it\s+|this\s+)?(?:as\s+)?(?:an?\s+|the\s+|any\s+)?)["'`]*\z"#
+    );
     // "이 PDF로 정리해줘" names the material.
-    static GIVEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:\A|\s)(?:이|그|저|위|해당|기존|첨부|첨부한|첨부된|올린|보낸|준)\s*\z")
-            .unwrap()
-    });
-    static OBJECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[을를]\s").unwrap());
-    let Some(found) = GIVE.captures(after) else {
-        return false;
-    };
+    pattern!(
+        GIVEN,
+        r"(?:\A|\s)(?:이|그|저|위|해당|기존|첨부|첨부한|첨부된|올린|보낸|준)\s*\z"
+    );
+    pattern!(OBJECT, r"[을를]\s");
+    pattern!(
+        GIVE,
+        r"\A\s*(?:파일|문서|형식|버전)?\s*(?:으로|로)도?\s*(?:(?:좀|다시|깔끔하게|간단히|간단하게|보기\s*좋게)\s*)*(?:(?P<work>정리|요약|번역)\s*(?:해서|하여|해)?\s*)?(?:(?:(?:보내|옮겨|바꿔|써|(?:완성|마무리)?\s*해)\s*)?(?:줘|주세요|주십시오|줄래|부탁)|받고\s*싶|(?:다운로드|다운)\s*받|필요(?:해|합니다)(?:[^?]|\z))|\A\s*(?:파일|문서)(?:을|를|도|이|가)?\s*(?:(?:하나|한\s*개|좀|다시|새로)\s*)*(?:줘|주세요|주십시오|줄래|부탁|필요(?:해|합니다)(?:[^?]|\z))"
+    );
+    // "PDF로 떨궈줘", "엑셀로 볼 수 있게 해줘", "PDF로 하나", "정리해서 PDF로"
+    pattern!(
+        INTO,
+        r"\A\s*(?:파일|문서|형식|형태|포맷|버전|시트)?\s*(?:[0-9]+\s*(?:장|쪽|페이지)\s*)?(?:으로|로)(?:만|도|는)?(?:\s*(?:변환|저장|출력)?\s*(?:해|좀)?\s*\z|(?P<gap>[^.,!?;\n]{0,20}?)(?:줘|주세요|주십시오|주시|주면|줄\s*(?:래|수)|부탁|받아\s*(?:볼|보)|받을|받고|제출할|하나|한\s*(?:부|개|장)|있으면\s*좋|필요(?:해|합|하)))"
+    );
+    pattern!(
+        OTHER,
+        r"요약|번역|분석|검토|비교|확인|설명|해석|풀이|알려|답|읽|찾|계산|열어|고치|고쳐|수정|말고|(?:\A|\s)(?:안|못)\s|기능|버튼|메뉴|함수|코드|지원|하는\s|되게|하도록|되도록|에서|(?:한|된|받은|온)\s"
+    );
+    pattern!(
+        NOUN,
+        r"(?:요약|번역|분석|비교|계산|확인|설명|해석|풀이|검토|답안)\s*(?:본|표|서|집|자료|보고서|지)"
+    );
+    // "PDF 한 부 부탁", "PDF가 필요해", "PPT 5장짜리 필요해", "PDF랑 엑셀 둘 다 줘", "PDF면 돼"
+    pattern!(
+        THING,
+        r"\A\s*(?:파일|문서|버전|자료)?\s*(?:[0-9]+\s*(?:장|쪽|페이지|부|개)(?:짜리|로|정도)?|한\s*(?:부|개|장)|하나)?(?:만|이|가|도|을|를|로)?\s*(?:(?:하나만|하나|좀|꼭|둘\s*다|각각|모두|다시|새로)\s*){0,2}(?:줘|주세요|주십시오|부탁|있으면\s*좋|좋겠|있어야\s*(?:해|합|돼|됩)|(?:해|만들어|뽑아|만들어서)\s*(?:줘|주세요|주십시오)|필요(?:해|합|하)|원해|원합)|\A\s*(?:파일|문서)?(?:이|으로|로)?면\s*(?:돼|됩|되|좋|충분)|\A\s*(?:파일|문서)?(?:이었|였)으면\s*(?:해|좋|합)|\A\s*(?:파일|시트|문서)?에\s*(?:넣어|담아|옮겨|정리해|저장해)\s*(?:서\s*)?(?:줘|주)|\A\s*(?:[0-9]+\s*(?:장|쪽|페이지)(?:짜리)?)?(?:을|를)?\s*(?:만들|작성하|제작하)(?:고\s|어서|여\s)"
+    );
+    // "이 자료로 된 요약본을 PDF로": the form "PDF로 된 요약본 줘" asks for a new file.
+    pattern!(
+        SHAPED,
+        r"\A\s*(?:으로|로)\s*된\s+[^\s.,!?]+(?:\s+[^\s.,!?]+)?\s*(?:줘|주세요|부탁|필요(?:해|합))"
+    );
+    pattern!(
+        WANT_EN,
+        r"(?i)(?:\b(?:i|we)\s+(?:need|want|would\s+like)|\b(?:i|we)['’]d\s+like|\b(?:can|could|may)\s+(?:i|we)\s+(?:get|have)|\b(?:send|hand|give|put|turn|provide|get|prepare|deliver|build|design|draft)\b)(?P<gap>[^.!?;\n]{0,60}?)\b(?:an?|as|in|into|to|both|two)(?:\s+[a-z0-9-]+){0,2}\s*\z"
+    );
+    pattern!(
+        SOURCE_EN,
+        r"(?i)\b(?:from|of|read|analy[sz]e|summari[sz]e|translate|review|parse|open|extract|check|explain|attached|this|that|these|those|the|my|our|your)\s+(?P<next>[a-z0-9-]+\s+)?\z"
+    );
+    pattern!(
+        OTHER_EN,
+        r"(?i)\b(?:help|trouble|issues?|problems?|open|read|edit|understand|extract|summar\w*|analy\w*|review|find|check|feedback|comments?|opinions?|advice|formulas?|errors?|from|with|about)\b"
+    );
+    pattern!(
+        PLEASE,
+        r"(?i)\A\s*(?:file|version|format|copy)?\s*(?:,?\s*please\b|would\s+be\s+(?:great|nice|good|perfect|ideal|enough)\b)"
+    );
+
+    let token = text[name.clone()].to_ascii_lowercase();
+    let before = &text[..name.start];
     let mut from = before.len().saturating_sub(240);
     while !before.is_char_boundary(from) {
         from += 1;
     }
-    let clause = before[from..]
-        .rsplit(['.', '!', '?', ';', '\n'])
-        .next()
-        .unwrap_or("");
+    let clause = &before[from..];
+    let clause = &clause[END.find_iter(clause).last().map_or(0, |end| end.end())..];
+    let mut to = (name.end + 240).min(text.len());
+    while !text.is_char_boundary(to) {
+        to -= 1;
+    }
+    let after = &text[name.end..to];
+    let stop = END.find(after);
+    let asks = stop.is_some_and(|end| end.as_str() == "?");
+    let after = &after[..stop.map_or(after.len(), |end| end.start())];
+
+    // "합치려면 PDF 파일 필요해?" asks about the format.
+    let need = asks && NEED.is_match(after);
+    if excluded_format(after) || need || TALK.is_match(after) || ABOUT_EN.is_match(clause) {
+        return Some(false);
+    }
+    let given = GIVEN.is_match(clause);
+    let value = ["json", "html"]
+        .iter()
+        .any(|format| token.ends_with(format))
+        && code_value(clause);
+    if given || value {
+        return None;
+    }
     // "보고서 PDF로 요약해줘" can mean both, "보고서를 PDF로 요약해줘" cannot.
-    !GIVEN.is_match(clause)
-        && !(["json", "html"].iter().any(|format| name.ends_with(format)) && code_value(before))
-        && (found
+    let give = GIVE.captures(after).is_some_and(|found| {
+        found
             .name("work")
             .is_none_or(|work| work.as_str() == "정리")
-            || OBJECT.is_match(clause))
+            || OBJECT.is_match(clause)
+    });
+    let into = INTO.captures(after).is_some_and(|found| {
+        // "PDF로 요약본 만들어줘" names what is to be made.
+        let gap = found.name("gap").map_or("", |gap| gap.as_str());
+        let gap = NOUN.replace_all(gap, "");
+        !OTHER.is_match(&gap)
+    });
+    let thing = THING.captures(after).is_some();
+    let source = SOURCE_EN.captures(clause).is_some_and(|found| {
+        // "this in PDF" is not "this new PDF".
+        let next = found.name("next").map_or("", |word| word.as_str().trim());
+        !["as", "in", "into", "to"].contains(&next.to_ascii_lowercase().as_str())
+    });
+    let english = !source
+        && (PLEASE.is_match(after)
+            || WANT_EN
+                .captures(clause)
+                .is_some_and(|found| !OTHER_EN.is_match(&found["gap"])));
+    (give
+        || into
+        || thing
+        || (SHAPED.is_match(after) && !OTHER.is_match(&NOUN.replace_all(after, "")))
+        || english)
+        .then_some(true)
+}
+
+/// "PDF로 줘", "워드로 정리해줘", "I need this as a PDF": the file is asked for without a word
+/// such as "만들어".
+pub(crate) fn delivered(text: &str, name: std::ops::Range<usize>) -> bool {
+    wish(text, name) == Some(true)
+}
+
+/// The format is only a topic, refused, or the form of something that exists.
+pub(crate) fn talked(text: &str, name: std::ops::Range<usize>) -> bool {
+    wish(text, name) == Some(false)
 }
 
 fn word(list: &str, value: &str) -> bool {

@@ -30,7 +30,7 @@ static ANALYSIS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)검토|분석|대조|비교|확인|점검|요약|검증|읽어|읽고|피드백|평가|\b(?:review|inspect|read|check|compare|feedback|errors?|issues?|findings?|analy[sz]e|analysis|audit|summari[sz]e|summary|evaluate)\b").unwrap()
 });
 static JOIN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\A\s*(?:파일|문서|형식|files?|documents?)?\s*(?:(?:와|과|및|그리고|또는|,|/|&|\+|and|or)\s*)+(?:an?\s+|the\s+)?\z").unwrap()
+    Regex::new(r"(?i)\A\s*(?:파일|문서|형식|files?|documents?)?\s*(?:(?:와|과|이랑|랑|하고|및|그리고|또는|,|/|&|\+|and|or)\s*)+(?:an?\s+|the\s+)?\z").unwrap()
 });
 static NO_OUTPUT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|생성|저장|작성|출력|제작)지\s*마")
@@ -115,9 +115,9 @@ pub(super) fn requirements(turn: &str) -> Reply<Value> {
         {
             continue;
         }
-        let excluded = crate::rules::excluded_format(after)
-            || NO_OUTPUT.is_match(after)
-            || SOURCE_AFTER.is_match(after);
+        let excluded = NO_OUTPUT.is_match(after)
+            || SOURCE_AFTER.is_match(after)
+            || crate::rules::talked(&cleaned, item.range());
         let positive = !excluded
             && (OUTPUT_BEFORE.is_match(before)
                 || OUTPUT_AFTER.is_match(after)

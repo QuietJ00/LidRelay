@@ -7,6 +7,7 @@ mod models;
 pub(crate) mod scope;
 pub(crate) use scope::{direct_answer, fingerprint};
 mod team;
+pub(crate) mod wanted;
 mod workspace;
 
 #[cfg(test)]

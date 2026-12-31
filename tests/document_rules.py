@@ -2,6 +2,7 @@
 import datetime
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -176,6 +177,30 @@ class Documents(unittest.TestCase):
             result = sheet_formulas.calculate({"S": [[2, 3, 4, "x", None], [formula]]}, {key: formula})
             self.assertAlmostEqual(result[key], expected, msg=formula) if type(expected) is float \
                 else self.assertEqual(result[key], expected, formula)
+
+    def test_whole_columns_and_rows(self):
+        rows = [["지역", "금액", "비고"], ["북부", 10, None], ["남부", 5, "x"], ["북부", 7, None]]
+        cases = [("=SUM(B:B)", 22), ("=SUM($B:$B)", 22), ("=sum(b:b)", 22), ("=AVERAGE(자료!B:B)", 22 / 3), ("=MAX(A:C)", 10),
+                 ("=COUNT(B:B)", 3), ("=COUNTA(C:C)", 2), ('=SUMIF(A:A,"북부",B:B)', 17), ("=SUM(2:2)", 10), ("=SUM(2:3)", 15),
+                 ('=SUMIFS(B:B,A:A,"북부",B:B,">8")', 10), ('=COUNTIFS(A:A,"북부",C:C,"")', 2), ("=SUM(B:B)/COUNT(B:B)*3", 22),
+                 # Excel also counts the empty cells down to the end of the sheet.
+                 ('=COUNTIF(C:C,"")', 1048574), ('=COUNTIF(A:A,"<>북부")', 1048574), ('=COUNTIFS(C:C,"",B:B,"")', 1048572)]
+        for formula, expected in cases:
+            self.assertTrue(sheet_formulas.looks_like_formula(formula.replace("자료!", "")), formula)
+            # On another sheet that is longer than the data.
+            sheets = {"자료": rows, "요약": [[""]] * 8 + [[formula]]}
+            source = re.sub(r"(?<![\w!$:])(\$?[A-Za-z]:|\d:)", r"자료!\1", formula)
+            result = sheet_formulas.calculate(sheets, {("요약", 9, 1): source})
+            self.assertAlmostEqual(result["요약", 9, 1], expected, msg=source)
+        for formula, reason in (("=SUM(A:A)", "순환"), ("=B:B+1", "범위"), ('=SUMIFS(B:B,A1:A4,"x")', "크기")):
+            with self.assertRaisesRegex(ValueError, reason, msg=formula):
+                sheet_formulas.calculate({"S": rows + [[formula]]}, {("S", 5, 1): formula})
+        for text in ("=A:B", "=비율(A:B)", '=SUM("A:B")', "=10:30 회의"):
+            self.assertFalse(sheet_formulas.looks_like_formula(text), text)
+        self.sheet([["지역", "금액", "합계"], ["북부", 10, "=SUM(B:B)"], ["남부", 5, '=SUMIF(A:A,"남부",B:B)']])
+        saved = load_workbook(self.dir / "document.xlsx", data_only=True).active
+        self.assertEqual([saved["C2"].value, saved["C3"].value], [15, 5])
+        self.assertEqual(load_workbook(self.dir / "document.xlsx").active["C2"].value, "=SUM(B:B)")
 
     def test_numbers_stored_as_text_and_wildcards_follow_excel(self):
         row = ["7", 7, "서울역", "서울*", "1,000", True]

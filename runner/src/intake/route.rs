@@ -182,6 +182,8 @@ fn named(text: &str) -> Vec<&'static str> {
         let after = &text[hit.end..];
         hit.role = if crate::rules::delivered(text, hit.start..hit.end) {
             Role::Output
+        } else if crate::rules::talked(text, hit.start..hit.end) {
+            Role::Input
         } else {
             role(before, after)
         };
@@ -300,6 +302,7 @@ pub(super) fn requirements(task: &str) -> Result<Value, String> {
         let before = &text[..token.start()];
         let after = &text[token.end()..];
         if before.ends_with(|c: char| c.is_ascii_alphanumeric()) || after.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || crate::rules::talked(&text, token.range())
             || re!(r"^\s*(?:파일)?\s*(?:으로|로|을|를)?\s*(?:만들|(?:저장|작성|생성|제작|출력|변환)하?|내보내)지\s*(?:마|말|않)").is_match(after) {
             continue;
         }

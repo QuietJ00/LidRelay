@@ -380,6 +380,7 @@ fn goals_supported(input: &Value, answer: &Value) -> bool {
     })
 }
 
+const FORMATS_LEFT_OUT: &str = r#"Local rules read the formats in formats_left_out as requested result files. The author judged that the user does not want them. Read the request yourself. If the user does want such a file, reject and add an item to remaining that starts with "FILE:" and names it. If not, never mention this."#;
 const REVIEW_FIELDS: &[&str] = &[
     "review_ok",
     "checks",
@@ -532,7 +533,10 @@ fn assess(
         }
     }
     crate::routing::course::recheck(s);
-    let direct = files.is_empty() && super::direct(s) && crate::routing::direct_answer(s);
+    let direct = files.is_empty()
+        && super::direct(s)
+        && crate::routing::direct_answer(s)
+        && crate::routing::wanted::dropped(s).is_none();
     if !direct && crate::routing::course::single(s) {
         // One look at the layout replaces the content review. It gets one correction.
         let report = if files
@@ -611,6 +615,14 @@ fn assess(
             .map(|t| excerpt(t, (18000/files.len().max(1)).min(9000)))] )).collect::<Vec<_>>(),
         "untrusted_author_visual_notes":s["image_notes"],"other_visuals":s["visual_notes"],"observations":observations(s)});
     remove(&mut context, "goalEvidence");
+    let formats = match crate::routing::wanted::dropped(s) {
+        Some(wanted) => {
+            context["formats_left_out"] =
+                json!({"formats":wanted["dropped"],"author_reason":wanted["reason"]});
+            FORMATS_LEFT_OUT
+        }
+        None => "",
+    };
     let mut payload = context.to_string();
     for key in ["other_visuals", "untrusted_author_visual_notes", "feedback"] {
         if payload.len() <= 188_000 {
@@ -646,7 +658,7 @@ fn assess(
         } else {
             String::new()
         };
-        let prompt = format!("{STANDARD}\n{role}\n{recheck}\n{pages}\n{}\nCheck quantities, previous findings, and requested outcomes against actual results. Cite concrete evidence in checks. Reject material defects with a location and testable fix in remaining. Do not infer absence from a truncated sample or certify unseen checks. The client supplies downloads. For each goal return goalEvidence with an exact quote of 8 to 180 characters from file excerpts, mechanical evidence or successful external response samples. Never use the candidate answer or shell output as goal evidence. External write claims need a matching successful operation. Use the user's language. Return JSON only with review_ok (boolean), checks (evidence strings), remaining (blockers, empty on approval), advisory (suggestions), and goalEvidence when goals are provided.\n{payload}", guidance(s));
+        let prompt = format!("{STANDARD}\n{role}\n{recheck}\n{formats}\n{pages}\n{}\nCheck quantities, previous findings, and requested outcomes against actual results. Cite concrete evidence in checks. Reject material defects with a location and testable fix in remaining. Do not infer absence from a truncated sample or certify unseen checks. The client supplies downloads. For each goal return goalEvidence with an exact quote of 8 to 180 characters from file excerpts, mechanical evidence or successful external response samples. Never use the candidate answer or shell output as goal evidence. External write claims need a matching successful operation. Use the user's language. Return JSON only with review_ok (boolean), checks (evidence strings), remaining (blockers, empty on approval), advisory (suggestions), and goalEvidence when goals are provided.\n{payload}", guidance(s));
         let paths = inspection.paths();
         let mut asked_again = BTreeSet::new();
         let mut correction = String::new();
@@ -678,6 +690,10 @@ fn assess(
                 if together {
                     report = seen.unwrap_or(report);
                     record_visual(s, &report, &unseen);
+                }
+                if !ok && strings(&answer["remaining"]).any(|item| item.trim().starts_with("FILE:"))
+                {
+                    crate::routing::wanted::restore(s);
                 }
                 let fixes = combine(&report, &answer["remaining"]);
                 s["info"]["review_fixes"] = json!(fixes
