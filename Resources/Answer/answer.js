@@ -47,6 +47,15 @@ function markdown(source,math){
   }
   const md=new marked.Marked({gfm:true,breaks:true});
   md.use({extensions:[{
+    // Markdown does not close "**" between a bracket and a Korean particle, as in **3개(약)**입니다.
+    name:'strongBeside',level:'inline',
+    start(s){return s.indexOf('**')},
+    tokenizer(s){
+      const m=/^\*\*(?![\s*])((?:`[^`\n]*`|(?!\*\*)[^\n`])+?)\*\*(?!\*)/.exec(s);
+      if(!m||/\s$/.test(m[1])||!/^[\p{P}\p{S}]|[\p{P}\p{S}]$/u.test(m[1]))return;
+      return {type:'strong',raw:m[0],text:m[1],tokens:this.lexer.inlineTokens(m[1])};
+    }
+  },{
     name:'displayFormula',level:'block',
     start(s){return s.search(/(?:^|\n)(?:\$\$|\\\[)/)},
     tokenizer(s){
@@ -156,15 +165,17 @@ async function enhanceCode(pre,index){
     await use('highlight.min');if(hljs.getLanguage(lang))hljs.highlightElement(code);
   }
 }
-let lastHeight=0;
+let lastHeight=0,drawing=0;
 function measure(){
-  if(!root.hasChildNodes())return;
+  // While formulas and code are still being drawn, the height is not the final one.
+  if(!root.hasChildNodes()||(drawing&&lastHeight))return;
   const height=Math.ceil(root.getBoundingClientRect().height);
   if(height!==lastHeight&&height>0){lastHeight=height;send('height',height)}
 }
 new ResizeObserver(measure).observe(root);
 async function renderAnswer(source){
   const math=[];
+  drawing++;
   try {
     if(window.Chart) root.querySelectorAll('canvas').forEach(c=>window.Chart.getChart(c)?.destroy());
     root.innerHTML=markdown(source,math);
@@ -188,5 +199,5 @@ async function renderAnswer(source){
     await Promise.allSettled([...root.querySelectorAll('pre')].map(enhanceCode));
     if(!root.textContent.trim()&&!root.querySelector('canvas,svg'))throw Error('empty');
   }catch{root.innerText=source}
-  measure();return true;
+  drawing--;measure();return true;
 }

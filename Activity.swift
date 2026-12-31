@@ -3,8 +3,10 @@ import UserNotifications
 
 struct RunEvent: Equatable, Decodable {
     let title: String, detail: String, state: String, time: String
+    var ended: String? = nil
     private static let clock = ISO8601DateFormatter()
     var timestamp: Date? { Self.clock.date(from: time) }
+    static func date(_ text: String?) -> Date? { text.flatMap { clock.date(from: $0) } }
     var displayDetail: String {
         guard title == "작업 분배" else { return detail }
         return detail.components(separatedBy: " · ").map { tr($0) }.joined(separator: " · ")
@@ -35,7 +37,7 @@ struct ActivityList: View {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right").font(
                         .system(size: 9, weight: .medium)
                     ).frame(width: 12)
-                    Text(current.flatMap { $0.isEmpty ? nil : $0 } ?? "작업 과정").lineLimit(1)
+                    Text(current.flatMap { $0.isEmpty ? nil : tr($0) } ?? tr("작업 과정")).lineLimit(1)
                     Text("\(events.count)건").monospacedDigit().foregroundStyle(.tertiary)
                 }.frame(height: 21).contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -45,7 +47,7 @@ struct ActivityList: View {
                     let item = events[i]
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: item.symbol).frame(width: 14).foregroundStyle(
-                            item.state == "running" ? Color.accentColor : .secondary)
+                            item.state == "running" ? Look.accent : .secondary)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 Text(tr(item.title)).fontWeight(.medium).foregroundStyle(.primary)
@@ -113,7 +115,7 @@ struct QueueBar: View {
                                                 ? "접수 중" : item.mode == "steer" ? "다음 단계에 반영" : "완료 후 실행"
                                         ).font(.caption).foregroundStyle(.secondary)
                                         Text(item.text).lineLimit(4).textSelection(.enabled).help(item.text)
-                                        if let error = item.error { Text(error).foregroundStyle(.orange) }
+                                        if let error = item.error { Text(tr(error)).foregroundStyle(.orange) }
                                     }
                                     Spacer(minLength: 5)
                                     Button {
@@ -201,7 +203,7 @@ final class JobAlerts: NSObject, UNUserNotificationCenterDelegate {
                 if p > 10 {
                     low.remove(key)
                 } else if low.insert(key).inserted && trackedUsage {
-                    post("사용량 부족", key + " · " + pct(p) + " 남음")
+                    post("사용량 부족", key + " · " + pct(p) + tr(" 남음"))
                 }
             }
             trackedUsage = true
@@ -245,9 +247,9 @@ struct AgentTrace: View {
     }
     func color(_ event: RunEvent) -> Color {
         switch event.state {
-        case "running": return live ? .accentColor : .secondary
+        case "running": return live ? Look.accent : .secondary
         case "failed","interrupted","quota","timeout","invalid": return .orange
-        case "ok","passed": return .green
+        case "ok","passed": return Look.done
         default: return .secondary
         }
     }

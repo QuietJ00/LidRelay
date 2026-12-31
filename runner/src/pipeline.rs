@@ -26,7 +26,7 @@ mod phase;
 mod platform;
 pub(crate) use platform::{
     artifact_images, browser, keep_shown, office_images, proof, render_artifact,
-    screens_unavailable,
+    screens_unavailable, workbook_results,
 };
 mod process;
 mod verify;

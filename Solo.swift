@@ -219,7 +219,7 @@ struct SoloFields: View {
                             BrandMark(key: provider == "ANTIGRAVITY" ? "GEMINI" : provider)
                             Text(SoloChoice.label(provider)).fontWeight(.medium)
                         }.frame(maxWidth:.infinity,minHeight:30)
-                            .background(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.045),
+                            .background(selected ? Look.accent.opacity(0.16) : Color.primary.opacity(0.045),
                                         in: RoundedRectangle(cornerRadius:7))
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])

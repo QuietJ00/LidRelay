@@ -130,21 +130,42 @@ impl Peer {
         writeln!(file, "{row}").map_err(|e| e.to_string())
     }
 
-    /// Who really wrote in this exchange, for the AI that combines the parts.
-    pub fn record(&self, base: &Path) -> String {
+    /// How many messages each AI of this exchange sent.
+    fn counts(&self, base: &Path) -> Vec<(&String, usize)> {
         let rows = self
             .open(base)
             .map(|mut file| self.rows(&mut file))
             .unwrap_or_default();
         let everyone = std::iter::once(&self.me).chain(&self.others);
-        let counts: Vec<_> = everyone
+        everyone
             .map(|who| {
                 let sent = rows
                     .iter()
                     .filter(|v| v["from"] == who.as_str() && v["text"].is_string());
                 (who, sent.count())
             })
-            .collect();
+            .collect()
+    }
+
+    /// The AIs of this exchange. Two parts of one AI count once.
+    pub fn providers(&self) -> std::collections::BTreeSet<&str> {
+        std::iter::once(&self.me)
+            .chain(&self.others)
+            .filter_map(|who| who.split('-').next())
+            .collect()
+    }
+
+    /// The AIs that told the others nothing.
+    pub fn silent(&self, base: &Path) -> Vec<&String> {
+        self.counts(base)
+            .into_iter()
+            .filter_map(|(who, sent)| (sent == 0).then_some(who))
+            .collect()
+    }
+
+    /// Who really wrote in this exchange, for the AI that combines the parts.
+    pub fn record(&self, base: &Path) -> String {
+        let counts = self.counts(base);
         let list: Vec<_> = counts.iter().map(|(who, n)| format!("{who} {n}")).collect();
         let mut text = format!("exchange: messages sent by each AI: {}.", list.join(", "));
         if counts.iter().any(|(_, n)| *n == 0) {

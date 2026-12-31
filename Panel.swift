@@ -25,7 +25,7 @@ private struct JobLine: View {
         if delivered { return .secondary }
         if job.label == "사용자 승인 완료" { return .secondary }
         switch job.status {
-        case "verified", "agent_done": return .green
+        case "verified", "agent_done": return Look.done
         case "ai_reviewed": return .blue
         case "tests_failed": return .red
         default: return job.active ? .primary : .orange

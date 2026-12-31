@@ -119,7 +119,7 @@ private struct CommandRows: View {
         VStack(spacing: 0) {
             if let issue {
                 HStack {
-                    Text(issue).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(tr(issue)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Spacer(minLength: 4)
                     if rows.isEmpty { Button(tr("다시 시도"), action: retry).controlSize(.small) }
                 }.padding(8)
@@ -389,7 +389,7 @@ private struct SkillEditor: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "신뢰하는 SKILL.md 파일만 선택하세요. 같은 이름의 공용 스킬은 교체됩니다."
+        panel.message = tr("신뢰하는 SKILL.md 파일만 선택하세요. 같은 이름의 공용 스킬은 교체됩니다.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
               info.isRegularFile == true, let size = info.fileSize, size <= 98304,
@@ -535,8 +535,8 @@ private struct SkillEditor: View {
                 Button { Task { await sync() } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.plain).named(dirty ? "변경 취소 및 다시 불러오기" : "다시 불러오기")
                 if busy { ProgressView().controlSize(.small) }
-                Text(message.isEmpty && dirty ? "저장하지 않은 변경 사항" : message).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).help(message)
+                Text(tr(message.isEmpty && dirty ? "저장하지 않은 변경 사항" : message)).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).help(tr(message))
                 Spacer()
                 Button("저장") { Task { await sync("save") } }.keyboardShortcut(.defaultAction).disabled(!dirty)
             }.disabled(busy)
@@ -687,7 +687,7 @@ struct ServerForm: View {
             Text("실행 Mac에서 내 계정 권한으로 실행됩니다. 신뢰하는 서버만 추가하고 암호나 토큰은 입력하지 마세요.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !issue.isEmpty {
-                Text(verbatim: issue).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: tr(issue)).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 if busy { ProgressView().controlSize(.small) }

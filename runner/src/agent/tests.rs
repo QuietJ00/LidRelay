@@ -536,3 +536,37 @@ fn a_prompt_only_grows_by_lines_between_steps() {
         );
     }
 }
+
+#[test]
+fn a_missing_tool_is_told_from_missing_information() {
+    for text in [
+        "이 요청에 지정된 JSON 실행 인터페이스를 사용할 수 없어 엑셀 파일을 생성할 수 없습니다.",
+        "이 실행 환경에서 CSV를 생성하거나 저장할 수 있는 도구가 제공되지 않습니다.",
+        "여기서는 파일을 직접 만들 수 없습니다.",
+        "I cannot directly create files here.",
+        "No execution interface is available.",
+    ] {
+        assert!(no_means(text), "{text}");
+    }
+    for text in [
+        "어느 분기의 매출인지 알려 주세요.",
+        "두 표의 기준 연도가 다릅니다. 어느 쪽을 쓸까요?",
+        "Which quarter do you mean?",
+    ] {
+        assert!(!no_means(text), "{text}");
+    }
+}
+
+#[test]
+fn the_same_refused_step_stops_after_three_times() {
+    let step = json!({"tool":"finish","error":"same"});
+    let state = |steps: Value| json!({"steps":steps});
+    assert!(!stuck(&state(json!([step])), "finish", &step));
+    assert!(stuck(&state(json!([step, step])), "finish", &step));
+    let worked = json!({"tool":"shell","result":{"exit":0}});
+    assert!(!stuck(&state(json!([step, worked, step])), "finish", &step));
+    let other = json!({"tool":"finish","error":"other"});
+    assert!(!stuck(&state(json!([step, other])), "finish", &step));
+    let read = json!({"tool":"read","error":"same"});
+    assert!(!stuck(&state(json!([read, read])), "read", &read));
+}

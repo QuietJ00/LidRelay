@@ -762,7 +762,7 @@ private struct SidebarItem: View {
                     if over || active {
                         trailing
                     } else if running {
-                        Circle().fill(Color.accentColor).frame(width: 6, height: 6).accessibilityLabel("작업 중")
+                        RunningDot().accessibilityLabel("작업 중")
                     } else if let mark {
                         StatusMark(mark: mark, unseen: unseen)
                     } else {
@@ -772,7 +772,12 @@ private struct SidebarItem: View {
             } else {
                 Spacer().frame(width: 8)
             }
-        }.background(Color.primary.opacity(active ? 0.105 : over ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 8))
+        }.background {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(active ? AnyShapeStyle(LinearGradient(colors: [Look.accent.opacity(0.24), Look.glow.opacity(0.1)], startPoint: .leading, endPoint: .trailing))
+                      : AnyShapeStyle(Color.primary.opacity(over ? 0.055 : 0)))
+        }
+            .animation(.easeOut(duration: 0.16), value: over).animation(.easeOut(duration: 0.2), value: active)
             .onHover { over = $0 }
     }
 }
@@ -947,7 +952,7 @@ struct StudioView: View {
                     actions(c)
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 24, height: 26).contentShape(Rectangle())
-                        .accessibilityLabel(c.title + " 작업 메뉴")
+                        .accessibilityLabel(c.title + tr(" 작업 메뉴"))
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             ), running: c.isActive, mark: ConversationState.mark(c.status), unseen: model.needsLook(c)
         ).contextMenu { actions(c) }
@@ -1017,7 +1022,7 @@ struct StudioView: View {
         }
     }
     private func outputRow(_ job: Conversation, _ name: String) -> some View {
-        let subtitle = model.folderName(job.folder) + " · " + String(job.id.suffix(6))
+        let subtitle = tr(model.folderName(job.folder)) + " · " + String(job.id.suffix(6))
         return Button {
             showOutput(job, name: name)
         } label: {
@@ -1128,7 +1133,7 @@ struct StudioView: View {
                 .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8).stroke(
-                        searching ? Color.accentColor.opacity(0.75) : .clear, lineWidth: 1)
+                        searching ? Look.accent.opacity(0.75) : .clear, lineWidth: 1)
                 )
                 .padding(.top, 5).padding(.bottom, 4)
             let look = visible.filter { model.needsLook($0) }
@@ -1235,7 +1240,9 @@ struct StudioView: View {
                     }.lineLimit(nil).textSelection(.enabled).lineSpacing(4).fixedSize(
                         horizontal: false, vertical: true)
                 }.padding(.horizontal, 15).padding(.vertical, 11).background(
-                    Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 16))
+                    LinearGradient(colors: [Look.accent.opacity(0.15), Look.glow.opacity(0.09)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Look.accent.opacity(0.16)))
             }
             HStack(spacing: 8) {
                 RelayGlyph(working: running).frame(width:16,height:16).accessibilityHidden(true)
@@ -1294,12 +1301,12 @@ struct StudioView: View {
                 Button { AppPreferences.shared.show(run:t.id) } label: {
                     Label(tr("AI 제안") + " · " + names.joined(separator:", "), systemImage:"shippingbox")
                         .lineLimit(1).truncationMode(.tail)
-                }.buttonStyle(.plain).foregroundStyle(Color.accentColor).font(.callout)
+                }.buttonStyle(.plain).foregroundStyle(Look.accent).font(.callout)
             }
             if let parent = t.parent, let i = model.turns.firstIndex(where: { $0.id == parent }),
                 i + 1 < model.turns.count, model.turns[i + 1].id != t.id
             {
-                Label("이전 작업에서 분기 · " + String(parent.suffix(6)), systemImage: "arrow.triangle.branch").font(.caption)
+                Label(tr("이전 작업에서 분기 · ") + String(parent.suffix(6)), systemImage: "arrow.triangle.branch").font(.caption)
                     .foregroundStyle(.secondary)
             }
             if running {
@@ -1361,7 +1368,7 @@ struct StudioView: View {
                 }.controlSize(.small).disabled(model.sending)
             }
             if t.approval == nil, let check = t.check {
-                Text(check).font(.callout).foregroundStyle(.secondary)
+                Text(tr(check)).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             if let c, c.id == model.current?.id, model.turns.last?.id == t.id,
@@ -1370,7 +1377,7 @@ struct StudioView: View {
                 ResultDecision(model: model, item: model.draft, store: store, job: c,
                                blocked: t.check == "검증 환경 확인 필요" ? true : nil).id(t.id)
             } else if let issue = t.issue, issue != "사용자 결정 또는 환경 확인 필요" || (c?.label != "승인 완료" && model.turns.last?.id == t.id) {
-                Label(issue, systemImage: "exclamationmark.circle")
+                Label(tr(issue), systemImage: "exclamationmark.circle")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             if let c, c.id == model.current?.id, t.approval == nil, ConversationState.mark(c.status) == .failed {
@@ -1478,6 +1485,12 @@ struct StudioView: View {
         }.buttonStyle(.plain).foregroundStyle(.primary).padding(.leading, left ? 20 : 122).padding(.trailing, 14)
             .frame(height: 42)
     }
+    @PanelState private var low = false
+    /// The newest run of the open conversation, once an AI took part.
+    private var networkTurn: Turn? {
+        guard model.selected != nil, let turn = model.turns.last, !AgentTrace.lanes(turn.events ?? []).isEmpty else { return nil }
+        return turn
+    }
     private var bodyPane: some View {
         VStack(spacing: 0) {
             toolbar.disabled(model.sending)
@@ -1520,7 +1533,9 @@ struct StudioView: View {
                 Spacer()
                 VStack(spacing: 12) {
                     if model.folder.isEmpty {
-                        Text("어떤 작업을 맡길까요?").font(.system(size: 25, weight: .semibold))
+                        Text("어떤 작업을 맡길까요?").font(.system(size: 28, weight: .semibold)).foregroundStyle(
+                            LinearGradient(colors: [.primary, Look.accent], startPoint: .leading, endPoint: .trailing)
+                        ).modifier(Entrance())
                     }
                     Menu {
                         Button("일반") { model.changeFolder("") }
@@ -1547,6 +1562,11 @@ struct StudioView: View {
                 }.padding(.horizontal, 28).padding(.bottom, 15)
             } else {
                 Divider()
+                // The work panel on the right already has this picture.
+                if let turn = networkTurn, preview.current.liveRun != turn.id || !preview.visible {
+                    let job = model.byID[turn.id]
+                    NetworkStage(graph: AgentGraph(run: job, turn: turn), events: turn.events ?? [], live: job?.isActive == true, low: low).id(turn.id)
+                }
                 conversation.id(model.selected)
             }
             if model.selected != nil || !model.archived {
@@ -1559,7 +1579,14 @@ struct StudioView: View {
                 Spacer()
                 Spacer().frame(height: 44)
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: .windowBackgroundColor))
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if let turn = networkTurn {
+                    NetworkBackdrop(graph: AgentGraph(run: model.byID[turn.id], turn: turn)).id(turn.id)
+                }
+            }
+            .background(WindowCanvas())
+            .onGeometryChange(for: Bool.self) { $0.size.height < 640 } action: { low = $0 }
     }
     var body: some View {
         GeometryReader { geo in
@@ -1610,7 +1637,7 @@ struct StudioView: View {
                         .environment(\.quickQuestion, QuickQuestion(profile: model.draft.profile, solo: model.draft.solo))
                 }
             }.frame(width: geo.size.width, height: geo.size.height)
-        }.ignoresSafeArea()
+        }.ignoresSafeArea().tint(Look.accent)
             .background {
                 SwiftUI.Group {
                     Button("새 작업") { model.fresh() }.keyboardShortcut("n")

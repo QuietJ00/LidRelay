@@ -252,7 +252,10 @@ pub(super) fn suggest(base: &Path, db: &Value, folder: &str) -> Reply<Vec<Value>
         })
         .take(24);
     for (id, _) in ids {
-        let s = state::snapshot(base, id).map_err(|_| PROJECT_ERROR)?;
+        // One damaged record must not hide what the other conversations show.
+        let Ok(s) = state::snapshot(base, id) else {
+            continue;
+        };
         if !truth(&s["finished"]) {
             continue;
         }

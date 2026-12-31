@@ -86,7 +86,7 @@ struct ProjectSpace: View {
     }
     private func editor(_ title: String, _ text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.callout).foregroundStyle(.secondary)
+            Text(tr(title)).font(.callout).foregroundStyle(.secondary)
             TextEditor(text: text).font(.body).scrollContentBackground(.hidden).padding(7).frame(minHeight: 105)
                 .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
         }
@@ -96,7 +96,7 @@ struct ProjectSpace: View {
             Image(systemName: "doc").foregroundStyle(.secondary)
             Text(title).lineLimit(1).truncationMode(.middle).help(title)
             Spacer()
-            Text(tag).font(.caption).foregroundStyle(.secondary)
+            Text(tr(tag)).font(.caption).foregroundStyle(.secondary)
             Button(action: remove) { Image(systemName: "xmark").frame(width: 23, height: 23) }.buttonStyle(.plain)
                 .named("목록에서 빼기")
         }
@@ -148,7 +148,7 @@ struct ProjectSpace: View {
                                     HStack(spacing:8) {
                                         VStack(alignment:.leading,spacing:3) {
                                             Text(item.text).fixedSize(horizontal:false,vertical:true)
-                                            Text(item.category == nil ? String(format: tr("사용자 요청 %d건"), item.sources.count) : "작업 기록 · " + String((item.sources.first ?? "").suffix(6))).font(.caption).foregroundStyle(.secondary)
+                                            Text(item.category == nil ? String(format: tr("사용자 요청 %d건"), item.sources.count) : tr("작업 기록 · ") + String((item.sources.first ?? "").suffix(6))).font(.caption).foregroundStyle(.secondary)
                                                 .help(item.sources.joined(separator:"\n"))
                                         }
                                         Spacer()
@@ -174,9 +174,9 @@ struct ProjectSpace: View {
                     issue.isEmpty
                         ? (section == 3 ? "\(design.rules.utf8.count) / 2,000 B" : section == 1
                             ? "\(profile.assets.count+uploads.count) / 128"
-                            : "\((profile.memory+profile.instructions).utf8.count) / 16,000 B") : issue
+                            : "\((profile.memory+profile.instructions).utf8.count) / 16,000 B") : tr(issue)
                 )
-                .font(.caption).foregroundStyle(issue.isEmpty ? Color.secondary : .orange).lineLimit(3).help(issue)
+                .font(.caption).foregroundStyle(issue.isEmpty ? Color.secondary : .orange).lineLimit(3).help(tr(issue))
                 Spacer()
                 Button("취소") { if discardConfirmed(edited) { dismiss() } }.keyboardShortcut(.cancelAction).disabled(busy && ready)
                 Button("저장") {

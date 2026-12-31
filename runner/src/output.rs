@@ -239,6 +239,26 @@ fn read_outputs(job: &Path, names: &[String]) -> Result<Files> {
     Ok(changes)
 }
 
+/// The same files, with the results of formulas stored in workbooks that lack them.
+fn with_results(base: &Path, s: &Value, job: &Path, mut files: Files) -> Result<Files> {
+    if s["kind"] != "agent" {
+        return Ok(files);
+    }
+    for (name, bytes) in &mut files {
+        if ext(name) == "xlsx" && inspect::validate_artifact(name, bytes, false).is_ok() {
+            if let Some(filled) = crate::pipeline::workbook_results(base, job, s, bytes) {
+                *bytes = filled;
+            }
+            crate::check(base, s)?;
+        }
+    }
+    let total: usize = files.values().map(Vec::len).sum();
+    if total > MAX_BYTES {
+        return Err("결과 파일은 합계 32MB까지입니다.".into());
+    }
+    Ok(files)
+}
+
 fn validate_tree(files: &Files) -> Result<()> {
     for key in files.keys() {
         for (offset, _) in key.match_indices('/') {
@@ -338,7 +358,7 @@ fn finish_candidate(base: &Path, s: &mut Value, action: &Value, mut summary: Str
     review::coverage(s, &summary)?;
     let list = names(action.get("files").unwrap_or(&json!([])), s)?;
     let job = job(base, s)?;
-    let files = read_outputs(&job, &list)?;
+    let files = with_results(base, s, &job, read_outputs(&job, &list)?)?;
     if !files.is_empty()
         && s["unchanged_retry"] != true
         && cycle(s).saturating_add(1) < max_cycles(s)
@@ -530,7 +550,7 @@ fn store(
     let solo = !partial
         && matches!(
             info["review_mode"].as_str(),
-            Some("solo" | "direct" | "single")
+            Some("solo" | "direct" | "single" | "peers")
         )
         && info["independent_review"].is_null();
     info["status"] = json!(if info["independent_review"] == true || solo {
@@ -731,7 +751,9 @@ pub fn recover(base: &Path, s: &mut Value) -> Result<bool> {
             remove(&mut next, key);
         }
         if let Ok(list) = names(&s["deliverables"]["names"], &next) {
-            if let Ok(files) = read_outputs(&job, &list) {
+            if let Ok(files) =
+                read_outputs(&job, &list).and_then(|files| with_results(base, &next, &job, files))
+            {
                 if inspect::outputs(&job, &mut next, &list, &files).is_ok() {
                     next["info"]["independent_review"] = json!(false);
                     if list.iter().any(|name| inspect::visual(name)) {

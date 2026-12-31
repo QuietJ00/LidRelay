@@ -97,6 +97,9 @@ fn outcome(s: &Value) -> Object {
         Some("failed") => Some("검증 실패"),
         Some("blocked") => Some("검증 환경 확인 필요"),
         _ if s["kind"] != "agent" => Some("자동 테스트 미실행"),
+        _ if i["review_mode"] == "peers" => {
+            Some("작업에 참여하지 않은 AI가 남지 않아 독립 검토는 하지 않았습니다.")
+        }
         _ => None,
     };
     if let Some(check) = check {
@@ -313,12 +316,17 @@ fn events(s: &Value) -> Vec<Value> {
                     String::new()
                 },
             ]);
-            event(
+            let mut row = event(
                 stage,
                 detail,
                 string(&r["status"]),
                 string(&r["started_utc"]),
-            )
+            );
+            // The replay of a finished run needs both ends of every call.
+            if r["finished_utc"].is_string() {
+                row["ended"] = r["finished_utc"].clone();
+            }
+            row
         })
         .collect();
     let team = &s["collaboration"];

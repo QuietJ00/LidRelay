@@ -25,12 +25,54 @@ final class TranscriptScrollView: NSView {
         super.viewDidMoveToWindow()
         detach()
         guard window != nil else { return }
+        keepEnd()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .keyDown]) { [weak self] event in
             let handled = MainActor.assumeIsolated { self?.route(event) == true }
             return handled ? nil : event
         }
     }
+    /// When the area gets lower or higher, as by the network above it, a reader at the end stays at the end.
+    /// This runs inside the layout, so no frame shows the text in another place.
+    private var watchers = [NSObjectProtocol]()
+    private var gap: CGFloat = 0
+    private var area: CGFloat = 0
+    private func keepEnd() {
+        guard let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView
+        clip.postsFrameChangedNotifications = true
+        clip.postsBoundsChangedNotifications = true
+        area = clip.frame.height
+        gap = below(clip)
+        let center = NotificationCenter.default
+        watchers = [
+            center.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: nil) { [weak self, weak clip] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let clip, abs(clip.frame.height - self.area) > 0.5 else { return }
+                    let atEnd = self.gap < 24
+                    self.area = clip.frame.height
+                    if atEnd, let document = clip.documentView, document.frame.height > clip.bounds.height, document.isFlipped {
+                        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: document.frame.height - clip.bounds.height))
+                        clip.enclosingScrollView?.reflectScrolledClipView(clip)
+                    }
+                    self.gap = self.below(clip)
+                }
+            },
+            center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self, weak clip] _ in
+                MainActor.assumeIsolated {
+                    // A changed height is handled above, with the distance from before it.
+                    guard let self, let clip, abs(clip.frame.height - self.area) <= 0.5 else { return }
+                    self.gap = self.below(clip)
+                }
+            },
+        ]
+    }
+    private func below(_ clip: NSClipView) -> CGFloat {
+        guard let document = clip.documentView else { return 0 }
+        return document.frame.height - clip.bounds.maxY
+    }
     func detach() {
+        watchers.forEach(NotificationCenter.default.removeObserver)
+        watchers = []
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         webGesture = false

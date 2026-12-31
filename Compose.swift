@@ -84,7 +84,7 @@ struct Submission: Encodable {
                 }
             })
         guard let data else {
-            throw Issue(detail: (problem ?? "연결 오류") + " · 재전송 전 작업 목록을 확인하세요.")
+            throw Issue(detail: tr(problem ?? "연결 오류") + tr(" · 재전송 전 작업 목록을 확인하세요."))
         }
         return try JSONDecoder().decode(Receipt.self, from: data)
     }
@@ -94,7 +94,7 @@ struct Submission: Encodable {
         return try urls.enumerated().map { index, url in
             let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard info.isRegularFile == true, info.isSymbolicLink != true else {
-                throw Issue(detail: "일반 파일을 선택하세요.  " + url.lastPathComponent)
+                throw Issue(detail: tr("일반 파일을 선택하세요.  ") + url.lastPathComponent)
             }
             guard let size = info.fileSize, size <= remaining else {
                 throw Issue(detail: "첨부 파일의 합계 용량은 최대 512MiB입니다.")
@@ -250,7 +250,7 @@ struct ComposeView: View {
         let picker = NSOpenPanel()
         picker.allowsMultipleSelection = true
         picker.canChooseDirectories = draft.forkID == nil
-        picker.prompt = "첨부"
+        picker.prompt = tr("첨부")
         if picker.runModal() == .OK { attach(picker.urls) }
     }
 
@@ -388,7 +388,7 @@ struct ComposeView: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
                                 .frame(width: 18, height: 23)
-                        }.buttonStyle(.plain).help("첨부 해제").accessibilityLabel(url.lastPathComponent + " 첨부 해제")
+                        }.buttonStyle(.plain).help("첨부 해제").accessibilityLabel(url.lastPathComponent + tr(" 첨부 해제"))
                     }.padding(.leading, 10).padding(.trailing, 6).frame(height: 31)
                         .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
                 }
@@ -434,7 +434,7 @@ struct ComposeView: View {
             }
             if let id = draft.forkID {
                 HStack {
-                    Label("분기 · " + String(id.suffix(6)), systemImage: "arrow.triangle.branch")
+                    Label(tr("분기 · ") + String(id.suffix(6)), systemImage: "arrow.triangle.branch")
                     Button { draft.forkID = nil; draft.options?.fork = false } label: { Image(systemName: "xmark") }
                         .disabled(draft.pending != nil).named("분기 해제")
                 }.font(.caption).foregroundStyle(.secondary).buttonStyle(.plain)
@@ -509,28 +509,31 @@ struct ComposeView: View {
                 } else if model.current?.stopped != true {
                 Button(action: submit) {
                     ZStack {
-                        Circle().fill(Color.primary.opacity(canSend ? 1 : 0.11))
+                        Circle().fill(Color.primary.opacity(0.1))
+                        Circle().fill(Look.button).opacity(canSend ? 1 : 0).scaleEffect(canSend ? 1 : 0.6)
                         if sending {
                             ProgressView().controlSize(.mini).accessibilityLabel("전송 중")
                         } else {
                             Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(
-                                canSend ? Color(nsColor: .windowBackgroundColor) : Color.secondary)
+                                canSend ? Color.white : Color.secondary)
                         }
-                    }.frame(width: 30, height: 30)
-                }.buttonStyle(.plain).disabled(!canSend).keyboardShortcut(.return, modifiers: .command).help(
+                    }.frame(width: 30, height: 30).contentShape(Circle()).animation(.snappy(duration: 0.25), value: canSend)
+                }.buttonStyle(SoftPress()).disabled(!canSend).keyboardShortcut(.return, modifiers: .command).help(
                     "보내기 (⌘↩)"
                 ).accessibilityLabel("보내기")
                 }
             }.font(.system(size: 12, weight: .medium))
                 .padding(.leading, 17).padding(.trailing, 12).frame(height: 48)
         }
-        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18).stroke(
-                targeted ? Color.accentColor : Color.primary.opacity(typing ? 0.21 : 0.14),
-                lineWidth: targeted ? 2 : 1)
-        )
-        .shadow(color: .black.opacity(0.045), radius: 6, y: 2)
+        .background(Look.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            let edge = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            edge.strokeBorder(Look.line)
+            edge.strokeBorder(Look.light, lineWidth: targeted ? 2 : 1.25).opacity(targeted ? 1 : typing ? 0.75 : 0)
+        }
+        .shadow(color: Look.accent.opacity(typing || targeted ? 0.2 : 0), radius: 16, y: 3)
+        .shadow(color: .black.opacity(0.07), radius: 9, y: 3)
+        .animation(.easeOut(duration: 0.25), value: typing).animation(.easeOut(duration: 0.2), value: targeted)
         .dropDestination(for: URL.self) { urls, _ in
             attach(urls)
             return !urls.isEmpty
@@ -614,13 +617,13 @@ struct ComposeView: View {
                 Text("현재 작업이 끝난 후 이 버전으로 이어갈 수 있습니다.").font(.caption).foregroundStyle(.secondary)
             }
             if !draft.invalid.isEmpty { Text("변경되거나 사라진 파일을 눌러 다시 선택하세요.").font(.caption).foregroundStyle(.orange) }
-            if !draft.problem.isEmpty { Text(draft.problem).font(.caption).foregroundStyle(.orange) }
+            if !draft.problem.isEmpty { Text(tr(draft.problem)).font(.caption).foregroundStyle(.orange) }
             if !message.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     if let repository {
-                        Link("비공개 저장소 열기 · " + repository.lastPathComponent, destination: repository)
+                        Link(tr("비공개 저장소 열기 · ") + repository.lastPathComponent, destination: repository)
                     } else {
-                        Label(message, systemImage: "exclamationmark.circle")
+                        Label(tr(message), systemImage: "exclamationmark.circle")
                             .font(.callout).foregroundStyle(.orange)
                     }
 

@@ -109,7 +109,7 @@ fn mode(base: &Path, s: &Value) -> Result<String, ()> {
     if !modes.as_object().unwrap().values().all(valid) {
         return Err(());
     }
-    let db = read("projects.json", 8 * 1024 * 1024)?.unwrap_or(Value::Null);
+    let db = read("projects.json", 16 * 1024 * 1024)?.unwrap_or(Value::Null);
     let folder = s["info"]["run_id"]
         .as_str()
         .and_then(|run| db["runs"][run].as_str())
@@ -399,6 +399,12 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
         Ok("auto") if !explicit && scope != Scope::Direct && super::course::single(s) => {
             let decision = json!({"run":run,"route":"single","kind":kind});
             s["info"]["dispatch"] = decision;
+            return save(base, s);
+        }
+        // The user wants the AIs to work with each other. The author hands out those parts, so an
+        // analysis by one of them beforehand would do its part twice and tell its answer early.
+        Ok("auto") if !explicit && scope != Scope::Direct && super::course::ignored(s) => {
+            s["info"]["dispatch"] = json!({"run":run,"route":"exchange","kind":kind});
             return save(base, s);
         }
         Ok("auto") if !explicit && matches!(scope, Scope::Direct | Scope::Review) => {

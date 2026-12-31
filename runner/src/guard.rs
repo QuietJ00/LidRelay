@@ -37,6 +37,11 @@ use self::policy::failure_key;
 #[cfg(test)]
 use self::policy::verification_state;
 
+/// A short reason for the job record. Lines with private text are left out.
+pub(crate) fn cause(text: &str) -> String {
+    clean_note(&sanitized_failure(text), 300)
+}
+
 fn truth(value: &Value) -> bool {
     !matches!(value, Value::Null | Value::Bool(false))
 }

@@ -65,10 +65,17 @@ pub fn add(receipt: &mut Value, spent: &Value) {
                 .saturating_add(old));
         }
     }
+    if receipt["cause"].is_null() && spent["cause"].is_string() {
+        receipt["cause"] = spent["cause"].clone();
+    }
 }
 
-pub fn record(row: &mut Value, receipt: Value) {
-    if receipt.is_null() {
+pub fn record(row: &mut Value, mut receipt: Value) {
+    // The reason of a failed attempt belongs to the stage and is not usage.
+    if let Some(cause) = receipt.as_object_mut().and_then(|r| r.remove("cause")) {
+        row["cause"] = cause;
+    }
+    if receipt.as_object().is_none_or(|r| r.is_empty()) {
         return;
     }
     if !row["usage"].is_array() {
@@ -162,4 +169,23 @@ fn only_last_cumulative_report_counts() {
     );
     assert_eq!(z["output"], 198);
     assert_eq!(z["reported"], "neon-low");
+}
+
+#[test]
+fn the_reason_of_a_failure_is_not_usage() {
+    let mut row = json!({});
+    record(&mut row, json!({"cause":"failed to load"}));
+    assert_eq!(row, json!({"cause":"failed to load"}));
+    record(&mut row, json!({"cause":"later","input":3,"output":1}));
+    assert_eq!(row["usage"], json!([{"input":3,"output":1}]));
+    let mut receipt = json!({"input":1});
+    add(&mut receipt, &json!({"input":2,"cause":"first"}));
+    assert_eq!(receipt, json!({"input":3,"cause":"first"}));
+    let home = ["", "Users", "someone", "a.txt"].join("/");
+    let private = format!("error in {home}\nerror: token=abc\nfailed to load list");
+    assert_eq!(crate::guard::cause(&private), "failed to load list");
+    assert_eq!(
+        crate::guard::cause("error: endless reply"),
+        "error: endless reply"
+    );
 }

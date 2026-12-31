@@ -144,7 +144,7 @@ extension PreviewTab {
     var slides: Bool { ["ppt", "pptx", "key"].contains(local?.pathExtension.lowercased() ?? "") }
     var reference: String { local?.lastPathComponent ?? browser?.url?.host ?? title }
     var note: String {
-        let point = slides ? "슬라이드 " + slide : anchor
+        let point = slides ? tr("슬라이드 ") + slide : anchor
         let context = point.isEmpty ? reference : reference + " · " + point
         return "[" + context + "]\n" + comment.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -165,7 +165,7 @@ struct FeedbackBar: View {
                             .onChange(of: tab.slide) { _, v in tab.slide = String(v.filter { $0.isNumber }.prefix(4))
                             }
                     } else {
-                        Text(tab.anchor.isEmpty ? tab.reference : tab.anchor).lineLimit(2).truncationMode(.tail).help(
+                        Text(tab.anchor.isEmpty ? tab.reference : tr(tab.anchor)).lineLimit(2).truncationMode(.tail).help(
                             tab.anchor)
                     }
                     Spacer()

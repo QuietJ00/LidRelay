@@ -594,6 +594,133 @@ fn a_single_run_gets_one_look_at_the_layout_and_one_correction() {
 }
 
 #[test]
+fn an_exchange_of_every_ai_ends_without_claiming_a_review() {
+    let f = Fixture::new();
+    let all = json!(["CLAUDE", "CODEX", "ANTIGRAVITY"]);
+    let talked = |by: &str| {
+        let mut s = state();
+        s["steps"] = json!([{"tool":"delegate","result":{"output":"parts"}}]);
+        s["task"] = json!("세 AI가 서로 대화해서 답을 맞춰줘");
+        s["delegated"] = all.clone();
+        let (run, request) = (
+            s["info"]["run_id"].clone(),
+            crate::routing::scope::fingerprint(&s),
+        );
+        s["exchanged"] = json!({"run":run,"request":request,"by":all});
+        s["info"]["course"] =
+            json!({"run":run,"request":request,"mode":"review","by":by,"asked":false});
+        s
+    };
+    let audit = |s: &mut Value, files: &Files| {
+        review::audit(&f.0, s, "42", files, &inspect::Inspection::default())
+    };
+    let none = Files::new();
+    let mut s = talked("ai");
+    assert_eq!(audit(&mut s, &none), review::Verdict::Solo);
+    assert_eq!(s["info"]["review_mode"], "peers");
+    assert!(s["info"]["independent_review"].is_null());
+
+    // Everything else still says that the review is missing, and names the reason.
+    let mut cases = vec![talked("user"), talked("rule")];
+    cases.extend((0..10).map(|_| talked("ai")));
+    cases[2]["exchanged"]["by"] = json!(["CLAUDE", "CODEX"]);
+    cases[3]["exchanged"]["run"] = json!("dev-20000101-000000-000000");
+    cases[4]["exchanged"]["request"] = json!("before the user added something");
+    // The user asked in words that only the author understood, or the author did not say.
+    cases[5]["info"]["course"]["asked"] = json!(true);
+    cases[6]["info"]["course"]["asked"] = Value::Null;
+    // What happened after the exchange, although the author had already chosen a review.
+    let mut later = |i: usize, step: Value| {
+        cases[i]["steps"].as_array_mut().unwrap().push(step);
+    };
+    later(7, json!({"tool":"mcp","result":{"output":"sent"}}));
+    later(
+        8,
+        json!({"tool":"github","request":{"method":"POST"},"result":{"exit":0}}),
+    );
+    for _ in 0..3 {
+        later(9, json!({"tool":"shell","result":{"exit":1}}));
+    }
+    cases[10]["repair"] = json!(true);
+    crate::routing::course::hear(
+        &mut cases[11],
+        &json!({"tool":"finish","needs_review":true}),
+    );
+    for mut s in cases {
+        assert_eq!(audit(&mut s, &none), review::Verdict::Unavailable);
+        assert_eq!(s["info"]["review_stop"], "unavailable");
+        assert_eq!(s["info"]["independent_review"], false);
+    }
+    let files = Files::from([("a.txt".into(), b"42".to_vec())]);
+    assert_eq!(
+        audit(&mut talked("ai"), &files),
+        review::Verdict::Unavailable
+    );
+}
+
+#[test]
+fn word_tables_are_measured_in_the_file() {
+    let docx = |table: &str| {
+        let body = format!(
+            r#"<w:document xmlns:w="w"><w:body>{table}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1304" w:right="1304"/></w:sectPr></w:body></w:document>"#
+        );
+        zip_fixture(&[
+            ("[Content_Types].xml", b"<Types/>"),
+            ("_rels/.rels", b"<Relationships/>"),
+            ("word/document.xml", body.as_bytes()),
+        ])
+    };
+    let table = |width: &str| {
+        format!(
+            r#"<w:tbl><w:tblPr>{width}</w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="6000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+        )
+    };
+    let note = |table: &str| archive::validate(&docx(table), "docx", false).unwrap();
+    for (width, percent) in [
+        (r#"<w:tblW w:w="9298" w:type="dxa"/>"#, 100),
+        (r#"<w:tblW w:w="2500" w:type="pct"/>"#, 50),
+        (r#"<w:tblW w:w="0" w:type="auto"/>"#, 86),
+        ("", 86),
+    ] {
+        let found = note(&table(width));
+        let line = format!(
+            "{}: table 1 is {percent}% of the text area, columns 25/75%",
+            archive::TABLES
+        );
+        assert!(found.contains(&line), "{found}");
+    }
+    assert!(!note("<w:p/>").contains(archive::TABLES));
+
+    let full = r#"<w:tblW w:w="5000" w:type="pct"/>"#;
+    let whole = "table 1 is 100% of the text area";
+    // The width from before a tracked change does not count.
+    let old =
+        r#"<w:tblPrChange><w:tblPr><w:tblW w:w="1000" w:type="dxa"/></w:tblPr></w:tblPrChange>"#;
+    assert!(note(&table(&format!("{full}{old}"))).contains(whole));
+    assert!(note(&table(r#"<w:tblW w:w="50%" w:type="pct"/>"#)).contains("table 1 is 50%"));
+    // A table in a cell neither replaces the outer one nor is compared with the page.
+    let nested = table(full).replace(
+        "<w:p>",
+        &format!("{}<w:p>", table(r#"<w:tblW w:w="900" w:type="dxa"/>"#)),
+    );
+    let found = note(&format!(
+        "{nested}{}",
+        table(r#"<w:tblW w:w="2500" w:type="pct"/>"#)
+    ));
+    assert!(
+        found.contains(whole) && found.contains("table 2 is 50%") && !found.contains("table 3"),
+        "{found}"
+    );
+    // Sections with another width leave open which one applies.
+    let wide = r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="16838" w:h="11906"/><w:pgMar w:left="1304" w:right="1304"/></w:sectPr></w:pPr></w:p>"#;
+    assert!(!note(&format!("{wide}{}", table(full))).contains(archive::TABLES));
+    // Absurd numbers must not overflow.
+    let huge = table(r#"<w:tblW w:w="9223372036854775807" w:type="dxa"/>"#)
+        .replace("6000", "9223372036854775807");
+    assert!(note(&huge).contains(archive::TABLES));
+}
+
+#[test]
 fn recovers_an_already_committed_result_from_its_checkpoint_intent() {
     let f = Fixture::new();
     let mut finished = state();

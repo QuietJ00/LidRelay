@@ -43,7 +43,8 @@ pub(super) fn open_regular(path: &Path) -> io::Result<File> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.nlink() != 1 {
+    // Zero links: another job replaced the file after it was opened.
+    if !meta.is_file() || meta.nlink() > 1 {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(file)

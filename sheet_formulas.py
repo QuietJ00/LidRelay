@@ -17,7 +17,8 @@ TOKEN = re.compile(r"""\s*(?:
 )""", re.X | re.I)
 REFERENCE = re.compile(r"(?<![A-Za-z0-9_])\$?[A-Za-z]{1,2}\$?[1-9]\d{0,3}(?![A-Za-z0-9_(])")
 FUNCTIONS = {"SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "MEDIAN", "ROUND", "ABS", "INT", "SQRT",
-             "IF", "IFERROR", "AND", "OR", "NOT", "SUMIF", "COUNTIF", "AVERAGEIF"}
+             "IF", "IFERROR", "AND", "OR", "NOT", "SUMIF", "COUNTIF", "AVERAGEIF",
+             "SUMIFS", "COUNTIFS", "AVERAGEIFS"}
 
 
 class CellError(Exception):
@@ -286,7 +287,22 @@ class Book:
                 return self.scalar(args[0], sheet)
             except CellError:
                 return self.scalar(args[1], sheet)
-        if name in ("SUMIF", "AVERAGEIF", "COUNTIF"):
+        if name in ("SUMIFS", "AVERAGEIFS", "COUNTIFS"):
+            tests = args if name == "COUNTIFS" else args[1:]
+            if len(tests) < 2 or len(tests) % 2:
+                raise ValueError(f"{name} 인수 개수")
+            picked = self.values(args[0], sheet)
+            kept = [True] * len(picked)
+            for area, condition in zip(tests[::2], tests[1::2]):
+                tested, wanted = self.values(area, sheet), self.scalar(condition, sheet)
+                if len(tested) != len(picked):
+                    raise ValueError(f"{name} 범위 크기가 다릅니다")
+                kept = [k and matches(t, wanted) for k, t in zip(kept, tested)]
+            if name == "COUNTIFS":
+                return sum(kept)
+            name = name[:-3]
+            values = [v for k, v in zip(kept, picked) if k and numeric(v)]
+        elif name in ("SUMIF", "AVERAGEIF", "COUNTIF"):
             tested = self.values(args[0], sheet)
             wanted = self.scalar(args[1], sheet)
             picked = self.values(args[2], sheet) if len(args) == 3 else tested
@@ -451,3 +467,44 @@ def store(path, order, values):
         os.unlink(staged)
         raise ValueError("Formula results could not be stored")
     os.replace(staged, path)
+
+
+def fill(path):
+    """Store the results in a finished workbook that has none, as a library that only writes formulas leaves it.
+
+    Programs that show a file without calculating would present empty cells. Returns the
+    number of results. Anything outside the supported formulas raises and changes nothing.
+    """
+    import mimetypes
+    mimetypes.knownfiles = []  # openpyxl reads these system files, which the sandbox denies.
+    from openpyxl import load_workbook
+    book, stored = load_workbook(path), load_workbook(path, data_only=True)
+    if book.chartsheets:
+        raise ValueError("chart sheet")
+    sheets, formulas, size = {}, {}, 0
+    for sheet in book.worksheets:
+        size += sheet.max_row * sheet.max_column
+        if size > 300_000:
+            raise ValueError("too large")
+        rows = sheets[sheet.title] = []
+        for cells in sheet.iter_rows():
+            rows.append([cell.value for cell in cells])
+            for cell in cells:
+                if cell.data_type == "f" and isinstance(cell.value, str):
+                    if stored[sheet.title][cell.coordinate].value is not None:
+                        raise ValueError("already calculated")
+                    formulas[sheet.title, cell.row, cell.column] = cell.value
+                elif cell.data_type == "e" or not isinstance(cell.value, (str, int, float, type(None))):
+                    raise ValueError("unsupported value")
+    results = calculate(sheets, formulas)
+    if results:
+        store(path, book.sheetnames, results)
+    return len(results)
+
+
+if __name__ == "__main__":
+    import sys
+    try:
+        print(fill(sys.argv[1]))
+    except Exception as error:
+        sys.exit(str(error)[:300])

@@ -32,7 +32,7 @@ if name=='agy' and sys.argv[1:3]==['mcp','add']:
     data['mcpServers'][sys.argv[3]]={'command':sys.argv[4],'args':sys.argv[5:]}
     settings.write_text(json.dumps(data))
     sys.exit(0)
-if (root/'scenario').read_text()=='exchange':
+if (root/'scenario').read_text() in ('exchange','exchange-review'):
     import os,subprocess
     def tools(server):
         p=subprocess.Popen([server['command'],*server['args']],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=os.environ)
@@ -88,7 +88,7 @@ if (root/'scenario').read_text()=='exchange':
         reply=talk(json.loads(settings.read_text())['mcpServers']['lidrelay_peers'],text)
     else:
         assert 'LIDRELAY_PEER' not in os.environ
-        judged=dict(handling=dict(hardest='합계 누락',self_check='서로 대조',impact='low',open=[],mode='single',reason='값 하나'))
+        judged=dict(handling=dict(hardest='합계 누락',self_check='서로 대조',impact='low',open=[],mode='review' if (root/'scenario').read_text()=='exchange-review' else 'single',asked=False,reason='값 하나'))
         if '42' in text:
             assert text.count('합계 42')>=6,'every part heard both others'
             assert 'messages sent by each AI: CLAUDE 1, CODEX 1, ANTIGRAVITY 1.' in text and 'Do not claim that the AIs' not in text
@@ -122,9 +122,37 @@ if name=='codex':
         sys.exit(0)
     if start['method']!='thread/start':sys.exit(2)
     assert start['params']['model']=='gpt-test'
+    with (root/'starts').open('a') as out:print('start',file=out)
+    listed=next((a.split('=',1)[1] for a in sys.argv if a.startswith('model_catalog_json=')),None)
+    if (root/'scenario').read_text() in ('solo-gpt','solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text') and not (root/'refused').exists():
+        offered=json.loads(Path(json.loads(listed)).read_text())['models']
+        assert offered==[{'slug':'gpt-test','tool_mode':'direct','shell_type':'disabled','experimental_supported_tools':[],'supports_search_tool':False}],offered
+        if (root/'scenario').read_text()=='solo-code':
+            # Another version of Codex may refuse the changed list. The call then goes on without it.
+            (root/'refused').touch()
+            sys.exit(1)
+    else: assert listed is None
+    # A question of the model would never be answered.
+    assert 'tools.experimental_request_user_input.enabled=false' in sys.argv,sys.argv
+    # Without open features the model must not look for tools of its own.
+    talks=any('lidrelay_peers' in a for a in sys.argv)
+    assert ('Never call them' in (start['params'].get('baseInstructions') or ''))==(not talks)==('skills.include_instructions=false' in sys.argv)
     emit({'id':2,'result':{'thread':{'id':'t'},'approvalPolicy':'never','sandbox':{'type':'readOnly','networkAccess':False}}})
-    assert read()['params']['effort']=='high'
+    turn=read()['params']
+    assert turn['effort']=='high'
+    asked=''.join(x.get('text','') for x in turn['input'])
     emit({'id':3,'result':{'turn':{'id':'u'}}})
+    if listed:
+        # Codex reads the list again for every request, long after the thread has opened.
+        time.sleep(.2)
+        assert Path(json.loads(listed)).is_file(),'the model list was removed too early'
+        if (root/'scenario').read_text()=='solo-login':
+            emit({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'u','status':'failed','error':{'message':'401 Unauthorized: not logged in','codexErrorInfo':'other'}}}})
+            sys.exit(0)
+        if (root/'scenario').read_text()=='solo-late':
+            (root/'refused').touch()
+            emit({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'u','status':'failed','error':{'message':'failed to load workspace requirements: No such file or directory (os error 2)','codexErrorInfo':'other'}}}})
+            sys.exit(0)
 elif name=='claude' and '-p' not in sys.argv: sys.exit(2)
 elif name=='agy' and sys.argv[sys.argv.index('--input-format')+1]!='stream-json': sys.exit(2)
 mode=(root/'scenario').read_text()
@@ -134,9 +162,9 @@ with log.open('a') as out:print(name,file=out)
 if mode.startswith('solo') and name!='codex':
     assert sys.argv[sys.argv.index('--model')+1]==('gemini-test-high' if name=='agy' else 'sonnet')
     assert sys.argv[sys.argv.index('--effort')+1]=='high'
-if mode in ('solo-file','shell-single','shell-asked','shell-refused'): mode='shell'
+if mode in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck'): mode='shell'
 if mode=='slides-single': mode='slides'
-late=int((root/'scenario').read_text()=='shell-refused')
+late={'shell-refused':1,'shell-claimed':2,'shell-stuck':99}.get((root/'scenario').read_text(),0)
 if mode in ('repeat','repair','format','inline'):
     prompt=' '.join(sys.argv)
     if name=='claude':
@@ -204,6 +232,9 @@ elif mode=='parallel':
     text=json.loads(sys.stdin.readline())['message']['content']
     assert '구역 1 합계는 10' in text and '구역 2 합계는 20' in text and 'not_done' in text and '"split":{"mode"' not in text
     action={'tool':'finish','summary':'구역 1은 10, 구역 2는 20입니다. 구역 3은 확인하지 못했습니다.','files':[]}
+elif mode=='solo-book':
+    action={'tool':'finish','summary':'합계는 42입니다.','files':['sales.xlsx']} if prior else {
+        'tool':'shell','command':(root/'deck-command').read_text(),'summary':'엑셀 작성'}
 elif mode=='slides' and not prior:
     action={'tool':'shell','command':(root/'deck-command').read_text(),'summary':'슬라이드 작성'}
 elif mode=='slides' and len(prior)==1:
@@ -217,6 +248,11 @@ elif mode=='slides':
 elif (root/'scenario').read_text()=='shell-refused' and not prior:
     # Without native tools a real AI answered that it cannot create files.
     action={'tool':'blocked','summary':'이 실행 환경에서 파일을 저장할 수 있는 도구가 제공되지 않습니다.'}
+elif late>1 and len(prior)<late:
+    # A real AI claimed a saved file four times without running anything.
+    text=sys.stdin.readline()
+    assert not prior or ('Do not return finish now' in text and 'Return the command that does the work' in text)
+    action={'tool':'finish','summary':'totals.csv 파일을 저장했습니다.','files':['totals.csv']}
 elif mode=='shell' and len(prior)==late:
     action={'tool':'shell','command':'printf "id,total\\n1,42\\n" > totals.csv','summary':'합계 계산'}
 elif mode=='shell' and len(prior)==late+1:
@@ -233,7 +269,16 @@ if mode=='unwrapped':
     msg='간단한 답변입니다.\n```python\ndef hours(m):\n    return m/60\n```'
 if mode=='controls':
     msg='{"tool":"answer","summary":"간단한 답변입니다.\nsecond line",}'
-if name=='codex':
+if mode in ('solo-sheet','solo-right','solo-text'):
+    # The start of the turn holds the prompt. The replies are those of a real model.
+    n=len(prior)
+    if n==2 and mode=='solo-sheet': assert 'not one complete JSON object' in asked,asked[-600:]
+    if n==(3 if mode=='solo-sheet' else 2): assert '"current_reply":"취소한 A2와 중복된 A3를 뺐습니다."' in asked.replace('": "','":"'),asked[-900:]
+    if n==3 and mode=='solo-sheet': assert '"value":"3900"' in asked.replace(' ','') and 'Work out the expected results' in asked,asked[-900:]
+    for event in json.loads((root/'events').read_text()):
+        if event.get('method')=='item/completed':event['params']['item']['text']=json.loads((root/'replies').read_text())[n]
+        if event.get('method')!='item/agentMessage/delta':emit(event)
+elif name=='codex':
     for event in json.loads((root/'events').read_text()):emit(event)
 elif name=='agy':
     print(json.dumps({'event':'result','result':{'status':'SUCCESS','response':msg}}))
@@ -258,6 +303,31 @@ def deck_command():
     text=base64.b64encode(packed.getvalue()).decode()
     return f'printf %s {text} | base64 -D | tar xJf - && zip -qr deck.pptx "[Content_Types].xml" _rels docProps ppt && ls -l deck.pptx'
 
+def book_command():
+    """A job command that writes a real workbook. Its formulas have no stored results, as openpyxl leaves them."""
+    from openpyxl import Workbook
+    book,saved=Workbook(),io.BytesIO()
+    for row in (['항목','값'],['가',20],['나',22],['합계','=SUM(B2:B3)']): book.active.append(row)
+    book.save(saved)
+    return f'printf %s {base64.b64encode(saved.getvalue()).decode()} | base64 -D > sales.xlsx && ls -l sales.xlsx'
+
+def sheet_replies(right=False,text=False):
+    '''A missing brace below a format name, then a blank row and sums that count excluded rows, then the correction.'''
+    orders=[['구분','주문 ID','지역','금액(천원)','상태'],['주문','A1','북부',1200,'정상'],['주문','A2','남부',2100,'취소'],['주문','A3','북부',1350,'정상'],
+            ['주문','A4','서부',880,'정상'],['주문','A3','북부',1350,'제외: 중복'],['주문','A5','남부',1750,'정상'],[]]
+    def answer(formula,nested=False):
+        sheets=[{'name':'주문 및 집계','rows':orders+[['매출',x,formula.format(row=9+n)] for n,x in enumerate(('북부','남부','서부'))]}]
+        doc={'title':'지역별 매출 집계','theme':'marine',**({'xlsx':{'sheets':sheets}} if nested else {'sheets':sheets})}
+        return json.dumps({'summary':'취소한 A2와 중복된 A3를 뺐습니다.','decisions':[],'remaining':[],'checks':[],'files':{'document.json':doc}},ensure_ascii=False)
+    wrong,good='=SUMIF(C2:C7,B{row},D2:D7)','=SUMIFS(D2:D7,C2:C7,B{row},E2:E7,"정상")'
+    start=json.dumps({'tool':'handoff','target':'document','formats':['xlsx'],'summary':'엑셀 작성'},ensure_ascii=False)
+    # A needless apostrophe turns every formula into text.
+    if text: return [start,answer("'"+good),answer(good)]
+    # The check of the values finds nothing to change.
+    if right: return [start,answer(good),json.dumps({'summary':'취소한 A2와 중복된 A3를 뺐습니다.','decisions':[],'remaining':[],'checks':[],'files':{}},ensure_ascii=False)]
+    return [start,
+            answer(wrong,True)[:-1],answer(wrong,True),answer(good)]
+
 def test(home,edition,scenario):
     base=home/'.local/share'/edition
     base.mkdir(parents=True)
@@ -271,7 +341,7 @@ def test(home,edition,scenario):
     python=base/'doc-runtime/bin/python'
     python.parent.mkdir(parents=True)
     shutil.copyfile(Path(sys.prefix)/"pyvenv.cfg", python.parent.parent/"pyvenv.cfg")
-    if scenario in ('slides','slides-single'):
+    if scenario in ('slides','slides-single','solo-sheet','solo-right','solo-text','solo-book'):
         # The preview runs in a sandbox that cannot follow links into another environment.
         for name in ('python','python3'):
             python.with_name(name).symlink_to(os.path.realpath(sys.executable))
@@ -283,6 +353,8 @@ def test(home,edition,scenario):
     (home/'scenario').write_text(scenario)
     if scenario in ('slides','slides-single'):
         (home/'deck-command').write_text(deck_command())
+    if scenario=='solo-book':
+        (home/'deck-command').write_text(book_command())
     for name in ['agy','codex','claude']:
         fake=bin_dir/name
         fake.write_text('#!'+sys.executable+'\n'+FAKE)
@@ -292,10 +364,13 @@ def test(home,edition,scenario):
     models=json.loads(Path('models.example.json').read_text())
     models['deep']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
     models['economy']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
-    if scenario in ('slides','slides-single','delegate','parallel','exchange'):
+    if scenario in ('slides','slides-single','delegate','parallel','exchange','exchange-review'):
         # The fake Antigravity cannot open the preview, so Claude reviews.
         models['economy']['providers']=['ANTIGRAVITY','ANTIGRAVITY','CLAUDE','ANTIGRAVITY']
-    if scenario=='exchange':
+    if scenario in ('solo-gpt','solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text'):
+        (home/'.codex').mkdir()
+        (home/'.codex/models_cache.json').write_text('{"models":[{"slug":"gpt-test","tool_mode":"code_mode_only","apply_patch_tool_type":"freeform"}]}')
+    if scenario in ('exchange','exchange-review'):
         (home/'.codex').mkdir()
         (home/'.codex/config.toml').write_text('[mcp_servers.own]\ncommand = "/bin/echo"\n')
         mine=home/'.gemini/config/mcp_config.json'
@@ -309,9 +384,9 @@ def test(home,edition,scenario):
         return json.loads(reply.stdout)
     def menu(route,**fields):
         return send([cli,'menu',route],json.dumps(fields).encode())
-    solo={'solo-code':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
-          'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
+    solo={'solo-code':('CODEX','gpt-test','codex'),'solo-late':('CODEX','gpt-test','codex'),'solo-login':('CODEX','gpt-test','codex'),'solo-sheet':('CODEX','gpt-test','codex'),'solo-right':('CODEX','gpt-test','codex'),'solo-text':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
+          'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-book':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
+    task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck') else 'slides' if scenario=='slides-single' else 'exchange' if scenario=='exchange-review' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘',
         'slides':'합계를 PPT 1장으로 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
@@ -332,13 +407,18 @@ def test(home,edition,scenario):
         req.update(format='solo',options=dict(solo=choice),profile='deep')
         events=json.loads(Path('runner/tests/streams.json').read_text())
         stream=next(x['events'] for x in events if x['provider']=='CODEX')
-        if scenario=='solo-code':
+        if scenario in ('solo-code','solo-late'):
             req['text']='Use two independent approaches to cross-check one Python function. One fenced python code block.'
             raw='간단한 답변입니다.\n```python\ndef twice(x):\n    return 2*x\n```'
             for event in stream:
                 if event.get('method')=='item/completed':
                     event['params']['item']['text']=raw
             stream=[e for e in stream if e.get('method')!='item/agentMessage/delta']
+        if scenario in ('solo-sheet','solo-right','solo-text'):
+            req['text']='주문: A1 북부 1200 정상, A2 남부 2100 취소, A3 북부 1350 정상, A4 서부 880 정상, A3 북부 1350 정상(중복 입력), A5 남부 1750 정상. 취소와 중복을 뺀 지역별 매출을 수식이 살아 있는 엑셀 sales.xlsx로 만들어줘.'
+            (home/'replies').write_text(json.dumps(sheet_replies(scenario=='solo-right',scenario=='solo-text')))
+        if scenario=='solo-book':
+            req['text']='합계를 수식이 살아 있는 엑셀 sales.xlsx 파일로 저장해줘'
         (home/'events').write_text(json.dumps(stream))
         catalog=menu('models',solo=True)
         if scenario=='solo-gemini':
@@ -379,6 +459,39 @@ def test(home,edition,scenario):
         assert len((home/'requests').read_text().splitlines())==1
         if scenario=='unwrapped': assert 'return m/60' in info['agent_summary']
         if scenario=='controls': assert 'second line' in info['agent_summary']
+    if scenario=='solo-login':
+        # Another start cannot help without a login.
+        assert info['status']=='failed' and info['error']=='로그인이 필요합니다.',diagnostic()
+        assert (home/'starts').read_text().split()==['start'],diagnostic()
+        print('PASS',edition,scenario,flush=True)
+        return
+    if scenario=='solo-book':
+        from openpyxl import load_workbook
+        files=list(result_root.rglob('sales.xlsx'))
+        assert len(files)==1,(files,diagnostic())
+        stored,live=(load_workbook(files[0],data_only=v).active['B4'].value for v in (True,False))
+        assert (stored,live)==(42,'=SUM(B2:B3)'),(stored,live)
+        print('PASS',edition,scenario,flush=True)
+        return
+    if scenario in ('solo-sheet','solo-right','solo-text'):
+        assert info['final_answer']=='취소한 A2와 중복된 A3를 뺐습니다.',info['final_answer']
+        from openpyxl import load_workbook
+        assert info['status']=='review_required' and not info.get('independent_review'),diagnostic()
+        assert (home/'requests').read_text().split()==['codex']*(4 if scenario=='solo-sheet' else 3),(diagnostic(),info['stages'])
+        files=list(result_root.rglob('*.xlsx'))
+        assert len(files)==1,files
+        assert [f['name'] for f in menu('projects',action='timeline',thread=ident)['turns'][-1]['files']]==['sales.xlsx']
+        sheet=load_workbook(files[0],data_only=True).active
+        assert [sheet[f'C{n}'].value for n in (9,10,11)]==[2550,1750,880],[v for v in sheet.values]
+        assert load_workbook(files[0]).active['C9'].value.startswith('=SUMIFS('),files
+        print('PASS',edition,scenario,flush=True)
+        return
+    if scenario=='shell-stuck':
+        assert info['status']=='tests_failed' and '반복' in info['agent_summary'],diagnostic()
+        assert len((home/'requests').read_text().splitlines())==3,diagnostic()
+        assert not list(result_root.rglob('totals.csv')),diagnostic()
+        print('PASS',edition,scenario,flush=True)
+        return
     if solo:
         assert info['status']=='agent_done' and info['review_mode']=='solo',diagnostic()
         assert '독립 검토를 완료하지' not in info['agent_summary']
@@ -425,6 +538,11 @@ def test(home,edition,scenario):
         assert sorted((m['from'],m['to'],m['text']) for m in turn['talk'])==[
             ('ANTIGRAVITY',['CLAUDE','CODEX'],'ANTIGRAVITY 합계 42'),('CLAUDE',['CODEX','ANTIGRAVITY'],'CLAUDE 합계 42'),
             ('CODEX',['CLAUDE','ANTIGRAVITY'],'CODEX 합계 42')],turn['talk']
+        # With every AI in the exchange nobody can review. The record says so and claims no review.
+        peers=scenario=='exchange-review'
+        assert info['review_mode']==('peers' if peers else 'single') and info.get('independent_review') is None,info
+        assert '독립 검토' not in info['agent_summary'],info['agent_summary']
+        assert ('독립 검토는 하지 않았습니다' in turn.get('check','')) == peers,turn.get('check')
         servers=json.loads((home/'.gemini/config/mcp_config.json').read_text())['mcpServers']
         assert servers['mine']=={'command':'/bin/echo'} and servers['lidrelay_peers']=={'command':str(cli),'args':['peer']},servers
         assert json.loads((base/'agy-mcp-before.json').read_text())['mcpServers']=={'mine':{'command':'/bin/echo'}}
@@ -432,11 +550,11 @@ def test(home,edition,scenario):
         quiet=subprocess.run([cli,'peer'],input=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n',env=env,capture_output=True,timeout=10)
         assert json.loads(quiet.stdout)['result']=={'tools':[]},quiet
     elif task=='shell':
-        late=int(scenario=='shell-refused')
+        late={'shell-refused':1,'shell-claimed':2}.get(scenario,0)
         assert state['finished'] and len(state['steps'])==1+late,diagnostic()
         assert state['steps'][-1]['result']['exit']==0,diagnostic()
         # Without a judgment from the working AI the result is reviewed.
-        reviewed=scenario in ('shell','shell-asked','shell-refused')
+        reviewed=scenario in ('shell','shell-asked','shell-refused','shell-claimed')
         assert bool(info.get('independent_review'))==reviewed,diagnostic()
         assert info['status']=='agent_done',diagnostic()
         assert len((home/'requests').read_text().splitlines())==(3 if reviewed else 2)+late,diagnostic()
@@ -458,7 +576,12 @@ def test(home,edition,scenario):
             turn=menu('projects',action='timeline',thread=ident)['turns'][-1]
             assert turn.get('rating')==expected
         print('PASS edit, aside and reversible preference',edition,flush=True)
-    if scenario=='solo-code':
+    if scenario in ('solo-code','solo-late'):
+        assert (home/'refused').exists()
+        assert (home/'starts').read_text().split()==['start']*2,diagnostic()
+        if scenario=='solo-late':
+            # The record keeps the reason that the first attempt gave.
+            assert 'failed to load workspace requirements' in info['stages'][0]['cause'],info['stages']
         assert calls==['codex'] and 'return 2*x' in info['agent_summary'],diagnostic()
     elif solo and task=='direct':
         row=dict(action='enqueueSolo',thread=ident,parent=ident,request='a'*32,
@@ -479,9 +602,13 @@ def test(home,edition,scenario):
         requests=(home/'requests').read_text().splitlines()
         assert len(requests)>len(calls) and set(requests)=={tool},requests
         print('PASS queued solo',edition,scenario,flush=True)
+    end=time.monotonic()+5
+    while left:=list(base.rglob('.models.json')):
+        assert time.monotonic()<end,left
+        time.sleep(.05)
     print('PASS',edition,scenario,flush=True)
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in sys.argv[2:] or ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text','solo-book','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck','slides','slides-single','delegate','parallel','exchange','exchange-review','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

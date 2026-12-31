@@ -256,7 +256,7 @@ struct ResultFiles: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(file.name).font(.system(size: 12, weight: .medium)).lineLimit(2).truncationMode(.middle)
                         .fixedSize(horizontal: false, vertical: true).help(file.name)
-                    Text((ext.isEmpty ? "" : ext.uppercased() + "  ·  ") + size + (url == nil ? "" : "  ·  저장 완료"))
+                    Text((ext.isEmpty ? "" : ext.uppercased() + "  ·  ") + size + (url == nil ? "" : tr("  ·  저장 완료")))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -265,7 +265,7 @@ struct ResultFiles: View {
                     preview(index)
                 } label: {
                     identity
-                }.help("오른쪽에서 열기").accessibilityLabel(file.name + " 미리보기")
+                }.help("오른쪽에서 열기").accessibilityLabel(file.name + tr(" 미리보기"))
             } else {
                 identity
             }
@@ -283,7 +283,7 @@ struct ResultFiles: View {
                     .frame(width: 28, height: 30).contentShape(Rectangle())
             }.foregroundStyle(Color.primary).disabled(busy)
                 .help(url == nil ? "다운로드 폴더에 저장" : "새 사본 다운로드")
-                .accessibilityLabel(file.name + " 다운로드")
+                .accessibilityLabel(file.name + tr(" 다운로드"))
         }.buttonStyle(.plain).padding(.horizontal, 10).padding(.vertical, 9)
             .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.primary.opacity(0.10), lineWidth: 0.8))

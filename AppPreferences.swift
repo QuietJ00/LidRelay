@@ -85,6 +85,7 @@ private struct EnvironmentEditor: View {
     @PanelState private var login = SMAppService.mainApp.status == .enabled
     @PanelState private var loginError = false
     @AppStorage("installedIcons") private var installedIcons = true
+    @AppStorage(NetworkPlace.key) private var network = NetworkPlace.stage
 
     private func switchRow(_ title:String, _ value:Binding<Bool>) -> some View {
         HStack {
@@ -193,7 +194,7 @@ private struct EnvironmentEditor: View {
     private func row(_ tool: DevTool, source: String = "") -> some View {
         HStack(spacing:8) {
             Image(systemName:tool.found ? "checkmark.circle.fill" : "shippingbox")
-                .foregroundStyle(tool.found ? Color.green : Color.secondary).frame(width:16)
+                .foregroundStyle(tool.found ? Look.done : Color.secondary).frame(width:16)
             Text(verbatim:tool.name).lineLimit(1).truncationMode(.middle)
                 .frame(width:208,alignment:.leading).help(Text(verbatim:tool.name))
             Text(verbatim:tool.version ?? tool.channel).foregroundStyle(.secondary).monospacedDigit()
@@ -248,7 +249,7 @@ private struct EnvironmentEditor: View {
         let ai = suggestions?.requestedTools ?? []
         let items = ai + (suggestions?.recommendations ?? []).filter { !ai.contains($0) }
         return VStack(alignment:.leading,spacing:6) {
-            if !scopedError.isEmpty { Text(scopedError).foregroundStyle(.orange) }
+            if !scopedError.isEmpty { Text(tr(scopedError)).foregroundStyle(.orange) }
             else if suggestions == nil { ProgressView().controlSize(.small) }
             else if items.isEmpty { Text("추천할 도구가 없습니다.").foregroundStyle(.secondary) }
             ForEach(items,id:\.self) { name in
@@ -375,7 +376,7 @@ private struct EnvironmentEditor: View {
                     }.foregroundStyle(.secondary).frame(minHeight: 22)
                 }
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.orange).lineLimit(3) }
+            if !error.isEmpty { Text(tr(error)).foregroundStyle(.orange).lineLimit(3) }
             if data == nil { Spacer(minLength: 0) }
         }.font(.callout)
     }
@@ -391,6 +392,15 @@ private struct EnvironmentEditor: View {
             Divider()
             switchRow("서비스 로고 표시", $installedIcons)
                 .onChange(of:installedIcons) { _, _ in s.update() }
+            HStack {
+                Text("작업 연결망 위치")
+                Spacer()
+                Picker("작업 연결망 위치", selection: $network) {
+                    Text("대화 위").tag(NetworkPlace.stage)
+                    Text("대화 뒤 배경").tag(NetworkPlace.behind)
+                    Text("표시 안 함").tag(NetworkPlace.hidden)
+                }.labelsHidden().fixedSize()
+            }.frame(height: 24)
             switchRow("메뉴 막대 간략히 표시", $s.compact)
             Divider()
             ModelHistoryView()

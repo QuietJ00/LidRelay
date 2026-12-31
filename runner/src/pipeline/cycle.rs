@@ -303,6 +303,30 @@ pub(super) fn skip_review(s: &mut Value) -> bool {
     true
 }
 
+/// Nobody else reviews the work of a single AI. Its formulas may be valid and still count
+/// the wrong rows, so it compares the calculated values with the request once.
+pub(super) fn check_values(s: &mut Value) -> bool {
+    let turn = s["info"]["run_id"].clone();
+    if s["calculated"].is_null()
+        || s["values_checked"] == turn
+        || !str_at(&s["info"]["verification"]).starts_with("passed:")
+        || s["info"]["cycle"].as_u64() >= s["info"]["max_cycles"].as_u64()
+        || !s["pending"].is_null()
+    {
+        return false;
+    }
+    let mut next = s.clone();
+    next["values_checked"] = turn;
+    // This round reports to the runner. Its note must not replace the reply to the user.
+    next["current_reply"] = s["author_answer"].clone();
+    let answer = json!({"action":"revise","fixes":["Work out the expected results from user_request yourself, without the formulas, and compare them with calculated_values, which the runner computed from your formulas. Correct every formula that counts a wrong, cancelled or duplicate row. A cell with shown_as_text is never calculated: remove its leading apostrophe unless user_request asks to show the formula itself. Return files:{} if all values are right. In summary return the complete reply to the user: current_reply, corrected where the values or the request need it. Never describe this check there."]});
+    if advance(&mut next, &answer).is_err() || !next["info"]["stop_reason"].is_null() {
+        return false;
+    }
+    *s = next;
+    true
+}
+
 fn snapshot(s: &Value) -> Value {
     let mut result = Map::new();
     let mut info = Map::new();

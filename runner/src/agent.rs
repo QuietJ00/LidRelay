@@ -21,6 +21,8 @@ mod tests;
 const MODEL_PLANNER: &str = "도구 선택";
 const MODEL_FINAL: &str = "최종 답변";
 const NOT_TOGETHER: &str = r#"The user asked that several AIs work on this together. The runner starts them when you reply with this JSON, so no native tool is needed. Use delegate with parts first: {"tool":"delegate","exchange":true,"parts":[{"provider":"CLAUDE","features":[],"task":"...","summary":"..."},{"provider":"CODEX","features":[],"task":"...","summary":"..."}],"summary":"..."}. Add a part with the provider ANTIGRAVITY for Gemini. Leave exchange out if they need not talk."#;
+/// The first sentence alone was repeated up to the step limit by an AI that believed it was done.
+const NOTHING_DONE: &str = r#"먼저 도구로 작업을 수행하고 결과를 검증하세요. Nothing has been carried out in this job yet and no file exists. Do not return finish now. Return the command that does the work, for example {"tool":"shell","command":"...","summary":"..."}. Finish after its result."#;
 const NO_TOOLS: &str = r#"You need no native tool. The runner carries out the JSON that you return and gives you the result. Start now, for example with {"tool":"shell","command":"...","summary":"..."}. Return blocked again only when something else is really missing, such as information from the user."#;
 const TITLE_ONLY: &str = "The user sees only the summary, and it does not contain the result. Put the complete answer there.";
 
@@ -418,8 +420,7 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
             && !list(&s["steps"])
                 .iter()
                 .any(|old| old["tool"] != "read" && old["result"].is_object())
-            && re!(r"(?i)도구|실행\s*환경|\btools?\b|environment")
-                .is_match(text(&action["summary"]))
+            && no_means(text(&action["summary"]))
             && returned(NO_TOOLS) == 0
         {
             // Without native tools an AI can believe that it cannot act at all.
@@ -540,7 +541,11 @@ For standalone HTML the runner tests 3 widths in light and dark after writing. T
                             .flatten()
                     });
                 if !latest.is_some_and(|item| item["result"]["exit"] == 0) {
-                    step["error"] = json!("먼저 도구로 작업을 수행하고 결과를 검증하세요.");
+                    step["error"] = json!(if latest.is_some() {
+                        "먼저 도구로 작업을 수행하고 결과를 검증하세요."
+                    } else {
+                        NOTHING_DONE
+                    });
                 } else if summary.trim().is_empty() {
                     step["error"] = json!("결과 요약이 필요합니다.");
                 } else if let Err(error) = routing::validate_files(s, &action["files"]) {
@@ -898,6 +903,27 @@ fn execute(
     Ok(false)
 }
 
+/// Whether an AI says that it has no means to act, and not that information is missing.
+fn no_means(summary: &str) -> bool {
+    re!(r"(?i)도구|실행\s*환경|인터페이스|샌드박스|(?:생성|작성|저장|실행|만들|쓸)\S*\s*수\s*(?:가\s*)?없|\btools?\b|environment|\binterface\b|sandbox|\b(?:cannot|can't|can\s?not|unable\s+to)\s+(?:\w+\s+)?(?:create|write|save|run|execute|generate|produce)\b")
+        .is_match(summary)
+}
+
+/// The same refused step again and again, with nothing done in between.
+fn stuck(s: &Value, tool: &str, step: &Value) -> bool {
+    const LIMIT: usize = 3;
+    let old = list(&s["steps"]);
+    // A reader may try several places that do not exist.
+    tool != "read"
+        && enabled(&step["error"])
+        && old.len() + 1 >= LIMIT
+        && old
+            .iter()
+            .rev()
+            .take(LIMIT - 1)
+            .all(|old| old["tool"] == step["tool"] && old["error"] == step["error"])
+}
+
 fn record(base: &Path, s: &mut Value, tool: &str, mut step: Value) -> Result<bool, String> {
     if let Some(exit) = step["result"]["exit"].as_i64() {
         if exit == 0 {
@@ -927,10 +953,11 @@ fn record(base: &Path, s: &mut Value, tool: &str, mut step: Value) -> Result<boo
                     && old["result"]["exit"] == step["result"]["exit"]
                     && old["result"]["output"] == step["result"]["output"])
         });
-    let stop = repeated
-        && enabled(&s["changed_strategy"])
-        && (!text(&step["result"]["output"]).is_empty()
-            || previous.is_some_and(|old| old["command"] == step["command"]));
+    let stop = stuck(s, tool, &step)
+        || repeated
+            && enabled(&s["changed_strategy"])
+            && (!text(&step["result"]["output"]).is_empty()
+                || previous.is_some_and(|old| old["command"] == step["command"]));
     if repeated && !enabled(&s["changed_strategy"]) {
         s["changed_strategy"] = json!(true);
         push(

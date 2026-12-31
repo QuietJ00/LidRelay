@@ -105,6 +105,11 @@ def connection(config):
                     raise ValueError("invalid message")
                 reply = json.loads(line)
                 if reply.get("id") == number and "method" not in reply:
+                    if "error" in reply:
+                        # The server names a wrong argument here. Without it the caller cannot correct the call.
+                        error = reply["error"]
+                        text = error.get("message", "") if isinstance(error, dict) else error
+                        raise ToolError(refusal({"content": [{"text": text}]}))
                     return reply["result"]
             raise ValueError("no result")
 

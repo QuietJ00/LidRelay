@@ -77,7 +77,7 @@ private struct UsageLine:View {
             GeometryReader { geo in
                 ZStack(alignment:.leading) {
                     RoundedRectangle(cornerRadius:1.5).fill(Color.primary.opacity(0.1))
-                    RoundedRectangle(cornerRadius:1.5).fill(low ? Color.red : Color.primary.opacity(0.75))
+                    RoundedRectangle(cornerRadius:1.5).fill(low ? AnyShapeStyle(Color.red) : AnyShapeStyle(LinearGradient(colors: [Look.accent.opacity(0.75), Look.accent], startPoint: .leading, endPoint: .trailing)))
                         .frame(width:min(geo.size.width,max(p>0 ? 2:0,geo.size.width*CGFloat(p)/100)))
                 }
             }.frame(height:compact ? 3 : 4)

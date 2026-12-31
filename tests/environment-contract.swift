@@ -60,6 +60,18 @@ func checkEnvironmentContract() throws {
         precondition(talking(said,true) == [.init(a:"CLAUDE",b:"CODEX",out:true,back:true,state:.active),
                                             .init(a:"CLAUDE",b:"ANTIGRAVITY",out:true,back:false,state:.done)])
         precondition(talking(said,false).allSatisfy { $0.state == .done }, "no light after the run")
+        // A replay shows only what had really started by that second.
+        let calls = [RunEvent(title:"세부 작업",detail:"CLAUDE · model",state:"ok",time:"2026-01-01T00:00:00Z",ended:"2026-01-01T00:00:10Z"),
+                     RunEvent(title:"결과 정리",detail:"CODEX · model",state:"failed",time:"2026-01-01T00:00:12Z",ended:"2026-01-01T00:00:20Z")]
+        let note = PeerMessage(from:"CLAUDE",to:["CODEX"],text:"42",time:"2026-01-01T00:00:15Z")
+        let replay = AgentReplay(events:calls + [done],talk:[note])!
+        func working(_ at:Double) -> [String] { replay.graph(at:at).nodes.filter { $0.kind == .ai && $0.state == .active }.map(\.id) }
+        precondition(replay.length == 20 && working(5) == ["CLAUDE"] && working(11).isEmpty && working(13) == ["CODEX"])
+        precondition(replay.graph(at:14).peers.isEmpty && replay.graph(at:16).peers.count == 1)
+        precondition(replay.graph(at:20).nodes.first { $0.id == "CODEX" }?.state == .warning)
+        precondition(AgentReplay(events:[done],talk:[]) == nil, "no replay without recorded times")
+        let open = [RunEvent(title:"세부 작업",detail:"CLAUDE · model",state:"ok",time:"2026-01-01T00:00:00Z"),calls[1]]
+        precondition(AgentReplay(events:open,talk:[])!.spans[0].to == 12, "an older record lasts until the next call")
         let failed = AgentGraph(events:[done],phase:"종료",live:false,finished:true,succeeded:false)
         precondition(failed.nodes.last?.state == .warning && !failed.moving)
         print("PASS desktop selection, malformed responses, stale targets and agent attribution")
@@ -166,6 +178,11 @@ func checkEnvironmentContract() throws {
     precondition(patch.output() == Data("처음\n같음\n완료\n".utf8))
     patch.selected = []
     precondition(patch.output() == patch.before)
+    // Neither file ends with a line break. The line added below must stay a line of its own.
+    var tail = FilePatch("test", Data("처음\n같음\n끝".utf8), Data("시작\n같음\n끝\n추가".utf8))
+    precondition(tail.sections.count == 2)
+    tail.selected = [1]
+    precondition(tail.output() == Data("처음\n같음\n끝\n추가".utf8))
     try checkPartialRestore()
     let active = try JSONDecoder().decode(Conversation.self, from: Data("""
         {"id":"job","thread":"t","folder":"","title":"Test","status":"running","label":"running",

@@ -458,7 +458,15 @@ fn listed(base: &Path, id: &str) -> Reply<(Vec<Published>, usize)> {
         };
         let bytes = file.metadata().map_err(io_error)?.len();
         let name = if doc {
-            format!("{title}{}", &key[8..])
+            // The name was read from the request. The record is still checked like a title.
+            let chosen = TITLE.replace_all(string(&info["requested_names"][&key[9..]]), "");
+            let chosen = chosen.trim();
+            let stem = if chosen.is_empty() || chosen.starts_with('.') || chosen.len() > 200 {
+                &title
+            } else {
+                chosen
+            };
+            format!("{stem}{}", &key[8..])
         } else {
             key.clone()
         };

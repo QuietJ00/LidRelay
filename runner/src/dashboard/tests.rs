@@ -498,6 +498,19 @@ fn search_and_suggestions_respect_thread_visibility_and_project_scope() {
         json!([SECOND, ID])
     );
     assert_eq!(suggestions["suggestions"][1]["category"], "설계");
+    // A damaged record of another conversation hides nothing of these two.
+    let third = "dev-20250103-000000-abcdef";
+    let mut broken = f.job(third, "agent_done", true);
+    broken["folder_id"] = folder.clone();
+    f.put(third, &broken);
+    f.project(json!({"action":"list"}));
+    let record = f.base.join("runs").join(third).join("checkpoint.json");
+    fs::write(&record, "{").unwrap();
+    assert_eq!(
+        f.project(json!({"action":"suggest","folder":folder})),
+        suggestions
+    );
+    f.put(third, &broken);
     f.project(json!({"action":"trash","thread":ID,"head":ID}));
     let search = f.project(json!({"action":"search","query":"concise"}));
     assert_eq!(search["hits"].as_array().unwrap().len(), 1);

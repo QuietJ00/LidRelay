@@ -46,6 +46,14 @@ impl Group {
         }
     }
 }
+/// The changed model list of one Codex process. Codex reads it again for every request, so it
+/// stays until the process has ended.
+struct Listed(PathBuf);
+impl Drop for Listed {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 impl Drop for Group {
     fn drop(&mut self) {
         // Helpers can outlive the CLI itself. Signal the whole private group while
@@ -65,12 +73,46 @@ impl Drop for Group {
     }
 }
 
+fn codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".codex")))
+}
+
+/// Codex's own list of models, changed so that no built-in tool is offered. The list decides
+/// which tools a model gets, and no other setting can remove the code tool. None when the list
+/// is missing, old or does not know the model. The call then keeps the tools of Codex.
+fn toolless(home: &Path, model: &str) -> Option<Value> {
+    let path = home.join("models_cache.json");
+    let meta = fs::metadata(&path).ok()?;
+    let age = meta.modified().ok()?.elapsed().unwrap_or_default();
+    if meta.len() > 8 << 20 || age > Duration::from_secs(14 * 86400) {
+        return None;
+    }
+    let list: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let mut models = list["models"].as_array().filter(|m| !m.is_empty())?.clone();
+    if model != "default" && !models.iter().any(|m| m["slug"] == model) {
+        return None;
+    }
+    for model in &mut models {
+        let model = model.as_object_mut()?;
+        for (key, value) in [
+            ("tool_mode", json!("direct")),
+            ("shell_type", json!("disabled")),
+            ("experimental_supported_tools", json!([])),
+            ("supports_search_tool", json!(false)),
+        ] {
+            model.insert(key.into(), value);
+        }
+        model.remove("apply_patch_tool_type");
+    }
+    Some(json!({"models":models}))
+}
+
 /// Tool servers that the user added to Codex for their own work.
 fn user_servers() -> Vec<String> {
-    let home = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".codex")));
-    home.and_then(|home| fs::read_to_string(home.join("config.toml")).ok())
+    codex_home()
+        .and_then(|home| fs::read_to_string(home.join("config.toml")).ok())
         .map(|text| crate::delegate::codex_servers(&text))
         .unwrap_or_default()
 }
@@ -144,8 +186,22 @@ fn write_pipe(
 }
 
 const NO_ANSWER: &str = "최종 답변을 받지 못했습니다.";
+const UNKNOWN: &str = "AI 실행 실패";
+const SLOW_EXIT: &str = "CLI 종료 지연";
 pub(crate) const TOO_LONG: &str = "요청과 첨부가 이 모델의 입력 한도를 넘었습니다.";
 pub(crate) const CREDIT_REQUIRED: &str = "선택한 모델에 별도 사용 크레딧이 필요합니다.";
+/// The reason of a failure that has no name here. Kept in the record without private text.
+fn fail(text: &str, receipt: &mut Value) -> String {
+    let error = classify(text);
+    if error == UNKNOWN {
+        let cause = crate::guard::cause(text);
+        if !cause.is_empty() {
+            receipt["cause"] = json!(cause);
+        }
+    }
+    error
+}
+
 fn classify(text: &str) -> String {
     static ID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"request[_ -]?id["':= ]*[a-z0-9_-]+|\breq_[a-z0-9]+"#).unwrap()
@@ -203,7 +259,7 @@ fn classify(text: &str) -> String {
     {
         "timeout".into()
     } else {
-        "AI 실행 실패".into()
+        UNKNOWN.into()
     }
 }
 
@@ -326,6 +382,14 @@ pub struct Request<'a> {
     pub maximum: u64,
     pub options: Options<'a>,
 }
+/// Replaces the general instructions of Codex when a call opens no feature. Those tell the model
+/// to finish the work with its own tools. It then looked for one and answered that it cannot
+/// create files.
+pub const CODEX_ROLE: &str = "You are the reasoning part of LidRelay, a program that runs tasks on the user's Mac. Each message says what you decide or write and in which form. Reply with exactly that form and nothing around it.
+The program reads your reply, carries out the action in it and sends you the result. Files, commands, web pages and connected services are reached only in this way. If the message lists actions, all of them are available to you, whatever tools or sandbox you see yourself.
+If you see built-in tools such as exec, they are connected to nothing in this conversation. Never call them, not even to test them. Do not mention missing tools or a sandbox.
+Work carefully: follow the message in full, reason from the given material, separate facts from assumptions and never claim a check that no result shows.";
+
 /// Per-call features that a provider may support. The default uses none.
 #[derive(Default, Clone, Copy)]
 pub struct Options<'a> {
@@ -342,6 +406,13 @@ pub struct Options<'a> {
     pub peer: Option<&'a crate::peer::Peer>,
 }
 
+impl Options<'_> {
+    /// The reply is all that this call may produce. No built-in feature and no other AI is open.
+    pub fn plain(&self) -> bool {
+        !self.features.any() && self.peer.is_none()
+    }
+}
+
 /// Lines that repeat older steps in short form. A continued conversation has the originals.
 pub(crate) const EARLIER: &str = "Earlier step: ";
 const THREAD_LIMIT: usize = 400_000;
@@ -351,6 +422,7 @@ const THREAD_LIMIT: usize = 400_000;
 struct Live {
     key: String,
     group: Group,
+    _listed: Option<Listed>,
     _marker: crate::liveness::Marker,
     input: ChildStdin,
     events: mpsc::Receiver<Value>,
@@ -422,7 +494,7 @@ impl Request<'_> {
         if let Some((text, live)) = next {
             match self.follow(live, &text, job, receipt) {
                 // The conversation broke, not the account or the job. Start a new one once.
-                Err(e) if matches!(e.as_str(), "AI 실행 실패" | NO_ANSWER | TOO_LONG) => {
+                Err(e) if matches!(e.as_str(), UNKNOWN | NO_ANSWER | TOO_LONG) => {
                     crate::check(self.base, self.state)?;
                     let spent = receipt.take();
                     let result = self.open(exe, job, receipt, Some(key));
@@ -484,7 +556,7 @@ impl Request<'_> {
                 job,
                 self.options,
             ) {
-                break Err(classify(&e));
+                break Err(fail(&e, &mut total));
             }
             if let Err(e) = write_codex(&mut live.input, &frame, self.base, self.state, deadline) {
                 break Err(e);
@@ -497,7 +569,7 @@ impl Request<'_> {
                 }
             }
             if let Some(error) = &decoder.failure {
-                break Err(classify(error));
+                break Err(fail(error, &mut total));
             }
             if let Some(text) = &decoder.done {
                 break response(text, false);
@@ -523,6 +595,41 @@ impl Request<'_> {
         job: &Path,
         receipt: &mut Value,
         keep: Option<String>,
+    ) -> Result<Value, String> {
+        let models = (self.provider == "CODEX" && self.options.plain())
+            .then(|| toolless(&codex_home()?, self.model))
+            .flatten();
+        let Some(models) = models else {
+            return self.start(exe, job, receipt, keep, None, &mut false);
+        };
+        let mut answered = false;
+        let result = self.start(
+            exe,
+            job,
+            receipt,
+            keep.clone(),
+            Some(&models),
+            &mut answered,
+        );
+        match result {
+            // A version of Codex that cannot use the changed list still works with its own one.
+            // A missing login, a full disk or a long request fails in the same way without it.
+            Err(e) if !answered && matches!(e.as_str(), UNKNOWN | NO_ANSWER | SLOW_EXIT) => {
+                crate::check(self.base, self.state)?;
+                self.start(exe, job, receipt, keep, None, &mut false)
+            }
+            result => result,
+        }
+    }
+
+    fn start(
+        &self,
+        exe: &Path,
+        job: &Path,
+        receipt: &mut Value,
+        keep: Option<String>,
+        models: Option<&Value>,
+        answered: &mut bool,
     ) -> Result<Value, String> {
         let Self {
             base,
@@ -554,6 +661,8 @@ impl Request<'_> {
         if dir.canonicalize().ok().as_ref() != Some(&dir) {
             return Err("작업 경로 오류".into());
         }
+        // Dropped after the process group below.
+        let mut listed = None;
         let mut cmd = Command::new(exe);
         let place = options.folder.unwrap_or(&dir);
         cmd.current_dir(place)
@@ -566,6 +675,21 @@ impl Request<'_> {
                 cmd.args(["app-server", "--listen", "stdio://"]);
                 for setting in options.features.codex() {
                     cmd.args(["-c", &setting]);
+                }
+                if options.plain() {
+                    // Both describe tools and files that this call cannot use.
+                    for name in [
+                        "include_permissions_instructions",
+                        "skills.include_instructions",
+                    ] {
+                        cmd.args(["-c", &format!("{name}=false")]);
+                    }
+                }
+                if let Some(models) = models {
+                    let path = dir.join(".models.json");
+                    cmd.args(["-c", &format!("model_catalog_json={}", json!(path))]);
+                    let file = &listed.insert(Listed(path)).0;
+                    crate::atomic(file, models).map_err(|e| e.to_string())?;
                 }
                 let closed: Vec<_> = user_servers()
                     .iter()
@@ -774,7 +898,7 @@ impl Request<'_> {
                 frame.clear();
                 decoder
                     .rpc(&e, &mut frame, model, effort, &parts, place, options)
-                    .map_err(|e| classify(&e))?;
+                    .map_err(|e| fail(&e, receipt))?;
                 write_codex(stdin, &frame, base, state, deadline)?;
             }
             workspace.observe(&e)?;
@@ -782,14 +906,16 @@ impl Request<'_> {
                 crate::peer::watch(&e)?;
             }
             crate::meter::observe(receipt, provider, &e);
+            *answered |= receipt["input"].is_u64() || e["method"] == "item/agentMessage/delta";
             roster.observe(decoder.thread(), &e);
             if let Some((delta, reset)) = decoder.feed(provider, &e) {
+                *answered = true;
                 if let Some(p) = &mut preview {
                     p.append(delta, reset)
                 }
             }
             if let Some(error) = decoder.failure.as_ref() {
-                return Err(classify(error));
+                return Err(fail(error, receipt));
             }
             if provider == "CODEX" && decoder.done.is_some() {
                 break;
@@ -801,10 +927,11 @@ impl Request<'_> {
             loop {
                 if let Some(success) = group.exit() {
                     if !success {
-                        return Err(classify(
+                        return Err(fail(
                             &errors
                                 .recv_timeout(Duration::from_millis(100))
                                 .unwrap_or_default(),
+                            receipt,
                         ));
                     }
                     break;
@@ -813,7 +940,7 @@ impl Request<'_> {
                     if decoder.done.is_some() {
                         break;
                     }
-                    return Err("CLI 종료 지연".into());
+                    return Err(SLOW_EXIT.into());
                 }
                 thread::sleep(Duration::from_millis(20));
             }
@@ -823,6 +950,9 @@ impl Request<'_> {
             return Err("이미지를 모두 읽지 못했습니다.".into());
         }
         let text = decoder.done.as_deref().ok_or(NO_ANSWER)?;
+        if text.trim().is_empty() {
+            receipt["cause"] = json!("error: empty answer");
+        }
         let answer =
             tag == "agent-1" && images.is_empty() && crate::routing::answer_recovery(state);
         let answer = response(text, answer)?;
@@ -830,6 +960,7 @@ impl Request<'_> {
             let live = Live {
                 key,
                 group,
+                _listed: listed,
                 _marker: marker,
                 input,
                 events: rx,
@@ -1243,6 +1374,25 @@ for n in range(1,TURNS+1):
         assert_eq!(receipts[2]["cached"], 90);
         assert_eq!(receipts[2]["output"], 5);
         assert_eq!(receipts[2]["reported"], "m");
+    }
+
+    #[test]
+    fn a_model_list_without_tools_needs_a_known_model() {
+        let home = std::env::temp_dir().join(format!("lidrelay-models-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        assert!(toolless(&home, "m").is_none());
+        let list = json!({"etag":"x","models":[{"slug":"m","tool_mode":"code_mode_only","shell_type":"unified_exec",
+            "apply_patch_tool_type":"freeform","supports_search_tool":true,
+            "experimental_supported_tools":["clock"],"context_window":9}]});
+        fs::write(home.join("models_cache.json"), list.to_string()).unwrap();
+        let bare = json!({"models":[{"slug":"m","tool_mode":"direct","shell_type":"disabled",
+            "supports_search_tool":false,"experimental_supported_tools":[],"context_window":9}]});
+        assert_eq!(toolless(&home, "m"), Some(bare.clone()));
+        assert_eq!(toolless(&home, "default"), Some(bare));
+        assert!(toolless(&home, "new").is_none());
+        fs::write(home.join("models_cache.json"), "{").unwrap();
+        assert!(toolless(&home, "m").is_none());
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -127,6 +127,9 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
         if s["turn_text"].is_string() {
             data["latest_request"] = s["turn_text"].clone();
         }
+        if ix == 1 && s["current_reply"].is_string() {
+            data["current_reply"] = s["current_reply"].clone();
+        }
         if ix == 1 && !list(&s["declined"]).is_empty() {
             data["declined_by_user"] = s["declined"].clone();
         }
@@ -149,6 +152,9 @@ fn prompt(s: &Value, ix: usize, refs: &Value, has_images: bool) -> Result<String
     }
     if s["rejected"]["at"] == json!([s["info"]["cycle"], ix]) {
         data["previous_answer_rejected_by_runner"] = s["rejected"]["reason"].clone();
+    }
+    if ix > 0 && !s["calculated"].is_null() {
+        data["calculated_values"] = s["calculated"].clone();
     }
     if ix >= 2 && s["revision_delta"].is_object() {
         data["changes_since_saved_pass"] = s["revision_delta"].clone();
@@ -462,6 +468,9 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
             .as_str()
             .is_some_and(|key| exclude.iter().any(|author| author == key))
     {
+        if cycle::check_values(s) {
+            return crate::save(base, s);
+        }
         return incomplete(base, s);
     }
     // Screens are worth a look only when this turn changed something that is shown.
@@ -527,6 +536,12 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
             {
                 crate::check(base, s)?;
                 return incomplete(base, s);
+            }
+            // No other AI takes over here, so the same one gets the reason.
+            Err(err)
+                if ix != 2 && err == "invalid_json" && !s["model_policy"]["solo"].is_null() =>
+            {
+                return Err(reject("The reply was not one complete JSON object. Close every bracket and brace, and escape quotes and line breaks inside strings"));
             }
             Err(err) => return Err(err),
         };
@@ -689,6 +704,7 @@ pub(super) fn run(base: &Path, job: &Path, s: &mut Value, ix: usize, stage: &str
     if lean::active(s) && ix == 1 {
         s["author_answer"] = json!(clean_note(str_at(&a["summary"]), 46_000));
         s["question"] = json!(clean_note(str_at(&a["question"]), 1_000));
+        remove(s, "current_reply");
     }
     s["files"] = json!(candidate);
     s["original"] = json!(original);

@@ -22,8 +22,8 @@ def check(ok,msg):
 def string(s):
     check(isinstance(s,str) and s.strip() and not re.search(r'[\x00-\x08\x0b-\x0c\x0e-\x1f]',s),'Missing or invalid text')
     return s.strip()
-def seq(v,maxn=300):
-    check(isinstance(v,list) and 0<len(v)<=maxn,'Missing or oversized list')
+def seq(v,maxn=300,name='list'):
+    check(isinstance(v,list) and 0<len(v)<=maxn,f'Missing or oversized {name}: use 1 to {maxn} items')
     return v
 def units(s):
     return sum(2 if east_asian_width(c) in 'WF' else 1 for c in str(s))
@@ -501,13 +501,15 @@ def xlsx(path):
     from openpyxl.utils import get_column_letter
     wb=Workbook();wb.remove(wb.active)
     calc=formulas()
-    contents,sources={},{}
+    contents,sources,literal={},{},[]
     body=Font(name=font,size=11)
-    for s in seq(d.get('sheets'),25):
+    for s in seq(d.get('sheets'),25,'top-level sheets'):
         name=string(s['name'])
         check(len(name)<=31 and not re.search(r'[\\/*?:\[\]]',name) and name.strip("'")==name and name.casefold() not in [a.casefold() for a in wb.sheetnames],'Invalid or duplicate sheet name')
         ws=wb.create_sheet(name);ws.freeze_panes='A2'
-        rows=contents[name]=[list(seq(row,30)) for row in seq(s['rows'],2000)]
+        # An empty row separates two tables.
+        rows=contents[name]=[[] if i>1 and row==[] else list(seq(row,30,f'row {i} in sheet {name}'))
+                             for i,row in enumerate(seq(s.get('rows'),2000,f'rows in sheet {name}'),1)]
         styles=s.get('formats') or {}
         check(isinstance(styles,dict) and all(re.fullmatch('[A-Z]{1,2}',str(k)) and v in NUMBER_FORMATS for k,v in styles.items()),
               'Use column formats from: '+', '.join(NUMBER_FORMATS))
@@ -518,7 +520,9 @@ def xlsx(path):
                 # Excel keeps 15 digits. Longer numbers are identifiers.
                 if type(v) is int and abs(v)>=10**15: v=row[j-1]=str(v)
                 formula=isinstance(v,str) and calc.looks_like_formula(v)
-                if isinstance(v,str) and v.startswith("'="): v=row[j-1]=v[1:]
+                if isinstance(v,str) and v.startswith("'="):
+                    v=row[j-1]=v[1:]
+                    if calc.looks_like_formula(v): literal.append((name,i,j,v))
                 c=ws.cell(i,j,v)
                 if isinstance(v,str):
                     check(len(v)<=3000,'Cell too long')
@@ -536,7 +540,7 @@ def xlsx(path):
         for j,w in widths.items(): ws.column_dimensions[get_column_letter(j)].width=w
         # A later long cell can widen the whole column. Measure against final widths.
         for i,row in enumerate(rows,1):
-            ws.row_dimensions[i].height=min(409,24*max(sum(max(1,math.ceil(units(line)/(widths[j]-4))) for line in str(v).split('\n')) for j,v in enumerate(row,1)))
+            ws.row_dimensions[i].height=min(409,24*max(sum(max(1,math.ceil(units(line)/(widths[j]-4))) for line in str(v).split('\n')) for j,v in enumerate(row,1)) if row else 1)
         ws.auto_filter.ref=ws.dimensions
         ws.print_title_rows='1:1'
         ws.sheet_view.showGridLines=False
@@ -556,6 +560,12 @@ def xlsx(path):
         if isinstance(value,float) and cell.number_format=='General': cell.number_format='#,##0.00##'
     wb.save(path)
     if results: calc.store(path,wb.sheetnames,results)
+    if results or literal:
+        # Text that looks like a formula is often one with a needless apostrophe. The author sees it here.
+        cells=[{'cell':f'{name}!{get_column_letter(j)}{i}','formula':v[:160],'shown_as_text':True} for name,i,j,v in literal[:40]]
+        cells+=[{'cell':f'{name}!{get_column_letter(j)}{i}','formula':sources[name,i,j][:160],'value':calc.display(value)[:80]}
+               for (name,i,j),value in list(results.items())[:80-len(cells)]]
+        print('calculated',json.dumps(cells,ensure_ascii=False))
     loaded=load_workbook(path)
     check(all(not s.get("visual") or sheet._images for s,sheet in zip(d["sheets"],loaded.worksheets)),"Missing sheet figure")
     check(loaded.sheetnames==wb.sheetnames,'XLSX readback failed')

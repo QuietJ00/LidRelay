@@ -66,7 +66,7 @@ struct JobActivityRing: View {
         ZStack {
             Circle().stroke(Color.secondary.opacity(0.24), lineWidth: 1.5)
             Circle().trim(from: 0, to: queued ? 0.29 : 0.62)
-                .stroke(queued ? Color.secondary : Color.accentColor,
+                .stroke(queued ? Color.secondary : Look.accent,
                         style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 .rotationEffect(.degrees(rotating ? 270 : -90))
                 .animation(rotating ? .linear(duration: 1.65)

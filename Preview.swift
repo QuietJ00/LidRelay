@@ -5,7 +5,7 @@ import WebKit
 
 @MainActor final class PreviewTab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate {
     let id = UUID()
-    @Published var title = "새 탭"
+    @Published var title = tr("새 탭")
     @Published var address = ""
     @Published var issue = ""
     @Published var loading = false
@@ -90,7 +90,7 @@ import WebKit
         }
         issue = ""
         address = url.absoluteString
-        title = url.host ?? "웹"
+        title = url.host ?? tr("웹")
         if browser == nil { browser = makeWeb() }
         browser?.load(URLRequest(url: url))
     }
@@ -151,7 +151,7 @@ import WebKit
         loading = false
         if local == nil {
             address = webView.url?.absoluteString ?? address
-            title = webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? webView.url?.host ?? "웹"
+            title = webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? webView.url?.host ?? tr("웹")
         }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error)
@@ -321,7 +321,7 @@ import WebKit
         let p = NSOpenPanel()
         p.canChooseDirectories = false
         p.allowsMultipleSelection = true
-        p.prompt = "미리보기"
+        p.prompt = tr("미리보기")
         p.begin { [weak self] response in if response == .OK { for u in p.urls { self?.file(u) } } }
     }
     func result(_ files: [PublishedFile], runID: String, index: Int) {
@@ -471,7 +471,7 @@ private struct PreviewContent: View {
     var body: some View {
         VStack(spacing: 0) {
             if !tab.issue.isEmpty {
-                Text(tab.issue).font(.callout).foregroundStyle(.secondary).lineLimit(3).padding(10)
+                Text(tr(tab.issue)).font(.callout).foregroundStyle(.secondary).lineLimit(3).padding(10)
             }
             if let web = tab.browser {
                 HStack(spacing: 8) {
@@ -633,7 +633,7 @@ struct PreviewPane: View {
                 ).id(board.current.id).disabled(sending)
             }.id(board.current.id)
             }
-        }.buttonStyle(.plain).background(Color(nsColor: .windowBackgroundColor))
+        }.buttonStyle(.plain).background(Look.canvas)
             .dropDestination(for: URL.self) { urls, _ in
                 let files = urls.filter { $0.isFileURL }
                 for file in files { board.file(file) }

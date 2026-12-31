@@ -126,7 +126,7 @@ struct PlanReview: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if steps.isEmpty {
                 VStack(spacing: 12) {
-                    Text(error).foregroundStyle(.secondary)
+                    Text(tr(error)).foregroundStyle(.secondary)
                     Button("다시 시도") { attempt += 1 }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -192,7 +192,7 @@ struct PlanReview: View {
                     .help("캐시와 협업을 포함한 보고량 기준입니다. 진행 중인 호출은 초과할 수 있습니다.")
             }
             if !steps.isEmpty && (!error.isEmpty || approvedRequest.utf8.count > 30000) {
-                Text(error.isEmpty ? "요청과 계획을 합쳐 30KB 이내로 줄이세요." : error).font(.caption).foregroundStyle(.orange)
+                Text(tr(error.isEmpty ? "요청과 계획을 합쳐 30KB 이내로 줄이세요." : error)).font(.caption).foregroundStyle(.orange)
             }
             Divider()
             HStack {

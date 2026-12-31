@@ -1,4 +1,5 @@
 """Regressions for generated documents. Run with doc-runtime Python on a Mac. No network."""
+import datetime
 import importlib.util
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ from zipfile import ZipFile
 
 from docx import Document
 from docx.oxml.ns import qn
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from PIL import Image
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
@@ -45,9 +46,10 @@ class Documents(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
+        return result
 
     def sheet(self, rows, error=None, **extra):
-        self.render({"sheets": [{"name": "표", "rows": rows, **extra}]}, "xlsx", error=error)
+        return self.render({"sheets": [{"name": "표", "rows": rows, **extra}]}, "xlsx", error=error)
 
     def test_pdf_keeps_units_and_symbols(self):
         text = "25℃, CO₂ 400 ppm, 84㎡, 10Ω, 5μm, 측정 ①"
@@ -92,6 +94,38 @@ class Documents(unittest.TestCase):
                     count += 1
         self.assertGreater(count, 5)
 
+    def test_a_formula_kept_as_text_is_reported(self):
+        done = self.sheet([["가", "합"], [1, "'=SUM(A2:A2)"], [2, "'=== 메모"]])
+        rows = json.loads(done.stdout.split("calculated ", 1)[1].splitlines()[0])
+        self.assertEqual(rows, [{"cell": "표!B2", "formula": "=SUM(A2:A2)", "shown_as_text": True}])
+
+    def test_a_workbook_without_results_gets_them(self):
+        path = self.dir / "made.xlsx"
+
+        def make(*rows):
+            book = Workbook()
+            for row in rows:
+                book.active.append(row)
+            book.save(path)
+            return path.read_bytes()
+
+        make(["값", 20, 22], ["합", "=SUM(B1:C1)", '=IF(B2>40,"예","아니오")'])
+        done = self.script("sheet_formulas.py", path)
+        self.assertEqual((done.returncode, done.stdout), (0, "2\n"), done.stderr)
+        self.assertEqual([c.value for c in load_workbook(path, data_only=True).active[2]], ["합", 42, "예"])
+        self.assertEqual(load_workbook(path).active["B2"].value, "=SUM(B1:C1)")
+        kept = path.read_bytes()
+        # Finished, faulty and unknown formulas, and dates, leave the file as it is.
+        self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0)
+        self.assertEqual(path.read_bytes(), kept)
+        for cell in ("=1/A2", "=A1+B1/A2", "=VLOOKUP(1,A1:B1,2)"):
+            before = make([1, 2], [0, cell])
+            self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0, cell)
+            self.assertEqual(path.read_bytes(), before)
+        before = make([datetime.date(2026, 1, 2), "=A1+1"])
+        self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_formulas_are_calculated_and_stored(self):
         self.sheet([["품목", "수량", "단가", "금액", "비율"],
                     ["가", 3, 1000, "=B2*C2", "=D2/$D$4"], ["나", 2, 2500, "=B3*C3", "=D3/$D$4"],
@@ -129,12 +163,24 @@ class Documents(unittest.TestCase):
         cases = [("=-A1^2", 4), ("=2*(A1+3)%", .1), ("=ROUND(2.5*A1,0)", 5), ("=ROUND(-A1/4,0)", -1),
                  ('=COUNTIF(A1:C1,">2")', 2), ('=SUMIF(A1:C1,">=3",A1:C1)', 7), ("=IFERROR(A1/0,-1)", -1),
                  ('=A1&"개"', "2개"), ("=MEDIAN(A1:C1)", 3), ("=AND(A1=2,B1<>C1)", True), ("=10-A1-B1", 5),
-                 ("=COUNTA(A1:E1)", 4)]
+                 ("=COUNTA(A1:E1)", 4), ('=SUMIFS(A1:C1,A1:C1,">2",A1:C1,"<4")', 3), ('=COUNTIFS(A1:C1,">2")', 2),
+                 ('=AVERAGEIFS(A1:C1,A1:C1,">2")', 3.5), ('=SUMIFS(A1:C1,A1:C1,">9")', 0)]
         for formula, expected in cases:
             key = ("S", 2, 1)
             result = sheet_formulas.calculate({"S": [[2, 3, 4, "x", None], [formula]]}, {key: formula})
             self.assertAlmostEqual(result[key], expected, msg=formula) if type(expected) is float \
                 else self.assertEqual(result[key], expected, formula)
+
+    def test_a_blank_row_separates_two_tables(self):
+        self.sheet([["지역", "상태", "금액"], ["북부", "정상", 10], ["북부", "취소", 5], [], ["합계", '=SUMIFS(C2:C3,A2:A3,"북부",B2:B3,"정상")']])
+        self.assertEqual(load_workbook(self.dir / "document.xlsx", data_only=True).active["B5"].value, 10)
+        self.assertIn('"value": "10"', self.script("doc-render.py", "xlsx").stdout)
+        self.sheet([[], ["값"]], error="row 1 in sheet")
+
+    def test_conditions_need_equal_ranges(self):
+        for formula in ('=SUMIFS(A1:C1,A1:B1,">2")', '=SUMIFS(A1:C1,A1:C1)', '=COUNTIFS(A1:C1)'):
+            with self.assertRaises(ValueError, msg=formula):
+                sheet_formulas.calculate({"S": [[2, 3, 4], [formula]]}, {("S", 2, 1): formula})
 
     def test_long_running_balance(self):
         rows = [["잔액"], [1]] + [[f"=A{n}+1"] for n in range(2, 2000)]
@@ -191,6 +237,19 @@ class Documents(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertEqual(report["failed"], [])
         return report, Image.open(self.dir / report["sheets"][0]["file"]).convert("RGB")
+
+    def test_an_unusual_slide_does_not_hide_the_others(self):
+        deck = Presentation()
+        for _ in range(2):
+            slide = deck.slides.add_slide(deck.slide_layouts[6])
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = RGBColor(0, 0, 0)
+        slide._element.find(".//" + qn("a:srgbClr")).set("val", "zzzzzz")
+        deck.save(self.dir / "document.pptx")
+        result = self.script("runner/src/pipeline/office_preview.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual([report["failed"], report["sheets"][0]["slides"]], [[2], [1]])
 
     def test_slide_preview_shows_what_is_on_the_slide(self):
         def build(shapes):
