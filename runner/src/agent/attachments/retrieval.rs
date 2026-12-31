@@ -35,9 +35,12 @@ pub(super) fn search(job: &Path, items: &[Value], query: &str) -> Vec<Value> {
     let mut matches = vec![];
     let mut remaining = 8usize << 20;
     let mut count = 0usize;
+    let mut extracts = Vec::new();
+    let mut reserved = 0usize;
+    let sample = (16000 / items.len().max(1)).clamp(1, 100);
     for (index, item) in items.iter().enumerate() {
         let id = text(&item["id"]);
-        if remaining == 0 || count >= 16000 {
+        if remaining == 0 {
             break;
         }
         if !reference_id(id) {
@@ -48,7 +51,7 @@ pub(super) fn search(job: &Path, items: &[Value], query: &str) -> Vec<Value> {
         let later = items.len() - index - 1;
         let reserve = |budget: usize, sample: usize| later * sample.min(budget / (later + 1));
         let cap = (remaining - reserve(remaining, 32 * 1024)).min(512 * 1024);
-        let line_stop = 16000 - reserve(16000 - count, 100);
+
         if item["stored"].is_string() {
             let Ok(file) = open_regular(&job.join("refs").join(id), false) else {
                 continue;
@@ -70,6 +73,25 @@ pub(super) fn search(job: &Path, items: &[Value], query: &str) -> Vec<Value> {
             buf.extend_from_slice(&t.as_bytes()[..t.len().min(cap)])
         }
         remaining = remaining.saturating_sub(buf.len());
+        // Only reserve rows that can actually be searched. Empty or unreadable
+        // attachments must not displace the last rows of a preceding document.
+        let content = String::from_utf8_lossy(&buf);
+        let rows = content
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .take(sample)
+            .count();
+        if rows > 0 {
+            reserved += rows;
+            extracts.push((id, buf, rows));
+            if reserved >= 16000 {
+                break;
+            }
+        }
+    }
+    for (id, buf, rows) in extracts {
+        reserved -= rows;
+        let line_stop = 16000 - reserved;
         for (n, line) in String::from_utf8_lossy(&buf).lines().enumerate() {
             if count >= line_stop {
                 break;
@@ -158,4 +180,15 @@ fn retrieval_late_column_and_late_file() {
     ];
     let hits = search(Path::new("."), &rows, "특별검산");
     assert!(hits.iter().any(|h| h["id"] == "R2" && h["line"] == 2));
+}
+
+#[test]
+fn empty_attachment_does_not_displace_last_row() {
+    let rows = [
+        json!({"id":"R1","text":"a\n".repeat(15999)+"finalmatch"}),
+        json!({"id":"R2","text":"  "}),
+        json!({"id":"R3","stored":"missing"}),
+    ];
+    let hits = search(Path::new("."), &rows, "finalmatch");
+    assert_eq!(hits[0]["line"], 16000);
 }
