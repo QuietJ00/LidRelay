@@ -50,8 +50,10 @@ import WebKit
     var origin: String?
     var base: URL?
     var worker: Task<Void, Never>?
+    let android = AndroidSession()
     var closed = false
     func dispose() {
+        android.stop()
         closed = true
         worker?.cancel()
         browser?.stopLoading()
@@ -206,6 +208,11 @@ import WebKit
 
     func read(_ url: URL, published: Bool = false) {
         title = url.lastPathComponent
+        if url.isFileURL && url.pathExtension.lowercased() == "apk" {
+            local = url
+            loading = false
+            return
+        }
         loading = true
         worker = Task {
             do {
@@ -279,7 +286,9 @@ import WebKit
     @Published var visible = false
     @Published var expanded = false
     var current: PreviewTab { tabs[selected] }
+    func stopEmulators() { for tab in tabs { tab.android.stop() } }
     func hide() {
+        stopEmulators()
         expanded = false
         visible = false
     }
@@ -320,7 +329,17 @@ import WebKit
             selected = i
             return
         }
+        visible = true
         target().read(url)
+    }
+    func openAPK(_ url: URL) {
+        guard url.isFileURL, url.pathExtension.lowercased() == "apk" else {return}
+        file(url)
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--run-apk",
+           URL(fileURLWithPath:CommandLine.arguments[2]) == url {
+            current.android.start(url)
+        }
+        visible = true
     }
     func choose() {
         let p = NSOpenPanel()
@@ -547,6 +566,8 @@ private struct PreviewContent: View {
                 SourcePages(text: row.text, target: tab.target).id(row.text)
             } else if let text = tab.source {
                 SourcePages(text: text, target: tab.target)
+            } else if let url = tab.local, url.pathExtension.lowercased() == "apk" {
+                AndroidPreview(url:url,session:tab.android)
             } else if let url = tab.local, tab.imageFile {
                 ReviewImage(url: url, tab: tab)
             } else if let url = tab.local, !tab.closed {
@@ -560,7 +581,7 @@ private struct PreviewContent: View {
                 }.frame(maxWidth: 410).padding(.horizontal, 26)
                 Spacer()
             }
-            if tab.local != nil || tab.browser != nil {
+            if (tab.local != nil && tab.local?.pathExtension.lowercased() != "apk") || tab.browser != nil {
                 Divider()
                 FeedbackBar(tab: tab, allowAttachments: allowAttachments, insert: insert)
             }

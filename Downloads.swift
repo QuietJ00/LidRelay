@@ -244,6 +244,7 @@ struct ResultFiles: View {
         case "png", "jpg", "jpeg", "webp": symbol = "photo"
         case "pptx": symbol = "rectangle.on.rectangle"
         case "xlsx", "csv", "tsv": symbol = "tablecells"
+        case "apk": symbol = "smartphone"
         case "zip": symbol = "doc.zipper"
         default: symbol = "doc.text"
         }

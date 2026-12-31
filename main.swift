@@ -86,6 +86,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.online = online
         }
         network.start(queue: .main)
+        if CommandLine.arguments.count == 3, ["--preview-apk","--run-apk"].contains(CommandLine.arguments[1]) {
+            let url = URL(fileURLWithPath:CommandLine.arguments[2])
+            Composer.shared.show(store)
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.6) {
+                NotificationCenter.default.post(name:.init("LidRelay.openAPK"),object:url)
+            }
+        }
         if CommandLine.arguments.contains("--computer-use") { openDesktop() }
     }
     private let network = NWPathMonitor()
