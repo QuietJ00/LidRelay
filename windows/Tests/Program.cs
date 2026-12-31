@@ -1,0 +1,61 @@
+using Relay;
+using System.Text.Json;
+using System.Text;
+
+if (args.Length > 0 && args[0] == "fixture")
+{
+    var text = await Console.In.ReadToEndAsync();
+    if (text.Contains("WAIT")) await Task.Delay(30000);
+    if (args.Contains("exec"))
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new { type = "item.completed", item = new { type = "agent_message", text = text.Contains("한글") ? "초안" : "missing" } }));
+    }
+    else Console.WriteLine(text.Contains("초안") ? "검토됨" : "missing");
+    return;
+}
+if (args.Contains("live"))
+{
+    foreach (var (name, file) in new[] { ("GPT", "codex"), ("Claude", "claude"), ("Gemini", "agy") })
+    {
+        if (args.Length > 1 && args[1] != name) continue;
+        var p = new Provider(name, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", file));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+        try
+        {
+            var r = await p.Ask("Reply only with OK. No tools.", timeout.Token);
+            Console.WriteLine(name + " " + (r.Trim() == "OK" ? "OK" : "unexpected reply"));
+        }
+        catch (Exception ex) { Console.WriteLine(name + " " + ex.Message); }
+    }
+    return;
+}
+void Check(bool ok, string label)
+{
+    if (!ok) throw new Exception(label); Console.WriteLine("PASS " + label);
+}
+var a = new Provider("GPT", Environment.ProcessPath!, "fixture");
+var b = new Provider("Claude", Environment.ProcessPath!, "fixture");
+var chat = new Chat();
+Check(new Provider("Gemini", "").Decode("""{"event":"result","result":{"status":"SUCCESS","response":"verified"}}""") == "verified", "Gemini final event");
+Check(a.Decode("""{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"partial"}}""") == "", "No partial success");
+Check(a.Decode("""{"type":"item.completed","item":{"type":"command_execution","text":"secret"}}""") == "", "No command output");
+var t = await Session.Run(chat, "한국어", "attachment-data 한글", a, null, _ => { }, default);
+Check(t.Answer == "초안", "Solo with UTF8 attachment");
+chat.Turns.Add(t);
+var stages = new List<string>();
+var result = await Session.Run(chat, "한글", "", a, b, stages.Add, default);
+Check(result.Answer == "검토됨" && stages.Count == 2, "Collaboration");
+var failed = await Session.Run(chat, "한글", "", a, b with { Exe = "missing-" + Guid.NewGuid() }, _ => { }, default);
+Check(failed.Answer == "초안" && failed.Source.Contains("실패"), "Failed reviewer keeps original");
+var dir = Directory.CreateTempSubdirectory();
+try
+{
+    chat.Save(dir.FullName); chat.Turns.Add(result); chat.Save(dir.FullName);
+    var read = JsonSerializer.Deserialize<Chat>(File.ReadAllText(dir.GetFiles().Single().FullName))!;
+    Check(read.Turns.Count == 2 && read.Turns[1] == result, "Saved and reopened conversation");
+    Check(!read.Prompt("next", "").Contains("attachment-data"), "No extra attachments");
+}
+finally { dir.Delete(true); }
+using var stop = new CancellationTokenSource(500);
+try { await Session.Run(chat, "WAIT", "", a, b, _ => { }, stop.Token); throw new Exception("Did not cancel"); }
+catch (OperationCanceledException) { Console.WriteLine("PASS cancel"); }
