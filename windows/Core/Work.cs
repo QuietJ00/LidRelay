@@ -19,10 +19,10 @@ public static class Inputs
         else if (extension is ".docx" or ".pptx" or ".xlsx")
         {
             using var zip = new ZipArchive(file);
+            if (extension == ".pptx") return Deck.Read(zip);
             var entries = zip.Entries.Where(x => extension switch
             {
                 ".docx" => x.FullName == "word/document.xml",
-                ".pptx" => x.FullName.StartsWith("ppt/slides/slide") || x.FullName.StartsWith("ppt/notesSlides/notesSlide"),
                 _ => x.FullName == "xl/sharedStrings.xml" || x.FullName.StartsWith("xl/worksheets/sheet")
             }).Where(x => x.FullName.EndsWith(".xml")).OrderBy(x => x.FullName == "xl/sharedStrings.xml" ? 0 : x.FullName.Length).ThenBy(x => x.FullName, StringComparer.Ordinal);
             var table = new List<string>();

@@ -13,7 +13,7 @@
 | 프로젝트, 검색 · ProjectSpace, dashboard | Library, Chat.Load. 검색, 손상 기록 격리, 2천 문답 검사 | 모든 기록을 시작 시 메모리에 유지. 프로젝트 기억 및 원문 인용 검색 없음 |
 | 분기, 복제, 보관, 휴지통 · Revisions | Chat.Fork, Library. 분기, 필터, 삭제 검사 | 첨부 원본 유지, 일괄 비우기 없음 |
 | 대화 보기 · TranscriptScroll | Main.Render. 최초 최근 24개, 이전 내용 추가, 500문답 창 검사 | 위로 이동 시 추가 버튼. 연속 가상 스크롤 미구현 |
-| 첨부 · Paste, intake, reference_page | Inputs. 드롭, 붙여넣기, 일괄 실패, UTF-8, PDF 텍스트, Office XML | 그림, OCR, 압축 프로젝트, 페이지 렌더, 슬라이드 순서·관계 해석 없음. 파일 수와 글자 제한은 README 참조 |
+| 첨부 · Paste, intake, reference_page | Inputs. 드롭, 붙여넣기, 일괄 실패, UTF-8, PDF 텍스트, Office XML | 그림, OCR, 압축 프로젝트, 페이지 렌더, 일부 비표준 경로 미지원. PPTX 순서와 발표자 메모는 관계를 따라 읽음. 파일 수와 글자 제한은 README 참조 |
 | 답변 표시 · RichAnswer | Answer. 제목, 굵게, 코드, 단순 표, 복사 | 수식 조판, 대화형 요소, 출처 이동 없음 |
 | 문서 제작 · production, output | Export. Markdown, TXT, DOCX, XLSX, PPTX 저장과 다시 읽기, 인쇄 | 텍스트 중심. PDF 직접 제작, 디자인·도형·이미지 품질 검사 없음 |
 | 코드 · pipeline/workspace | Change. 단일 파일 교체, 원본 변경 거부, 백업 | 여러 파일 변경, 빌드, 테스트, APK 및 결과물 검증 없음 |

@@ -106,14 +106,20 @@ try
     var file = Path.Combine(folder.FullName, "sample.pptx");
     using (var zip = System.IO.Compression.ZipFile.Open(file, System.IO.Compression.ZipArchiveMode.Create))
     {
-        foreach (var part in new[] { "slides/slide1", "notesSlides/notesSlide1" })
+        void Add(string path,string xml)
         {
-            using var w = new StreamWriter(zip.CreateEntry("ppt/" + part + ".xml").Open());
-            w.Write("<root><p><t>" + part + "</t></p></root>");
+            using var w=new StreamWriter(zip.CreateEntry("ppt/"+path).Open());
+            w.Write(xml);
         }
+        Add("presentation.xml","<root xmlns:r='urn:test'><sldIdLst><sldId id='3' r:id='s2'/><sldId id='4' r:id='s1'/></sldIdLst></root>");
+        Add("_rels/presentation.xml.rels","<root><rel Id='s1' Type='urn:test/slide' Target='slides/slide1.xml'/><rel Id='s2' Type='urn:test/slide' Target='/ppt/slides/slide2.xml'/></root>");
+        Add("slides/_rels/slide2.xml.rels","<root><rel Type='urn:test/notesSlide' Target='../notesSlides/notesSlide7.xml'/></root>");
+        foreach (var part in new[] { "slides/slide1", "slides/slide2", "notesSlides/notesSlide7", "notesSlides/notesSlide1" })
+            Add(part+".xml","<root><p><t>" + part + "</t></p></root>");
     }
     var data = Inputs.Bundle([file]);
-    Check(data.Contains("slides/slide1") && data.Contains("notesSlides/notesSlide1"), "Presentation and speaker notes");
+    Check(data.IndexOf("slides/slide2")>=0 && data.IndexOf("notesSlides/notesSlide7")>data.IndexOf("slides/slide2")
+        && data.IndexOf("slides/slide1")>data.IndexOf("notesSlides/notesSlide7") && !data.Contains("notesSlides/notesSlide1"),"Presentation order, speaker notes and orphan exclusion");
     File.WriteAllText(file + ".txt", "bad\0data");
     try { Inputs.Bundle([file, file + ".txt"]); throw new Exception("Partial upload"); } catch (IOException) { Check(true, "Attachment fails as a unit"); }
     chat.Project = "project";
@@ -189,9 +195,9 @@ try
     var saved = JsonSerializer.Deserialize<Chat>(File.ReadAllBytes(bench.GetFiles("*.json").Single().FullName))!;
     Check(saved.Turns.SequenceEqual(history.Turns), "All 500 turns reopened");
     Check(new Chat{Turns=[new("one\r\ntwo","text","GPT")]}.ToString()=="one","Windows first line title");
-    var blank = Path.Combine(bench.FullName,"empty.pptx");
+    var blank = Path.Combine(bench.FullName,"empty.docx");
     using(var zip=System.IO.Compression.ZipFile.Open(blank,System.IO.Compression.ZipArchiveMode.Create))
-    using(var w=new StreamWriter(zip.CreateEntry("ppt/slides/slide1.xml").Open())) w.Write("<root><p/></root>");
+    using(var w=new StreamWriter(zip.CreateEntry("word/document.xml").Open())) w.Write("<root><p/></root>");
     try { Inputs.Read(blank); throw new Exception("Empty slide accepted"); } catch(IOException){ Check(true,"Office filenames alone do not count as content"); }
     var phases = new List<string>();
     var solo = await Pipeline.Run(chat,"한글","",[a],phases.Add,default);
