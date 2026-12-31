@@ -116,8 +116,11 @@ public static class Export
         foreach (var line in lines.Where(l => !string.IsNullOrWhiteSpace(l)))
         {
             if (line.StartsWith('#')) { if (body.Count > 0 || title != "LidRelay") Page(); title = line.TrimStart('#', ' '); continue; }
-            if (body.Count >= 6 || body.Sum(t => t.Length) + line.Length > 320 && body.Count > 0) Page();
-            body.Add(line);
+            foreach(var chunk in line.EnumerateRunes().Chunk(220)){
+                var part=string.Concat(chunk);
+                if(body.Count>=6 || body.Sum(t=>t.Length)+part.Length>260 && body.Count>0)Page();
+                body.Add(part);
+            }
         }
         Page();
         p.Presentation = new P.Presentation(new P.SlideMasterIdList(new P.SlideMasterId { Id = 2147483648U, RelationshipId = p.GetIdOfPart(master) }), ids, new P.SlideSize { Cx = 12192000, Cy = 6858000 }, new P.NotesSize { Cx = 6858000L, Cy = 9144000L });

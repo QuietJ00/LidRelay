@@ -8,6 +8,7 @@ namespace Desktop;
 
 public partial class Main
 {
+    readonly HashSet<Guid> unsaved=[];
     readonly List<Chat> records = [];
     readonly Dictionary<Guid, (string Text, string[] Files)> drafts = [];
     readonly List<string> files = [];
@@ -46,7 +47,12 @@ public partial class Main
     }
     void Persist(Chat chat)
     {
-        chat.Save(root);
+        try{chat.Save(root);unsaved.Remove(chat.Id);}
+        catch{
+            unsaved.Add(chat.Id);
+            if(!records.Contains(chat))records.Insert(0,chat);
+            Filter();throw;
+        }
         records.Remove(chat); records.Insert(0, chat);
         Filter();
     }
@@ -67,6 +73,7 @@ public partial class Main
             var i = new MenuItem { Header = title };
             i.Click += (_, _) => { try { doIt(); } catch (Exception ex) { Warn(ex.Message); } }; menu.Items.Add(i);
         }
+        if(unsaved.Contains(current.Id))Item("저장 다시 시도",()=>Persist(current));
         if (current.Trashed) Item("복원", () => { current.Trashed = false; Persist(current); Folder.SelectedIndex = current.Archived ? 1 : 0; Render(); });
         else
         {

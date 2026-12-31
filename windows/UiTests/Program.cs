@@ -51,7 +51,7 @@ public static class Program
         search.Text = "12%"; if (history.Items.Count != 1) throw new Exception("Full text");
         search.Clear(); window.Width = 948; window.Height = 580;
         Capture("conversation");
-        Click("Delete"); Get<ComboBox>("Folder").SelectedIndex = 2;
+        input.Clear(); Click("Delete"); Get<ComboBox>("Folder").SelectedIndex = 2;
         if (history.Items.Count != 1) throw new Exception("Trash");
         var mock=Path.GetFullPath("Tests/bin/Release/net10.0");
         File.Copy(Path.Combine(mock,"Tests.exe"),Path.Combine(mock,"codex.exe"),true);

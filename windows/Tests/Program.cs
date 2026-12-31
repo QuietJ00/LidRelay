@@ -119,3 +119,5 @@ var disabled=Options.Disabled();
 var updated=disabled.WithTheme(2);
 updated.Choices["GPT"]=new(true);
 Check(!Options.Parse(JsonSerializer.Serialize(updated)).Get("Gemini").Enabled && !disabled.Get("GPT").Enabled,"Preserve disabled provider across rediscovery");
+var longChat=new Chat{Turns=[new("previous",new string('x',28000)+"tail-marker","GPT")]};
+Check(longChat.Prompt("next","").Contains("tail-marker"),"Long turn retains bounded context");

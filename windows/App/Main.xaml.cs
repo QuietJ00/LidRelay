@@ -33,8 +33,8 @@ public partial class Main : Window
         }
         catch (Exception e) { Warn(e.Message); }
         Closing += (_,e)=>{
-            if(running!=null||Input.Text.Length>0||files.Count>0||drafts.Any(d=>d.Key!=current.Id&&(d.Value.Text.Length>0||d.Value.Files.Length>0))){
-                if(MessageBox.Show(this,"종료하면 실행 중인 작업과 미전송 메시지가 사라집니다. 종료할까요?","LidRelay",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes){
+            if(unsaved.Count>0||running!=null||Input.Text.Length>0||files.Count>0||drafts.Any(d=>d.Key!=current.Id&&(d.Value.Text.Length>0||d.Value.Files.Length>0))){
+                if(MessageBox.Show(this,"종료하면 저장되지 않은 답변, 실행 중인 작업과 미전송 메시지가 사라집니다. 종료할까요?","LidRelay",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes){
                     e.Cancel=true;return;
                 }
                 running?.Cancel();
@@ -82,12 +82,14 @@ public partial class Main : Window
         {
             if (!current.Trashed)
             {
-                current.Trashed = true; Persist(current);
+                if ((Input.Text.Length>0||files.Count>0) && MessageBox.Show(this,"보내지 않은 메시지와 첨부를 버리고 휴지통으로 이동할까요?","LidRelay",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                current.Trashed = true;
+                try{Persist(current);}catch{current.Trashed=false;Filter();throw;}
             }
             else
             {
                 if (MessageBox.Show(this, "영구 삭제할까요?", "LidRelay", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-                File.Delete(Path.Combine(root, current.Id + ".json")); records.Remove(current);
+                File.Delete(Path.Combine(root, current.Id + ".json")); records.Remove(current);unsaved.Remove(current.Id);
             }
             drafts.Remove(current.Id); New(this, new());
         }
