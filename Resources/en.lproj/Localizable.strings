@@ -1346,3 +1346,9 @@
 "모든 AI가 함께 처리하고 서로 확인" = "All AIs worked together and checked each other";
 "작업에 참여하지 않은 AI가 남지 않아 독립 검토는 하지 않았습니다." = "No AI was left that had not taken part, so there was no independent review.";
 "자동 · AI 상호 확인" = "Automatic · AIs checked each other";
+
+"설치 중" = "Installing";
+
+"검증 중" = "Verifying";
+
+"캐시 확인 중" = "Checking cache";

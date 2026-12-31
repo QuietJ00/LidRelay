@@ -50,13 +50,17 @@ pub(super) fn request(
     Ok(())
 }
 
-trait Catalog {
+trait Catalog: Sync {
+    fn base(&self) -> &Path;
+    fn owner(&self) -> &str;
     fn command(&self, args: &[&str]) -> Result<String, String>;
     fn attest(&self, path: &Path, filename: &str, digest: &str) -> Result<(), String>;
     fn prefix(&self) -> &Path;
 }
 
 struct Brew<'a> {
+    owner: String,
+    cache: Scratch,
     exe: PathBuf,
     base: &'a Path,
     control: Control<'a>,
@@ -71,16 +75,30 @@ impl<'a> Brew<'a> {
         let exe = fixed_executable(&paths)
             .ok_or("실행 Mac에서 Homebrew를 찾지 못했습니다.")?
             .to_path_buf();
-        Ok(Self { exe, base, control })
+        Ok(Self {
+            exe,
+            base,
+            control,
+            owner: String::new(),
+            cache: Scratch::dir(base, "brew-cache")?,
+        })
     }
 }
 
 impl Catalog for Brew<'_> {
+    fn base(&self) -> &Path {
+        self.base
+    }
+    fn owner(&self) -> &str {
+        &self.owner
+    }
     fn command(&self, args: &[&str]) -> Result<String, String> {
         self.control.check().map_err(error)?;
         let tmp = Scratch::dir(self.base, "brew")?;
         let mut cmd = trusted_command(&self.exe, tmp.path())?;
         cmd.args(args)
+            .env("HOMEBREW_CACHE", self.cache.path())
+            .env("HOMEBREW_API_AUTO_UPDATE_SECS", "86400")
             .env(
                 "PATH",
                 "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -290,7 +308,11 @@ struct Bottle {
     version: String,
 }
 
-fn bottle(brew: &impl Catalog, name: &str) -> Result<Bottle, String> {
+fn bottle(
+    brew: &impl Catalog,
+    name: &str,
+    session: &crate::host::bottles::Session,
+) -> Result<Bottle, String> {
     let qualified = format!("homebrew/core/{name}");
     let info = origin(brew, name, false)?;
     if truth(&info["disabled"]) || truth(&info["deprecated"]) {
@@ -309,7 +331,16 @@ fn bottle(brew: &impl Catalog, name: &str) -> Result<Bottle, String> {
     {
         return Err("공식 바이너리가 필요합니다.".into());
     }
-    brew.command(&["fetch", "--force-bottle", "--formula", &qualified])?;
+    let file = file.into_owned();
+    let path = if let Some(p) = session.hit(&file, &info, file_sha) {
+        session.report(name, "cache");
+        p
+    } else {
+        session.report(name, "fetch");
+        brew.command(&["fetch", "--force-bottle", "--formula", &qualified])?;
+        path
+    };
+    session.report(name, "check");
     let sha = file_sha(&path).map_err(|_| "설치 파일을 확인하세요.")?;
     let files = &info["bottle"]["stable"]["files"];
     if !files.as_object().is_some_and(|files| {
@@ -334,6 +365,7 @@ fn bottle(brew: &impl Catalog, name: &str) -> Result<Bottle, String> {
     if !file.starts_with(&format!("{name}--{version}.")) {
         return Err("공식 바이너리 버전이 다릅니다.".into());
     }
+    session.save(&file, &sha, &path);
     Ok(Bottle { path, sha, version })
 }
 
@@ -399,7 +431,7 @@ fn apply(
         "--formula",
         &qualified,
     ])?;
-    let mut bottles = BTreeMap::new();
+    let mut tokens = BTreeSet::new();
     for token in std::iter::once(name).chain(
         deps.split_whitespace()
             .map(|dep| dep.strip_prefix("homebrew/core/").unwrap_or(dep)),
@@ -407,10 +439,24 @@ fn apply(
         if !valid_name(token) || external.contains(token) {
             return Err("외부 의존성은 설치할 수 없습니다.".to_owned().into());
         }
-        if !bottles.contains_key(token) {
-            bottles.insert(token.to_owned(), bottle(brew, token)?);
-        }
+        tokens.insert(token.to_owned());
     }
+    if tokens.len() > 128 {
+        return Err("의존성 수를 확인하세요.".to_string().into());
+    }
+    let session = crate::host::bottles::Session::new(brew.base(), brew.owner(), tokens.len())?;
+    let bottles = crate::host::bottles::verify(tokens.into_iter().collect(), |token| {
+        session.report(token, "start");
+        let b = bottle(brew, token, &session)?;
+        if inventory
+            .get(token)
+            .is_some_and(|vs| vs.contains(&b.version))
+        {
+            session.check(brew.prefix(), token, &b.version, &b.sha)?;
+        }
+        session.report(token, "verified");
+        Ok(b)
+    })?;
     recheck(&bottles)?;
     let mut changes = Map::new();
     for (token, bottle) in &bottles {
@@ -444,11 +490,14 @@ fn apply(
     if installed(brew)? != inventory {
         return Err("설치 버전을 확인하세요.".to_owned().into());
     }
-    for token in crate::host::order(&deps, name) {
-        if changes.contains_key(token) || !inventory.contains_key(token) {
-            let b = &bottles[token];
-            crate::host::pour(&b.path, &b.sha, |args| brew.command(args))?;
-        }
+    let planned: Vec<_> = crate::host::order(&deps, name)
+        .filter(|&token| changes.contains_key(token) || !inventory.contains_key(token))
+        .collect();
+    for (index, &token) in planned.iter().enumerate() {
+        let b = &bottles[token];
+        session.installing(token, index + 1, planned.len());
+        crate::host::pour(&b.path, &b.sha, |args| brew.command(args))?;
+        session.check(brew.prefix(), token, &b.version, &b.sha)?;
     }
     let inventory = installed(brew)?;
     for (token, bottle) in &bottles {
@@ -533,7 +582,8 @@ pub(super) fn clear_grant(state: &mut Value) {
 pub fn install(base: &Path, state: &mut Value) -> Result<(), String> {
     install_using(base, state, |base, control, state, items, approvals| {
         let _lock = lock(&base.join("toolchain.lock"), "다른 설치가 진행 중입니다.")?;
-        let brew = Brew::new(base, control)?;
+        let mut brew = Brew::new(base, control)?;
+        brew.owner = state["attempt_id"].as_str().unwrap_or_default().to_string();
         perform_install(&brew, state, items, approvals)
     })
 }

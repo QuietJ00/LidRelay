@@ -152,7 +152,20 @@ struct EvidenceExcerpt: Decodable {
     let nextLine: Int?
     let nextOffset: Int?
 }
+struct InstallProgress: Decodable {
+    let package, stage: String
+    let done, total: Int
+    var label: String {
+        switch stage {
+        case "install": return tr("설치 중")
+        case "fetch": return tr("다운로드 중")
+        case "cache": return tr("캐시 확인 중")
+        default: return tr("검증 중")
+        }
+    }
+}
 struct LibraryReply: Decodable {
+    var installProgress: InstallProgress?
     var history: ModelHistory?
     var schedules: [Schedule]?, background: Bool?, offset: Int?
     var ok: Bool?

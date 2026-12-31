@@ -1,18 +1,18 @@
 use super::*;
 use crate::guard::tests::Fixture;
-use std::cell::{Cell, RefCell};
 use std::os::unix::fs::symlink;
+use std::sync::Mutex;
 
 struct FakeBrew {
     prefix: PathBuf,
     path: PathBuf,
     sha: String,
-    installed: Cell<bool>,
+    installed: Mutex<bool>,
     outdated: bool,
     official: bool,
     attested: bool,
     dependents: bool,
-    operations: RefCell<Vec<String>>,
+    operations: Mutex<Vec<String>>,
 }
 
 impl FakeBrew {
@@ -31,24 +31,30 @@ impl FakeBrew {
             prefix,
             path,
             sha: super::super::files::sha(b"fixture bottle"),
-            installed: Cell::new(false),
+            installed: Mutex::new(false),
             outdated: false,
             official: true,
             attested: true,
             dependents: false,
-            operations: RefCell::new(Vec::new()),
+            operations: Mutex::new(Vec::new()),
         }
     }
 }
 
 impl Catalog for FakeBrew {
+    fn base(&self) -> &Path {
+        &self.prefix
+    }
+    fn owner(&self) -> &str {
+        "test"
+    }
     fn command(&self, args: &[&str]) -> Result<String, String> {
-        self.operations.borrow_mut().push(args.join(" "));
+        self.operations.lock().unwrap().push(args.join(" "));
         Ok(match args {
-            ["formulae"] if self.operations.borrow().len() == 1 => String::new(),
+            ["formulae"] if self.operations.lock().unwrap().len() == 1 => String::new(),
             ["formulae"] => "tree\n".into(),
             ["list", "--full-name", "--formula"] => "".into(),
-            ["list", "--versions", "--formula"] if self.installed.get() => "tree 2.0\n".into(),
+            ["list", "--versions", "--formula"] if *self.installed.lock().unwrap() => "tree 2.0\n".into(),
             ["list", "--versions", "--formula"] if self.outdated => "tree 1.0\n".into(),
             ["list", "--versions", "--formula"] => "".into(),
             ["info", "--json=v2", "--formula", "homebrew/core/sample-alias" | "homebrew/core/tree" | "tree"] => json!({"formulae":[{
@@ -66,7 +72,7 @@ impl Catalog for FakeBrew {
             }
             ["install", "--ignore-dependencies", "--formula", path] => {
 assert_eq!(fs::read(path).unwrap(),b"fixture bottle");
-                self.installed.set(true);
+                *self.installed.lock().unwrap()=true;
                 "".into()
             }
             _ => panic!("unexpected package operation: {args:?}"),
@@ -74,7 +80,7 @@ assert_eq!(fs::read(path).unwrap(),b"fixture bottle");
     }
 
     fn attest(&self, path: &Path, file: &str, digest: &str) -> Result<(), String> {
-        assert_eq!(path, self.path);
+        assert_eq!(file_sha(path).unwrap(), self.sha);
         assert_eq!(file, "tree--2.0.arm64_test.bottle.tar.gz");
         assert_eq!(digest, self.sha);
         if self.attested {
@@ -135,7 +141,8 @@ fn verifies_cache_digest_provenance_receipt_and_version_before_exposing_roots() 
     assert!(apply(&brew, "tree", &Value::Null).is_err());
     assert!(!brew
         .operations
-        .borrow()
+        .lock()
+        .unwrap()
         .iter()
         .any(|op| op.starts_with("install ")));
     fs::write(&brew.path, b"fixture bottle").unwrap();
@@ -167,7 +174,8 @@ fn checked_upgrade_requires_the_same_version_and_no_installed_dependents() {
     ));
     assert!(!brew
         .operations
-        .borrow()
+        .lock()
+        .unwrap()
         .iter()
         .any(|op| op.starts_with("upgrade ")));
     brew.dependents = false;
@@ -255,4 +263,24 @@ fn checks_attestation_subject_name_and_hash() {
     assert!(!verified_subject(output.as_bytes(), "other", "digest"));
     assert!(!verified_subject(output.as_bytes(), "file", "other"));
     assert!(!verified_subject(b"invalid", "file", "digest"));
+}
+
+#[test]
+fn warm_install_rechecks_provenance_and_local_tree_before_grant() {
+    let f = Fixture::new();
+    let mut brew = FakeBrew::new(&f);
+    assert!(apply(&brew, "tree", &Value::Null).is_ok());
+    brew.operations.lock().unwrap().clear();
+    brew.attested = false;
+    assert!(apply(&brew, "tree", &Value::Null).is_err());
+    brew.attested = true;
+    assert!(apply(&brew, "tree", &Value::Null).is_ok());
+    fs::write(brew.prefix.join("Cellar/tree/2.0/extra"), b"changed").unwrap();
+    assert!(apply(&brew, "tree", &Value::Null).is_err());
+    assert!(!brew
+        .operations
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|line| line.starts_with("fetch ") || line.starts_with("install ")));
 }

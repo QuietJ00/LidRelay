@@ -5,6 +5,8 @@
 
 ## English
 
+**17.4 · Developer tools** — Both installation paths reuse cached Homebrew bottles (up to 2 GiB retained). Official checksums and GitHub attestations are checked again. Up to three packages are verified concurrently. Installation stays sequential. Local fingerprints detect changes since the first check, including changes by other installers. A network connection is still required.
+
 **17.3 · Live task network** — See which AI is working and how the agents exchange messages. Enlarge the network, place it above or behind the conversation, or hide it. It disappears when execution stops.
 
 **17.2 · Slides are checked on screen** — The runner draws a finished PowerPoint file and the reviewer checks its layout and content in one call. Word and Excel get their first screen when macOS can draw it. Charts and fonts in the slide preview are approximate. Steps that use Codex now continue one conversation instead of sending the whole context again.
@@ -100,6 +102,8 @@ The interface is available in Korean and English. The [English guide](docs/engli
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**17.4 · 개발 도구** — 설정과 승인 후 설치 모두 Homebrew 파일을 최대 2GiB까지 재사용합니다. 공식 체크섬과 GitHub 빌드 증명은 매번 확인합니다. 최대 세 패키지를 동시에 검증하고 설치는 순서대로 진행합니다. 설치 파일은 처음 기록한 상태와 비교하므로 다른 설치 도구가 변경한 경우에도 중단될 수 있습니다. 인터넷 연결이 필요합니다.
 
 **17.3 · 실시간 작업 연결망** — 어느 AI가 작업 중이고 누구와 메시지를 주고받는지 보여줍니다. 연결망을 확대하거나 대화 위 또는 배경에 표시하고, 필요 없을 때는 숨길 수 있습니다. 실행이 끝나면 연결망은 사라집니다.
 

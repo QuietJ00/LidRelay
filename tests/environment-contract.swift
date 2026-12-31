@@ -184,6 +184,10 @@ func checkEnvironmentContract() throws {
     func decode(_ json: String) throws -> LibraryReply {
         try JSONDecoder().decode(LibraryReply.self, from: Data(json.utf8))
     }
+    let step = try decode(#"{"installProgress":{"package":"tree","done":1,"total":2,"stage":"check"}}"#)
+    precondition(step.installProgress?.done == 1 && step.installProgress?.package == "tree")
+    let legacy = try decode("{}")
+    precondition(legacy.installProgress == nil)
     var patch = FilePatch("test", Data("처음\n같음\n끝\n".utf8), Data("시작\n같음\n완료\n".utf8))
     precondition(patch.sections.count == 2)
     patch.selected = [1]
