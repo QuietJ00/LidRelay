@@ -14,8 +14,8 @@ impl Fixture {
     fn new() -> Self {
         loop {
             let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "target/routing-fixture-{}-{id}",
+            let path = std::env::temp_dir().join(format!(
+                "lidrelay-routing-fixture-{}-{id}",
                 std::process::id()
             ));
             fs::create_dir_all(path.parent().unwrap()).unwrap();
