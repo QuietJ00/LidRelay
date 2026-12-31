@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             b.action = #selector(click(_:))
             b.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        let host = NSHostingController(rootView: Panel(s: store))
+        let host = NSHostingController(rootView: Panel(s: store).tint(Look.control))
         host.sizingOptions = .preferredContentSize
         popover.behavior = .transient
         popover.contentViewController = host

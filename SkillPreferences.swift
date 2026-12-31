@@ -8,7 +8,7 @@ final class SkillPreferences {
 
     func show() {
         if window == nil {
-            let panel = NSWindow(contentViewController: NSHostingController(rootView: SkillEditor()))
+            let panel = NSWindow(contentViewController: NSHostingController(rootView: SkillEditor().tint(Look.control)))
             panel.title = tr("스킬 및 도구")
             panel.styleMask = [.titled, .closable]
             panel.isReleasedWhenClosed = false
@@ -143,7 +143,7 @@ private struct CommandRows: View {
                                 if item.id != "team" && item.id != "builtin-research" {
                                     Button { toggle(item.id) } label: {
                                         Image(systemName: item.enabled ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(item.enabled ? Color.accentColor : .secondary)
+                                            .foregroundStyle(item.enabled ? Look.accent : .secondary)
                                             .frame(width: 24, height: 28).contentShape(Rectangle())
                                     }.accessibilityLabel(Text(item.name + " · " + tr(item.enabled ? "끄기" : "켜기")))
                                         .help(tr(item.enabled ? "끄기" : "켜기"))

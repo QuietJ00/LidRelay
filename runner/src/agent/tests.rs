@@ -570,3 +570,19 @@ fn the_same_refused_step_stops_after_three_times() {
     let read = json!({"tool":"read","error":"same"});
     assert!(!stuck(&state(json!([read, read])), "read", &read));
 }
+
+#[test]
+fn closing_after_web_reuses_the_recorded_candidate_without_a_direct_answer() {
+    let f = Fixture::new();
+    let mut s = f.state("Research public sources");
+    s["steps"] = json!([{"tool":"web","result":{"exit":0}},{"tool":"finish","error":"limit"}]);
+    s["answer_candidate"] = json!("Research results");
+    s["attempted_answer"] = s["answer_candidate"].clone();
+    let steering = steering::Steering::load(&f.base, &s).unwrap();
+    assert!(quality::closing(&f.base, &mut s, &steering).unwrap());
+    let saved: Value =
+        serde_json::from_slice(&fs::read(f.job.join("checkpoint.json")).unwrap()).unwrap();
+    assert_eq!(saved["info"]["agent_summary"], "Research results");
+    assert_eq!(saved["info"]["delivery"], "partial");
+    assert_eq!(saved["finished"], true);
+}

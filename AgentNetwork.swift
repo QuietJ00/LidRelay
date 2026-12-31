@@ -265,7 +265,7 @@ private struct LinkLight: View, Animatable {
 private struct NetworkLink: View {
     let curve: Curve, state: AgentGraph.State, tint: Color
     let dimmed: Bool, still: Bool, animated: Bool
-    var out = true, back = false
+    var out = true, back = false, peer = false
     @Environment(\.colorScheme) private var scheme
     @PanelState private var drawn: CGFloat = 0
 
@@ -278,7 +278,7 @@ private struct NetworkLink: View {
                     .stroke(LinearGradient(colors: [tint.opacity(strong * 0.35), tint.opacity(strong)],
                                            startPoint: unit(curve.a), endPoint: unit(curve.b)),
                             style: StrokeStyle(lineWidth: state == .active && still ? 3 : 1.5, lineCap: .round,
-                                               dash: state == .idle ? [2, 6] : []))
+                                               dash: state == .idle ? [2, 6] : (peer ? [6, 4] : [])))
             }
             if state == .active && !still {
                 if out { LinkLight(curve: curve, tint: tint, dark: scheme == .dark).transition(.opacity) }
@@ -360,7 +360,7 @@ private struct NetworkOrb<Icon: View>: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if let badge {
-                    Image(systemName: badge.symbol).font(.system(size: side * 0.2, weight: .heavy)).foregroundStyle(.white)
+                    Image(systemName: badge.symbol).font(.system(size: side * 0.2, weight: .heavy)).foregroundStyle(state == .warning ? Color.black : Color.white)
                         .frame(width: side * 0.38, height: side * 0.38).background(badge.color, in: Circle())
                         .overlay(Circle().stroke(Look.canvas, lineWidth: 1.5))
                         .offset(x: side * 0.08, y: side * 0.08).transition(.scale.combined(with: .opacity))
@@ -487,8 +487,7 @@ struct AgentNetwork: View {
         }
     }
 
-    /// Messages have their own color, so that they differ from the work that LidRelay hands out.
-    private var voice: Color { scheme == .dark ? Color(red: 0.76, green: 0.6, blue: 1) : Color(red: 0.5, green: 0.25, blue: 0.9) }
+    private var voice: Color { Look.accent }
 
     private func color(_ state: AgentGraph.State) -> Color {
         switch state {
@@ -499,20 +498,9 @@ struct AgentNetwork: View {
         }
     }
 
-    /// Every AI has its own light. Its state is also shown by the badge, the ring and the text.
-    private func light(_ key: String) -> Color? {
-        let dark = scheme == .dark
-        switch key {
-        case "CLAUDE": return dark ? Color(red: 1, green: 0.6, blue: 0.42) : Color(red: 0.82, green: 0.36, blue: 0.18)
-        case "CODEX": return dark ? Color(red: 0.32, green: 0.86, blue: 0.86) : Color(red: 0, green: 0.52, blue: 0.56)
-        case "ANTIGRAVITY": return dark ? Color(red: 0.5, green: 0.64, blue: 1) : Color(red: 0.2, green: 0.38, blue: 0.92)
-        default: return nil
-        }
-    }
     private func tint(_ node: AgentGraph.Node?) -> Color {
         guard let node else { return .secondary }
-        guard node.state == .active || node.state == .done else { return color(node.state) }
-        return light(node.kind == .agent ? node.parent : node.id) ?? color(node.state)
+        return color(node.state)
     }
 
     /// While the pointer rests on a node, only its own links stay bright.
@@ -558,8 +546,8 @@ struct AgentNetwork: View {
         let big = node.kind == .relay
         return NetworkOrb(side: (big ? 46 : node.kind == .agent ? 22 : 34) * scale, state: node.state, tint: tint(node), chosen: chosen, still: reduceMotion,
                           moons: big ? graph.nodes.filter { $0.kind == .ai && $0.state == .active }.map { tint($0) } : [],
-                          badge: node.kind != .ai ? nil : node.state == .done ? ("checkmark", color(.done))
-                              : node.state == .warning ? ("exclamationmark", .orange) : nil) {
+                          badge: node.kind != .ai ? nil : node.state == .done ? ("checkmark", Look.control)
+                              : node.state == .warning ? ("exclamationmark", Color(nsColor: .systemOrange)) : nil) {
             icon(node).contentTransition(.symbolEffect(.replace))
         }
     }
@@ -655,7 +643,7 @@ struct AgentNetwork: View {
             let x = { (seconds: Double) in geo.size.width * CGFloat(seconds / replay.length) }
             ZStack(alignment: .topLeading) {
                 ForEach(lanes.indices, id: \.self) { row in
-                    let key = lanes[row], hue = light(key) ?? .secondary
+                    let key = lanes[row], hue = Look.accent
                     Capsule().fill(Color.primary.opacity(0.07)).frame(height: 6).offset(y: CGFloat(row) * 11)
                     ForEach(replay.spans.indices, id: \.self) { i in
                         let span = replay.spans[i]
@@ -768,19 +756,13 @@ struct AgentNetwork: View {
         }
     }
 
-    /// A link has the color of the AI at one of its ends.
-    private func hue(_ link: (from: String, to: String, state: AgentGraph.State)) -> Color {
-        guard link.state == .active || link.state == .done, let key = light(link.to) ?? light(link.from) else { return color(link.state) }
-        return key
-    }
-
     private func picture(_ size: CGSize) -> some View {
         let spots = Dictionary(graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size, scale: scale, base: base)) }, uniquingKeysWith: { first, _ in first })
         return ZStack {
             ForEach(graph.links, id: \.to) { link in
                 // The request flows into LidRelay, everything else starts there.
                 NetworkLink(curve: Curve(a: spots[link.from] ?? .zero, b: spots[link.to] ?? .zero), state: link.state,
-                            tint: hue(link), dimmed: dimmed(link), still: reduceMotion, animated: settled)
+                            tint: color(link.state), dimmed: dimmed(link), still: reduceMotion, animated: settled)
                     .transition(.opacity)
             }.allowsHitTesting(false).accessibilityHidden(true)
             ForEach(graph.peers) { pair in
@@ -789,7 +771,7 @@ struct AgentNetwork: View {
                 let beside = !graph.nodes.contains { $0.kind == .ai && (spots[$0.id] ?? .zero).x > a.x + 1 && (spots[$0.id] ?? .zero).x < b.x - 1 }
                 NetworkLink(curve: Curve(a: a, b: b, sag: (beside ? 9 : 34) * scale), state: pair.state, tint: voice,
                             dimmed: dimmed((pair.a, pair.b, pair.state)), still: reduceMotion, animated: settled,
-                            out: pair.out, back: pair.back)
+                            out: pair.out, back: pair.back, peer: true)
                     .transition(.opacity)
             }.allowsHitTesting(false).accessibilityHidden(true)
             ForEach(graph.nodes) { node in

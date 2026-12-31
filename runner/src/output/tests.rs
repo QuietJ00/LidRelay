@@ -827,3 +827,42 @@ fn negated_and_unrelated_counts_do_not_create_deliverables() {
         assert_eq!(requirements(task).unwrap(), expected, "{task}");
     }
 }
+
+#[test]
+fn closing_after_tools_preserves_text_without_certifying_review_or_files() {
+    let f = Fixture::new();
+    let mut s = state();
+    s["automatic"] = json!(true);
+    s["info"]["review_fixes"] = json!(["missing citation"]);
+    s["info"]["review_stop"] = json!("limit");
+    s["info"]["error"] = json!("old error");
+    s["steps"] = json!([{"tool":"web","result":{"exit":0}},{"tool":"shell","result":{"exit":0}},{"tool":"finish","error":"review"}]);
+    let body = "조사".repeat(17309);
+    assert!(answer(&f.0, &mut s, &body).is_err());
+    recover_text(&f.0, &mut s, &body, true).unwrap();
+    assert_eq!(s["info"]["agent_summary"], body);
+    assert_eq!(s["info"]["status"], "review_incomplete");
+    assert_eq!(s["info"]["delivery"], "partial");
+    assert_eq!(s["info"]["independent_review"], false);
+    assert_eq!(s["info"]["review_fixes"][0], "missing citation");
+    assert!(s["info"]["error"].is_null());
+    assert_eq!(s["finished"], true);
+    assert!(recover_text(&f.0, &mut s, "replacement", false).is_err());
+}
+
+#[test]
+fn closing_does_not_supersede_pending_actions_or_files() {
+    let f = Fixture::new();
+    for key in [
+        "pending",
+        "inflight",
+        "active_command",
+        "checked_draft",
+        "output_commit",
+    ] {
+        let mut s = state();
+        s[key] = json!({"id":"open"});
+        assert!(recover_text(&f.0, &mut s, "ignored", false).is_err());
+        assert!(s["finished"].is_null());
+    }
+}

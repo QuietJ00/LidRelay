@@ -609,6 +609,10 @@ pub(super) fn closing(
         s["info"]["status"] = json!("interrupted");
         return Ok(true);
     }
+    if !direct_answer(s) {
+        crate::output::recover_text(base, s, &summary, false)?;
+        return Ok(true);
+    }
     let authorship = s["answer_provider"].clone();
     crate::output::answer(base, s, &summary)?;
     s["answer_provider"] = authorship;
