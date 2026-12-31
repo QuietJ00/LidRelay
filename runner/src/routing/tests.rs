@@ -1123,3 +1123,20 @@ fn the_author_settles_which_files_are_wanted() {
     wanted::hear(&mut s, &view(json!(["pdf", "xlsx"])));
     assert_eq!(s["deliverables"]["formats"], json!(["pdf", "xlsx"]));
 }
+
+#[test]
+fn missing_saved_requirements_do_not_silently_waive_a_file() {
+    let mut s = course_state("PDF로 만들어줘");
+    s["deliverables"] = json!({});
+    course::hear(&mut s, &judgment("single", "low", json!([])));
+    let none = json!({"wanted_files":{"formats":[],"reason":"no file"}});
+    let mut solo = s.clone();
+    solo["model_policy"]["solo"] = json!({"provider":"CODEX"});
+    wanted::hear(&mut s, &none);
+    assert_eq!(wanted::dropped(&s).unwrap()["dropped"], json!(["pdf"]));
+    assert!(!course::single(&s) && !course::optional_review(&s));
+    wanted::restore(&mut s);
+    assert_eq!(s["deliverables"]["formats"], json!(["pdf"]));
+    wanted::hear(&mut solo, &none);
+    assert_eq!(solo["deliverables"]["formats"], json!(["pdf"]));
+}

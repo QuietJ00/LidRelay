@@ -861,13 +861,18 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
         && changes
             .iter()
             .any(|(n, v)| !v.is_empty() && is_source(&ext(n)));
-    // The author's reading of the formats is part of the deliverables, which are checked below.
-    let due = if crate::routing::wanted::settled(s) {
-        Ok(json!({}))
-    } else if program {
+    let due = if program {
         deliverables::besides_program(turn)
     } else {
-        requirements(turn)
+        // Only waive the exact rule set recorded for independent review.
+        // A stale or partial snapshot cannot cancel a fresh delivery check.
+        requirements(turn).map(|req| {
+            if crate::routing::wanted::dropped(s).is_some_and(|w| w["rules"] == req) {
+                json!({})
+            } else {
+                req
+            }
+        })
     };
     if due
         .and_then(|req| validate_requirements(&req, &names))

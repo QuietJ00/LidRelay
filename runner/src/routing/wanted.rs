@@ -38,10 +38,6 @@ pub(crate) fn pending(s: &Value) -> bool {
     s["kind"] == "agent" && s["info"]["run_id"].is_string() && !current(s) && !named(s).is_empty()
 }
 
-pub(crate) fn settled(s: &Value) -> bool {
-    current(s)
-}
-
 /// A final reply without the judgment leaves a format open that could have been wanted.
 pub(crate) fn unclear(s: &Value, action: &Value) -> bool {
     let chosen = if action["tool"] == "handoff" {
@@ -88,6 +84,15 @@ pub(crate) fn hear(s: &mut Value, proposal: &Value) {
         // A format that the user never named cannot become a condition.
         if named.iter().any(|(name, _)| *name == format) && !wanted.contains(&format) {
             wanted.push(format);
+        }
+    }
+    // A resumed or older job can have no stored requirements even though the
+    // delivery gate reads a clear request. Recover it before recording a waiver.
+    if !current(s) && (s["deliverables"].is_null() || s["deliverables"] == json!({})) {
+        if let Ok(due) = crate::output::requirements(crate::output::request(s)) {
+            if !list(&due["formats"]).is_empty() {
+                s["deliverables"] = due;
+            }
         }
     }
     let mut request = s["deliverables"].clone();
