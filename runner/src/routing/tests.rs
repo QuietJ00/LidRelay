@@ -1144,6 +1144,7 @@ fn missing_saved_requirements_do_not_silently_waive_a_file() {
 #[test]
 fn distinguish_the_request_from_its_payload_and_self_checks() {
     for task in [
+        "Do not edit and request independent verification",
         "No external reviewer needed; fix this typo.",
         "Don't use a second reviewer.",
         "별도 검토자에게 검증을 요청하지 마세요.",
@@ -1158,6 +1159,8 @@ fn distinguish_the_request_from_its_payload_and_self_checks() {
         assert!(course::pending(&s) && !course::ignored(&s), "{task}");
     }
     for task in [
+        "Have a second reviewer check this.",
+        "Please ask a second reviewer to check\nThanks",
         "Please ask an external reviewer to verify the total.",
         "Translate 'ready' and request independent verification.",
         "스스로 다시 확인하고 별도 검토자에게 검증도 받아줘",
@@ -1165,6 +1168,9 @@ fn distinguish_the_request_from_its_payload_and_self_checks() {
     ] {
         assert!(!course::pending(&course_state(task)), "{task}");
     }
+    assert!(course::ignored(&course_state(
+        "Fix this. Use two agents in parallel."
+    )));
     let mut s = course_state("Please use two agents to compare independent designs.");
     assert!(course::ignored(&s));
     s["steps"] = json!([{"tool":"delegate","result":{"exit":1}}]);

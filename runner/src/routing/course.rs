@@ -47,14 +47,14 @@ static DISCUSSION: LazyLock<regex::Regex> = LazyLock::new(|| compile(TALK));
 static MEMBERS: LazyLock<regex::Regex> = LazyLock::new(|| compile(WANTED_BY));
 static REQUESTED_TEAM: LazyLock<regex::Regex> = LazyLock::new(|| {
     compile(
-        r"(?i)^\s*(?:please\s+)?(?:use|assign|coordinate|engage|spawn|spin up|have|delegate[^.!?;\n]{0,70}\bto)\s+(?:a team of\s+)?(?:two|three|[23])\s+(?:(?:separate|different|independent|research|ai)\s+)*agents\s+(?:in parallel|to\b|simultaneously|concurrently)|^\s*(?:두|세|[23])\s*(?:개(?:의)?\s*)?에이전트(?:를|가|에게)?[^.!?;\n]{0,44}(?:분담해|나눠서\s*맡겨|협업해|병렬로\s*진행해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$|^\s*에이전트\s*(?:둘|셋)(?:이|을)\s*(?:협업시켜|분담해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$",
+        r"(?i)(?:^|[.!;]\s+)\s*(?:please\s+)?(?:use|assign|coordinate|engage|spawn|spin up|have|delegate[^.!?;\n]{0,70}\bto)\s+(?:a team of\s+)?(?:two|three|[23])\s+(?:(?:separate|different|independent|research|ai)\s+)*agents\s+(?:in parallel|to\b|simultaneously|concurrently)|^\s*(?:두|세|[23])\s*(?:개(?:의)?\s*)?에이전트(?:를|가|에게)?[^.!?;\n]{0,44}(?:분담해|나눠서\s*맡겨|협업해|병렬로\s*진행해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$|^\s*에이전트\s*(?:둘|셋)(?:이|을)\s*(?:협업시켜|분담해)(?:\s*(?:줘|주세요))?\s*[.!]?\s*$",
     )
 });
 // Require a positive instruction. Topics and negated or ambiguous mentions are
 // left to the author's risk assessment rather than attributed to the user.
 static EXTRA_REVIEW: LazyLock<regex::Regex> = LazyLock::new(|| {
     compile(
-        r"(?i)(?:^|[.;!]\s*|,\s*then\s+|\band\s+)\s*(?:please\s+)?(?:request independent verification|ask (?:an external reviewer|a second reviewer)|ask another agent to (?:check|verify|review)|get a fresh pair of eyes on)\b[^.!?;\n]*(?:[.!;]|$)|(?:^|[.;!]\s*|하고\s+)\s*(?:별도|별개)(?:의)?\s*(?:검토자|에이전트)에게\s*(?:확인|검증|검토)(?:을|를|도)?\s*(?:받아|맡겨|요청해)\s*(?:줘|주세요)?\s*[.!]?\s*$",
+        r"(?im)(?:^|[.;!]\s*|,\s*then\s+|\b(?:translate|summarize|extract)\b[^.!?;\n]{0,80}\band\s+)\s*(?:please\s+)?(?:request independent verification|have (?:an external reviewer|a second reviewer) (?:check|verify|review)|ask (?:an external reviewer|a second reviewer)|ask another agent to (?:check|verify|review)|get a fresh pair of eyes on)\b[^.!?;\n]*(?:[.!;]|$)|(?:^|[.;!]\s*|하고\s+)\s*(?:별도|별개)(?:의)?\s*(?:검토자|에이전트)에게\s*(?:확인|검증|검토)(?:을|를|도)?\s*(?:받아|맡겨|요청해)\s*(?:줘|주세요)?\s*[.!]?\s*$",
     )
 });
 
