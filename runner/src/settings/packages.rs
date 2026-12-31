@@ -285,7 +285,12 @@ struct Bottle {
 }
 
 impl Bottle {
-    fn verify(brew: &Brew<'_>, gh: &Path, token: &str) -> Result<Self> {
+    fn verify(
+        brew: &Brew<'_>,
+        gh: &Path,
+        token: &str,
+        session: &crate::host::bottles::Session,
+    ) -> Result<Self> {
         let qualified = format!("homebrew/core/{token}");
         let info = brew.origin(token)?;
         if info["disabled"] == true || info["deprecated"] == true {
@@ -317,7 +322,16 @@ impl Bottle {
         {
             return Err("공식 바이너리가 필요합니다.".into());
         }
-        brew.call(&["fetch", "--force-bottle", "--formula", &qualified])?;
+        let file = file.into_owned();
+        let path = if let Some(p) = session.hit(&file, &info, file_hash) {
+            session.report(token, "cache");
+            p
+        } else {
+            session.report(token, "fetch");
+            brew.call(&["fetch", "--force-bottle", "--formula", &qualified])?;
+            path
+        };
+        session.report(token, "check");
         let sha = file_hash(&path)?;
         if !official(&info, token, &sha) {
             return Err("공식 파일과 체크섬이 다릅니다.".into());
@@ -338,6 +352,7 @@ impl Bottle {
         if !ok {
             return Err("GitHub 빌드 증명을 확인하지 못했습니다.".into());
         }
+        session.save(&file, &sha, &path);
         Ok(Self { path, sha, version })
     }
 }
@@ -383,10 +398,20 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
         return Err("외부 저장소 패키지는 직접 관리하세요.".into());
     }
     let gh = process::host(s, "gh").ok_or("실행 Mac에서 GitHub CLI 설치와 로그인이 필요합니다.")?;
-    let mut bottles = BTreeMap::new();
-    for token in tokens {
-        bottles.insert(token.clone(), Bottle::verify(&brew, &gh, &token)?);
-    }
+    let session = crate::host::bottles::Session::new(&s.base, op.token, tokens.len())?;
+    let prefix = PathBuf::from(brew.call(&["--prefix"])?.trim());
+    let bottles = crate::host::bottles::verify(tokens.into_iter().collect(), |token| {
+        session.report(token, "start");
+        let b = Bottle::verify(&brew, &gh, token, &session)?;
+        if initial
+            .get(&format!("formula:{token}"))
+            .is_some_and(|v| v.split(", ").any(|v| v == b.version))
+        {
+            session.check(&prefix, token, &b.version, &b.sha)?;
+        }
+        session.report(token, "verified");
+        Ok(b)
+    })?;
     let mut changes = BTreeMap::new();
     for (token, bottle) in &bottles {
         let upgrading_target = op.verb == "upgrade" && token == op.token;
@@ -426,7 +451,9 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
             || !initial.contains_key(&format!("formula:{token}"))
         {
             let b = &bottles[token];
+            session.report(token, "install");
             crate::host::pour(&b.path, &b.sha, |args| brew.call(args))?;
+            session.check(&prefix, token, &b.version, &b.sha)?;
         }
     }
     let after = brew.installed("formula")?;
@@ -443,7 +470,7 @@ pub(super) fn apply(s: &Settings, exe: Option<&Path>, req: &Value) -> Result<Val
     if (op.verb == "upgrade" || before.is_none()) && after.get(&key) == before {
         return Err("설치 버전을 확인하세요.".into());
     }
-    Ok(json!({"verified":checked}))
+    Ok(json!({"verified":checked,"cacheHits":session.hits()}))
 }
 
 #[cfg(test)]

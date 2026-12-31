@@ -148,6 +148,9 @@ extension View {
         for (name, graph) in [("backdrop-live", active), ("backdrop-ended", whole)] {
             _ = render(name, placed(.behind, sample.frame(width: 748, height: 620).background { NetworkBackdrop(graph: graph) }.background(WindowCanvas())), width: 748, height: 620, keys: [])
         }
+        let progress = InstallProgress(package:"very-long-package-name-for-testing",stage:"cache",done:107,total:128)
+        _ = render("install-progress", InstallProgressRow(progress: progress).frame(width:246).padding(12),
+                   width:270,height:56,keys:["stage","package","count"])
         let general = render("settings", settingsFixture(store), width: 672, height: 480,
                              keys: ["appearance-label", "language-label", "appearance", "language", "update"])
         for pair in [("appearance", "language"), ("appearance-label", "language-label")] {

@@ -46,6 +46,19 @@ fn read_snapshot(base: &Path, id: &str, held: bool) -> Reply<Value> {
             state["attempt_id"] = json!(sha(id)[..32]);
         }
     }
+    if state["info"]["status"] == "running" && state["installing_items"].is_array() {
+        if let Some(p) = state["attempt_id"]
+            .as_str()
+            .and_then(|id| crate::host::bottles::progress(base, id))
+        {
+            state["info"]["agent_summary"] = json!(format!(
+                "개발 도구 설치 · {} · {}/{}",
+                string(&p["package"]),
+                p["done"],
+                p["total"]
+            ));
+        }
+    }
     Ok(state)
 }
 

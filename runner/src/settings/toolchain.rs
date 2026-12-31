@@ -419,6 +419,12 @@ pub(super) fn api(s: &Settings, req: &Value) -> Result<Value> {
     if req["packages"] == "suggest" && keys(req, &["action", "packages", "folder", "run"]) {
         return suggest(s, req);
     }
+    if let Some(owner) = req["installProgress"]
+        .as_str()
+        .filter(|_| keys(req, &["action", "installProgress"]))
+    {
+        return Ok(json!({"installProgress":crate::host::bottles::progress(&s.base,owner)}));
+    }
     if req.get("operation").is_some() {
         return packages::apply(s, packages::brew().as_deref(), req);
     }

@@ -75,6 +75,28 @@ enum AppAppearance {
 }
 #endif
 
+struct InstallProgressRow: View {
+    let progress: InstallProgress
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(progress.label).fixedSize()
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("stage")
+                #endif
+            Text(verbatim: progress.package).lineLimit(1).truncationMode(.middle)
+                .help(progress.package)
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("package")
+                #endif
+            Text(verbatim: "\(progress.done)/\(progress.total)").monospacedDigit().fixedSize()
+                #if ENVIRONMENT_CONTRACT
+                .measureControl("count")
+                #endif
+        }.font(.callout).foregroundStyle(.secondary)
+         .accessibilityElement(children: .combine)
+    }
+}
+
 private struct EnvironmentEditor: View {
     let run: String?
     @ObservedObject var s: Store
@@ -100,6 +122,7 @@ private struct EnvironmentEditor: View {
     @PanelState private var data: LibraryReply?
     @PanelState private var error = ""
     @PanelState private var installing = ""
+    @PanelState private var packageProgress: InstallProgress?
     @PanelState private var selected: DevTool?
     @PanelState private var tab = 0
     static let initialLanguage = UserDefaults.standard.string(forKey:"interfaceLanguage") ?? "system"
@@ -159,6 +182,17 @@ private struct EnvironmentEditor: View {
     private func apply(_ tool: DevTool) async {
         guard installing.isEmpty else { return }
         installing = tool.id
+        let monitor = Task { @MainActor in
+            let token = String(tool.id.dropFirst("formula:".count))
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                let reply = try? await libraryCall(["action":"toolchain", "installProgress":token])
+                guard !Task.isCancelled else { return }
+                packageProgress = reply?.installProgress
+            }
+        }
+        defer { monitor.cancel(); packageProgress = nil }
         error = ""
         do {
             var request = ["action":"toolchain","install":tool.id,
@@ -313,6 +347,9 @@ private struct EnvironmentEditor: View {
             HStack(spacing: 12) {
                 Text(tr(Endpoint.hostLabel)).fontWeight(.semibold)
                 Spacer()
+                if let progress = packageProgress, installing.hasPrefix("formula:") {
+                    InstallProgressRow(progress: progress).frame(maxWidth: 246)
+                }
                 if !installing.isEmpty { ProgressView().controlSize(.small) }
                 if section == 0, let enabled = data?.automaticCLI {
                     Toggle("CLI 자동 업데이트", isOn: Binding(get:{ enabled }, set:{ value in
