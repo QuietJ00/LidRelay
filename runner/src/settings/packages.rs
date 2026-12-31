@@ -62,6 +62,8 @@ impl<'a> Brew<'a> {
         let seconds = match args.first() {
             Some(&"install" | &"upgrade") => 840,
             Some(&"fetch") => 300,
+            // The private cache of an installation starts empty, so this loads the whole catalogue.
+            Some(&"info") if self.install => 180,
             _ => 15,
         };
         let out = process::capture(cmd, seconds, LIMIT).map_err(|_| BREW_FAILED)?;

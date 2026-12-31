@@ -271,7 +271,8 @@ pub(super) fn permission(base: &Path, s: &Value) -> &'static str {
 }
 
 pub(super) fn approval(base: &Path, s: &Value) -> Value {
-    if !truth(&s["pending"]) {
+    // Without its text and its own number a request can be neither read nor answered.
+    if !s["pending"]["description"].is_string() || !s["pending"]["nonce"].is_string() {
         return Value::Null;
     }
     let mut data = fields(&s["pending"], &["description", "nonce", "impact"]);
@@ -321,6 +322,25 @@ pub(super) fn live_row(i: &Value) -> &Value {
         .unwrap_or(&Value::Null)
 }
 
+pub(super) fn matches(i: &Value) -> Vec<&Value> {
+    let mut rows = complete(&i["matches"], &["id"]);
+    rows.retain(|row| row["line"].is_i64());
+    rows
+}
+
+/// Only a complete choice. The app cannot read a part of one.
+pub(super) fn solo(s: &Value) -> &Value {
+    let solo = &s["model_policy"]["solo"];
+    if ["provider", "model", "effort"]
+        .iter()
+        .all(|k| solo[k].is_string())
+    {
+        solo
+    } else {
+        &Value::Null
+    }
+}
+
 pub(super) fn jobs(base: &Path) -> Reply<Value> {
     let db = projects::catalog(base)?;
     let mut active = Vec::new();
@@ -347,10 +367,10 @@ pub(super) fn jobs(base: &Path) -> Reply<Value> {
                 &Value::Null
             };
             Ok::<_, String>(
-                json!({"id":id,"archived":m["archived"],"parent":s["parent_run"],
+                json!({"id":id,"archived":m["archived"],"parent":s["parent_run"].as_str(),
                 "name":thread["title"].as_str().map(str::to_owned).unwrap_or_else(|| name(&s)),
-                "status":st,"label":label,"phase":phase(&s,false),"cycle":either(&i["cycle"],&json!(1)),
-                "max":either(&i["max_cycles"],&json!(1)),"wake":i["wake_at"],"provider":provider,
+                "status":st,"label":label,"phase":phase(&s,false),"cycle":count(&i["cycle"]),
+                "max":count(&i["max_cycles"]),"wake":i["wake_at"].as_f64(),"provider":provider.as_str(),
                 "start":run_time(&i["started_utc"])?.timestamp()}),
             )
         })();
@@ -376,16 +396,21 @@ fn mission(s: &Value) -> Value {
     if !truth(m) && !truth(&s["smart_reason"]) {
         return Value::Null;
     }
-    let mut data = fields(m, &["items", "minutes", "limit", "used"]);
+    let mut data = Object::new();
+    for key in ["minutes", "limit", "used"] {
+        data.insert(key.into(), json!(m[key].as_u64()));
+    }
     let opinions: Vec<_> = s["panel_notes"]
         .as_object()
         .into_iter()
         .flatten()
-        .map(|(k, v)| json!({"name":k,"idea":v,"reply":m["critiques"][k]}))
+        .map(|(k, v)| json!({"name":k,"idea":text(v),"reply":m["critiques"][k].as_str()}))
         .collect();
     data.extend([
-        ("profile".into(), s["profile"].clone()),
-        ("reason".into(), s["smart_reason"].clone()),
+        ("items".into(), json!(complete(&m["items"], &["title"]))),
+        ("note".into(), json!(m["note"].as_str())),
+        ("profile".into(), json!(s["profile"].as_str())),
+        ("reason".into(), json!(s["smart_reason"].as_str())),
         ("opinions".into(), json!(opinions)),
     ]);
     Value::Object(data)
@@ -504,6 +529,10 @@ fn reasons(s: &Value, st: &str) -> String {
             rows.push("작업이 중단됐습니다. 저장된 단계부터 재개할 수 있습니다.".into())
         }
         "failed" => {
+            let reason = clean(&i["error"], 400);
+            if !reason.trim().is_empty() {
+                rows.push(reason);
+            }
             let error = string(&i["error"]).to_lowercase();
             rows.push(
                 if error.contains("authentication") || error.contains("login") {
@@ -553,9 +582,9 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
                 elapsed(&r["started_utc"], &r["finished_utc"])
             };
             let name = stage_name(string(&r["stage"]));
-            json!({"name":name,"cycle":either(&r["cycle"],&json!(1)),
-               "provider":either(&r["actual"],either(&r["provider_attempted"],&json!("—"))),
-               "model":display(super::stage_model(r)),"effort":r["effort"].as_str(),"usage":r["usage"].as_array(),"skills":r["skills"],"helpers":r["helpers"],
+            json!({"name":name,"cycle":count(&r["cycle"]),
+               "provider":r["actual"].as_str().or(r["provider_attempted"].as_str()).unwrap_or("—"),
+               "model":display(super::stage_model(r)),"effort":r["effort"].as_str(),"usage":r["usage"].as_array().map(|u| u.iter().filter(|v| v.is_object()).collect::<Vec<_>>()),"skills":r["skills"],"helpers":r["helpers"],
                "capabilityWarning":r["capability_warning"],
                "status":if status == "retry_exhausted" { "재시도 한도" } else { label(status) },
                "duration":duration,"retries":ruby_array(&r["retries"]).len()})
@@ -563,7 +592,10 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
         .collect();
     let path = result_path(base, id)?;
     let files = available_info(base, id, &s);
-    let screen_names: Vec<_> = array(&s["platform_images"]).iter().map(|r| &r[1]).collect();
+    let screen_names: Vec<_> = array(&s["platform_images"])
+        .iter()
+        .map(|r| text(&r[1]))
+        .collect();
     let baselines: Vec<_> = array(&s["baseline_images"])
         .iter()
         .map(|r| !r.is_null())
@@ -578,22 +610,22 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
         .and_then(|n| DateTime::from_timestamp(n.floor() as i64, 0))
         .map(|t| t.with_timezone(&Local).format("%m/%d %H:%M").to_string());
     Ok(
-        json!({"id":id,"requestedTools":i["requested_tools"],"attachmentNotes":i["attachment_notes"],
+        json!({"id":id,"requestedTools":strings(&i["requested_tools"]),"attachmentNotes":strings(&i["attachment_notes"]),
         "visualCoverage": array(&i["references"]["visuals"]).iter().take(512).filter_map(|v| {
             let id=v[0].as_str()?;
             Some(json!({"id":id,"source":clean(&v[1],100),"noted":array(&s["observed_visuals"]).contains(&v[0])}))
         }).collect::<Vec<_>>(),
-        "mission":mission(&s),"hasRecording":truth(&s["walkthrough"]),"platformChecks":i["platform_checks"],
+        "mission":mission(&s),"hasRecording":truth(&s["walkthrough"]),"platformChecks":complete(&i["platform_checks"],&["target","status","note"]),
         "baselines":baselines,"screenNames":screen_names,"approval":approval(base,&s),"agent":s["kind"]=="agent",
-        "wholeProject":bundle::offered(&s,&files),"files":files,"filesError":missing(base,id,&s),"version":m["version"],"finished":s["finished"],"archived":m["archived"],
-        "approvedAt":m["approved_at"],"parent":s["parent_run"],"child":m["child"],"originalLabel":label(st),
+        "wholeProject":bundle::offered(&s,&files),"files":files,"filesError":missing(base,id,&s),"version":m["version"],"finished":s["finished"]==true,"archived":m["archived"],
+        "approvedAt":m["approved_at"],"parent":s["parent_run"].as_str(),"child":m["child"],"originalLabel":label(st),
         "name":name(&s),"label":if truth(&m["approved_at"]) { "사용자 승인 완료" } else { delivery_label(&s,st) },
-        "phase":phase(&s,false),"cycle":either(&i["cycle"],&json!(1)),"max":either(&i["max_cycles"],&json!(1)),
+        "phase":phase(&s,false),"cycle":count(&i["cycle"]),"max":count(&i["max_cycles"]),
         "elapsed":elapsed(&i["started_utc"],&i["finished_utc"]),
         "started":run_time(&i["started_utc"])?.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string(),
         "reason":reasons(&s,st),"verification":verification,
-        "course":{"mode":if i["review_mode"] == "direct" {Value::Null} else if i["review_mode"] == "peers" {json!("peers")} else {i["course"]["mode"].clone()},"by":i["course"]["by"],"reason":i["course"]["reason"],"hardest":i["course"]["hardest"],"checked":i["course"]["checked"],"escalated":i["course"]["escalated"]==true,"split":i["course"]["split"],"splitReason":i["course"]["split_reason"]},
+        "course":{"mode":if i["review_mode"] == "direct" {Value::Null} else if i["review_mode"] == "peers" {json!("peers")} else {json!(i["course"]["mode"].as_str())},"by":i["course"]["by"].as_str(),"reason":i["course"]["reason"].as_str(),"hardest":i["course"]["hardest"].as_str(),"checked":i["course"]["checked"].as_str(),"escalated":i["course"]["escalated"]==true,"split":i["course"]["split"].as_str(),"splitReason":i["course"]["split_reason"].as_str()},
         "review":if i["review_mode"] == "single" {"자동 · 단독 처리"} else if i["review_mode"] == "direct" {"자동 · 단일 응답"} else if i["review_mode"] == "solo" {"단독"} else if i["review_mode"] == "peers" {"자동 · AI 상호 확인"} else if i["review_mode"] == "none" {"생략 · 변경 없음"} else {match i["independent_review"].as_bool(){Some(true)=>"완료",Some(false)=>"미완료",None=>"판정 전"}},
-        "tokens":crate::meter::total(i),"matches":i["matches"],"stages":stages,"result":validate_dir(&path).unwrap_or(false).then_some(path),"wake":wake}),
+        "tokens":crate::meter::total(i),"matches":matches(i),"stages":stages,"result":validate_dir(&path).unwrap_or(false).then_some(path),"wake":wake}),
     )
 }

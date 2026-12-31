@@ -8,9 +8,9 @@ import math
 import re
 
 TOKEN = re.compile(r"""\s*(?:
-    (?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)
+    (?P<ref>(?:(?:'(?:[^']|'')+'|[^\W\d]\w*)!)?(?:\$?[A-Za-z]{1,2}\$?[1-9]\d{0,3}(?::\$?[A-Za-z]{1,2}\$?[1-9]\d{0,3})?|\$?[A-Za-z]{1,2}:\$?[A-Za-z]{1,2}|\$?[1-9]\d{0,3}:\$?[1-9]\d{0,3})(?![\w(!:.]))
+  | (?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)
   | (?P<text>"(?:[^"]|"")*")
-  | (?P<ref>(?:(?:'(?:[^']|'')+'|[^\W\d]\w*)!)?\$?[A-Za-z]{1,2}\$?[1-9]\d{0,3}(?::\$?[A-Za-z]{1,2}\$?[1-9]\d{0,3})?(?![\w(!]))
   | (?P<bool>(?:TRUE|FALSE)\b(?!\())
   | (?P<name>[A-Za-z]+)(?=\()
   | (?P<op><=|>=|<>|[-+*/^&=<>(),%])
@@ -19,6 +19,10 @@ REFERENCE = re.compile(r"(?<![A-Za-z0-9_])\$?[A-Za-z]{1,2}\$?[1-9]\d{0,3}(?![A-Z
 FUNCTIONS = {"SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "MEDIAN", "ROUND", "ABS", "INT", "SQRT",
              "IF", "IFERROR", "AND", "OR", "NOT", "SUMIF", "COUNTIF", "AVERAGEIF",
              "SUMIFS", "COUNTIFS", "AVERAGEIFS"}
+# SUM(B:B) or SUM(2:2). Only inside a known function, so that a text such as "=A:B" stays a text.
+WHOLE = re.compile(r"(?<![\w.])(?:" + "|".join(sorted(FUNCTIONS)) + r")\([^\"]*?(?<![\w:.])"
+                   r"(?:\$?[A-Z]{1,2}:\$?[A-Z]{1,2}|\$?[1-9]\d{0,3}:\$?[1-9]\d{0,3})(?![\w(:.])", re.I)
+ALL_ROWS, ALL_COLUMNS = 1_048_576, 16_384
 
 
 class CellError(Exception):
@@ -46,7 +50,8 @@ def looks_like_formula(value):
     """Text that starts with = and names a cell. Other such text stays literal."""
     if re.fullmatch(r"={3,}.*|==.*=\s*", value, re.S):
         return False  # A divider such as === Q1 ===. No formula starts like this.
-    return value.startswith("=") and bool(REFERENCE.search(re.sub(r'"[^"]*"', "", value)))
+    source = re.sub(r'"[^"]*"', "", value)
+    return value.startswith("=") and bool(REFERENCE.search(source) or WHOLE.search(source))
 
 
 class Parser:
@@ -132,6 +137,15 @@ def numeric(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def text_number(value):
+    """The number that Excel reads in a text such as "7", "1,000" or "5%", or None."""
+    found = re.fullmatch(r"\s*([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?(?:[eE][+-]?\d+)?|[+-]?\.\d+)\s*(%?)\s*", value, re.A)
+    if not found:
+        return None
+    number = float(found[1].replace(",", "")) / (100 if found[2] else 1)
+    return int(number) if number.is_integer() and abs(number) < 1e15 else number
+
+
 class Book:
     """sheets: {name: rows}. A cell holds a value, or a formula when formulas has its key."""
 
@@ -144,6 +158,11 @@ class Book:
             except Unsupported as error:
                 raise ValueError(f"{name}!{letters(col)}{row}: 지원하지 않는 수식 {source[:60]} ({error}). "
                                  "값으로 쓰거나 지원 함수로 바꾸세요.") from None
+        # A reference to whole columns or rows ends where the last cell of any sheet is used.
+        # One limit for all sheets keeps such ranges equally long.
+        rows = [row for sheet in self.sheets.values() for row in sheet]
+        self.last_row = max([len(sheet) for sheet in self.sheets.values()] + [key[1] for key in self.trees] + [1])
+        self.last_column = max([len(row) for row in rows] + [key[2] for key in self.trees] + [1])
         self.done, self.active, self.budget = {}, set(), 20_000_000
 
     def cell(self, key):
@@ -212,13 +231,24 @@ class Book:
             sheet = name.strip("'").replace("''", "'").casefold()
             if sheet not in self.sheets:
                 raise ValueError(f"없는 시트 {name}")
-        points = [re.fullmatch(r"([A-Z]{1,2})([1-9]\d*)", p.upper()) for p in ref.replace("$", "").split(":")]
-        cols, rows = sorted(column(p[1]) for p in points), sorted(int(p[2]) for p in points)
+        points = [re.fullmatch(r"([A-Z]*)(\d*)", p.upper()) for p in ref.replace("$", "").split(":")]
+        cols = sorted(column(p[1]) for p in points) if points[0][1] else [1, self.last_column]
+        rows = sorted(int(p[2]) for p in points) if points[0][2] else [1, self.last_row]
         count = (cols[-1]-cols[0]+1) * (rows[-1]-rows[0]+1)
         self.budget -= count
         if self.budget < 0:
             raise ValueError("수식이 참조하는 범위가 너무 큽니다")
         return [(sheet, r, c) for r in range(rows[0], rows[-1]+1) for c in range(cols[0], cols[-1]+1)]
+
+    def unused(self, tree):
+        """How many empty cells of whole columns or rows lie behind the last used cell."""
+        ref = tree[1].rpartition("!")[2].replace("$", "").upper() if tree[0] == "ref" else ""
+        first, _, last = ref.partition(":")
+        if first.isalpha():
+            return (abs(column(last) - column(first)) + 1) * (ALL_ROWS - self.last_row)
+        if first.isdigit() and last:
+            return (abs(int(last) - int(first)) + 1) * (ALL_COLUMNS - self.last_column)
+        return 0
 
     def values(self, tree, sheet):
         """The cells of a range, or one computed value."""
@@ -231,7 +261,9 @@ class Book:
         if value is None:
             return 0
         if isinstance(value, str):
-            raise CellError("#VALUE!")
+            value = text_number(value)
+            if value is None:
+                raise CellError("#VALUE!")
         return value
 
     def scalar(self, tree, sheet):
@@ -240,7 +272,7 @@ class Book:
             return tree[1]
         if kind == "ref":
             keys = self.area(tree[1], sheet)
-            if len(keys) != 1:
+            if len(keys) != 1 or self.unused(tree):
                 raise ValueError("범위는 함수 안에서만 쓸 수 있습니다")
             return self.cell(keys[0])
         if kind == "neg":
@@ -292,25 +324,26 @@ class Book:
             if len(tests) < 2 or len(tests) % 2:
                 raise ValueError(f"{name} 인수 개수")
             picked = self.values(args[0], sheet)
-            kept = [True] * len(picked)
+            kept, rest = [True] * len(picked), self.unused(args[0])
             for area, condition in zip(tests[::2], tests[1::2]):
                 tested, wanted = self.values(area, sheet), self.scalar(condition, sheet)
-                if len(tested) != len(picked):
+                if len(tested) != len(picked) or self.unused(area) != self.unused(args[0]):
                     raise ValueError(f"{name} 범위 크기가 다릅니다")
                 kept = [k and matches(t, wanted) for k, t in zip(kept, tested)]
+                rest = rest if matches(None, wanted) else 0
             if name == "COUNTIFS":
-                return sum(kept)
+                return sum(kept) + rest
             name = name[:-3]
             values = [v for k, v in zip(kept, picked) if k and numeric(v)]
         elif name in ("SUMIF", "AVERAGEIF", "COUNTIF"):
             tested = self.values(args[0], sheet)
             wanted = self.scalar(args[1], sheet)
             picked = self.values(args[2], sheet) if len(args) == 3 else tested
-            if len(picked) != len(tested):
+            if len(picked) != len(tested) or len(args) == 3 and self.unused(args[0]) != self.unused(args[2]):
                 raise ValueError(f"{name} 범위 크기가 다릅니다")
             hits = [v for t, v in zip(tested, picked) if matches(t, wanted)]
             if name == "COUNTIF":
-                return len(hits)
+                return len(hits) + (self.unused(args[0]) if matches(None, wanted) else 0)
             name = name[:-2]
             values = [v for v in hits if numeric(v)]
         elif name in ("ROUND", "ABS", "INT", "SQRT", "NOT"):
@@ -342,7 +375,19 @@ class Book:
                 if not flags:
                     raise CellError("#VALUE!")
                 return all(flags) if name == "AND" else any(flags)
-            values = [v for v in values if numeric(v)]
+            values = []
+            for tree in args:
+                if tree[0] == "ref":
+                    # In a range only real numbers count.
+                    values.extend(v for v in self.values(tree, sheet) if numeric(v))
+                    continue
+                # A value written as an argument is converted: SUM("3",TRUE) is 4.
+                value = self.scalar(tree, sheet)
+                value = text_number(value) if isinstance(value, str) else int(value or 0) if not numeric(value) else value
+                if value is not None:
+                    values.append(value)
+                elif name != "COUNT":
+                    raise CellError("#VALUE!")
             if name == "COUNT":
                 return len(values)
         if name == "SUM":
@@ -391,12 +436,24 @@ def matches(value, wanted):
     if isinstance(wanted, str):
         found = re.fullmatch(r"(<=|>=|<>|=|<|>)?(.*)", wanted, re.S)
         op, target = found[1] or "=", found[2]
-        if re.search(r"[*?~]", target):
-            raise ValueError("조건의 와일드카드는 지원하지 않습니다")
-        try:
-            target = float(target)
-        except ValueError:
-            pass
+        if re.search(r"[*?~]", target) and op in ("=", "<>"):
+            pattern = "".join(
+                re.escape(part[1]) if len(part) == 2 else {"*": ".*", "?": "."}.get(part, re.escape(part))
+                for part in re.findall(r"~[*?~]|.", target, re.S))
+            hit = isinstance(value, str) and re.fullmatch(pattern, value, re.S | re.I) is not None
+            return hit != (op == "<>")
+        if target.upper() in ("TRUE", "FALSE"):
+            target = target.upper() == "TRUE"
+        elif text_number(target) is not None:
+            target = text_number(target)
+    if target == "" and isinstance(wanted, str):
+        # An empty condition asks for blank cells, "<>" for filled ones.
+        return (value is None or value == "" and wanted == "") != (op == "<>")
+    if isinstance(value, str) and numeric(target) and op in ("=", "<>"):
+        # A number stored as text meets an equal condition, but it is never larger or smaller.
+        value = value if text_number(value) is None else text_number(value)
+    if isinstance(value, bool) != isinstance(target, bool):
+        return op == "<>"
     if value is None or isinstance(value, str) != isinstance(target, str):
         return op == "<>"
     return compare(op, value, target)
@@ -477,7 +534,10 @@ def fill(path):
     """
     import mimetypes
     mimetypes.knownfiles = []  # openpyxl reads these system files, which the sandbox denies.
+    import datetime
     from openpyxl import load_workbook
+    from openpyxl.utils.datetime import to_excel
+    dated = (datetime.date, datetime.time, datetime.timedelta)
     book, stored = load_workbook(path), load_workbook(path, data_only=True)
     if book.chartsheets:
         raise ValueError("chart sheet")
@@ -488,13 +548,15 @@ def fill(path):
             raise ValueError("too large")
         rows = sheets[sheet.title] = []
         for cells in sheet.iter_rows():
-            rows.append([cell.value for cell in cells])
+            # Excel calculates with the day number behind a date.
+            rows.append([to_excel(cell.value, book.epoch) if isinstance(cell.value, dated) else cell.value
+                         for cell in cells])
             for cell in cells:
                 if cell.data_type == "f" and isinstance(cell.value, str):
                     if stored[sheet.title][cell.coordinate].value is not None:
                         raise ValueError("already calculated")
                     formulas[sheet.title, cell.row, cell.column] = cell.value
-                elif cell.data_type == "e" or not isinstance(cell.value, (str, int, float, type(None))):
+                elif cell.data_type == "e" or not isinstance(cell.value, (str, int, float, type(None), *dated)):
                     raise ValueError("unsupported value")
     results = calculate(sheets, formulas)
     if results:

@@ -150,7 +150,7 @@ struct DetailBody: View {
     private func section(_ k: String, _ v: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             caption(k)
-            Text(tr(v)).font(.system(size: 12)).monospacedDigit()
+            Text(trLines(v)).font(.system(size: 12)).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

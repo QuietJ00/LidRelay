@@ -204,6 +204,22 @@ fn runtime(base: &Path, check: impl Fn() -> Result<()>) -> Result<PathBuf> {
     Ok(root)
 }
 
+/// A command that ran and failed is a defect, even when another one could not run here.
+fn outcome(blocked: bool, records: &[Value]) -> &'static str {
+    let has = |status: &str| records.iter().any(|r| r["status"] == status);
+    if has("failed") {
+        "failed"
+    } else if blocked || has("blocked") || has("timed_out") {
+        "blocked"
+    } else if !records.is_empty() && records.iter().all(|r| r["status"] == "passed") {
+        "passed"
+    } else if has("passed") {
+        "partial"
+    } else {
+        "not run"
+    }
+}
+
 pub(super) fn verify(base: &Path, job: &Path, s: &mut Value, locked: bool) -> Result<()> {
     remove(s, "verification_log");
     let round = s["info"]["cycle"].clone();
@@ -280,21 +296,7 @@ pub(super) fn verify(base: &Path, job: &Path, s: &mut Value, locked: bool) -> Re
     })();
     check(s)?;
     let blocked = result.err().map(|s| clean_note(&s, 160));
-    let status = if blocked.is_some()
-        || records
-            .iter()
-            .any(|r| matches!(str_at(&r["status"]), "blocked" | "timed_out"))
-    {
-        "blocked"
-    } else if !failures.is_empty() {
-        "failed"
-    } else if records.iter().all(|r| r["status"] == "passed") {
-        "passed"
-    } else if records.iter().any(|r| r["status"] == "passed") {
-        "partial"
-    } else {
-        "not run"
-    };
+    let status = outcome(blocked.is_some(), &records);
     let mut detail = records
         .iter()
         .map(|r| {
@@ -329,4 +331,24 @@ pub(super) fn verify(base: &Path, job: &Path, s: &mut Value, locked: bool) -> Re
     push(&mut s["info"]["web_checks"], record);
     s["info"]["verification"] = json!(verification);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_real_failure_is_reported_beside_a_blocked_command() {
+        let of = |blocked, rows: &[&str]| {
+            let rows: Vec<_> = rows.iter().map(|s| json!({"status":s})).collect();
+            outcome(blocked, &rows)
+        };
+        assert_eq!(of(false, &["failed", "blocked"]), "failed");
+        assert_eq!(of(true, &["failed"]), "failed");
+        assert_eq!(of(false, &["passed", "timed_out"]), "blocked");
+        assert_eq!(of(true, &["passed"]), "blocked");
+        assert_eq!(of(false, &["passed", "passed"]), "passed");
+        assert_eq!(of(false, &["passed", "not_run"]), "partial");
+        assert_eq!(of(false, &["not_run", "not_run"]), "not run");
+    }
 }

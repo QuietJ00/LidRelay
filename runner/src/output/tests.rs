@@ -554,6 +554,32 @@ fn one_reviewer_judges_office_previews_and_content_in_one_call() {
 }
 
 #[test]
+fn a_reviewer_corrects_its_form_once_before_another_one_starts() {
+    let f = Fixture::new();
+    let seen = inspect::Inspection::default();
+    let files = pptx_fixture(0);
+    let bad = json!({"review_ok":true,"remaining":["one left"],"checks":["Totals match"]});
+    let good = json!({"review_ok":true,"remaining":[],"checks":["Totals match"]});
+    let run = |answers: &[(&str, &Value)]| {
+        for (provider, answer) in answers {
+            reply(provider, (*answer).clone());
+        }
+        let mut s = state();
+        let verdict = review::audit(&f.0, &mut s, "done", &files, &seen);
+        review::TEST_REPLIES.with(|q| assert!(q.borrow().is_empty()));
+        verdict
+    };
+    assert_eq!(
+        run(&[("CODEX", &bad), ("CODEX", &good)]),
+        review::Verdict::Approved
+    );
+    assert_eq!(
+        run(&[("CODEX", &bad), ("CODEX", &bad), ("ANTIGRAVITY", &good)]),
+        review::Verdict::Approved
+    );
+}
+
+#[test]
 fn a_single_run_gets_one_look_at_the_layout_and_one_correction() {
     let f = Fixture::new();
     let path = f.work("deck.pptx");
@@ -1821,4 +1847,161 @@ fn the_gate_keeps_the_reason_of_a_failed_check() {
     delivery_gate(&mut s, "done", &code, &Files::new());
     assert_eq!(s["info"]["status"], "tests_failed");
     assert_eq!(s["info"]["verification"], "failed: unittest exit 1");
+}
+
+#[test]
+fn a_format_asked_for_without_a_making_word_is_required() {
+    for (turn, formats) in [
+        ("회의록을 분석해서 PDF로 줘", json!(["pdf"])),
+        ("PDF로 주지 말고 워드로 줘", json!(["docx"])),
+        ("회의록을 워드로 정리해줘", json!(["docx"])),
+        ("보고서를 PDF로 해줘", json!(["pdf"])),
+        ("회의록을 워드로 써줘", json!(["docx"])),
+        ("매출 표를 분석해서 엑셀로 받고 싶어", json!(["xlsx"])),
+        ("회의록 요약해서 PDF 파일 하나 줘", json!(["pdf"])),
+        ("이 데이터를 엑셀로 옮겨줘", json!(["xlsx"])),
+        ("설문 응답을 엑셀로 정리해줘", json!(["xlsx"])),
+        ("자료를 엑셀로 정리해 주세요", json!(["xlsx"])),
+        ("이 내용을 CSV 파일로 보내줘", json!(["csv"])),
+        ("PDF로 요리하는 법 만들어줘", json!(["pdf"])),
+        ("보고서를 PDF로 번역해줘", json!(["pdf"])),
+        ("결과는 PDF와 DOCX로 부탁해", json!(["pdf", "docx"])),
+    ] {
+        assert_eq!(requirements(turn).unwrap()["formats"], formats, "{turn}");
+    }
+    for turn in [
+        "이 PDF로 정리해줘",
+        "PDF로 해석해줘",
+        "이 PDF 파일 좀 봐줘",
+        "합치려면 PDF 파일 필요해?",
+        "합치려면 PDF 파일 필요해요?",
+        "PDF로 하면 용량이 얼마나 줄 수 있어?",
+        "PDF로 저장하는 법",
+        "PDF로 주신 자료를 설명해줘",
+        "첨부한 엑셀로 정리해줘",
+        "보고서 PDF로 요약해줘",
+        "PDF로 된 자료를 검토해줘",
+        "CSV로 준 데이터를 분석해줘",
+    ] {
+        assert_eq!(requirements(turn).unwrap(), json!({}), "{turn}");
+    }
+}
+
+#[test]
+fn an_attempt_that_failed_is_not_an_answer() {
+    for (turn, summary) in [
+        ("테스트 돌릴 수 있어?", "테스트를 실행할 수 없었습니다."),
+        (
+            "왜 안 되는지 보고 고쳐줄 수 있어?",
+            "작업을 완료할 수 없습니다.",
+        ),
+        (
+            "테스트 실행하고 실패한 것 살려줘",
+            "테스트 12개 중 2개가 실패했습니다.",
+        ),
+        ("요약해줘", "테스트 12개 중 2개가 실패했습니다."),
+        ("앱 고쳐줘", "작업을 끝내지 못했습니다."),
+    ] {
+        assert!(admits_failure(turn, summary), "{turn} || {summary}");
+    }
+    for (turn, summary) in [
+        (
+            "맥에서 이 파일을 실행할 수 있어?",
+            "맥에서는 이 파일을 실행할 수 없습니다.",
+        ),
+        ("테스트 실행해줘", "테스트 12개 중 2개가 실패했습니다."),
+    ] {
+        assert!(!admits_failure(turn, summary), "{turn} || {summary}");
+    }
+    assert_eq!(
+        deliverables::besides_program("Add support for export to CSV and write the tests").unwrap(),
+        json!({})
+    );
+}
+
+#[test]
+fn everyday_and_unusual_wishes_for_a_file_are_read() {
+    for (request, formats) in [
+        ("PDF가 필요해", vec!["pdf"]),
+        ("결과는 PDF면 돼", vec!["pdf"]),
+        ("PDF로 떨궈줘", vec!["pdf"]),
+        ("회의록 정리해서 PDF로", vec!["pdf"]),
+        ("이번 분기 실적 PDF 한 부 부탁", vec!["pdf"]),
+        ("엑셀로 볼 수 있게 해줘", vec!["xlsx"]),
+        ("이 데이터 엑셀에 넣어줘", vec!["xlsx"]),
+        ("피피티 5장짜리 필요해", vec!["pptx"]),
+        ("PPT 만들고 PDF로도 줘", vec!["pptx", "pdf"]),
+        ("PDF랑 엑셀 둘 다 줘", vec!["pdf", "xlsx"]),
+        ("워드파일로 주시면 됩니다", vec!["docx"]),
+        ("왜 매출이 줄었는지 PDF로 정리해줘", vec!["pdf"]),
+        ("운동하는 방법을 PDF로 정리해줘", vec!["pdf"]),
+        ("PDF로 저장한 뒤 보내줘", vec!["pdf"]),
+        ("I need this as a PDF", vec!["pdf"]),
+        ("Can I get a PDF of the summary?", vec!["pdf"]),
+        ("Give me this in PDF format", vec!["pdf"]),
+        ("Write a guide on how to bake bread as a PDF", vec!["pdf"]),
+        ("PDF가 뭐야?", vec![]),
+        ("PDF로 저장이 안 되는데 왜 그래?", vec![]),
+        ("엑셀로 저장하는 법 설명해줘", vec![]),
+        ("어제 PDF로 저장한 보고서 내용 요약해줘", vec![]),
+        ("엑셀 말고 표로 답해줘", vec![]),
+        ("PDF 필요 없어", vec![]),
+        ("PDF로 만들지 말고 그냥 말해줘", vec![]),
+        ("CSV와 JSON 중 뭐가 나아?", vec![]),
+        ("이 PDF에서 핵심만 뽑아줘", vec![]),
+        ("How do I create a PDF in Word?", vec![]),
+        ("Explain how to export a CSV from Excel", vec![]),
+        ("Is it better to save as PNG or JPG?", vec![]),
+        ("No PDF please, just tell me here", vec![]),
+        ("Summarize the attached PDF", vec![]),
+    ] {
+        let found = requirements(request).unwrap();
+        let found: Vec<_> = rows(&found["formats"])
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(found, formats, "{request}");
+    }
+}
+
+#[test]
+fn partial_waiver_keeps_other_formats_and_needs_a_reviewer() {
+    use crate::routing::wanted;
+    let f = Fixture::new();
+    let mut s = state();
+    s["task"] = json!("PDF와 엑셀로 만들어줘. Word version please.");
+    s["deliverables"] = json!({"formats":["pdf","xlsx"],"count":2});
+    wanted::hear(&mut s, &json!({"wanted_files":{"formats":["pdf","docx"]}}));
+    assert_eq!(wanted::dropped(&s).unwrap()["dropped"], json!(["xlsx"]));
+    assert_eq!(s["deliverables"]["formats"], json!(["pdf", "docx"]));
+    let mut partial = s.clone();
+    delivery_gate(
+        &mut partial,
+        "done",
+        &Files::from([("a.docx".into(), vec![1])]),
+        &Files::new(),
+    );
+    assert_eq!(partial["info"]["final_action"], "needs_user");
+    for verdict in [review::Verdict::Unavailable, review::Verdict::Solo] {
+        let mut run = s.clone();
+        let err = finalize(
+            &f.0,
+            &mut run,
+            Path::new(""),
+            "done".into(),
+            &Files::new(),
+            verdict,
+            true,
+        )
+        .unwrap_err();
+        assert!(err.contains("파일 형식"), "{err}");
+        assert_eq!(
+            run["deliverables"],
+            json!({"formats":["pdf","xlsx","docx"],"count":3})
+        );
+    }
+    wanted::restore(&mut s);
+    s["steering"] = json!([{"text":"표지 색상은 파란색"}]);
+    assert!(wanted::pending(&s));
+    assert_eq!(s["deliverables"]["formats"], json!(["pdf", "xlsx", "docx"]));
 }

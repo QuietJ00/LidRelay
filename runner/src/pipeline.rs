@@ -661,11 +661,13 @@ fn reviewed_resource_answer(s: &Value) -> bool {
         && i["final_action"] == "accept"
         && !str_at(&i["final_answer"]).trim().is_empty()
         && s["files"] == s["original"]
-        && steps.iter().any(|a| a["tool"] == "download")
-        && steps.last().is_some_and(|a| a["tool"] == "shell")
         && steps
             .iter()
-            .all(|a| a["result"]["exit"] == 0 && !yes(&a["result"]["timed_out"]))
+            .any(|a| a["tool"] == "download" && a["result"]["exit"] == 0)
+        // An earlier failed step that was corrected afterwards does not matter.
+        && steps.last().is_some_and(|a| {
+            a["tool"] == "shell" && a["result"]["exit"] == 0 && !yes(&a["result"]["timed_out"])
+        })
 }
 
 #[test]
@@ -677,4 +679,12 @@ fn resource_answer_requires_successful_inspection_and_review() {
     s["info"]["independent_review"] = json!(true);
     s["steps"][1]["result"]["exit"] = json!(1);
     assert!(!reviewed_resource_answer(&s));
+    let good = json!({"tool":"shell","result":{"exit":0}});
+    s["steps"].as_array_mut().unwrap().push(good);
+    assert!(
+        reviewed_resource_answer(&s),
+        "the failed check was repeated and passed"
+    );
+    s["steps"][0]["result"]["exit"] = json!(1);
+    assert!(!reviewed_resource_answer(&s), "nothing was downloaded");
 }

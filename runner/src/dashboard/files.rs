@@ -143,6 +143,22 @@ pub(super) fn optional_json(path: &Path, default: Value) -> Reply<Value> {
     optional_file(path)?.map(parse_file).unwrap_or(Ok(default))
 }
 
+/// Moves a damaged list aside, so that it can be inspected and a new one can be started.
+/// Call it with the lock of that list. A file that only cannot be opened stays where it is.
+pub(super) fn set_aside(path: &Path) -> Reply<bool> {
+    let Some(file) = optional_file(path)? else {
+        return Ok(false);
+    };
+    let bytes = read_limit(file, 64 * 1024 * 1024)?;
+    if serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v.is_array()) {
+        return Ok(false);
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".damaged-{}", random(4)?));
+    rename(path, Path::new(&name))?;
+    Ok(true)
+}
+
 pub(super) fn read_limit(file: File, limit: u64) -> Reply<Vec<u8>> {
     let mut data = Vec::new();
     file.take(limit + 1)

@@ -1561,7 +1561,7 @@ struct StudioView: View {
                     } label: {
                         HStack(spacing: 9) {
                             Image(systemName: "folder").font(.system(size: model.folder.isEmpty ? 13 : 21))
-                            Text(model.folder.isEmpty ? "프로젝트 선택" : model.folderName(model.folder))
+                            Text(verbatim: model.folder.isEmpty ? tr("프로젝트 선택") : tr(model.folderName(model.folder)))
                                 .font(
                                     .system(
                                         size: model.folder.isEmpty ? 13 : 24,
@@ -1574,7 +1574,7 @@ struct StudioView: View {
                         }.padding(.vertical, 4).contentShape(Rectangle())
                     }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                         .foregroundStyle(model.folder.isEmpty ? Color.secondary : Color.primary)
-                        .help(model.folder.isEmpty ? "프로젝트 선택" : model.folderName(model.folder))
+                        .help(model.folder.isEmpty ? tr("프로젝트 선택") : tr(model.folderName(model.folder)))
                 }.padding(.horizontal, 28).padding(.bottom, 15)
             } else {
                 Divider()

@@ -128,7 +128,7 @@ pub(super) fn revision(s: &Value, answer: &Value) -> Result<Files> {
                 "visual",
                 "caption",
             ],
-            "sheets" => &["name", "rows", "visual"],
+            "sheets" => &["name", "rows", "visual", "formats"],
             _ => return Err("Unknown repair group".into()),
         };
         let number = row["number"]
@@ -604,13 +604,14 @@ mod tests {
     fn scoped_repairs_preserve_siblings_and_reject_stale_edits() {
         let doc = json!({"slides":[{"title":"one","notes":"keep"},{"title":"two"}],"sheets":[{"name":"data"}],"sections":[{"heading":"before"}]});
         let s = json!({"files":{"document.json":doc.to_string()}});
-        let mut a = json!({"files":{},"repair":{"base":digest_json(&s["files"]),"items":[{"group":"slides","number":1,"set":{"title":"corrected"}},{"group":"sections","number":1,"set":{"heading":"after"}},{"group":"sheets","number":1,"set":{"name":"results"}}]}});
+        let mut a = json!({"files":{},"repair":{"base":digest_json(&s["files"]),"items":[{"group":"slides","number":1,"set":{"title":"corrected"}},{"group":"sections","number":1,"set":{"heading":"after"}},{"group":"sheets","number":1,"set":{"name":"results","formats":{"B":"0.0%"}}}]}});
         let out = revision(&s, &a).unwrap();
         let updated: Value = serde_json::from_str(&out["document.json"]).unwrap();
         assert_eq!(updated["slides"][0]["notes"], "keep");
         assert_eq!(updated["slides"][1], doc["slides"][1]);
         assert_eq!(updated["sections"][0]["heading"], "after");
         assert_eq!(updated["sheets"][0]["name"], "results");
+        assert_eq!(updated["sheets"][0]["formats"]["B"], "0.0%");
         for invalid in [json!(0), json!(3), json!(-1)] {
             let mut bad = a.clone();
             bad["repair"]["items"][0]["number"] = invalid;

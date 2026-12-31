@@ -19,8 +19,15 @@ fn read_rows(path: &Path) -> Reply<Vec<Value>> {
     }
 }
 
+/// A damaged list is shown as one failed entry. It must not hide every conversation.
 pub(super) fn inbox(base: &Path, root: &str) -> Reply<Vec<Value>> {
-    read_rows(&inbox_dir(base, root)?.join("inbox.json"))
+    let path = inbox_dir(base, root)?.join("inbox.json");
+    Ok(read_rows(&path).unwrap_or_else(|_| {
+        vec![
+            json!({"id":"damaged","text":"","mode":"after","state":"error",
+            "error":"대기 요청 목록이 손상됐습니다. 이 항목을 취소한 뒤 요청을 다시 보내세요."}),
+        ]
+    }))
 }
 
 fn queue_lock(dir: &Path) -> Reply<fs::File> {
@@ -32,6 +39,9 @@ fn queue_lock(dir: &Path) -> Reply<fs::File> {
 fn edit_queue<T>(dir: &Path, f: impl FnOnce(&mut Vec<Value>) -> Reply<T>) -> Reply<T> {
     let _lock = queue_lock(dir)?;
     let path = dir.join("inbox.json");
+    if set_aside(&path)? {
+        atomic_json(&path, &json!([])).map_err(|_| PROJECT_ERROR)?;
+    }
     let mut rows = read_rows(&path)?;
     let before = rows.clone();
     let result = f(&mut rows)?;
@@ -104,6 +114,9 @@ pub(super) fn manage_queue(base: &Path, req: &Value) -> Reply<Value> {
             return Err("휴지통에서 대화를 복원하세요.".into());
         }
         if req["action"] == "cancel" {
+            if req["item"] == "damaged" {
+                return Ok(json!({"ok":true}));
+            }
             let index = rows
                 .iter()
                 .position(|row| row["id"] == req["item"] && row["state"] != "sending")

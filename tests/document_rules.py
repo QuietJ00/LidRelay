@@ -2,6 +2,7 @@
 import datetime
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -115,16 +116,21 @@ class Documents(unittest.TestCase):
         self.assertEqual([c.value for c in load_workbook(path, data_only=True).active[2]], ["합", 42, "예"])
         self.assertEqual(load_workbook(path).active["B2"].value, "=SUM(B1:C1)")
         kept = path.read_bytes()
-        # Finished, faulty and unknown formulas, and dates, leave the file as it is.
+        # Finished, faulty and unknown formulas leave the file as it is.
         self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0)
         self.assertEqual(path.read_bytes(), kept)
         for cell in ("=1/A2", "=A1+B1/A2", "=VLOOKUP(1,A1:B1,2)"):
             before = make([1, 2], [0, cell])
             self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0, cell)
             self.assertEqual(path.read_bytes(), before)
-        before = make([datetime.date(2026, 1, 2), "=A1+1"])
-        self.assertNotEqual(self.script("sheet_formulas.py", path).returncode, 0)
-        self.assertEqual(path.read_bytes(), before)
+        # Dates count as the day numbers that Excel uses, and stay dates in the file.
+        make([datetime.date(2026, 1, 2), datetime.date(2026, 1, 31), "=B1-A1", "=A1+1"],
+             ["가", 5, "=SUM(B2:B2)", '=IF(A1<B1,"앞","뒤")'])
+        done = self.script("sheet_formulas.py", path)
+        self.assertEqual((done.returncode, done.stdout), (0, "4\n"), done.stderr)
+        sheet = load_workbook(path, data_only=True).active
+        self.assertEqual([sheet[c].value for c in ("C1", "D1", "C2", "D2")], [29, 46025, 5, "앞"])
+        self.assertEqual(sheet["A1"].value, datetime.datetime(2026, 1, 2))
 
     def test_formulas_are_calculated_and_stored(self):
         self.sheet([["품목", "수량", "단가", "금액", "비율"],
@@ -163,13 +169,49 @@ class Documents(unittest.TestCase):
         cases = [("=-A1^2", 4), ("=2*(A1+3)%", .1), ("=ROUND(2.5*A1,0)", 5), ("=ROUND(-A1/4,0)", -1),
                  ('=COUNTIF(A1:C1,">2")', 2), ('=SUMIF(A1:C1,">=3",A1:C1)', 7), ("=IFERROR(A1/0,-1)", -1),
                  ('=A1&"개"', "2개"), ("=MEDIAN(A1:C1)", 3), ("=AND(A1=2,B1<>C1)", True), ("=10-A1-B1", 5),
-                 ("=COUNTA(A1:E1)", 4), ('=SUMIFS(A1:C1,A1:C1,">2",A1:C1,"<4")', 3), ('=COUNTIFS(A1:C1,">2")', 2),
+                 ("=COUNTA(A1:E1)", 4), ('=COUNTIF(A1:E1,"<>")', 4), ('=COUNTIF(A1:E1,"")', 1),
+                 ('=COUNTIF(A1:E1,"<>x")', 4), ('=SUMIFS(A1:C1,A1:C1,"<>")', 9), ('=SUMIFS(A1:C1,A1:C1,">2",A1:C1,"<4")', 3), ('=COUNTIFS(A1:C1,">2")', 2),
                  ('=AVERAGEIFS(A1:C1,A1:C1,">2")', 3.5), ('=SUMIFS(A1:C1,A1:C1,">9")', 0)]
         for formula, expected in cases:
             key = ("S", 2, 1)
             result = sheet_formulas.calculate({"S": [[2, 3, 4, "x", None], [formula]]}, {key: formula})
             self.assertAlmostEqual(result[key], expected, msg=formula) if type(expected) is float \
                 else self.assertEqual(result[key], expected, formula)
+
+    def test_whole_columns_and_rows(self):
+        rows = [["지역", "금액", "비고"], ["북부", 10, None], ["남부", 5, "x"], ["북부", 7, None]]
+        cases = [("=SUM(B:B)", 22), ("=SUM($B:$B)", 22), ("=sum(b:b)", 22), ("=AVERAGE(자료!B:B)", 22 / 3), ("=MAX(A:C)", 10),
+                 ("=COUNT(B:B)", 3), ("=COUNTA(C:C)", 2), ('=SUMIF(A:A,"북부",B:B)', 17), ("=SUM(2:2)", 10), ("=SUM(2:3)", 15),
+                 ('=SUMIFS(B:B,A:A,"북부",B:B,">8")', 10), ('=COUNTIFS(A:A,"북부",C:C,"")', 2), ("=SUM(B:B)/COUNT(B:B)*3", 22),
+                 # Excel also counts the empty cells down to the end of the sheet.
+                 ('=COUNTIF(C:C,"")', 1048574), ('=COUNTIF(A:A,"<>북부")', 1048574), ('=COUNTIFS(C:C,"",B:B,"")', 1048572)]
+        for formula, expected in cases:
+            self.assertTrue(sheet_formulas.looks_like_formula(formula.replace("자료!", "")), formula)
+            # On another sheet that is longer than the data.
+            sheets = {"자료": rows, "요약": [[""]] * 8 + [[formula]]}
+            source = re.sub(r"(?<![\w!$:])(\$?[A-Za-z]:|\d:)", r"자료!\1", formula)
+            result = sheet_formulas.calculate(sheets, {("요약", 9, 1): source})
+            self.assertAlmostEqual(result["요약", 9, 1], expected, msg=source)
+        for formula, reason in (("=SUM(A:A)", "순환"), ("=B:B+1", "범위"), ('=SUMIFS(B:B,A1:A4,"x")', "크기")):
+            with self.assertRaisesRegex(ValueError, reason, msg=formula):
+                sheet_formulas.calculate({"S": rows + [[formula]]}, {("S", 5, 1): formula})
+        for text in ("=A:B", "=비율(A:B)", '=SUM("A:B")', "=10:30 회의"):
+            self.assertFalse(sheet_formulas.looks_like_formula(text), text)
+        self.sheet([["지역", "금액", "합계"], ["북부", 10, "=SUM(B:B)"], ["남부", 5, '=SUMIF(A:A,"남부",B:B)']])
+        saved = load_workbook(self.dir / "document.xlsx", data_only=True).active
+        self.assertEqual([saved["C2"].value, saved["C3"].value], [15, 5])
+        self.assertEqual(load_workbook(self.dir / "document.xlsx").active["C2"].value, "=SUM(B:B)")
+
+    def test_numbers_stored_as_text_and_wildcards_follow_excel(self):
+        row = ["7", 7, "서울역", "서울*", "1,000", True]
+        cases = [("=COUNTIF(A1:F1,7)", 2), ('=COUNTIF(A1:F1,"<>7")', 4), ('=COUNTIF(A1:F1,">6")', 1), ("=A1+1", 8),
+                 ("=E1*2", 2000), ('=IFERROR(A1*1,"x")', 7), ('=IFERROR(C1*1,"x")', "x"), ('=SUM("3",4,TRUE)', 8),
+                 ("=SUM(A1:F1)", 7), ('=COUNTIF(A1:F1,"서울*")', 2), ('=COUNTIF(A1:F1,"서울~*")', 1),
+                 ('=COUNTIF(A1:F1,"???")', 2), ('=COUNTIF(A1:F1,"<>서울*")', 4), ('=COUNTIF(A1:F1,TRUE)', 1),
+                 ('=COUNT("3","x",4)', 2)]
+        for formula, expected in cases:
+            result = sheet_formulas.calculate({"S": [row, [formula]]}, {("S", 2, 1): formula})
+            self.assertEqual(result["S", 2, 1], expected, formula)
 
     def test_a_blank_row_separates_two_tables(self):
         self.sheet([["지역", "상태", "금액"], ["북부", "정상", 10], ["북부", "취소", 5], [], ["합계", '=SUMIFS(C2:C3,A2:A3,"북부",B2:B3,"정상")']])

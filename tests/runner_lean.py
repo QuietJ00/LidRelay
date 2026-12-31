@@ -202,6 +202,39 @@ def download_link(binary, home):
     assert state['finished'] and job.calls().count('CODEX') == 2
 
 
+def one_opinion(binary, home):
+    """A debate that only one AI answers must not cost the user the result."""
+    files = {k: v for k, v in SOURCE.items() if k != 'data.csv'}
+    job = Job(binary, home, [
+        ['CLAUDE', dict(summary='')], ['CODEX', dict(summary='Use the plain formula.')], ['ANTIGRAVITY', dict(summary='')],
+        ['CODEX', final('plan')], ['CODEX', final('done', files={'model.py': MODEL})], ['CLAUDE', OK],
+        ['CLAUDE', dict(summary='ok', approve=True, action='accept', fixes=[], decisions=[], remaining=[], checks=['checked'])]],
+        files=files, original=files, panel_notes={}, mission=dict(items=[], debate=True, minutes=60, limit=20, used=0, critiques={}, deadline=4102444800))
+    state = job.start()
+    assert state['finished'] and state['files']['model.py'] == MODEL, (state['info'], job.calls())
+    detail = json.loads(job.run('menu', 'detail', IDENT))
+    assert '교차 토론 없이' in detail['mission']['note'] and len(detail['mission']['opinions']) == 1, detail['mission']
+
+
+def agent_download(binary, home):
+    """An agent job proposes a file, waits for the approval and goes on after either answer."""
+    job = Job(binary, home, [
+        ['CODEX', dict(tool='download', url='https://example.org/numbers.txt', summary='table')],
+        ['CODEX', dict(tool='blocked', summary='자료를 내려받지 못해 합계를 구하지 못했습니다.')]],
+        kind='agent', automatic=True, available_providers=['CODEX'], next=1, steps=[], files={}, original={},
+        task='https://example.org/numbers.txt 를 내려받아 합계를 알려줘')
+    state = job.start()
+    assert state['info']['status'] == 'awaiting_action', (state['info'], job.calls())
+    assert state['pending']['action']['name'] == 'numbers.txt', state['pending']
+    (job.dir/'verified').symlink_to(home, target_is_directory=True)
+    state = job.decide('allow')
+    # The link makes the download fail before any network access. The job still reaches an answer.
+    assert state['steps'][0]['tool'] == 'download' and state['steps'][0]['result']['exit'] != 0, state['steps']
+    assert '저장 경로' in state['steps'][0]['result']['output'], state['steps']
+    assert '저장 경로' in job.prompt(1) and state['info']['status'] == 'needs_user', (state['info'], job.calls())
+    assert '구하지 못했습니다' in state['info']['agent_summary'], state['info']
+
+
 def declined(binary, home):
     job = Job(binary, home, [
         ['CODEX', shell('echo should-not-run > ran.txt', files={'model.py': MODEL})],
@@ -464,7 +497,7 @@ def without_apk(binary, home):
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
     chosen = sys.argv[2:]
-    cases = [download_denied, download_link, measured, declined, answered, corrected, contained, repaired, repeated, unresolved,
+    cases = [one_opinion, agent_download, download_denied, download_link, measured, declined, answered, corrected, contained, repaired, repeated, unresolved,
              current, document, focused, refused, scoped, unsaved, partial, legacy, without_apk]
 
     def case(function):

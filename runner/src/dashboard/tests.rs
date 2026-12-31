@@ -445,6 +445,11 @@ fn review_revision_and_run_controls_preserve_versions_and_runner_arguments() {
         .reply(&["action"], json!({"action":"restore","id":ID,"version":0}))
         .get("error")
         .is_some());
+    // Images and media of the project belong to the next version too.
+    s["source_assets"] = json!({"logo.png":{"id":0,"size":4,"sha":"0".repeat(64)}});
+    f.put(ID, &s);
+    fs::create_dir(f.dir(ID).join("assets")).unwrap();
+    fs::write(f.dir(ID).join("assets/0"), b"logo").unwrap();
     let revised = f.reply(
         &["action"],
         json!({"action":"revise","id":ID,"version":1,"text":"Generate a CSV"}),
@@ -453,6 +458,8 @@ fn review_revision_and_run_controls_preserve_versions_and_runner_arguments() {
     let child = string(&revised["child"]);
     let checkpoint = state::snapshot(&f.base, child).unwrap();
     assert_eq!(checkpoint["parent_run"], ID);
+    assert_eq!(checkpoint["source_assets"], s["source_assets"]);
+    assert_eq!(fs::read(f.dir(child).join("assets/0")).unwrap(), b"logo");
     assert_eq!(checkpoint["deliverables"]["formats"], json!(["csv"]));
     assert_eq!(
         f.project(json!({"action":"timeline","thread":ID}))["turns"][1]["id"],
@@ -954,4 +961,129 @@ fn interrupted_android_grant_can_be_retried_but_inflight_work_cannot() {
     assert!(state::resumable(&s));
     s["inflight"] = json!({"request":1});
     assert!(!state::resumable(&s));
+}
+
+#[test]
+fn a_project_without_images_can_be_revised() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "ai_reviewed", true);
+    s["source_assets"] = json!({});
+    f.put(ID, &s);
+    f.binary("exit 0");
+    f.project(json!({"action":"list"}));
+    let done = f.reply(
+        &["action"],
+        json!({"action":"revise","id":ID,"version":0,"text":"Make it shorter"}),
+    );
+    assert!(done["error"].is_null(), "{done}");
+}
+
+#[test]
+fn a_failed_job_and_a_refused_action_say_why() {
+    let f = Fixture::new();
+    let mut s = f.job(ID, "failed", false);
+    s["info"]["error"] = json!("결과 폴더를 만들 수 없습니다.");
+    f.put(ID, &s);
+    let detail = f.reply(&["detail", ID], json!({}));
+    assert!(
+        string(&detail["reason"]).starts_with("결과 폴더를 만들 수 없습니다.\n"),
+        "{detail}"
+    );
+    f.binary("exit 1");
+    let nonce = "a".repeat(16);
+    let refused = f.reply(&["action"], json!({"action":"allow","id":ID,"text":nonce}));
+    assert!(
+        string(&refused["error"]).starts_with("요청을 처리하지 못했습니다."),
+        "{refused}"
+    );
+    // Internal texts stay out of the app.
+    let invalid = f.reply(&["action"], json!({"action":"allow","id":ID,"text":"x"}));
+    assert_eq!(invalid["error"], ACTION_ERROR);
+}
+
+#[test]
+fn a_wrong_value_in_one_record_keeps_the_types_the_app_reads() {
+    let f = Fixture::new();
+    f.job(ID, "review_required", true);
+    let mut odd = f.job(SECOND, "review_required", true);
+    for (key, value) in [
+        ("profile", json!(5)),
+        ("attempt_id", json!({"x":1})),
+        ("parent_run", json!([1])),
+        ("steering", json!([{"text":7},{"text":"보임"}])),
+        (
+            "mission",
+            json!({"items":[{"title":5},{"title":"목표"}],"limit":"x"}),
+        ),
+        ("model_policy", json!({"solo":{"provider":"CODEX"}})),
+        ("pending", json!({"nonce":1})),
+    ] {
+        odd[key] = value;
+    }
+    for (key, value) in [
+        ("cycle", json!("x")),
+        ("max_cycles", json!([])),
+        ("wake_at", json!({})),
+        ("attachment_notes", json!(3)),
+        ("platform_checks", json!([{"target":"Web"}])),
+    ] {
+        odd["info"][key] = value;
+    }
+    f.put(SECOND, &odd);
+    let list = projects(&f, json!({"action":"list"})).unwrap();
+    let rows = list["jobs"].as_array().unwrap();
+    let row = rows.iter().find(|r| r["id"] == SECOND).unwrap();
+    assert_eq!((rows.len(), &row["profile"]), (2, &json!("balanced")));
+    assert!(row["attemptID"].is_null() && row["solo"].is_null());
+    let jobs = f.reply(&["jobs"], json!({}));
+    for row in jobs["jobs"].as_array().unwrap() {
+        assert!(row["cycle"].is_u64() && row["max"].is_u64());
+        assert!(row["wake"].is_null() && row["parent"].is_null());
+    }
+    let detail = f.reply(&["detail", SECOND], json!({}));
+    assert!(detail["approval"].is_null());
+    assert_eq!(detail["attachmentNotes"], json!([]));
+    assert_eq!(detail["platformChecks"], json!([]));
+    assert_eq!(detail["mission"]["items"], json!([{"title":"목표"}]));
+    let turns = projects(&f, json!({"action":"timeline","thread":SECOND})).unwrap();
+    assert_eq!(turns["turns"][0]["steering"], json!(["보임"]));
+}
+
+#[test]
+fn a_damaged_waiting_list_is_shown_and_can_be_started_again() {
+    let f = Fixture::new();
+    f.job(ID, "review_required", true);
+    projects(&f, json!({"action":"list"})).unwrap();
+    let inbox = f.dir(ID).join("inbox.json");
+    fs::write(&inbox, "[{").unwrap();
+    let sync = projects(&f, json!({"action":"sync","thread":ID})).unwrap();
+    assert_eq!(sync["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(sync["queue"][0]["state"], "error");
+    projects(&f, json!({"action":"cancel","thread":ID,"item":"damaged"})).unwrap();
+    let sync = projects(&f, json!({"action":"sync","thread":ID})).unwrap();
+    assert_eq!(sync["queue"], json!([]));
+    let kept = |dir: &Path| {
+        let files = fs::read_dir(dir).unwrap().flatten();
+        files
+            .filter(|e| e.file_name().to_string_lossy().contains(".damaged-"))
+            .count()
+    };
+    assert_eq!(kept(&f.dir(ID)), 1);
+}
+
+#[test]
+fn a_moved_result_folder_is_found_at_once() {
+    let f = Fixture::new();
+    f.job(ID, "review_required", true);
+    projects(&f, json!({"action":"list"})).unwrap();
+    let before = super::result_path(&f.base, ID).unwrap();
+    assert_eq!(super::result_path(&f.base, ID).unwrap(), before);
+    let folder = projects(&f, json!({"action":"create","name":"새 자리"})).unwrap();
+    projects(
+        &f,
+        json!({"action":"move","thread":ID,"folder":folder["folder"]}),
+    )
+    .unwrap();
+    let after = super::result_path(&f.base, ID).unwrap();
+    assert!(after != before && after.to_string_lossy().contains("새 자리"));
 }

@@ -110,6 +110,67 @@ pub(super) fn blob(root: &Path, id: &str, size: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+/// Reads many blobs with one program. A blob that is missing or has another size is None.
+fn blobs(root: &Path, wanted: &[(&str, u64)]) -> Result<Vec<Option<Vec<u8>>>> {
+    use std::io::{BufRead, Read, Write};
+    if !root.is_absolute() || !checked_path(root) || wanted.iter().any(|(id, _)| !oid(id)) {
+        return Err("Source unavailable".into());
+    }
+    let mut command = Command::new(git_binary());
+    let mut child = git_env(&mut command)
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-C",
+        ])
+        .arg(root)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(io)?;
+    let mut input = child.stdin.take().ok_or("Git input unavailable")?;
+    let list: String = wanted.iter().map(|(id, _)| format!("{id}\n")).collect();
+    // Written beside the reading, or both programs could wait for each other.
+    let writer = std::thread::spawn(move || input.write_all(list.as_bytes()));
+    let mut output = std::io::BufReader::new(child.stdout.take().ok_or("Git output unavailable")?);
+    let mut read = || -> std::io::Result<Vec<Option<Vec<u8>>>> {
+        let mut found = Vec::new();
+        for (_, size) in wanted {
+            let mut head = String::new();
+            output.read_line(&mut head)?;
+            let mut words = head.split_whitespace().skip(1);
+            let (kind, length) = (
+                words.next(),
+                words.next().and_then(|n| n.parse::<u64>().ok()),
+            );
+            let Some(length) = length else {
+                found.push(None);
+                continue;
+            };
+            if kind != Some("blob") || length != *size {
+                std::io::copy(&mut (&mut output).take(length + 1), &mut std::io::sink())?;
+                found.push(None);
+                continue;
+            }
+            let mut body = vec![0; length as usize];
+            output.read_exact(&mut body)?;
+            output.read_exact(&mut [0])?;
+            found.push(Some(body));
+        }
+        Ok(found)
+    };
+    let found = read();
+    drop(output);
+    if found.is_err() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    let _ = writer.join();
+    found.map_err(io)
+}
 pub(super) struct Entry {
     pub mode: String,
     pub path: String,
@@ -365,11 +426,49 @@ impl View {
         }
         let mut rows = Vec::new();
         let mut total = 0;
-        for (path, body) in &self.overlay {
+        // Files of a large Git project are read on demand, up to a limit that is reported.
+        let mut left = 24 * 1024 * 1024;
+        let mut unsearched = 0;
+        let mut wanted = Vec::new();
+        for path in &self.sources {
+            let lower = path.to_lowercase();
+            if self.overlay.contains_key(path)
+                || !safe_path(path)
+                || lower.ends_with(".csv")
+                || lower.ends_with(".tsv")
+            {
+                continue;
+            }
+            if let Some((id, size)) = self.tree.get(path) {
+                if *size > left {
+                    unsearched += 1;
+                    continue;
+                }
+                left -= size;
+                wanted.push((path, id.as_str(), *size));
+            }
+        }
+        let ids: Vec<_> = wanted.iter().map(|(_, id, size)| (*id, *size)).collect();
+        let bodies = if ids.is_empty() {
+            Vec::new()
+        } else {
+            blobs(&self.root, &ids)?
+        };
+        // A binary or protected file has no lines to show.
+        let stored: BTreeMap<&String, String> = wanted
+            .iter()
+            .zip(bodies)
+            .filter_map(|((path, _, _), body)| Some((*path, String::from_utf8(body?).ok()?)))
+            .filter(|(_, text)| valid_text(text))
+            .collect();
+        for path in &self.sources {
             let lower = path.to_lowercase();
             if !safe_path(path) || lower.ends_with(".csv") || lower.ends_with(".tsv") {
                 continue;
             }
+            let Some(body) = self.overlay.get(path).or_else(|| stored.get(path)) else {
+                continue;
+            };
             for (n, line) in body.lines().enumerate() {
                 if line.to_lowercase().contains(&query) {
                     total += 1;
@@ -379,7 +478,11 @@ impl View {
                 }
             }
         }
-        Ok(json!({"search": query, "total": total, "matches": rows}))
+        let mut found = json!({"search": query, "total": total, "matches": rows});
+        if unsearched > 0 {
+            found["files_not_searched"] = json!(unsearched);
+        }
+        Ok(found)
     }
     fn source(&self, key: &str) -> Result<String> {
         if let Some(body) = self.overlay.get(key) {
@@ -823,6 +926,54 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_covers_files_that_exist_only_in_the_git_tree() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("lr-search-{}", crate::nonce().unwrap()));
+        std::fs::create_dir(&root).unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("/usr/bin/git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        run(&["init", "-q"]);
+        let mut tree = json!({});
+        for (path, body) in [
+            ("src/deep.rs", "fn one() {}\nfn Needle() {}\n"),
+            ("src/open.rs", "old needle\n"),
+            ("rows.csv", "needle\n"),
+            ("image.bin", "needle\0"),
+        ] {
+            let file = root.join("blob");
+            std::fs::write(&file, body).unwrap();
+            tree[path] = json!([run(&["hash-object", "-w", "blob"]), body.len()]);
+        }
+        let mut state = json!({"kind":"run","task":"edit","files":{"src/open.rs":"needle now\n"},
+            "source_index":{"root":root,"tree":tree}});
+        let view = View::new(&state, Path::new("/"), &json!({}), 1).unwrap();
+        let found = view.search("needle").unwrap();
+        assert_eq!(
+            found["matches"],
+            json!([
+                ["src/open.rs", 1, "needle now"],
+                ["src/deep.rs", 2, "fn Needle() {}"]
+            ])
+        );
+        assert!(found.get("files_not_searched").is_none());
+        // What was left out is reported, never shown as "no match".
+        state["source_index"]["tree"]["src/deep.rs"][1] = json!(25 * 1024 * 1024);
+        let view = View::new(&state, Path::new("/"), &json!({}), 1).unwrap();
+        assert_eq!(view.search("needle").unwrap()["files_not_searched"], 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn patch_requires_seen_text_and_rejects_overlapping_matches() {

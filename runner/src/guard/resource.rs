@@ -48,7 +48,7 @@ pub(super) fn request(a: &Value) -> Result<Value, String> {
 }
 
 pub(super) fn fetch(job: &Path, state: &Value, req: &Value) -> Result<Value, Failure> {
-    let failed = |s: &str| Ok(json!({"exit":1,"output":s}));
+    let failed = |s: &str| Ok(json!({"exit":1,"output":s,"explained":true}));
     let dir = job.join("verified");
     if !dir.exists() {
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
@@ -77,7 +77,13 @@ pub(super) fn fetch(job: &Path, state: &Value, req: &Value) -> Result<Value, Fai
         &req.to_string(),
     ]);
     let err="다운로드 또는 파일 검증에 실패했습니다. 주소와 게시자 해시를 확인하세요. 파일은 저장하지 않았습니다.";
-    let result = match capture(cmd, control, 300, false) {
+    // Half a gigabyte needs more than five minutes on a slow line.
+    let seconds = if req["limit"].as_u64() > Some(32 << 20) {
+        1800
+    } else {
+        300
+    };
+    let result = match capture(cmd, control, seconds, false) {
         Ok(v) if v.exit == 0 => v,
         Err(Failure::Stopped) => return Err(Failure::Stopped),
         _ => return failed(err),

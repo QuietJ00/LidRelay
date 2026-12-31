@@ -4,7 +4,7 @@ pub(crate) use archive::crc_after as crc;
 mod constraints;
 pub(crate) use constraints::{inline_json, json_only};
 mod deliverables;
-pub use deliverables::requirements;
+pub use deliverables::{mentioned, mentions, requirements};
 mod fs;
 mod inspect;
 mod publish;
@@ -454,6 +454,15 @@ fn finalize(
     verdict: review::Verdict,
     direct: bool,
 ) -> Result<()> {
+    if matches!(
+        verdict,
+        review::Verdict::Solo | review::Verdict::Unavailable
+    ) && crate::routing::wanted::dropped(s).is_some()
+    {
+        crate::routing::wanted::restore(s);
+        save(base, s)?;
+        return Err("파일 형식 변경을 검토할 수 없어 요청한 파일을 다시 확인합니다.".into());
+    }
     match verdict {
         review::Verdict::Approved | review::Verdict::Solo => (),
         review::Verdict::Unavailable => {
@@ -864,7 +873,15 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
     let due = if program {
         deliverables::besides_program(turn)
     } else {
-        requirements(turn)
+        // Only waive the exact rule set recorded for independent review.
+        // A stale or partial snapshot cannot cancel a fresh delivery check.
+        requirements(turn).map(|req| {
+            if crate::routing::wanted::dropped(s).is_some_and(|w| w["rules"] == req) {
+                s["deliverables"].clone()
+            } else {
+                req
+            }
+        })
     };
     if due
         .and_then(|req| validate_requirements(&req, &names))
@@ -931,7 +948,7 @@ fn changes_code(turn: &str) -> bool {
 /// The answer says that the requested work was not done. Every wording counts except the few
 /// kinds below, where the shape of the whole request shows that the answer only states a fact.
 fn admits_failure(turn: &str, summary: &str) -> bool {
-    const FAILED: &str = r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청).{0,24}(?:하지\s*못했|하지\s*않았|할\s*수(?:가|는)?\s*없|실패했)|(?:배포|설치|변환|작성)(?:을|를|에|은|는)?\s*(?:하지\s*(?:못했|않았)|할\s*수(?:가|는)?\s*없|실패했)|(?:만들|고치|돌리|그리|내보내)지\s*못했|만들\s*수(?:가|는)?\s*없|\b(?:could\s+not|couldn['’]t|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:build|built|produced?|created?|executed?|run|completed?|deliver(?:ed)?|make|made|generated?|exported?|converted?|write|written|installed?|deploy(?:ed)?)\b|\b(?:cannot|can\s+not|can['’]t)\s+(?:be\s+)?(?:build|built|run|executed?|completed?|deploy(?:ed)?|installed?)\b";
+    const FAILED: &str = r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청).{0,24}(?:(?:하|끝내|마치)지\s*못했|하지\s*않았|할\s*수(?:가|는)?\s*없|실패했)|(?:배포|설치|변환|작성)(?:을|를|에|은|는)?\s*(?:하지\s*(?:못했|않았)|할\s*수(?:가|는)?\s*없|실패했)|(?:만들|고치|돌리|그리|내보내)지\s*못했|만들\s*수(?:가|는)?\s*없|\b(?:could\s+not|couldn['’]t|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:build|built|produced?|created?|executed?|run|completed?|deliver(?:ed)?|make|made|generated?|exported?|converted?|write|written|installed?|deploy(?:ed)?)\b|\b(?:cannot|can\s+not|can['’]t)\s+(?:be\s+)?(?:build|built|run|executed?|completed?|deploy(?:ed)?|installed?)\b";
     let turn = turn.trim();
     // Fact 1: a plain question. "왜 배포가 안 돼?", "맥에서 이 파일을 실행할 수 있어?"
     // "No" and, for a cause, "it failed" are answers. "I could not do it" never is.
@@ -946,12 +963,13 @@ fn admits_failure(turn: &str, summary: &str) -> bool {
     } else if re(r"(?i)왜|\bwhy\b").is_match(turn) {
         r"(?i)수(?:가|는)?\s*없|실패했|하지\s*않았|\b(?:cannot|can\s+not|can['’]t|failed\s+to)\b"
     } else {
-        r"(?i)수(?:가|는)?\s*없|하지\s*않았|\b(?:cannot|can\s+not|can['’]t)\b"
+        // "할 수 없습니다" answers the question. "할 수 없었습니다" tells of an attempt.
+        r"(?i)수(?:가|는)?\s*없(?:[^었]|\z)|하지\s*않았|\b(?:cannot|can\s+not|can['’]t)\b"
     };
     let summary = re(fact).replace_all(summary, " ");
     // Fact 2: some tests failed, so the tests did run. "12개 중 2개가 실패했습니다"
     let runs = re(r"(?i)실행|테스트|돌려|\b(?:run|test)\b").is_match(turn)
-        && !re(r"(?i)고쳐|고치|수정|해결|통과|\b(?:fix|pass)\b").is_match(turn);
+        && !re(r"(?i)고쳐|고치|수정|해결|통과|살려|없애|잡아|\b(?:fix|pass)\b").is_match(turn);
     let summary = re(r"([0-9]{1,9})\s*(?:개|건)[^.!?\n0-9]{0,16}([0-9]{1,9})\s*(?:개|건)\s*(?:가|이|는|은|만)?\s*실패했")
         .replace_all(&summary, |c: &regex::Captures| {
             let count = |i: usize| c[i].parse::<u64>().unwrap_or(0);

@@ -402,7 +402,7 @@ private struct LocalDocument: NSViewRepresentable {
             view.previewItem = url as NSURL
             return view
         }
-        return NSTextField(labelWithString: "미리보기를 지원하지 않는 형식입니다.")
+        return NSTextField(labelWithString: tr("미리보기를 지원하지 않는 형식입니다."))
     }
     static func dismantleNSView(_ view: NSView, coordinator: ()) {
         (view as? QLPreviewView)?.close()
