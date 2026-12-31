@@ -839,12 +839,14 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
     }
     let names: Vec<_> = files
         .iter()
+        .filter(|(n, _)| s["kind"] != "document" || artifacts.contains_key(*n))
         .map(|(n, _)| {
-            if artifacts.contains_key(*n) {
-                s["info"]["requested_names"][ext(n)]
+            if artifacts.contains_key(*n) && n.starts_with("document.") {
+                let suffix = ext(n);
+                s["info"]["requested_names"][&suffix]
                     .as_str()
-                    .unwrap_or(n)
-                    .to_owned()
+                    .map(|stem| format!("{stem}.{suffix}"))
+                    .unwrap_or_else(|| (*n).clone())
             } else {
                 (*n).clone()
             }

@@ -955,3 +955,14 @@ fn published_apk_is_recovered_only_when_unchanged() {
     std::fs::write(f.results("app-debug.apk"), "changed").unwrap();
     assert!(recover_apk(&f.0, &mut interrupted).is_err());
 }
+
+#[test]
+fn document_delivery_uses_download_stem_and_excludes_internal_files() {
+    let mut s = json!({"kind":"document","turn_text":"엑셀 sales.xlsx로 만들어줘","info":{"requested_names":{"xlsx":"sales"},"status":"review_required"},"deliverables":{"formats":["xlsx"],"count":1,"exact":true,"names":["sales.xlsx"]}});
+    let changes = Files::from([("document.json".to_owned(), vec![1])]);
+    let artifacts = Files::from([("document.xlsx".to_owned(), vec![2])]);
+    delivery_gate(&mut s, "done", &changes, &artifacts);
+    assert_eq!(s["info"]["status"], "review_required");
+    delivery_gate(&mut s, "done", &changes, &Files::new());
+    assert_eq!(s["info"]["status"], "tests_failed");
+}
