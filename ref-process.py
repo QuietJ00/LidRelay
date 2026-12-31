@@ -153,7 +153,7 @@ def side_parts(archive, names):
             yield name, "\n".join(line for line in lines if line)
         elif re.fullmatch(r"(?:word|ppt|xl)/charts/chart\d+\.xml", name):
             values = [v.text for v in xml(archive.read(name)).iter() if v.tag.endswith(("}v", "}t")) and v.text]
-            yield "chart data " + name, " | ".join(values[:2000])
+            yield "chart data " + name, " | ".join(values)
 
 
 def beside_slides(path):

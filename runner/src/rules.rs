@@ -41,7 +41,7 @@ pub(crate) fn delivered(text: &str, name: std::ops::Range<usize>) -> bool {
     let (before, after) = (&text[..name.start], &text[name.end..]);
     let name = text[name].to_ascii_lowercase();
     static GIVE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\A\s*(?:파일|문서|형식|버전)?\s*(?:으로|로)도?\s*(?:(?:좀|다시|깔끔하게|간단히|간단하게|보기\s*좋게)\s*)*(?:(?P<work>정리|요약|번역)\s*(?:해서|하여|해)?\s*)?(?:(?:(?:보내|옮겨|바꿔|써|(?:완성|마무리)?\s*해)\s*)?(?:줘|주세요|주십시오|줄래|부탁)|받고\s*싶|(?:다운로드|다운)\s*받|필요(?:해|합니다)(?:[^?]|\z))|\A\s*(?:파일|문서)(?:을|를|도|이|가)?\s*(?:(?:하나|한\s*개|좀|다시|새로)\s*)*(?:줘|주세요|주십시오|줄래|부탁|필요(?:해|합니다)(?:[^?]|\z))").unwrap()
+        Regex::new(r"\A\s*(?:파일|문서|형식|버전)?\s*(?:으로|로)도?\s*(?:(?:좀|다시|깔끔하게|간단히|간단하게|보기\s*좋게)\s*)*(?:(?P<work>정리|요약|번역)\s*(?:해서|하여|해)?\s*)?(?:(?:(?:보내|옮겨|바꿔|써|(?:완성|마무리)?\s*해)\s*)?(?:줘|주세요|주십시오|줄래|부탁)|받고\s*싶|(?:다운로드|다운)\s*받|필요(?:해(?:요)?|합니다)(?:[.!]|\s*\z))|\A\s*(?:파일|문서)(?:을|를|도|이|가)?\s*(?:(?:하나|한\s*개|좀|다시|새로)\s*)*(?:줘|주세요|주십시오|줄래|부탁|필요(?:해(?:요)?|합니다)(?:[.!]|\s*\z))").unwrap()
     });
     // "이 PDF로 정리해줘" names the material.
     static GIVEN: LazyLock<Regex> = LazyLock::new(|| {
@@ -141,9 +141,19 @@ pub fn unknown_fields(a: &serde_json::Value, known: &[&str]) -> Vec<String> {
     })
 }
 
+/// A valid item must never hide an unparsed sibling.
+pub fn review_checks(v: &serde_json::Value) -> bool {
+    v.as_array().is_some_and(|items| {
+        !items.is_empty()
+            && items
+                .iter()
+                .all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty()))
+    })
+}
+
 /// Bring a review into the requested form when nothing is lost by it. A discarded review costs
-/// another call and can leave a good result unreviewed. Content in an unknown field is moved to
-/// limits. A list or object there may name a defect, so an approval that has one stays invalid.
+/// another call. Only accept documented, harmless metadata on a positive review.
+/// Leave ambiguous fields intact so both validators can require a corrected answer.
 pub fn tidy_review(a: &mut serde_json::Value, known: &[&str]) {
     use serde_json::{json, Value};
     let word = |v: &Value| match v {
@@ -154,6 +164,7 @@ pub fn tidy_review(a: &mut serde_json::Value, known: &[&str]) {
     let Some(map) = a.as_object_mut() else {
         return;
     };
+    let approved = map.get("review_ok") == Some(&json!(true));
     for key in ["remaining", "checks", "limits", "decisions", "advisory"] {
         for item in map
             .get_mut(key)
@@ -164,6 +175,19 @@ pub fn tidy_review(a: &mut serde_json::Value, known: &[&str]) {
             let Some(fields) = item.as_object() else {
                 continue;
             };
+            if approved {
+                // Never turn a failed or partly understood check into positive evidence.
+                if key != "checks"
+                    || fields.len() != 2
+                    || !fields.contains_key("evidence")
+                    || !["requirement", "check", "claim", "item"]
+                        .iter()
+                        .any(|k| fields.contains_key(*k))
+                    || !fields.values().all(|v| word(v).is_some())
+                {
+                    continue;
+                }
+            }
             let first: &[&str] = if key == "remaining" {
                 &["defect", "issue", "problem", "summary"]
             } else {
@@ -188,7 +212,6 @@ pub fn tidy_review(a: &mut serde_json::Value, known: &[&str]) {
     if map.get("edits").is_some_and(Value::is_null) {
         map.remove("edits");
     }
-    let approved = map.get("review_ok") == Some(&json!(true));
     let extra: Vec<_> = map
         .keys()
         .filter(|k| !known.contains(&k.as_str()))
@@ -198,31 +221,26 @@ pub fn tidy_review(a: &mut serde_json::Value, known: &[&str]) {
         .into_iter()
         .find(|k| known.contains(k))
         .unwrap_or("limits");
-    static DEFECT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)defect|issue|problem|error|bug|fix|fail|missing|concern|blocker|reject|wrong|unmet|unresolved").unwrap()
-    });
-    static PASS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)approv|accept|pass|valid|correct|(?:\A|_)ok\z").unwrap());
-    static NONE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\A\s*(?:none|no|n/?a|0|nothing|no (?:defects?|issues?|problems?|errors?)(?: found)?|없음|없습니다|해당 없음)?\s*[.!]?\s*\z").unwrap()
-    });
     for key in extra {
         let value = &map[&key];
-        // "review_ok":true beside "approve":false, "defects":"wrong sum" or "verdict":"reject".
-        let contradicts = match value {
-            Value::Bool(true) => DEFECT.is_match(&key),
-            Value::Bool(false) => PASS.is_match(&key),
-            Value::Number(n) => DEFECT.is_match(&key) && n.as_f64() != Some(0.0),
-            Value::String(v) => {
-                DEFECT.is_match(&key) && !NONE.is_match(v)
-                    || matches!(key.as_str(), "verdict" | "status" | "decision" | "result")
-                        && DEFECT.is_match(v)
-                        && !NONE.is_match(v)
+        if approved {
+            let harmless = match key.as_str() {
+                "tool" | "type" | "kind" => matches!(value.as_str(), Some("finish" | "review")),
+                "verdict" => matches!(value.as_str(), Some("approve" | "pass" | "approved")),
+                "approve" => value.as_bool() == Some(true),
+                "has_errors" | "blocked" => value.as_bool() == Some(false),
+                "defect_count" => value.as_u64() == Some(0),
+                "defects" => {
+                    value.as_str() == Some("none") || value.as_array().is_some_and(Vec::is_empty)
+                }
+                "question" => value.as_str().is_some_and(|v| v.trim().is_empty()),
+                "confidence" => value.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)),
+                "note" => value.is_string(),
+                _ => false,
+            };
+            if !harmless {
+                continue;
             }
-            _ => false,
-        };
-        if approved && contradicts {
-            continue;
         }
         let empty = match value {
             Value::Array(v) => v.is_empty(),
@@ -230,10 +248,6 @@ pub fn tidy_review(a: &mut serde_json::Value, known: &[&str]) {
             Value::String(v) => v.trim().is_empty(),
             _ => true,
         };
-        let structured = value.is_array() || value.is_object();
-        if approved && structured && !empty {
-            continue;
-        }
         let text = match value {
             Value::String(v) => v.trim().to_owned(),
             v => v.to_string(),

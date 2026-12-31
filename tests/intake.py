@@ -143,8 +143,9 @@ class Intake(unittest.TestCase):
             z.writestr("word/document.xml", "<document><p><t>본문</t></p></document>")
             z.writestr("word/comments.xml", '<w:comments xmlns:w="u"><w:comment><w:p><w:r><w:t>표현을 </w:t></w:r><w:r><w:t>바꿔 주세요</w:t></w:r></w:p></w:comment></w:comments>')
             z.writestr("word/diagrams/data1.xml", '<d:m xmlns:d="u" xmlns:a="v"><a:p><a:r><a:t>기획 단계</a:t></a:r></a:p></d:m>')
+            z.writestr("word/charts/chart1.xml", '<c:m xmlns:c="u">' + '<c:v>1</c:v>'*2000 + '<c:v>tail-value</c:v></c:m>')
         text = self.send({"b.docx": out.getvalue()})["items"][0]["text"]
-        for part in ("본문", "표현을 바꿔 주세요", "기획 단계"):
+        for part in ("본문", "표현을 바꿔 주세요", "기획 단계", "tail-value"):
             self.assertIn(part, text)
 
     def test_notes_and_comments_of_a_presentation_reach_the_reader(self):

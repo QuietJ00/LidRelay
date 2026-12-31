@@ -420,10 +420,7 @@ fn verdict(value: &Value, input: &Value) -> Option<bool> {
     {
         return None;
     }
-    if ok
-        && (!strings(&value["checks"]).any(|v| !v.trim().is_empty())
-            || !goals_supported(input, value))
-    {
+    if ok && (!crate::rules::review_checks(&value["checks"]) || !goals_supported(input, value)) {
         return None;
     }
     Some(ok)
@@ -898,4 +895,16 @@ pub(super) fn closing(base: &Path, s: &mut Value) -> Option<(String, bool)> {
 #[cfg(test)]
 thread_local! {
     pub(super) static TEST_REPLIES: std::cell::RefCell<std::collections::VecDeque<(String, Value)>> = Default::default();
+}
+
+#[test]
+fn reject_ambiguous_positive_document_reviews() {
+    for mut review in [
+        json!({"review_ok":true, "remaining":[], "checks":["ok",{"requirement":"sum","evidence":"step 3","passed":false}]}),
+        json!({"review_ok":true, "remaining":[], "checks":["ok"], "recommendation":"reject"}),
+        json!({"review_ok":true, "remaining":[], "checks":["ok"], "verdict":"needs changes"}),
+    ] {
+        crate::rules::tidy_review(&mut review, REVIEW_FIELDS);
+        assert_eq!(verdict(&review, &json!({})), None, "{review}");
+    }
 }

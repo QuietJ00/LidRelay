@@ -566,6 +566,7 @@ fn a_format_asked_for_without_a_making_word_is_required() {
         "PDF로 해석해줘",
         "이 PDF 파일 좀 봐줘",
         "합치려면 PDF 파일 필요해?",
+        "합치려면 PDF 파일 필요해요?",
         "함수의 반환값을 JSON으로 바꿔줘",
         "엑셀로 준 표를 설명해줘",
         "PDF로 주신 자료를 설명해줘",

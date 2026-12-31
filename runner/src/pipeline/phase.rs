@@ -392,7 +392,8 @@ fn review_shape(a: &Value) -> bool {
             .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
         && match a["review_ok"].as_bool() {
             Some(true) => {
-                a["remaining"].as_array().is_some_and(Vec::is_empty) && meaningful(&a["checks"])
+                a["remaining"].as_array().is_some_and(Vec::is_empty)
+                    && crate::rules::review_checks(&a["checks"])
             }
             Some(false) => meaningful(&a["remaining"]),
             None => false,
@@ -889,6 +890,11 @@ mod tests {
             ("approve", json!(false)),
             ("has_errors", json!(true)),
             ("verdict", json!("reject")),
+            ("verdict", json!("needs changes")),
+            ("recommendation", json!("reject")),
+            ("approve", json!("false")),
+            ("approved", json!(0)),
+            ("status", json!("수정 필요")),
         ] {
             assert!(!with(key, value), "{key}");
         }
@@ -904,6 +910,9 @@ mod tests {
             assert!(with(key, value), "{key}");
         }
         for bad in [
+            json!({"review_ok":true,"remaining":[],"checks":["other: ok",{"requirement":"total","evidence":"step 3","passed":false}]}),
+            json!({"review_ok":true,"remaining":[],"checks":[{"requirement":"total","evidence":"step 3","details":{"failure":"bad"}}]}),
+            json!({"review_ok":true,"remaining":[],"checks":[{"requirement":"total","evidence":"step 3","status":"failed"}]}),
             json!({"review_ok":true,"files":{},"remaining":[],"checks":[{"claim":"done"}]}),
             json!({"review_ok":true,"files":{},"remaining":[{"defect":"x"}],"checks":["a: b"]}),
             json!({"review_ok":true,"files":{"a.py":"x"},"remaining":[],"checks":["a: b"]}),
