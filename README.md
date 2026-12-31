@@ -94,6 +94,12 @@ LidRelay connects **Claude Code, Codex and Antigravity** in a configurable macOS
 
 Choose a base model and reasoning effort for each provider under **Settings → AI & Models**. Eco, Balance and Deep can all use lighter models for simple work. Reviews retain previous overrides until you edit that provider. Code authors cannot approve their own changes.
 
+**17.6 · Android app preview**
+
+Open a trusted APK (up to 32 MiB) in the side panel and select **Run in Emulator**. Click, drag, or scroll inside the phone. Use the controls below it for Back, Home, Recents, and reopening the app. Stopping the emulator or closing the panel discards the temporary device and its data. Network access in the device is disabled by default.
+
+The execution Mac needs Android Emulator, Android SDK Platform-Tools and a default or Google APIs ARM64 system image. LidRelay looks for the SDK at `~/.local/share/lidrelay-preview/sdk` and then `~/Library/Android/sdk`. In remote mode, install these on the remote Mac. Screen and input travel over SSH.
+
 ### Run here or hand off to another Mac
 
 - **[Local](docs/english.md#local)** runs on the Mac in front of you. No SSH setup is required. Keep this Mac awake while it works.
@@ -197,6 +203,12 @@ AI 추천을 요청하면 설정된 실행기를 통해 현재 모델 또는 프
 **설정 → AI 및 모델**에서 Eco·Balance·Deep별로 제공자의 기본 모델과 추론 강도를 선택하세요. 세 프로필 모두 간단한 작업에는 가벼운 모델을 사용할 수 있습니다. 이전 검토 설정은 해당 제공자의 기본값을 변경할 때까지 유지합니다. 코드 작성자는 독립 검토에서 제외됩니다.
 
 [단계별 모델 설정](docs/usage.md#단계별-모델-설정) · [사용량 연동](docs/usage.md#사용량-연동) · [설치 문제 해결](docs/usage.md#문제가-생기면)
+
+**17.6 · Android 앱 미리보기**
+
+사이드창에서 신뢰할 수 있는 APK(최대 32MiB)를 열고 **에뮬레이터에서 실행**을 누르세요. 화면을 클릭하거나 드래그하고 스크롤할 수 있습니다. 아래 버튼으로 뒤로 가기, 홈, 최근 앱, 앱 다시 열기를 사용할 수 있습니다. 에뮬레이터를 종료하거나 패널을 닫으면 임시 기기와 데이터가 삭제됩니다. 기기 네트워크는 기본적으로 꺼져 있습니다.
+
+실행할 Mac에 Android Emulator, Android SDK Platform-Tools, 기본 또는 Google APIs ARM64 시스템 이미지가 필요합니다. SDK는 `~/.local/share/lidrelay-preview/sdk`, `~/Library/Android/sdk` 순서로 찾습니다. 원격판에서는 원격 Mac에 설치하세요. 화면과 입력은 SSH로 전송합니다.
 
 ### 맥북을 덮어도 집에 있는 Mac에서 계속 실행
 

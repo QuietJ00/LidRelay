@@ -668,7 +668,7 @@ func libraryCall(_ request: [String: String]) async throws -> LibraryReply {
 @MainActor final class Composer {
     static let shared = Composer()
     let studio = Studio()
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
     @objc private func toggleSidebar() {
         NotificationCenter.default.post(name: .init("LidRelay.toggleSidebar"), object: nil)
     }
@@ -1669,8 +1669,22 @@ struct StudioView: View {
                         "n", modifiers: [.command, .shift])
                 }.opacity(0).accessibilityHidden(true).disabled(model.sending)
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+                if (note.object as? NSWindow) === Composer.shared.window { preview.stopEmulators() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .init("LidRelay.openAPK"))) { note in
+                if let url = note.object as? URL { preview.openAPK(url) }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .init("LidRelay.toggleSidebar"))) { _ in
                 toggleSide()
+            }
+            .onChange(of: model.turns.last) { old, new in
+                guard let old, let new, old.id == new.id,
+                    !old.files.contains(where: { $0.key == "app-debug.apk" }),
+                    let index = new.files.firstIndex(where: { $0.key == "app-debug.apk" }),
+                    !preview.visible || preview.current.liveRun == new.id
+                else { return }
+                preview.openVersion(new.id, index, turns: model.turns)
             }
             .onChange(of: model.selected) { _, id in
                 preview.feed.clear()

@@ -63,6 +63,13 @@ final class DesktopPipe: @unchecked Sendable {
     init() {
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
     }
+    func startPreview() throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if stopped { return false }
+        try process.run()
+        return true
+    }
     func close() {
         lock.lock()
         stopped = true
