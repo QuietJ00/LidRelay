@@ -181,8 +181,11 @@ mod tests {
 mod universal_bottle_tests {
     #[test]
     fn only_merged_bottles_allow_an_attested_platform_alias() {
-        let file = "gradle@8--8.14.9.all.bottle.tar.gz";
-        let platform = "gradle@8--8.14.9.arm64_golden_gate.bottle.tar.gz";
+        let package = "gradle@8";
+        let file = format!("{package}--8.14.9.all.bottle.tar.gz");
+        let file = file.as_str();
+        let platform = format!("{package}--8.14.9.arm64_golden_gate.bottle.tar.gz");
+        let platform = platform.as_str();
         let matches = |expected: &str, actual: &str, digest: &str| {
             let subject = serde_json::json!({"name":actual,"digest":{"sha256":digest}});
             super::bottle_subject(&subject, expected, "abcd")
@@ -190,24 +193,24 @@ mod universal_bottle_tests {
         assert!(matches(file, file, "abcd"));
         assert!(matches(file, platform, "abcd"));
         assert!(matches(
-            "gradle@8--8.14.9.all.bottle.1.tar.gz",
-            "gradle@8--8.14.9.arm64_tahoe.bottle.1.tar.gz",
+            format!("{package}--8.14.9.all.bottle.1.tar.gz").as_str(),
+            format!("{package}--8.14.9.arm64_tahoe.bottle.1.tar.gz").as_str(),
             "abcd"
         ));
         assert!(!matches(file, platform, "wrong"));
         assert!(!matches(platform, file, "abcd"));
         assert!(!matches(
             platform,
-            "gradle@8--8.14.9.arm64_tahoe.bottle.tar.gz",
+            format!("{package}--8.14.9.arm64_tahoe.bottle.tar.gz").as_str(),
             "abcd"
         ));
         for bad in [
             "gradle--8.14.9.arm64_tahoe.bottle.tar.gz",
-            "gradle@8--8.14.90.arm64_tahoe.bottle.tar.gz",
-            "gradle@8--8.14.9.../payload.bottle.tar.gz",
-            "gradle@8--8.14.9.x.y.bottle.tar.gz",
-            "gradle@8--8.14.9.arm64_tahoe.bottle.1.tar.gz",
-            "gradle@8--8.14.9..bottle.tar.gz",
+            format!("{package}--8.14.90.arm64_tahoe.bottle.tar.gz").as_str(),
+            format!("{package}--8.14.9.../payload.bottle.tar.gz").as_str(),
+            format!("{package}--8.14.9.x.y.bottle.tar.gz").as_str(),
+            format!("{package}--8.14.9.arm64_tahoe.bottle.1.tar.gz").as_str(),
+            format!("{package}--8.14.9..bottle.tar.gz").as_str(),
         ] {
             assert!(!matches(file, bad, "abcd"), "{bad}");
         }
