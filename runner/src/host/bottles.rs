@@ -64,11 +64,17 @@ pub fn progress(base: &Path, owner: &str) -> Option<Value> {
     Some(v["detail"].clone())
 }
 
+#[derive(Default)]
+struct Progress {
+    done: usize,
+    hits: usize,
+    active: BTreeMap<String, String>,
+}
+
 pub struct Session {
     dir: PathBuf,
     owner: String,
-    done: Mutex<usize>,
-    hits: Mutex<usize>,
+    progress: Mutex<Progress>,
     total: usize,
 }
 impl Session {
@@ -83,23 +89,35 @@ impl Session {
         Ok(Self {
             dir,
             owner: owner.into(),
-            done: Mutex::new(0),
-            hits: Mutex::new(0),
+            progress: Mutex::default(),
             total,
         })
     }
     pub fn hits(&self) -> usize {
-        *self.hits.lock().unwrap()
+        self.progress.lock().unwrap().hits
     }
     pub fn report(&self, token: &str, stage: &str) {
-        let mut done = self.done.lock().unwrap();
+        let mut state = self.progress.lock().unwrap();
         if stage == "cache" {
-            *self.hits.lock().unwrap() += 1;
+            state.hits += 1;
         }
         if stage == "verified" {
-            *done += 1
+            state.done += 1;
+            state.active.remove(token);
+        } else if stage != "install" {
+            state.active.insert(token.into(), stage.into());
         }
-        let detail = json!({"package":token,"stage":stage,"done":*done,"total":self.total});
+        // A short parallel check can finish while a large archive is still downloading.
+        let (package, phase) = if stage == "verified" {
+            state
+                .active
+                .first_key_value()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .unwrap_or((token, stage))
+        } else {
+            (token, stage)
+        };
+        let detail = json!({"package":package,"stage":phase,"done":state.done,"total":self.total});
         let v = json!({"owner":self.owner,"pid":std::process::id(),"detail":detail});
         let _ = atomic(&self.dir.join("progress"), v.to_string().as_bytes());
     }
@@ -289,7 +307,9 @@ mod tests {
         let file = "tree--1.all.bottle.tar.gz";
         let mut info = json!({"bottle":{"stable":{"files":{"all":{"sha256":sha}}}}});
         let s = Session::new(&base, "tree", 2).unwrap();
+        s.report("tree", "fetch");
         s.report("dep", "verified");
+        assert_eq!(progress(&base, "tree").unwrap()["package"], "tree");
         assert_eq!(progress(&base, "tree").unwrap()["done"], 1);
         assert!(progress(&base, "other").is_none());
         s.save(file, &sha, &data);
