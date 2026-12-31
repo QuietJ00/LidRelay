@@ -33,6 +33,10 @@ public partial class Main
     void Switch(Chat chat)
     {
         if (current == chat) return;
+        if(current.Turns.Count==0 && (Input.Text.Length>0 || files.Count>0)
+           && MessageBox.Show(this,"작성 중인 메시지와 첨부를 버릴까요?","LidRelay",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes){
+            Filter(); return;
+        }
         if (!current.Trashed && current.Turns.Count > 0) drafts[current.Id] = (Input.Text, files.ToArray());
         current = chat;
         Input.Clear(); files.Clear();

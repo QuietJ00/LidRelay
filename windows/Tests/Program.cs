@@ -4,6 +4,7 @@ using System.Text;
 
 if (args.Length > 0 && args[0] == "fixture")
 {
+    Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
     var text = await Console.In.ReadToEndAsync();
     if (text.Contains("WAIT")) await Task.Delay(30000);
     if (args.Contains("exec"))
@@ -106,3 +107,5 @@ try
     try { patch.Apply(); throw new Exception("Stale write"); } catch (IOException) { Check(true, "Reject stale approval"); }
 }
 finally { changes.Delete(true); }
+
+if(args.Contains("sample")) Export.Write("sample.pptx","# Windows Local\nLidRelay\n# 검증\n한글 문장 테스트");

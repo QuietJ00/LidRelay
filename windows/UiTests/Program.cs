@@ -12,7 +12,7 @@ public static class Program
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LidRelay", "Chats");
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || Directory.Exists(folder)) throw new Exception("Requires clean CI environment");
-        var app = new Desktop.App(); app.InitializeComponent(); app.StartupUri = null;
+        var app = new Desktop.App(); app.InitializeComponent();
         var c = new Chat { Title = "분기별 매출 검토", Project = "Reports", Turns = [new("가장 많이 성장한 지역은 어디인가요?", "서울이 전년 대비 12% 성장했습니다.", "GPT"), new("다음으로 확인할 항목은?", "신규 고객과 재구매 고객을 나눠서 비교하세요.", "Claude · 검토 GPT")] };
         c.Save(folder);
         var window = new Desktop.Main(); window.Show();
