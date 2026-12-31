@@ -73,6 +73,8 @@ pub(super) fn besides_program(text: &str) -> Result<Value> {
             r"(?i)하고|해서|하여|(?:^|\s|한)(?:뒤|다음|후)\s|면서|어서|만들|[해어]\s*(?:줘|주)|\.\s|\A\s*(?:파일|문서|보고서|발표\s*자료)?\s*(?:와|과|랑|이랑|및)\s|\b(?:and|then|also|plus|with|using)\b",
         )
     });
+    static RUN: LazyLock<regex::Regex> =
+        LazyLock::new(|| re(r"(?i)\A[^.!?\n]{0,40}\b(?:and|then)\s+(?:run|execute)\s+it\b"));
     static NEXT: LazyLock<regex::Regex> = LazyLock::new(|| {
         re(&format!(
             r"(?i)\A\s*(?:와|과|랑|이랑|및|,|/|and|or)\s*(?:{FORMATS}|엑셀|워드|이미지)(?-u:\b)?"
@@ -107,7 +109,9 @@ pub(super) fn besides_program(text: &str) -> Result<Value> {
         while !text.is_char_boundary(from) {
             from += 1;
         }
-        if near(&AFTER, &text[last..]) || near(&BEFORE, &text[from..hit.start]) {
+        if near(&AFTER, &text[last..])
+            || near(&BEFORE, &text[from..hit.start]) && !RUN.is_match(&text[hit.end..])
+        {
             kept.push_str(&text[end..hit.start]);
             end = hit.end;
         } else {

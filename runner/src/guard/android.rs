@@ -33,7 +33,7 @@ pub(crate) fn requested(text: &str) -> bool {
         # APK 만들어서 설치했더니 튕겨 / APK 빌드하고 나서 나는 오류 고쳐줘
         |(?-u:\b)apk(?:를)?\s*(?:만들어\s*(?:서\s*설치했|봤)|빌드하고\s*(?:나서|있는데))
         # APK 만들 수 있어? / apk 만들고 싶은데 어떻게 해?
-        |(?-u:\b)apk(?:를)?\s*만들(?:\s*수\s*(?:있어|있나|있나요|있을까)|고\s*싶은데\s*어떻게\s*\S+)\s*\?\s*\z
+        |\Aapk(?:를)?\s*만들(?:\s*수\s*(?:있어|있나|있나요|있을까)|고\s*싶은데\s*어떻게\s*\S+)\s*\?\s*\z
         # an APK parser / read the APK and write a report
         |\b(?:create|write|make|add|build)\s+(?:an?\s+|the\s+)?apk\s+(?:analy[sz]er|parser|viewer|reader|downloader|scanner|upload\s+page|comparison\s+table|signing\s+guide|documentation)\b
         |\b(?:analy[sz]e|inspect|read)\s+(?:an?|the|this)\s+apk\s+and\b
@@ -47,17 +47,26 @@ pub(crate) fn requested(text: &str) -> bool {
     // "APK 만들고 보고서도 만들어줘" and "APK와 설명서를 만들어줘" ask for the file as well.
     let also =
         rx!(r"(?:만들|뽑)|(?:빌드|생성|제작|추출)\s*(?:까지|도|를|을)?\s*(?:하고|해|한|부탁)");
+    let later = rx!(
+        r"(?i)(?:만들어|뽑아|(?:빌드|생성)\s*해)\s*(?:줘|주)|\b(?:build|make|create|export|run)\s+(?:it|one|a\s+new\s+one|the\s+app)\b"
+    )
+    .find_iter(text)
+    .last()
+    .map(|m| m.start());
     let rest = subject.replace_all(text, |c: &regex::Captures| {
         let own = c.name("gap").is_some_and(|gap| {
             let gap = gap.as_str().replace("만들어 주는", "");
-            let list = rx!(r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:와|과|랑|,)\s").is_match(&c[0])
-                && !rx!(r"차이|비교|관련|구조|원리").is_match(&gap);
+            let list =
+                rx!(r"(?i)(?-u:\b)apk\s*(?:파일)?\s*(?:와|과|랑|,|및|그리고|\+|하나(?:랑|와))\s")
+                    .is_match(&c[0])
+                    && !rx!(r"차이|비교|관련|구조|원리").is_match(&gap);
             list || also.is_match(&gap)
         });
-        // "APK 새 기능 추가해서 다시 생성해줘", "Create a script to build the APK and build it"
+        // "APK 새 기능 추가해서 다시 생성해줘", "APK 만들어서 설치했는데 튕겨. 다시 만들어줘"
         let end = c.get(0).map_or(0, |m| m.end());
         let own = own
-            || rx!(r"(?i)\A\s*(?:해서|하고|하여|한\s|고\s|어서|아서)|\A[^.!?\n]*\b(?:build|make|export|run)\s+it\b")
+            || later.is_some_and(|start| start >= end)
+            || rx!(r"\A\s*(?:해서|하고|하여|한\s|된\s|고\s|어서|아서|후\s|뒤\s|다음\s)")
                 .is_match(&text[end..]);
         if own {
             c[0].to_owned()

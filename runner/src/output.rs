@@ -931,35 +931,44 @@ fn changes_code(turn: &str) -> bool {
 /// The answer says that the requested work was not done. Every wording counts except the few
 /// kinds below, where the shape of the whole request shows that the answer only states a fact.
 fn admits_failure(turn: &str, summary: &str) -> bool {
-    const FAILED: &str = r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청|배포|설치|변환|작성).{0,24}(?:하지\s*못했|하지\s*않았|할\s*수(?:가|는)?\s*없|실패했)|(?:만들|고치|돌리|그리|내보내)지\s*못했|만들\s*수(?:가|는)?\s*없|\b(?:could\s+not|couldn['’]t|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:build|built|produced?|created?|executed?|run|completed?|deliver(?:ed)?|make|made|generated?|exported?|converted?|write|written|installed?|deploy(?:ed)?)\b|\b(?:cannot|can\s+not|can['’]t)\s+(?:be\s+)?(?:build|built|run|executed?|completed?|deploy(?:ed)?|installed?)\b";
+    const FAILED: &str = r"(?i)(?:파일|결과물|빌드|실행|테스트|구현|작업|생성|저장|제공|수행|요청).{0,24}(?:하지\s*못했|하지\s*않았|할\s*수(?:가|는)?\s*없|실패했)|(?:배포|설치|변환|작성)(?:을|를|에|은|는)?\s*(?:하지\s*(?:못했|않았)|할\s*수(?:가|는)?\s*없|실패했)|(?:만들|고치|돌리|그리|내보내)지\s*못했|만들\s*수(?:가|는)?\s*없|\b(?:could\s+not|couldn['’]t|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:build|built|produced?|created?|executed?|run|completed?|deliver(?:ed)?|make|made|generated?|exported?|converted?|write|written|installed?|deploy(?:ed)?)\b|\b(?:cannot|can\s+not|can['’]t)\s+(?:be\s+)?(?:build|built|run|executed?|completed?|deploy(?:ed)?|installed?)\b";
     let turn = turn.trim();
     // Fact 1: a plain question. "왜 배포가 안 돼?", "맥에서 이 파일을 실행할 수 있어?"
-    // A failed attempt to find the answer still counts.
-    let question = re(r"(?i)^[^?]*(?:왜|어떻게|\b(?:why|how)\b|\bis\s+it\s+possible\b)[^?]*\?$|^[^?]*(?:수\s*있(?:어|나|나요|을까|습니까)|가능(?:해|한가|한가요|할까)|되나|되나요|돼|될까)\s*\?$")
+    // "No" and, for a cause, "it failed" are answers. "I could not do it" never is.
+    let question = re(r"(?i)^[^?]*(?:왜|어떻게|\b(?:why|how)\b|\bis\s+it\s+possible\b)[^?]*\?$|^[^?]*(?:수\s*있(?:어|나|나요|을까|습니까)|가능(?:해|한가|한가요|할까)|되나|되나요|돼|될까|뭐야|뭔가요|무엇인가요|차이는)\s*\?$")
         .is_match(turn)
         && !re(r"(?i)줘|주세|주실|줄\s*(?:래|수)|볼\s*(?:래|수)|부탁|고쳐|하고\s|\bplease\b|\b(?:can|could|would|will)\s+(?:you|we)\b").is_match(turn);
     let attempt = re(
         r"(?i)이\s*환경|샌드박스|권한이\s*없어|도구가\s*없어|확인하지\s*못|\bI\s+(?:was|am|could|couldn|failed|can)",
     );
-    if question && !attempt.is_match(summary) {
-        return false;
-    }
+    let fact = if !question || attempt.is_match(summary) {
+        r"\A\z"
+    } else if re(r"(?i)왜|\bwhy\b").is_match(turn) {
+        r"(?i)수(?:가|는)?\s*없|실패했|하지\s*않았|\b(?:cannot|can\s+not|can['’]t|failed\s+to)\b"
+    } else {
+        r"(?i)수(?:가|는)?\s*없|하지\s*않았|\b(?:cannot|can\s+not|can['’]t)\b"
+    };
+    let summary = re(fact).replace_all(summary, " ");
     // Fact 2: some tests failed, so the tests did run. "12개 중 2개가 실패했습니다"
-    let runs = re(r"(?i)실행|테스트|돌려|\b(?:run|test)\b").is_match(turn);
+    let runs = re(r"(?i)실행|테스트|돌려|\b(?:run|test)\b").is_match(turn)
+        && !re(r"(?i)고쳐|고치|수정|해결|통과|\b(?:fix|pass)\b").is_match(turn);
     let summary = re(r"([0-9]{1,9})\s*(?:개|건)[^.!?\n0-9]{0,16}([0-9]{1,9})\s*(?:개|건)\s*(?:가|이|는|은|만)?\s*실패했")
-        .replace_all(summary, |c: &regex::Captures| {
+        .replace_all(&summary, |c: &regex::Captures| {
             let count = |i: usize| c[i].parse::<u64>().unwrap_or(0);
             if runs && count(2) < count(1) { " ".into() } else { c[0].to_owned() }
         });
     // Fact 3: a command ran and left the files alone. "실행했습니다. 파일은 변경하지 않았습니다"
-    let summary = if re(r"실행\s*해").is_match(turn) {
+    let summary = if re(r"실행\s*해").is_match(turn)
+        && !re(r"고쳐|수정|변경|삭제|정리|바꿔").is_match(turn)
+    {
         re(r"((?:실행|완료)했습니다\.\s*)파일[은는]\s*(?:변경|수정|삭제)하지\s*않았")
             .replace_all(&summary, "$1")
     } else {
         summary
     };
     // Fact 4: a limit of the code that is explained. "이 함수는 음수를 저장할 수 없습니다"
-    let summary = if re(r"설명|예시").is_match(turn) {
+    let summary = if re(r"설명|예시").is_match(turn) && !re(r"실행|테스트|돌려").is_match(turn)
+    {
         re(r"(?:함수|메서드|클래스)[은는]\s[^.!?\n]{0,30}할\s*수(?:가|는)?\s*없")
             .replace_all(&summary, " ")
     } else {

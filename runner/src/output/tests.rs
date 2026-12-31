@@ -1253,6 +1253,110 @@ fn work_that_was_not_done_is_never_called_done() {
         ("파일 10개 변환해줘", "파일 10개 중 10개가 실패했습니다."),
         ("Can we run the tests?", "Unable to execute the tests."),
         ("이 PDF 요약해줘", "파일을 저장하지 않았습니다."),
+        ("왜 앱이 이렇게 느려?", "작업을 완료하지 못했습니다."),
+        (
+            "왜 로그인이 안 돼?",
+            "로그 파일을 읽지 못해 작업을 진행하지 못했습니다.",
+        ),
+        ("왜 테스트가 깨져?", "테스트를 실행하지 못했습니다."),
+        (
+            "왜 빌드가 안 돼?",
+            "네트워크가 막혀 빌드를 실행하지 못했습니다.",
+        ),
+        (
+            "이 저장소 어떻게 돌아가?",
+            "저장소 파일을 열지 못해 작업을 수행하지 못했습니다.",
+        ),
+        ("이 버그 고칠 수 있어?", "파일을 수정하지 못했습니다."),
+        ("이 버그 고칠 수 있어?", "작업을 완료하지 못했습니다."),
+        (
+            "이 파일 요약 가능해?",
+            "파일을 읽지 못해 작업을 완료하지 못했습니다.",
+        ),
+        ("엑셀로 변환 가능해?", "파일 변환에 실패했습니다."),
+        ("PDF로 저장할 수 있어?", "파일 저장에 실패했습니다."),
+        (
+            "이 영상 자막 뽑을 수 있어?",
+            "파일을 열지 못해 작업을 수행하지 못했습니다.",
+        ),
+        ("테스트 돌릴 수 있어?", "테스트 실행에 실패했습니다."),
+        ("이 코드 실행 가능한가요?", "의존성 설치에 실패했습니다."),
+        ("서버에 배포할 수 있어?", "배포에 실패했습니다."),
+        ("이거 자동화할 수 있을까?", "작업을 완료하지 못했습니다."),
+        (
+            "Why do the tests fail?",
+            "The tests could not be executed because npm is missing.",
+        ),
+        (
+            "How does this repo work?",
+            "I'm unable to complete this request.",
+        ),
+        ("Why is the build red?", "We were unable to run the build."),
+        (
+            "How do I speed this up?",
+            "Unable to complete the analysis.",
+        ),
+        (
+            "테스트 전부 통과하게 만들어줘",
+            "테스트 20개 중 3개가 실패했습니다.",
+        ),
+        ("깨진 테스트 고쳐줘", "테스트 20개 중 3개가 실패했습니다."),
+        (
+            "스크립트 실행해서 오래된 로그 삭제해줘",
+            "스크립트를 실행했습니다. 파일은 삭제하지 않았습니다.",
+        ),
+        (
+            "포맷터 실행해서 코드 수정해줘",
+            "실행했습니다. 파일은 수정하지 않았습니다.",
+        ),
+        (
+            "이 함수 설명하고 실행해줘",
+            "이 함수는 이 환경에서 실행할 수 없습니다.",
+        ),
+        (
+            "예시 함수 실행해줘",
+            "이 함수는 이 환경에서 실행할 수 없습니다.",
+        ),
+        (
+            "회의록 요약해줘",
+            "파일을 읽지 못해 작업을 완료하지 못했습니다.",
+        ),
+        ("서버 상태 확인해줘", "명령을 실행할 수 없습니다."),
+        ("번역해줘", "파일을 저장하지 못했습니다."),
+        (
+            "의존성 업데이트 가능하면 해줘",
+            "설치하지 못했습니다. 작업을 완료하지 못했습니다.",
+        ),
+        ("Can you fix it?", "I was unable to complete the fix."),
+        ("Check the deploy", "It failed to complete."),
+        ("Summarize this file", "I could not create the summary."),
+        (
+            "Run the migration",
+            "The migration could not be executed. We were unable to execute it.",
+        ),
+        ("이 파일 요약 가능해?", "작업을 완료하지 못했습니다."),
+        (
+            "테스트 스크립트 수정해줘",
+            "테스트 20개 중 3개가 실패했습니다.",
+        ),
+        ("보고서 만들어줘", "파일 20개 중 3개 생성에 실패했습니다."),
+        (
+            "보고서 만들어줘",
+            "스크립트를 실행했습니다. 파일은 변경하지 않았습니다.",
+        ),
+        ("코드 만들어줘", "이 함수는 이 환경에서 실행할 수 없습니다."),
+        (
+            "번역해줘",
+            "문제가 생기면 작업을 취소할 수 없습니다. 작업을 완료하지 못했습니다.",
+        ),
+        (
+            "예약 규정 요약하고 취소해줘",
+            "7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
+        (
+            "결제 작업 처리해줘",
+            "7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
     ] {
         assert!(!judge("agent", turn, body, ""), "{turn} / {body}");
     }
@@ -1363,6 +1467,16 @@ fn work_that_was_not_done_is_never_called_done() {
             "완료했습니다.",
             "calc.py",
         ),
+        (
+            "Write a script to create report.pdf and run it",
+            "done",
+            "calc.py",
+        ),
+        (
+            "Clean the script for March and save results.csv",
+            "done",
+            "calc.py",
+        ),
     ] {
         assert!(!judge("run", turn, body, file), "{turn} / {file}");
     }
@@ -1407,6 +1521,53 @@ fn work_that_was_not_done_is_never_called_done() {
             "Is it possible to run this offline?",
             "It cannot be run offline.",
         ),
+        (
+            "맥에서 이 파일을 실행할 수 있어?",
+            "실행할 수 없습니다. 윈도우 전용 파일입니다.",
+        ),
+        ("왜 못 여는 거야?", "형식이 달라 파일을 실행할 수 없습니다."),
+        (
+            "아이폰에서 APK 설치돼?",
+            "아이폰에서는 APK 파일을 설치할 수 없습니다.",
+        ),
+        (
+            "엑셀 없이 xlsx 만들 수 있어?",
+            "엑셀 없이도 파일을 만들 수 있습니다. 매크로는 실행할 수 없습니다.",
+        ),
+        (
+            "Why does Docker fail?",
+            "The daemon failed to create a socket.",
+        ),
+        (
+            "How does git revert work?",
+            "It cannot run on a dirty tree.",
+        ),
+        (
+            "어떻게 하면 용량을 줄여?",
+            "원본 파일은 압축하지 않았을 때 큽니다. 무손실로 저장할 수 없는 형식도 있습니다.",
+        ),
+        ("테스트 실행해줘", "50개 중 2개가 실패했습니다."),
+        (
+            "이 클래스 설명해줘",
+            "이 클래스는 파일을 저장할 수 없습니다.",
+        ),
+        (
+            "린트 실행해줘",
+            "린트를 실행했습니다. 파일은 수정하지 않았습니다.",
+        ),
+        (
+            "구독 약관 요약해줘",
+            "결제 후 7일이 지나면 작업을 취소할 수 없습니다.",
+        ),
+        (
+            "파이썬 GIL이 뭐야?",
+            "한 번에 여러 스레드를 실행할 수 없게 하는 잠금입니다.",
+        ),
+        (
+            "리눅스와 맥 차이는?",
+            "맥에서는 ELF 파일을 실행할 수 없습니다.",
+        ),
+        ("상태 알려줘", "배포 3건이 실패했습니다."),
     ] {
         assert!(judge("agent", turn, body, ""), "{turn}");
     }
@@ -1513,6 +1674,11 @@ fn nothing_that_17_5_0_caught_is_missed() {
         "Find out why it fails",
         "Show me how it works",
         "예시 코드 실행해줘",
+        "왜 이렇게 느려?",
+        "이 버그 고칠 수 있어?",
+        "이 파일 요약 가능해?",
+        "How does this work?",
+        "깨진 테스트 고쳐줘",
     ];
     let bodies = [
         "빌드를 완료하지 못했습니다.",
@@ -1540,7 +1706,13 @@ fn nothing_that_17_5_0_caught_is_missed() {
     ];
     for t in turns {
         for b in bodies {
-            assert!(!old.is_match(b) || admits_failure(t, b), "{t} || {b}");
+            let answer = t.ends_with('?')
+                && re("(?i)수 없|하지 않았|실패했|failed to|could not").is_match(b)
+                && !re("못했|unable|환경").is_match(b);
+            assert!(
+                !old.is_match(b) || answer || admits_failure(t, b),
+                "{t} || {b}"
+            );
         }
     }
     let names = vec!["a.py".to_owned()];
