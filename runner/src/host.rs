@@ -100,6 +100,38 @@ pub fn pour(
     result
 }
 
+pub(crate) fn bottle_subject(subject: &serde_json::Value, file: &str, sha: &str) -> bool {
+    // Called only on verified Homebrew/core statements. A merged "all"
+    // bottle can have platform-specific subjects for the identical bytes.
+    if subject["digest"]["sha256"] != sha {
+        return false;
+    }
+    let Some(name) = subject["name"].as_str() else {
+        return false;
+    };
+    if name == file {
+        return true;
+    }
+    let Some((prefix, suffix)) = file.rsplit_once(".all.bottle") else {
+        return false;
+    };
+    let Some((stem, actual_suffix)) = name.rsplit_once(".bottle") else {
+        return false;
+    };
+    if suffix != actual_suffix || !prefix.contains("--") {
+        return false;
+    }
+    stem.strip_prefix(prefix)
+        .and_then(|v| v.strip_prefix('.'))
+        .is_some_and(|tag| {
+            !tag.is_empty()
+                && tag.len() <= 80
+                && tag
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +174,45 @@ mod tests {
         })
         .unwrap();
         fs::remove_file(path).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod universal_bottle_tests {
+    #[test]
+    fn only_merged_bottles_allow_an_attested_platform_alias() {
+        let package = "gradle@8";
+        let file = format!("{package}--8.14.9.all.bottle.tar.gz");
+        let file = file.as_str();
+        let platform = format!("{package}--8.14.9.arm64_golden_gate.bottle.tar.gz");
+        let platform = platform.as_str();
+        let matches = |expected: &str, actual: &str, digest: &str| {
+            let subject = serde_json::json!({"name":actual,"digest":{"sha256":digest}});
+            super::bottle_subject(&subject, expected, "abcd")
+        };
+        assert!(matches(file, file, "abcd"));
+        assert!(matches(file, platform, "abcd"));
+        assert!(matches(
+            format!("{package}--8.14.9.all.bottle.1.tar.gz").as_str(),
+            format!("{package}--8.14.9.arm64_tahoe.bottle.1.tar.gz").as_str(),
+            "abcd"
+        ));
+        assert!(!matches(file, platform, "wrong"));
+        assert!(!matches(platform, file, "abcd"));
+        assert!(!matches(
+            platform,
+            format!("{package}--8.14.9.arm64_tahoe.bottle.tar.gz").as_str(),
+            "abcd"
+        ));
+        for bad in [
+            "gradle--8.14.9.arm64_tahoe.bottle.tar.gz",
+            format!("{package}--8.14.90.arm64_tahoe.bottle.tar.gz").as_str(),
+            format!("{package}--8.14.9.../payload.bottle.tar.gz").as_str(),
+            format!("{package}--8.14.9.x.y.bottle.tar.gz").as_str(),
+            format!("{package}--8.14.9.arm64_tahoe.bottle.1.tar.gz").as_str(),
+            format!("{package}--8.14.9..bottle.tar.gz").as_str(),
+        ] {
+            assert!(!matches(file, bad, "abcd"), "{bad}");
+        }
     }
 }
