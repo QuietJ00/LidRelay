@@ -166,8 +166,17 @@ pub(crate) fn hear(s: &mut Value, proposal: &Value) {
 
 /// The reviewer reads the request differently, so the reading of the rules counts again.
 pub(crate) fn restore(s: &mut Value) {
-    let rules = s["info"]["wanted"]["rules"].clone();
+    let mut rules = s["info"]["wanted"]["rules"].clone();
     if dropped(s).is_some() && rules.is_object() {
+        // Keep additions even when a reviewer brings back a different format.
+        for format in list(&s["deliverables"]["formats"]) {
+            if let Some(formats) = rules["formats"].as_array_mut() {
+                if format.is_string() && !formats.contains(format) {
+                    formats.push(format.clone());
+                    rules["count"] = json!(rules["count"].as_u64().unwrap_or(0).saturating_add(1));
+                }
+            }
+        }
         s["deliverables"] = rules;
         if let Some(wanted) = s["info"]["wanted"].as_object_mut() {
             wanted.remove("dropped");

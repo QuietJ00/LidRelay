@@ -454,6 +454,15 @@ fn finalize(
     verdict: review::Verdict,
     direct: bool,
 ) -> Result<()> {
+    if matches!(
+        verdict,
+        review::Verdict::Solo | review::Verdict::Unavailable
+    ) && crate::routing::wanted::dropped(s).is_some()
+    {
+        crate::routing::wanted::restore(s);
+        save(base, s)?;
+        return Err("파일 형식 변경을 검토할 수 없어 요청한 파일을 다시 확인합니다.".into());
+    }
     match verdict {
         review::Verdict::Approved | review::Verdict::Solo => (),
         review::Verdict::Unavailable => {
@@ -868,7 +877,7 @@ fn delivery_gate(s: &mut Value, summary: &str, changes: &Files, artifacts: &File
         // A stale or partial snapshot cannot cancel a fresh delivery check.
         requirements(turn).map(|req| {
             if crate::routing::wanted::dropped(s).is_some_and(|w| w["rules"] == req) {
-                json!({})
+                s["deliverables"].clone()
             } else {
                 req
             }

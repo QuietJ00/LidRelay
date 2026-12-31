@@ -124,6 +124,9 @@ impl Steering {
                 .iter()
                 .any(|previous| previous["id"] == id)
             {
+                // A new instruction invalidates the previous waiver. Restore
+                // first, while the decision still belongs to this request.
+                crate::routing::wanted::restore(s);
                 push(&mut s["steering"], row.clone());
                 added = true;
             }

@@ -1960,3 +1960,45 @@ fn everyday_and_unusual_wishes_for_a_file_are_read() {
         assert_eq!(found, formats, "{request}");
     }
 }
+
+#[test]
+fn partial_waiver_keeps_other_formats_and_needs_a_reviewer() {
+    use crate::routing::wanted;
+    let f = Fixture::new();
+    let mut s = state();
+    s["task"] = json!("PDF와 엑셀로 만들어줘. Word version please.");
+    s["deliverables"] = json!({"formats":["pdf","xlsx"],"count":2});
+    wanted::hear(&mut s, &json!({"wanted_files":{"formats":["pdf","docx"]}}));
+    assert_eq!(wanted::dropped(&s).unwrap()["dropped"], json!(["xlsx"]));
+    assert_eq!(s["deliverables"]["formats"], json!(["pdf", "docx"]));
+    let mut partial = s.clone();
+    delivery_gate(
+        &mut partial,
+        "done",
+        &Files::from([("a.docx".into(), vec![1])]),
+        &Files::new(),
+    );
+    assert_eq!(partial["info"]["final_action"], "needs_user");
+    for verdict in [review::Verdict::Unavailable, review::Verdict::Solo] {
+        let mut run = s.clone();
+        let err = finalize(
+            &f.0,
+            &mut run,
+            Path::new(""),
+            "done".into(),
+            &Files::new(),
+            verdict,
+            true,
+        )
+        .unwrap_err();
+        assert!(err.contains("파일 형식"), "{err}");
+        assert_eq!(
+            run["deliverables"],
+            json!({"formats":["pdf","xlsx","docx"],"count":3})
+        );
+    }
+    wanted::restore(&mut s);
+    s["steering"] = json!([{"text":"표지 색상은 파란색"}]);
+    assert!(wanted::pending(&s));
+    assert_eq!(s["deliverables"]["formats"], json!(["pdf", "xlsx", "docx"]));
+}
