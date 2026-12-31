@@ -16,6 +16,7 @@ public static class Program
         var c = new Chat { Title = "분기별 매출 검토", Project = "Reports", Turns = [new("가장 많이 성장한 지역은 어디인가요?", "서울이 전년 대비 12% 성장했습니다.", "GPT"), new("다음으로 확인할 항목은?", "신규 고객과 재구매 고객을 나눠서 비교하세요.", "Claude · 검토 GPT")] };
         c.Save(folder);
         var window = new Desktop.Main(); window.Show();
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(window.Dispatcher));
         T Get<T>(string id) where T : FrameworkElement => (T)window.FindName(id) ?? throw new Exception(id);
         void Click(string id) => Get<Button>(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         void Capture(string name)

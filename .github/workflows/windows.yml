@@ -1,7 +1,7 @@
 name: Windows Local
 on:
   push:
-    branches: [feat/windows-local, main]
+    branches: [main]
     paths: ['windows/**', '.github/workflows/windows.yml']
   pull_request:
     paths: ['windows/**', '.github/workflows/windows.yml']
