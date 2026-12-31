@@ -108,4 +108,9 @@ try
 }
 finally { changes.Delete(true); }
 
-if(args.Contains("sample")) Export.Write("sample.pptx","# Windows Local\nLidRelay\n# 검증\n한글 문장 테스트");
+if (args.Contains("sample")) Export.Write("sample.pptx", "# Windows Local\nLidRelay\n# 검증\n한글 문장 테스트");
+var preferences = new Options();
+preferences.Choices["Claude"] = new(true, "sonnet", "high");
+Check(preferences.Configure(b).Model == "sonnet" && preferences.Configure(b).Effort == "high", "Saved provider selection");
+preferences.Choices["Claude"] = new(true, "--unsafe", "unknown");
+Check(preferences.Configure(b) == b, "Reject invalid model and effort");

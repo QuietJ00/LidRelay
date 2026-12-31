@@ -20,13 +20,14 @@
 </DockPanel>
 <DockPanel Grid.Column="2" MaxWidth="1024">
 <StackPanel DockPanel.Dock="Top">
-<StackPanel Orientation="Horizontal">
+<WrapPanel Orientation="Horizontal">
 <ComboBox x:Name="Mode" Width="150" SelectedIndex="0" SelectionChanged="ModeChanged" AutomationProperties.Name="작업 모드"><ComboBoxItem Content="솔로"/><ComboBoxItem Content="협업"/><ComboBoxItem Content="오케스트레이터"/></ComboBox>
 <ComboBox x:Name="Author" Width="125" Margin="10,0" AutomationProperties.Name="답변 작성"/>
 <TextBlock x:Name="Arrow" Text="→" VerticalAlignment="Center"/>
 <ComboBox x:Name="Editor" Width="125" Margin="10,0" AutomationProperties.Name="교차 검토"/>
-<Button x:Name="Refresh" Click="Scan" Content="다시 찾기" ToolTip="설치된 AI CLI 다시 찾기"/>
-</StackPanel>
+<TextBlock x:Name="NoProvider" Text="연결된 AI 없음" VerticalAlignment="Center" Margin="0,0,12,0"/>
+<Button x:Name="Refresh" Click="Scan" Content="다시 찾기" ToolTip="설치된 AI CLI 다시 찾기"/><Button x:Name="Prefs" Content="설정" Click="Settings" Margin="6,0,0,0"/>
+</WrapPanel>
 <TextBlock x:Name="Info" Margin="2,12,0,10" TextWrapping="Wrap" Opacity=".75"/>
 </StackPanel>
 <StackPanel DockPanel.Dock="Bottom">

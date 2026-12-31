@@ -26,14 +26,14 @@ public partial class Main : Window
                 try
                 {
                     var c = JsonSerializer.Deserialize<Chat>(File.ReadAllText(f.FullName));
-                    if (c?.Turns is { Count: > 0 } && c.Title!=null && c.Project!=null && c.Id + ".json" == f.Name && c.Turns.All(t => t?.Question != null && t.Answer != null)) records.Add(c);
+                    if (c?.Turns is { Count: > 0 } && c.Title != null && c.Project != null && c.Id + ".json" == f.Name && c.Turns.All(t => t?.Question != null && t.Answer != null)) records.Add(c);
                 }
-                catch (Exception ex) when(ex is JsonException or IOException or UnauthorizedAccessException) { continue; }
+                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { continue; }
             }
         }
         catch (Exception e) { Warn(e.Message); }
         Closing += (_, _) => running?.Cancel();
-        Scan(this, new()); ModeChanged(this,null!); Filter(); Render();
+        LoadOptions(); Scan(this, new()); ModeChanged(this, null!); Filter(); Render();
     }
     void Warn(string text) => MessageBox.Show(this, text, "LidRelay Local", MessageBoxButton.OK, MessageBoxImage.Information);
     void ModeChanged(object sender, SelectionChangedEventArgs e)
@@ -46,7 +46,9 @@ public partial class Main : Window
     }
     void Scan(object sender, RoutedEventArgs e)
     {
-        var available = Provider.Find();
+        var available = Provider.Find().Where(p => prefs.Get(p.Name).Enabled).Select(prefs.Configure).ToList();
+        Author.Visibility = Mode.Visibility = available.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        NoProvider.Visibility = available.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         Author.ItemsSource = available; Editor.ItemsSource = available.ToList();
         Author.SelectedIndex = 0; Editor.SelectedIndex = 1; Mode.SelectedIndex = 0; Mode.IsEnabled = available.Count > 1;
         Info.Text = available.Count == 0 ? "Windows에 Codex, Claude Code 또는 agy CLI를 설치하고 로그인한 뒤 앱을 다시 실행하세요." : "이 PC에서 실행 · 선택한 AI에 메시지와 최근 대화, 첨부 내용이 전달됩니다.";
@@ -92,8 +94,8 @@ public partial class Main : Window
         {
             var t = current.Turns[index]; Messages.Children.Add(new TextBlock { Text = t.Question, TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new(4, 12, 4, 16) });
             Messages.Children.Add(new TextBlock { Text = t.Source, Opacity = .72, Margin = new(4, 0, 0, 6) });
-            Messages.Children.Add(new TextBox { Text = t.Answer, TextWrapping = TextWrapping.Wrap, IsReadOnly = true, Background = System.Windows.Media.Brushes.Transparent, BorderThickness = new(0), Padding = new(4), FontSize = 15 });
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 26) };
+            Messages.Children.Add(Answer(t.Answer));
+            var row = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 26) };
             var copy = new Button { Content = "답변 복사" }; copy.Click += (_, _) => { try { Clipboard.SetText(t.Answer); copy.Content = "복사됨"; } catch (Exception ex) { Warn(ex.Message); } };
             var save = new Button { Content = "저장", Margin = new(8, 0, 0, 0) }; save.Click += (_, _) =>
             {
@@ -101,6 +103,26 @@ public partial class Main : Window
                 if (d.ShowDialog(this) == true) try { Export.Write(d.FileName, t.Answer); } catch (Exception ex) { Warn(ex.Message); }
             };
             row.Children.Add(copy); row.Children.Add(save);
+            var print = new Button { Content = "인쇄 / PDF", Margin = new(8, 0, 0, 0) };
+            print.Click += (_, _) =>
+            {
+                try
+                {
+                    var d = new PrintDialog();
+                    if (d.ShowDialog() != true) return;
+                    var doc = new System.Windows.Documents.FlowDocument(new System.Windows.Documents.Paragraph(new System.Windows.Documents.Run(t.Answer)))
+                    {
+                        PageWidth = d.PrintableAreaWidth,
+                        PageHeight = d.PrintableAreaHeight,
+                        PagePadding = new(50),
+                        ColumnWidth = double.PositiveInfinity,
+                        FontSize = 14
+                    };
+                    d.PrintDocument(((System.Windows.Documents.IDocumentPaginatorSource)doc).DocumentPaginator, "LidRelay");
+                }
+                catch (Exception ex) { Warn(ex.Message); }
+            };
+            row.Children.Add(print);
             if (t.Answer.Split("```").Length == 3 && !current.Trashed)
             {
                 var compare = new Button { Content = "코드 비교", Margin = new(8, 0, 0, 0) };
@@ -129,10 +151,10 @@ public partial class Main : Window
         if (Mode.SelectedIndex == 1 && (b == null || a == b)) { Warn("검토할 AI를 다르게 선택하세요."); return; }
         if (q.Length > 32000) { Warn("메시지는 32,000자까지 가능합니다."); return; }
         using var cancel = new CancellationTokenSource(); running = cancel;
-        var controls = new Control[] { Search, Projects, Folder, Actions, ClearFiles, History, Input, NewChat, Refresh, Author, Mode, Editor, Delete, Attach };
+        var controls = new Control[] { Prefs, Search, Projects, Folder, Actions, ClearFiles, History, Input, NewChat, Refresh, Author, Mode, Editor, Delete, Attach };
         var enabled = controls.Select(c => c.IsEnabled).ToArray();
         foreach (var c in controls) c.IsEnabled = false;
-        Send.Content = "중지"; Busy.IsIndeterminate = true; Busy.Visibility = Visibility.Visible;
+        Send.Content = "중지"; TaskbarItemInfo = new() { ProgressState = System.Windows.Shell.TaskbarItemProgressState.Indeterminate }; Busy.IsIndeterminate = true; Busy.Visibility = Visibility.Visible;
         var info = Info.Text;
         try
         {
@@ -151,7 +173,7 @@ public partial class Main : Window
         catch (Exception ex) { info = cancel.IsCancellationRequested ? "중지했습니다." : ex.Message; }
         finally
         {
-            running = null; Info.Text = info; Send.Content = "보내기"; Busy.Visibility = Visibility.Hidden; Busy.IsIndeterminate = false;
+            TaskbarItemInfo = null; running = null; Info.Text = info; Send.Content = "보내기"; Busy.Visibility = Visibility.Hidden; Busy.IsIndeterminate = false;
             for (int i = 0; i < controls.Length; i++) controls[i].IsEnabled = enabled[i];
             Delete.IsEnabled = Actions.IsEnabled = current.Turns.Count > 0; Input.Focus();
         }

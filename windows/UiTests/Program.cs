@@ -22,28 +22,28 @@ public static class Program
         {
             window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             window.UpdateLayout();
-            foreach (var id in new[] { "History", "Search", "Send", "Input", "Mode", "Attach", "Actions", "Delete" })
+            foreach (var id in new[] { "History", "Search", "Send", "Input", "Prefs", "Attach", "Actions", "Delete" })
             {
                 var item = Get<FrameworkElement>(id);
                 var pt = item.TranslatePoint(new Point(), window);
                 if (!item.IsVisible || item.ActualHeight < 15 || pt.X < 0 || pt.Y < 0 || pt.X + item.ActualWidth > window.ActualWidth + 1 || pt.Y + item.ActualHeight > window.ActualHeight + 1) throw new Exception("Clipping: " + id);
             }
             var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-            var baseLayer=new DrawingVisual();
-            using(var ctx=baseLayer.RenderOpen())ctx.DrawRectangle(SystemColors.WindowBrush,null,new Rect(0,0,window.ActualWidth,window.ActualHeight));
+            var baseLayer = new DrawingVisual();
+            using (var ctx = baseLayer.RenderOpen()) ctx.DrawRectangle(SystemColors.WindowBrush, null, new Rect(0, 0, window.ActualWidth, window.ActualHeight));
             image.Render(baseLayer);
             image.Render(window);
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
             using var stream = File.Create(name + ".png"); encoder.Save(stream);
         }
         Capture("start");
-        var history = Get<ListBox>("History"); if(history.Items.Count!=1)throw new Exception("Initial list "+history.Items.Count);
+        var history = Get<ListBox>("History"); if (history.Items.Count != 1) throw new Exception("Initial list " + history.Items.Count);
         history.SelectedIndex = 0;
-        if(!Get<Button>("Delete").IsEnabled)throw new Exception("Conversation not selected");
+        if (!Get<Button>("Delete").IsEnabled) throw new Exception("Conversation not selected");
         var input = Get<TextBox>("Input"); input.Text = "unfinished";
         Click("NewChat");
-        if(history.SelectedIndex!=-1||input.Text.Length>0)throw new Exception("Selection was not reset");
-        history.SelectedIndex=0;
+        if (history.SelectedIndex != -1 || input.Text.Length > 0) throw new Exception("Selection was not reset");
+        history.SelectedIndex = 0;
         if (input.Text != "unfinished") throw new Exception("Lost draft");
         var search = Get<TextBox>("Search"); search.Text = "no match";
         if (history.Items.Count != 0) throw new Exception("Search");

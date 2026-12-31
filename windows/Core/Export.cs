@@ -93,8 +93,8 @@ public static class Export
         using var doc = PresentationDocument.Create(s, PresentationDocumentType.Presentation);
         var p = doc.AddPresentationPart(); var ids = new P.SlideIdList();
         var master = p.AddNewPart<SlideMasterPart>(); var layout = master.AddNewPart<SlideLayoutPart>(); layout.AddPart(master);
-        var theme=master.AddNewPart<ThemePart>();
-        theme.Theme=new A.Theme("""
+        var theme = master.AddNewPart<ThemePart>();
+        theme.Theme = new A.Theme("""
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="LidRelay">
 <a:themeElements><a:clrScheme name="Relay"><a:dk1><a:srgbClr val="142339"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="29394B"/></a:dk2><a:lt2><a:srgbClr val="F3F4F6"/></a:lt2><a:accent1><a:srgbClr val="4361AD"/></a:accent1><a:accent2><a:srgbClr val="538982"/></a:accent2><a:accent3><a:srgbClr val="99554B"/></a:accent3><a:accent4><a:srgbClr val="CB975C"/></a:accent4><a:accent5><a:srgbClr val="9D78AC"/></a:accent5><a:accent6><a:srgbClr val="397288"/></a:accent6><a:hlink><a:srgbClr val="254ACB"/></a:hlink><a:folHlink><a:srgbClr val="76369B"/></a:folHlink></a:clrScheme>
 <a:fontScheme name="Relay"><a:majorFont><a:latin typeface="Segoe UI"/><a:ea typeface="Malgun Gothic"/><a:cs typeface="Arial"/></a:majorFont><a:minorFont><a:latin typeface="Segoe UI"/><a:ea typeface="Malgun Gothic"/><a:cs typeface="Arial"/></a:minorFont></a:fontScheme>

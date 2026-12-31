@@ -6,6 +6,8 @@ namespace Relay;
 
 public record Provider(string Name, string Exe, string? Script = null)
 {
+    public string Model { get; init; } = "";
+    public string Effort { get; init; } = "";
     public override string ToString() => Name;
     public static List<Provider> Find()
     {
@@ -68,7 +70,10 @@ public record Provider(string Name, string Exe, string? Script = null)
                 StandardOutputEncoding = Encoding.UTF8
             };
             if (Script != null) start.ArgumentList.Add(Script);
-            foreach (string arg in Args()) start.ArgumentList.Add(arg);
+            var arguments = Args().ToList();
+            if (Model != "") arguments.InsertRange(1, ["--model", Model]);
+            if (Effort != "") arguments.InsertRange(1, Name == "GPT" ? new[] { "-c", "model_reasoning_effort=\"" + Effort + "\"" } : new[] { "--effort", Effort });
+            foreach (string arg in arguments) start.ArgumentList.Add(arg);
             using var p = Process.Start(start) ?? throw new IOException("CLI 시작 실패");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMinutes(10));

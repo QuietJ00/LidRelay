@@ -15,7 +15,7 @@ This is a Windows x64 desktop port in progress. It runs AI command-line clients 
 - 답변 저장에서 Markdown, TXT, Word, Excel, PowerPoint 중 선택합니다. 제목과 문단, 표 구분자를 사용하는 기본 텍스트 내보내기입니다. 복잡한 차트나 도형을 재현하지 않습니다.
 - 코드 블록이 하나인 답변에서는 코드 비교를 눌러 파일을 선택합니다. 적용 시 선택한 파일 전체를 바꾸며 같은 폴더에 원본 백업을 남깁니다. 부분 코드에는 적용하지 마세요.
 - 대화 본문은 %LOCALAPPDATA%\LidRelay\Chats 에 일반 JSON으로 저장됩니다. 첨부 원본은 저장하지 않지만 답변에 내용이 인용될 수 있습니다. CLI의 읽기 전용 설정은 파일 열람을 완전히 차단하지 않습니다. 민감한 파일이나 신뢰할 수 없는 자료는 보내지 마세요.
-- macOS 전체 실행기, 개발 도구 설치, 자동 다운로드 및 재개, 컴퓨터 제어, 사용량과 자동 업데이트는 이 시험판에 포함되지 않습니다.
+- macOS 전체 실행기, 개발 도구 설치, 자동 다운로드 및 재개, 컴퓨터 제어, 서비스별 사용량과 자동 업데이트는 이 시험판에 포함되지 않습니다.
 
 ## Build and test
 
@@ -26,3 +26,5 @@ With .NET 10 SDK installed, from windows/
     .\test-windows.ps1 -Exe .\out\LidRelay.Local.exe
 
 The last check requires a Windows desktop. Default tests use mock CLI processes. UiTests uses a clean Windows CI profile. The optional live argument for Tests contacts real accounts on the macOS build host.
+
+설정에서는 시스템·라이트·다크 테마와 사용할 AI를 고릅니다. GPT는 로컬 Codex 모델 목록이 있으면 이를 사용하며, Claude는 모델 별칭, Gemini는 CLI 기본값을 사용합니다. 답변에서 기본 제목·굵은 글씨·코드와 표를 표시하며, 인쇄 창에서 Microsoft Print to PDF를 선택해 저장할 수 있습니다.
