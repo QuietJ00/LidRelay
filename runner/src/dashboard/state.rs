@@ -574,8 +574,8 @@ pub(super) fn detail(base: &Path, id: &str) -> Reply<Value> {
         "elapsed":elapsed(&i["started_utc"],&i["finished_utc"]),
         "started":run_time(&i["started_utc"])?.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string(),
         "reason":reasons(&s,st),"verification":verification,
-        "course":{"mode":if i["review_mode"] == "direct" {&Value::Null} else {&i["course"]["mode"]},"by":i["course"]["by"],"reason":i["course"]["reason"],"hardest":i["course"]["hardest"],"checked":i["course"]["checked"],"escalated":i["course"]["escalated"]==true,"split":i["course"]["split"],"splitReason":i["course"]["split_reason"]},
-        "review":if i["review_mode"] == "single" {"자동 · 단독 처리"} else if i["review_mode"] == "direct" {"자동 · 단일 응답"} else if i["review_mode"] == "solo" {"단독"} else if i["review_mode"] == "none" {"생략 · 변경 없음"} else {match i["independent_review"].as_bool(){Some(true)=>"완료",Some(false)=>"미완료",None=>"판정 전"}},
+        "course":{"mode":if i["review_mode"] == "direct" {Value::Null} else if i["review_mode"] == "peers" {json!("peers")} else {i["course"]["mode"].clone()},"by":i["course"]["by"],"reason":i["course"]["reason"],"hardest":i["course"]["hardest"],"checked":i["course"]["checked"],"escalated":i["course"]["escalated"]==true,"split":i["course"]["split"],"splitReason":i["course"]["split_reason"]},
+        "review":if i["review_mode"] == "single" {"자동 · 단독 처리"} else if i["review_mode"] == "direct" {"자동 · 단일 응답"} else if i["review_mode"] == "solo" {"단독"} else if i["review_mode"] == "peers" {"자동 · AI 상호 확인"} else if i["review_mode"] == "none" {"생략 · 변경 없음"} else {match i["independent_review"].as_bool(){Some(true)=>"완료",Some(false)=>"미완료",None=>"판정 전"}},
         "tokens":crate::meter::total(i),"matches":i["matches"],"stages":stages,"result":validate_dir(&path).unwrap_or(false).then_some(path),"wake":wake}),
     )
 }

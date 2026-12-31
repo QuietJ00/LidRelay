@@ -594,6 +594,79 @@ fn a_single_run_gets_one_look_at_the_layout_and_one_correction() {
 }
 
 #[test]
+fn an_exchange_of_every_ai_ends_without_claiming_a_review() {
+    let f = Fixture::new();
+    let all = json!(["CLAUDE", "CODEX", "ANTIGRAVITY"]);
+    let talked = |by: &str| {
+        let mut s = state();
+        s["steps"] = json!([{"tool":"delegate","result":{"output":"parts"}}]);
+        s["task"] = json!("세 AI가 서로 대화해서 답을 맞춰줘");
+        s["delegated"] = all.clone();
+        s["exchanged"] = json!({"run":s["info"]["run_id"],"by":all});
+        s["info"]["course"] = json!({"mode":"review","by":by});
+        s
+    };
+    let audit = |s: &mut Value, files: &Files| {
+        review::audit(&f.0, s, "42", files, &inspect::Inspection::default())
+    };
+    let none = Files::new();
+    let mut s = talked("ai");
+    assert_eq!(audit(&mut s, &none), review::Verdict::Solo);
+    assert_eq!(s["info"]["review_mode"], "peers");
+    assert!(s["info"]["independent_review"].is_null());
+
+    // Everything else still says that the review is missing, and names the reason.
+    let mut cases = vec![talked("user"), talked("ai"), talked("ai"), talked("ai")];
+    cases[1]["exchanged"]["by"] = json!(["CLAUDE", "CODEX"]);
+    cases[2]["exchanged"]["run"] = json!("dev-20000101-000000-000000");
+    cases[3]["info"]["course"]["escalated"] = json!(true);
+    for mut s in cases {
+        assert_eq!(audit(&mut s, &none), review::Verdict::Unavailable);
+        assert_eq!(s["info"]["review_stop"], "unavailable");
+        assert_eq!(s["info"]["independent_review"], false);
+    }
+    let files = Files::from([("a.txt".into(), b"42".to_vec())]);
+    assert_eq!(
+        audit(&mut talked("ai"), &files),
+        review::Verdict::Unavailable
+    );
+}
+
+#[test]
+fn word_tables_are_measured_in_the_file() {
+    let docx = |table: &str| {
+        let body = format!(
+            r#"<w:document xmlns:w="w"><w:body>{table}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1304" w:right="1304"/></w:sectPr></w:body></w:document>"#
+        );
+        zip_fixture(&[
+            ("[Content_Types].xml", b"<Types/>"),
+            ("_rels/.rels", b"<Relationships/>"),
+            ("word/document.xml", body.as_bytes()),
+        ])
+    };
+    let table = |width: &str| {
+        format!(
+            r#"<w:tbl><w:tblPr>{width}</w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="6000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+        )
+    };
+    let note = |table: &str| archive::validate(&docx(table), "docx", false).unwrap();
+    for (width, percent) in [
+        (r#"<w:tblW w:w="9298" w:type="dxa"/>"#, 100),
+        (r#"<w:tblW w:w="2500" w:type="pct"/>"#, 50),
+        (r#"<w:tblW w:w="0" w:type="auto"/>"#, 86),
+        ("", 86),
+    ] {
+        let found = note(&table(width));
+        let line = format!(
+            "{}: table 1 is {percent}% of the text area, columns 25/75%",
+            archive::TABLES
+        );
+        assert!(found.contains(&line), "{found}");
+    }
+    assert!(!note("<w:p/>").contains(archive::TABLES));
+}
+
+#[test]
 fn recovers_an_already_committed_result_from_its_checkpoint_intent() {
     let f = Fixture::new();
     let mut finished = state();

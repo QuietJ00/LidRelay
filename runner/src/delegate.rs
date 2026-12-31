@@ -430,7 +430,7 @@ fn parts(base: &Path, s: &Value, action: &Value) -> Result<Vec<Part>, String> {
             });
         }
     }
-    // Every AI may join an exchange. The result then says that no independent review was possible.
+    // Every AI may join an exchange. The result then says that they only checked each other.
     let exchange = parts.iter().any(|p| p.peer.is_some());
     if several && !exchange && routing::reviewer_left(s) && !routing::reviewer_left(&seen) {
         return Err("These parts would use every AI, and none could review the result. Give more than one part to the same AI.".into());
@@ -565,6 +565,10 @@ pub fn run(base: &Path, s: &mut Value, work: &Path, action: &Value) -> Result<St
         })
         .collect();
     if let Some(peer) = peer {
+        // Only a complete exchange counts: every part ended well and every AI wrote.
+        if results.iter().all(Result::is_ok) && peer.silent(base).is_empty() {
+            s["exchanged"] = json!({"run":s["info"]["run_id"],"by":peer.providers()});
+        }
         lines.push(peer.record(base));
     } else {
         lines.push("The parts worked separately without any contact. Do not claim that these AIs checked or agreed with each other.".into());

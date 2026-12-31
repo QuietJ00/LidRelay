@@ -10,6 +10,46 @@ struct SubAgent: Equatable, Decodable {
 /// A message that one AI sent straight to others while they worked on parts of one task.
 struct PeerMessage: Equatable, Decodable {
     let from: String, to: [String], text: String
+    var time: String? = nil
+}
+
+/// A finished run played again from the times that the runner recorded. Calls start and end and
+/// messages appear in their real order. Only the speed differs.
+struct AgentReplay: Equatable {
+    struct Span: Equatable { let event: RunEvent, from: Double, to: Double }
+    let spans: [Span]
+    let words: [(at: Double, message: PeerMessage)]
+    let length: Double
+    static func == (a: Self, b: Self) -> Bool { a.spans == b.spans && a.words.map(\.message) == b.words.map(\.message) }
+
+    /// Without two known moments there is nothing to play.
+    init?(events: [RunEvent], talk: [PeerMessage]) {
+        let known = events.compactMap { event in event.timestamp.map { (event, $0) } }.sorted { $0.1 < $1.1 }
+        guard let first = known.first?.1 else { return nil }
+        let at = { (date: Date) in max(0, date.timeIntervalSince(first)) }
+        spans = known.enumerated().map { i, item in
+            // An older runner does not report the end, so the call lasts until the next one.
+            let next = known.dropFirst(i + 1).first { $0.1 > item.1 }?.1
+            let end = RunEvent.date(item.0.ended) ?? next ?? item.1
+            return Span(event: item.0, from: at(item.1), to: max(at(item.1), at(end)))
+        }
+        words = talk.compactMap { message in RunEvent.date(message.time).map { (at($0), message) } }
+        length = spans.map(\.to).max() ?? 0
+        guard length >= 1 else { return nil }
+    }
+    /// Seconds of the run that pass in one second. A replay takes 8 to 24 seconds.
+    var speed: Double { length / min(24, max(8, length / 4)) }
+
+    /// The calls that had started by then, in the state that they had.
+    func events(at now: Double) -> [RunEvent] {
+        spans.filter { $0.from <= now }.map { span in
+            now < span.to ? RunEvent(title: span.event.title, detail: span.event.detail, state: "running", time: span.event.time) : span.event
+        }
+    }
+    func graph(at now: Double) -> AgentGraph {
+        AgentGraph(events: events(at: now), talk: words.filter { $0.at <= now }.map(\.message), phase: nil,
+                          live: true, finished: false, succeeded: false)
+    }
 }
 
 /// The parts of one run and how they are connected. The runner calls every AI and every tool, so
@@ -199,8 +239,19 @@ private struct LinkLight: View, Animatable {
                             style: StrokeStyle(lineWidth: 0.8 + 2.4 * near, lineCap: .butt))
             }
             guard head <= 1, let tip = path.trimmedPath(from: max(0, head - 0.012), to: max(0.001, head)).currentPoint else { continue }
+            glow.fill(Path(ellipseIn: CGRect(x: tip.x - 7, y: tip.y - 7, width: 14, height: 14)), with: .radialGradient(
+                Gradient(colors: [tint.opacity(dark ? 0.7 : 0.45), .clear]), center: tip, startRadius: 0, endRadius: 7))
             glow.fill(Path(ellipseIn: CGRect(x: tip.x - 2.2, y: tip.y - 2.2, width: 4.4, height: 4.4)),
                       with: .color(dark ? .white : tint))
+            // Sparks fall behind the light and fade.
+            for i in 1...5 {
+                let back = head - Double(i) * 0.055
+                guard back > 0.01, let spot = path.trimmedPath(from: max(0, back - 0.01), to: back).currentPoint else { continue }
+                let turn = Double(i) * 2.4 + Double(light) * 1.7 + head * 9
+                let r = 1.1 - Double(i) * 0.13, reach = 1.5 + Double(i) * 0.9
+                glow.fill(Path(ellipseIn: CGRect(x: spot.x + cos(turn) * reach - r, y: spot.y + sin(turn) * reach - r, width: r * 2, height: r * 2)),
+                          with: .color(tint.opacity(0.75 - Double(i) * 0.12)))
+            }
         }
     }
 
@@ -249,6 +300,9 @@ private struct NetworkLink: View {
 private struct NetworkOrb<Icon: View>: View {
     let side: CGFloat, state: AgentGraph.State, tint: Color
     let chosen: Bool, still: Bool
+    /// The colors of the AIs that work now. They circle around LidRelay.
+    var moons = [Color]()
+    var badge: (symbol: String, color: Color)? = nil
     @ViewBuilder let icon: Icon
     @Environment(\.colorScheme) private var scheme
     @PanelState private var burst = false
@@ -274,11 +328,27 @@ private struct NetworkOrb<Icon: View>: View {
         }
     }
 
+    /// Two dashed orbits turn against each other. Every working AI is a moon on the outer one.
+    private func orbits(_ date: Date) -> some View {
+        let t = date.timeIntervalSinceReferenceDate
+        return ZStack {
+            Circle().stroke(tint.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [1.5, 5]))
+                .frame(width: side * 1.42, height: side * 1.42).rotationEffect(.degrees((t * 14).truncatingRemainder(dividingBy: 360)))
+            Circle().stroke(tint.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [10, 7]))
+                .frame(width: side * 1.78, height: side * 1.78).rotationEffect(.degrees(-(t * 9).truncatingRemainder(dividingBy: 360)))
+            ForEach(moons.indices, id: \.self) { i in
+                let angle = t * 0.9 + Double(i) * 2 * .pi / Double(moons.count)
+                Circle().fill(moons[i]).frame(width: 5, height: 5).shadow(color: moons[i], radius: 4)
+                    .offset(x: cos(angle) * side * 0.89, y: sin(angle) * side * 0.89)
+            }
+        }
+    }
+
     var body: some View {
         icon.frame(width: side, height: side)
             .background {
                 ZStack {
-                    Circle().fill(Color(nsColor: .windowBackgroundColor))
+                    Circle().fill(Look.canvas)
                     Circle().fill(LinearGradient(colors: [tint.opacity(state == .idle ? 0.06 : 0.26), tint.opacity(0.05)],
                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
                     // Light from above gives the circle depth.
@@ -288,7 +358,18 @@ private struct NetworkOrb<Icon: View>: View {
                         .stroke(Color.white.opacity(scheme == .dark ? 0.22 : 0.8), lineWidth: 1)
                 }.shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.14), radius: 5, y: 2)
             }
+            .overlay(alignment: .bottomTrailing) {
+                if let badge {
+                    Image(systemName: badge.symbol).font(.system(size: side * 0.2, weight: .heavy)).foregroundStyle(.white)
+                        .frame(width: side * 0.38, height: side * 0.38).background(badge.color, in: Circle())
+                        .overlay(Circle().stroke(Look.canvas, lineWidth: 1.5))
+                        .offset(x: side * 0.08, y: side * 0.08).transition(.scale.combined(with: .opacity))
+                }
+            }
             .background {
+                if !moons.isEmpty && !still {
+                    TimelineView(Beat.clock) { now in orbits(now.date) }.transition(.opacity)
+                }
                 if working {
                     TimelineView(Beat.clock) { now in motion(now.date) }.transition(.opacity)
                 } else if state == .active {
@@ -307,39 +388,96 @@ private struct NetworkOrb<Icon: View>: View {
 
 /// Light moves only along links that work right now.
 struct AgentNetwork: View {
-    let graph: AgentGraph
+    let current: AgentGraph
     let events: [RunEvent]
+    let large: Bool
+    /// The size of the picture behind a conversation. It has no names, controls or sky of its own.
+    private var backdrop: CGFloat?
+    /// The size of the picture in its own place above a conversation. It has no frame there.
+    private var stage: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @PanelState private var selected: String?
     @PanelState private var hovered: String?
     @PanelState private var settled = false
+    @PanelState private var replay: AgentReplay?
+    @PanelState private var frame: AgentGraph?
+    @PanelState private var moment = 0.0
+    @PanelState private var playing = false
+    @PanelState private var enlarged = false
+
+    /// `moment` opens the picture inside the replay, at that second of the run.
+    init(graph: AgentGraph, events: [RunEvent], large: Bool = false, moment: Double? = nil) {
+        current = graph
+        self.events = events
+        self.large = large
+        guard let moment, let start = AgentReplay(events: events, talk: graph.talk) else { return }
+        _replay = PanelState(initialValue: start)
+        _frame = PanelState(initialValue: start.graph(at: moment))
+        _moment = PanelState(initialValue: moment)
+    }
+
+    /// The picture with names and a replay, for `NetworkStage`.
+    fileprivate init(stage graph: AgentGraph, events: [RunEvent], scale: CGFloat, moment: Double? = nil) {
+        self.init(graph: graph, events: events, moment: moment)
+        stage = scale
+    }
+
+    /// The picture alone, for `NetworkBackdrop`.
+    fileprivate init(backdrop graph: AgentGraph, scale: CGFloat) {
+        current = graph
+        events = []
+        large = scale > 1.3
+        backdrop = scale
+    }
+
+    /// The run as it is now, or the shown moment of its replay.
+    private var graph: AgentGraph { frame ?? current }
+    private var shown: [RunEvent] { replay.map { $0.events(at: moment) } ?? events }
+    private var finished: Bool { current.nodes.last?.state != .idle }
 
     private static let base: CGFloat = 252, crew: CGFloat = 76
-    private var height: CGFloat { Self.base + (graph.nodes.contains { $0.kind == .agent } ? Self.crew : 0) }
+    private var scale: CGFloat { backdrop ?? stage ?? (large ? 1.6 : 1) }
+    private var height: CGFloat { (Self.base + (current.nodes.contains { $0.kind == .agent } ? Self.crew : 0)) * scale }
+
+    private func show(_ seconds: Double) {
+        guard let replay else { return }
+        moment = min(replay.length, max(0, seconds))
+        let next = moment >= replay.length ? nil : replay.graph(at: moment)
+        if next != frame { frame = next }
+    }
+    private func play() {
+        if replay == nil { replay = AgentReplay(events: events, talk: current.talk); moment = 0 }
+        guard let replay else { return }
+        selected = nil
+        if moment >= replay.length { moment = 0 }
+        show(moment)
+        playing = true
+    }
+    private func leave() { playing = false; replay = nil; frame = nil; moment = 0 }
 
     /// Agents above their AI, AIs above LidRelay, tools below it, the request on the left and the result on the right.
-    static func position(_ node: AgentGraph.Node, in graph: AgentGraph, size: CGSize) -> CGPoint {
-        let top = size.height - base
-        let middle = top + base / 2
+    static func position(_ node: AgentGraph.Node, in graph: AgentGraph, size: CGSize, scale k: CGFloat = 1) -> CGPoint {
+        let top = size.height - base * k
+        let middle = top + base * k / 2
         switch node.kind {
-        case .request: return CGPoint(x: 34, y: middle)
+        case .request: return CGPoint(x: 34 * k, y: middle)
         case .relay: return CGPoint(x: size.width / 2, y: middle)
-        case .result: return CGPoint(x: size.width - 34, y: middle)
+        case .result: return CGPoint(x: size.width - 34 * k, y: middle)
         case .ai, .tool:
             let row = graph.nodes.filter { $0.kind == node.kind }
             let index = CGFloat(row.firstIndex(of: node) ?? 0)
-            let gap = min(120, (size.width - 72) / CGFloat(max(1, row.count - 1)))
+            let gap = min(k < 1 ? 160 * k : 120 * k * k, (size.width - 72 * k) / CGFloat(max(1, row.count - 1)))
             let x = size.width / 2 + (index - CGFloat(row.count - 1) / 2) * gap
-            return CGPoint(x: x, y: node.kind == .ai ? top + 48 : size.height - 48)
+            return CGPoint(x: x, y: node.kind == .ai ? top + 48 * k : size.height - 48 * k)
         case .agent:
             // Centered above the AIs that started them, but always inside the picture.
             let row = graph.nodes.filter { $0.kind == .agent }
             let owners = row.compactMap { agent in graph.nodes.first { $0.id == agent.parent } }
-            let center = owners.map { position($0, in: graph, size: size).x }.reduce(0, +) / CGFloat(max(1, owners.count))
-            let count = CGFloat(row.count - 1), gap = count > 0 ? min(64, (size.width - 56) / count) : 0
-            let start = min(max(28, center - count * gap / 2), size.width - 28 - count * gap)
-            return CGPoint(x: start + CGFloat(row.firstIndex(of: node) ?? 0) * gap, y: 42)
+            let center = owners.map { position($0, in: graph, size: size, scale: k).x }.reduce(0, +) / CGFloat(max(1, owners.count))
+            let count = CGFloat(row.count - 1), gap = count > 0 ? min(64 * k, (size.width - 56 * k) / count) : 0
+            let start = min(max(28 * k, center - count * gap / 2), size.width - 28 * k - count * gap)
+            return CGPoint(x: start + CGFloat(row.firstIndex(of: node) ?? 0) * gap, y: 42 * k)
         }
     }
 
@@ -348,11 +486,27 @@ struct AgentNetwork: View {
 
     private func color(_ state: AgentGraph.State) -> Color {
         switch state {
-        case .active: return scheme == .dark ? Color(red: 0.36, green: 0.72, blue: 1) : Color(red: 0.05, green: 0.42, blue: 0.95)
-        case .done: return scheme == .dark ? Color(red: 0.35, green: 0.83, blue: 0.66) : Color(red: 0.05, green: 0.6, blue: 0.45)
+        case .active: return Look.accent
+        case .done: return Look.done
         case .warning: return .orange
         case .idle: return .secondary
         }
+    }
+
+    /// Every AI has its own light. Its state is also shown by the badge, the ring and the text.
+    private func light(_ key: String) -> Color? {
+        let dark = scheme == .dark
+        switch key {
+        case "CLAUDE": return dark ? Color(red: 1, green: 0.6, blue: 0.42) : Color(red: 0.82, green: 0.36, blue: 0.18)
+        case "CODEX": return dark ? Color(red: 0.32, green: 0.86, blue: 0.86) : Color(red: 0, green: 0.52, blue: 0.56)
+        case "ANTIGRAVITY": return dark ? Color(red: 0.5, green: 0.64, blue: 1) : Color(red: 0.2, green: 0.38, blue: 0.92)
+        default: return nil
+        }
+    }
+    private func tint(_ node: AgentGraph.Node?) -> Color {
+        guard let node else { return .secondary }
+        guard node.state == .active || node.state == .done else { return color(node.state) }
+        return light(node.kind == .agent ? node.parent : node.id) ?? color(node.state)
     }
 
     /// While the pointer rests on a node, only its own links stay bright.
@@ -363,9 +517,9 @@ struct AgentNetwork: View {
 
     @ViewBuilder private func icon(_ node: AgentGraph.Node) -> some View {
         switch node.kind {
-        case .ai: BrandMark(key: node.id == "ANTIGRAVITY" ? "GEMINI" : node.id)
-        case .relay: RelayGlyph(working: (node.state == .active || graph.moving) && !reduceMotion).frame(width: 21, height: 21)
-        case .agent: Image(systemName: "person.fill").font(.system(size: 10))
+        case .ai: BrandMark(key: node.id == "ANTIGRAVITY" ? "GEMINI" : node.id).scaleEffect(large ? 1.45 : 1.1)
+        case .relay: RelayGlyph(working: (node.state == .active || graph.moving) && !reduceMotion).frame(width: 21 * scale, height: 21 * scale)
+        case .agent: Image(systemName: "person.fill").font(.system(size: 10 * scale))
         case .request: Image(systemName: "text.bubble")
         case .result: Image(systemName: node.state == .done ? "checkmark" : node.state == .warning ? "exclamationmark" : "doc")
         case .tool:
@@ -384,16 +538,29 @@ struct AgentNetwork: View {
     }
 
     private func name(_ node: AgentGraph.Node) -> some View {
-        Text(tr(node.title)).font(.caption.weight(node.state == .active ? .semibold : .regular))
-            .foregroundStyle(node.state == .idle ? .secondary : .primary).lineLimit(1).frame(height: 14)
-            .frame(maxWidth: node.kind == .agent ? 50 : nil)
+        Text(tr(node.title)).font((large ? Font.callout : .caption).weight(node.state == .active ? .semibold : .regular))
+            .foregroundStyle(node.state == .idle ? .secondary : .primary).lineLimit(1).frame(height: line)
+            .frame(maxWidth: node.kind == .agent ? 50 * scale : nil)
             .padding(.horizontal, 4)
-            .background(Color(nsColor: .windowBackgroundColor).opacity(node.kind == .ai ? 0.9 : 0), in: Capsule())
+            .background(Look.canvas.opacity(node.kind == .ai ? 0.9 : 0), in: Capsule())
+    }
+
+    /// Height of a name. The circle keeps its place on the link when this changes.
+    private var line: CGFloat { large ? 18 : 14 }
+
+    private func orb(_ node: AgentGraph.Node, chosen: Bool) -> some View {
+        let big = node.kind == .relay
+        return NetworkOrb(side: (big ? 46 : node.kind == .agent ? 22 : 34) * scale, state: node.state, tint: tint(node), chosen: chosen, still: reduceMotion,
+                          moons: big ? graph.nodes.filter { $0.kind == .ai && $0.state == .active }.map { tint($0) } : [],
+                          badge: node.kind != .ai ? nil : node.state == .done ? ("checkmark", color(.done))
+                              : node.state == .warning ? ("exclamationmark", .orange) : nil) {
+            icon(node).contentTransition(.symbolEffect(.replace))
+        }
     }
 
     private func label(_ node: AgentGraph.Node) -> some View {
         let big = node.kind == .relay
-        let above = node.kind == .ai || node.kind == .agent, side: CGFloat = big ? 46 : node.kind == .agent ? 22 : 34
+        let above = node.kind == .ai || node.kind == .agent
         let open = selected == node.id
         return Button {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { selected = open ? nil : node.id }
@@ -401,11 +568,9 @@ struct AgentNetwork: View {
             // Names stay off the links: above an AI, below a tool and beside LidRelay.
             VStack(spacing: 5) {
                 if above { name(node) }
-                NetworkOrb(side: side, state: node.state, tint: color(node.state), chosen: open, still: reduceMotion) {
-                    icon(node).contentTransition(.symbolEffect(.replace))
-                }
+                orb(node, chosen: open)
                 .overlay(alignment: .bottomTrailing) {
-                    if big { name(node).fixedSize().offset(x: 58, y: 1) }
+                    if big { name(node).fixedSize().offset(x: large ? 80 : 58, y: large ? 4 : 1) }
                 }
                 if !above && !big { name(node) }
             }.contentShape(Rectangle())
@@ -420,27 +585,132 @@ struct AgentNetwork: View {
                 .compactMap { $0 }.joined(separator: " · "))
     }
 
-    /// A quiet field of points that is brightest around LidRelay.
-    private var field: some View {
-        Canvas { context, size in
-            let hub = CGPoint(x: size.width / 2, y: size.height - Self.base / 2), reach = max(size.width, Self.base) * 0.62
-            if graph.moving {
+    /// Slow clouds in the colors of the AIs that work, behind a field of stars.
+    private func sky(_ context: GraphicsContext, _ size: CGSize, _ time: Double) {
+        let dark = scheme == .dark, k = scale
+        let hub = CGPoint(x: size.width / 2, y: size.height - Self.base * k / 2), reach = max(size.width, Self.base * k) * 0.62
+        if graph.moving {
+            let busy = graph.nodes.filter { $0.kind == .ai && $0.state == .active }
+            let clouds = busy.isEmpty ? [color(.active)] : busy.map { tint($0) }
+            for (i, cloud) in clouds.enumerated() {
+                let angle = time * 0.22 + Double(i) * 2 * .pi / Double(clouds.count)
+                let spot = CGPoint(x: hub.x + cos(angle) * size.width * 0.24, y: hub.y + sin(angle * 1.3) * size.height * 0.24)
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
-                    Gradient(colors: [color(.active).opacity(scheme == .dark ? 0.13 : 0.08), .clear]),
-                    center: hub, startRadius: 0, endRadius: reach))
-            }
-            for x in stride(from: 9.0, to: size.width, by: 18) {
-                for y in stride(from: 9.0, to: size.height, by: 18) {
-                    let near = 1 - min(1, hypot(x - hub.x, y - hub.y) / reach)
-                    context.fill(Path(ellipseIn: CGRect(x: x - 0.6, y: y - 0.6, width: 1.2, height: 1.2)),
-                                 with: .color(.primary.opacity(0.03 + 0.15 * near)))
-                }
+                    Gradient(colors: [cloud.opacity(dark ? 0.2 : 0.13), cloud.opacity(0)]), center: spot, startRadius: 0, endRadius: reach * 0.8))
             }
         }
-        .background(Color.primary.opacity(scheme == .dark ? 0.035 : 0.02))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        // The places come from the index, so the stars stay where they are.
+        for i in 0..<Int(size.width * size.height / (420 * k)) {
+            let seed = Double(i) + 1
+            let x = (seed * 0.754877666).truncatingRemainder(dividingBy: 1) * size.width
+            let y = (seed * 0.569840291).truncatingRemainder(dividingBy: 1) * size.height
+            let near = 1 - min(1, hypot(x - hub.x, y - hub.y) / reach)
+            let twinkle = graph.moving ? 0.65 + 0.35 * sin(time * 1.6 + seed * 1.9) : 1
+            let r = i % 7 == 0 ? 1.0 : 0.6
+            context.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)),
+                         with: .color(.primary.opacity((0.05 + (dark ? 0.32 : 0.2) * near) * twinkle)))
+        }
+    }
+
+    private var field: some View {
+        let edge = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return SwiftUI.Group {
+            if graph.moving && !reduceMotion {
+                TimelineView(AnimationTimelineSchedule(minimumInterval: 1 / 15)) { now in
+                    Canvas { sky($0, $1, now.date.timeIntervalSinceReferenceDate) }
+                }
+            } else {
+                Canvas { sky($0, $1, 0) }
+            }
+        }
+        .background(LinearGradient(colors: stage != nil ? [.clear] : scheme == .dark ? [Look.raised, Look.deep]
+                                       : [Look.raised, Look.deep],
+                                   startPoint: .top, endPoint: .bottom))
+        .mask {
+            // Without a frame the sky fades into the window.
+            if stage != nil {
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.25),
+                                       .init(color: .black, location: 0.75), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3), .init(color: .black, location: 0.65), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            } else { edge }
+        }
+        .overlay(edge.strokeBorder(LinearGradient(colors: [Color.primary.opacity(0.16), Color.primary.opacity(0.05)], startPoint: .top, endPoint: .bottom)).opacity(stage == nil ? 1 : 0))
         .accessibilityHidden(true)
+    }
+
+    private static func clock(_ seconds: Double) -> String {
+        String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+
+    /// When every AI worked and when messages were sent. Drag to any moment of the run.
+    private func schedule(_ replay: AgentReplay) -> some View {
+        let lanes = AgentTrace.lanes(replay.spans.map(\.event))
+        return GeometryReader { geo in
+            let x = { (seconds: Double) in geo.size.width * CGFloat(seconds / replay.length) }
+            ZStack(alignment: .topLeading) {
+                ForEach(lanes.indices, id: \.self) { row in
+                    let key = lanes[row], hue = light(key) ?? .secondary
+                    Capsule().fill(Color.primary.opacity(0.07)).frame(height: 6).offset(y: CGFloat(row) * 11)
+                    ForEach(replay.spans.indices, id: \.self) { i in
+                        let span = replay.spans[i]
+                        if AgentTrace.key(span.event) == key {
+                            Capsule().fill(hue.opacity(span.from <= moment ? 1 : 0.35))
+                                .frame(width: max(4, x(span.to) - x(span.from)), height: 6)
+                                .offset(x: min(x(span.from), geo.size.width - 4), y: CGFloat(row) * 11)
+                        }
+                    }
+                    ForEach(replay.words.indices, id: \.self) { i in
+                        if replay.words[i].message.from == key {
+                            Circle().fill(voice).frame(width: 6, height: 6).overlay(Circle().stroke(.white, lineWidth: 1))
+                                .offset(x: x(replay.words[i].at) - 3, y: CGFloat(row) * 11)
+                        }
+                    }
+                }
+                Capsule().fill(Color.primary).frame(width: 2, height: CGFloat(lanes.count) * 11 + 3)
+                    .offset(x: x(moment) - 1, y: -4)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                playing = false
+                show(Double(drag.location.x / max(1, geo.size.width)) * replay.length)
+            })
+        }
+        .frame(height: CGFloat(lanes.count) * 11)
+        .accessibilityElement().accessibilityLabel(tr("작업 시간표")).accessibilityValue(Self.clock(moment))
+        .accessibilityAdjustableAction { change in
+            playing = false
+            show(moment + (change == .increment ? 1 : -1) * replay.length / 20)
+        }
+    }
+
+    private func control(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24)
+                .background(.ultraThinMaterial, in: Circle()).overlay(Circle().strokeBorder(Color.primary.opacity(0.12)))
+                .contentShape(Circle())
+        }.buttonStyle(.plain).named(LocalizedStringKey(title))
+    }
+
+    /// The row below the picture. A replay is offered once the run has ended.
+    @ViewBuilder private var controls: some View {
+        HStack(spacing: 8) {
+            if let replay {
+                control(playing ? "pause.fill" : "play.fill", playing ? "일시 정지" : "계속 재생") { if playing { playing = false } else { play() } }
+                schedule(replay)
+                Text(Self.clock(moment) + " / " + Self.clock(replay.length)).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                control("xmark", "재생 끝내기") { leave() }
+            } else {
+                if finished && AgentReplay(events: events, talk: current.talk) != nil {
+                    Button { play() } label: {
+                        Label("작업 과정 다시 재생", systemImage: "play.fill").font(.caption.weight(.medium))
+                            .padding(.horizontal, 10).frame(height: 24).background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12))).contentShape(Capsule())
+                    }.buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+            if !large { control("arrow.up.left.and.arrow.down.right", "연결망 크게 보기") { playing = false; enlarged = true } }
+        }
     }
 
     private func facts(_ title: String, _ detail: String) -> some View {
@@ -463,7 +733,7 @@ struct AgentNetwork: View {
     /// The selected part, or everything that works right now.
     @ViewBuilder private var details: some View {
         if let node = graph.nodes.first(where: { $0.id == selected }) {
-            let mine = Array(AgentGraph.events(node.id, events).suffix(3).reversed())
+            let mine = Array(AgentGraph.events(node.id, shown).suffix(3).reversed())
             VStack(alignment: .leading, spacing: 8) {
                 facts([tr(node.title), node.note.isEmpty || node.kind == .agent ? nil : tr(node.note), status(node)]
                     .compactMap { $0 }.joined(separator: " · "), node.kind == .agent ? node.note : "")
@@ -477,32 +747,38 @@ struct AgentNetwork: View {
             let now = graph.nodes.filter { $0.state == .active }
             ForEach(now) { node in
                 if node.kind == .agent { facts(tr(node.title), node.note) } else {
-                let event = node.kind == .ai ? AgentGraph.events(node.id, events).last { $0.state == "running" } : nil
+                let event = node.kind == .ai ? AgentGraph.events(node.id, shown).last { $0.state == "running" } : nil
                 facts([tr(node.title), node.note.isEmpty ? nil : tr(node.note)].compactMap { $0 }.joined(separator: " · "),
                       event?.displayDetail ?? "")
                 }
             }
-            if graph.peers.contains(where: { $0.state == .active }) { messages(graph.talk, 2) }
+            if graph.peers.contains(where: { $0.state == .active }) { messages(graph.talk, large ? 4 : 2) }
         }
         if graph.hidden > 0 {
             Text(String(format: tr("다른 에이전트 %d개"), graph.hidden)).font(.caption).foregroundStyle(.secondary)
         }
     }
 
+    /// A link has the color of the AI at one of its ends.
+    private func hue(_ link: (from: String, to: String, state: AgentGraph.State)) -> Color {
+        guard link.state == .active || link.state == .done, let key = light(link.to) ?? light(link.from) else { return color(link.state) }
+        return key
+    }
+
     private func picture(_ size: CGSize) -> some View {
-        let spots = Dictionary(graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size)) }, uniquingKeysWith: { first, _ in first })
+        let spots = Dictionary(graph.nodes.map { ($0.id, Self.position($0, in: graph, size: size, scale: scale)) }, uniquingKeysWith: { first, _ in first })
         return ZStack {
             ForEach(graph.links, id: \.to) { link in
                 // The request flows into LidRelay, everything else starts there.
                 NetworkLink(curve: Curve(a: spots[link.from] ?? .zero, b: spots[link.to] ?? .zero), state: link.state,
-                            tint: color(link.state), dimmed: dimmed(link), still: reduceMotion, animated: settled)
+                            tint: hue(link), dimmed: dimmed(link), still: reduceMotion, animated: settled)
                     .transition(.opacity)
             }.allowsHitTesting(false).accessibilityHidden(true)
             ForEach(graph.peers) { pair in
                 let a = spots[pair.a] ?? .zero, b = spots[pair.b] ?? .zero
                 // A link past another AI goes below its circle.
                 let beside = !graph.nodes.contains { $0.kind == .ai && (spots[$0.id] ?? .zero).x > a.x + 1 && (spots[$0.id] ?? .zero).x < b.x - 1 }
-                NetworkLink(curve: Curve(a: a, b: b, sag: beside ? 9 : 34), state: pair.state, tint: voice,
+                NetworkLink(curve: Curve(a: a, b: b, sag: (beside ? 9 : 34) * scale), state: pair.state, tint: voice,
                             dimmed: dimmed((pair.a, pair.b, pair.state)), still: reduceMotion, animated: settled,
                             out: pair.out, back: pair.back)
                     .transition(.opacity)
@@ -510,22 +786,144 @@ struct AgentNetwork: View {
             ForEach(graph.nodes) { node in
                 let spot = spots[node.id] ?? .zero
                 // The circle, not the whole label, sits on the link.
-                let shift: CGFloat = node.kind == .relay ? 0 : node.kind == .ai || node.kind == .agent ? -9.5 : 9.5
-                label(node).fixedSize().transition(.scale(scale: 0.3).combined(with: .opacity))
-                    .position(x: spot.x, y: spot.y + shift)
+                let shift: CGFloat = node.kind == .relay ? 0 : node.kind == .ai || node.kind == .agent ? -(line + 5) / 2 : (line + 5) / 2
+                if backdrop != nil {
+                    orb(node, chosen: false).transition(.opacity).position(spot)
+                } else {
+                    label(node).fixedSize().transition(.scale(scale: 0.3).combined(with: .opacity))
+                        .position(x: spot.x, y: spot.y + shift)
+                }
             }
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        if backdrop != nil {
             GeometryReader { geo in picture(geo.size) }
                 .frame(height: height)
-                .background { field }
                 .animation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.22), value: graph)
-            details.font(.callout)
+                .onAppear { settled = true }
+        } else {
+            panel
+        }
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: stage == nil ? 10 : 2) {
+            GeometryReader { geo in picture(geo.size) }
+                .frame(maxWidth: stage.map { 640 * $0 }).frame(maxWidth: .infinity)
+                .frame(height: height)
+                .background { field }
+                // Without tools the lowest row is empty.
+                .frame(height: stage != nil && !current.nodes.contains { $0.kind == .tool } ? height * 0.79 : height, alignment: .top)
+                .animation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.22), value: graph)
+            controls
+            if stage == nil || selected != nil { details.font(.callout) }
         }
         .onAppear { settled = true }
+        .task(id: playing) {
+            guard playing, let replay else { return }
+            var last = Date()
+            while !Task.isCancelled && moment < replay.length {
+                try? await Task.sleep(for: .milliseconds(50))
+                let now = Date()
+                guard !Task.isCancelled else { return }
+                show(moment + now.timeIntervalSince(last) * replay.speed)
+                last = now
+            }
+            if !Task.isCancelled { playing = false }
+        }
+        // A run that goes on is more important than its past.
+        .onChange(of: finished) { _, ended in if !ended { leave() } }
+        .sheet(isPresented: $enlarged) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("작업 연결망").font(.title3.weight(.semibold))
+                    Spacer()
+                    Button("닫기") { enlarged = false }.keyboardShortcut(.cancelAction)
+                }
+                ScrollView { AgentNetwork(graph: current, events: events, large: true) }
+            }.padding(20).frame(width: 860, height: 640)
+        }
         .accessibilityElement(children: .contain).accessibilityLabel("작업 연결망")
+    }
+}
+
+extension AgentGraph {
+    /// The network of one run, the same in the work panel and behind the conversation.
+    init(run job: Conversation?, turn: Turn?) {
+        let running = job?.status == "running" && job?.finished == false && turn?.approval == nil
+        self.init(events: turn?.events ?? [], agents: turn?.agents ?? [], talk: turn?.talk ?? [], phase: job?.phase,
+                  live: running, finished: job?.finished == true, succeeded: JobAlerts.notice(job?.status ?? "") == "작업 완료")
+    }
+}
+
+/// Where the main window shows the network of the open conversation.
+enum NetworkPlace: String {
+    case stage, behind, hidden
+    static let key = "networkPlace"
+}
+
+/// The network in its own place above the conversation, so that no text covers it. It is open
+/// while the AIs work and folds to one line when they end.
+struct NetworkStage: View {
+    let graph: AgentGraph, events: [RunEvent], live: Bool
+    /// A low window gets a smaller picture.
+    var low = false
+    var moment: Double? = nil
+    @AppStorage(NetworkPlace.key) private var place = NetworkPlace.stage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @PanelState private var chosen: Bool?
+    private var open: Bool { chosen ?? (live || moment != nil) }
+
+    var body: some View {
+        if place == .stage {
+            VStack(spacing: 0) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { chosen = !open }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "point.3.connected.trianglepath.dotted").font(.caption)
+                        Text("작업 연결망").font(.caption.weight(.medium))
+                        Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold))
+                        Spacer(minLength: 0)
+                    }.foregroundStyle(.secondary).frame(height: 26).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityValue(tr(open ? "펼쳐짐" : "접힘"))
+                if open {
+                    AgentNetwork(stage: graph, events: events, scale: low ? 0.62 : 0.84, moment: moment)
+                        .padding(.top, 4).padding(.bottom, 8).transition(.opacity)
+                }
+            }
+            .frame(maxWidth: 688).padding(.horizontal, 20).frame(maxWidth: .infinity).clipped()
+            Divider()
+        }
+    }
+}
+
+/// The network of the shown run, faint behind the conversation. It never takes clicks, and it is
+/// brighter while the AIs work.
+struct NetworkBackdrop: View {
+    let graph: AgentGraph
+    @AppStorage(NetworkPlace.key) private var place = NetworkPlace.stage
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+
+    private var strength: Double {
+        let dark = scheme == .dark
+        return graph.moving ? (dark ? 0.34 : 0.3) : (dark ? 0.26 : 0.24)
+    }
+
+    var body: some View {
+        if place == .behind && !solid && contrast == .standard {
+            GeometryReader { geo in
+                let scale = min(2.1, geo.size.width / 400, geo.size.height / 400)
+                AgentNetwork(backdrop: graph, scale: scale)
+                    .frame(width: min(geo.size.width, 430 * scale))
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .compositingGroup().opacity(strength).animation(.easeInOut(duration: 0.8), value: graph.moving)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }

@@ -46,7 +46,7 @@ struct PlatformReport: View {
                         Text(verbatim: item.target).fontWeight(.medium)
                         Spacer()
                         Text(tr(item.label))
-                            .foregroundStyle(item.status == "failed" ? Color.red : item.status == "passed" ? Color.green : Color.secondary)
+                            .foregroundStyle(item.status == "failed" ? Color.red : item.status == "passed" ? Look.done : Color.secondary)
                     }
                     Text(verbatim: item.note).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)

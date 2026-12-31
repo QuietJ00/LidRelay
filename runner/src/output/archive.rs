@@ -420,6 +420,84 @@ fn coordinates(attrs: &str, x: &str, y: &str) -> Option<(i64, i64)> {
     Some((attr(attrs, x)?.parse().ok()?, attr(attrs, y)?.parse().ok()?))
 }
 
+/// How wide a Word table is according to the file. The macOS preview ignores this.
+#[derive(Default)]
+struct TableWidth {
+    kind: String,
+    value: i64,
+    columns: Vec<i64>,
+}
+
+#[derive(Default)]
+struct WordTables {
+    page: i64,
+    margins: i64,
+    rows: Vec<TableWidth>,
+}
+
+pub(super) const TABLES: &str = "Table widths stored in the file";
+
+impl WordTables {
+    fn observe(&mut self, tag: &Xml<'_>) {
+        let number = |key: &str| attr(tag.attrs, key).and_then(|v| v.parse::<i64>().ok());
+        match (tag.parent, tag.local) {
+            (_, "pgSz") => self.page = number("w:w").unwrap_or(0),
+            (_, "pgMar") => {
+                self.margins =
+                    number("w:left").unwrap_or(0).max(0) + number("w:right").unwrap_or(0).max(0);
+            }
+            (_, "tbl") if self.rows.len() < 40 => self.rows.push(TableWidth::default()),
+            ("tblPr", "tblW") => {
+                if let Some(table) = self.rows.last_mut() {
+                    table.kind = attr(tag.attrs, "w:type").unwrap_or("auto").into();
+                    table.value = number("w:w").unwrap_or(0);
+                }
+            }
+            ("tblGrid", "gridCol") => {
+                if let Some(table) = self.rows.last_mut() {
+                    table.columns.push(number("w:w").unwrap_or(0).max(0));
+                }
+            }
+            _ => (),
+        }
+    }
+
+    fn note(&self) -> Option<String> {
+        let area = self.page - self.margins;
+        if area <= 0 {
+            return None;
+        }
+        let rows: Vec<_> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, table)| {
+                let grid: i64 = table.columns.iter().sum();
+                let width = match table.kind.as_str() {
+                    "pct" => table.value / 50,
+                    "dxa" if table.value > 0 => table.value.saturating_mul(100) / area,
+                    _ => grid.saturating_mul(100) / area,
+                };
+                (width > 0 && grid > 0).then(|| {
+                    let columns: Vec<_> = table
+                        .columns
+                        .iter()
+                        .take(20)
+                        .map(|c| (c * 100 / grid).to_string())
+                        .collect();
+                    format!(
+                        "table {} is {width}% of the text area, columns {}%",
+                        i + 1,
+                        columns.join("/")
+                    )
+                })
+            })
+            .take(12)
+            .collect();
+        (!rows.is_empty()).then(|| format!("{TABLES}: {}", rows.join("; ")))
+    }
+}
+
 pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> Result<String> {
     let entries = directory(bytes, allow_image_bleed && format == "pptx")
         .ok_or("손상되었거나 지원하지 않는 ZIP 구조입니다.")?;
@@ -437,6 +515,7 @@ pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> R
     let mut slide_size = None;
     let mut slide_shapes = Vec::new();
     let mut shape_budget = 300_000usize;
+    let mut tables = WordTables::default();
     for e in &entries {
         if e.name.split('/').any(|part| {
             SENSITIVE.is_match(part)
@@ -481,6 +560,9 @@ pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> R
             let found = xml(text, &mut |tag| {
                 if format == "pptx" && e.name == main && tag.local == "sldSz" {
                     slide_size = coordinates(tag.attrs, "cx", "cy");
+                }
+                if format == "docx" && e.name == main {
+                    tables.observe(&tag);
                 }
                 if slide {
                     if shape_depth.is_some_and(|depth| tag.depth <= depth) {
@@ -621,6 +703,9 @@ pub(super) fn validate(bytes: &[u8], format: &str, allow_image_bleed: bool) -> R
                 return Err(format!("{name}: shape {} is outside the slide", index + 1));
             }
         }
+    }
+    if let Some(note) = tables.note() {
+        evidence.insert(0, note);
     }
     Ok(if main.is_empty() {
         format!(

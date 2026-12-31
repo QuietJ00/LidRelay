@@ -22,7 +22,7 @@ extension View {
     let dark: Bool
 
     func render<V: View>(_ name: String, _ view: V, width: CGFloat, height: CGFloat,
-                         keys: [String]) -> [String: CGRect] {
+                         keys: [String], settle: Double = 0.15) -> [String: CGRect] {
         var frames = Frames.defaultValue
         let host = NSHostingView(rootView: view.coordinateSpace(name: "fixture")
             .onPreferenceChange(Frames.self) { frames = $0 }
@@ -33,7 +33,7 @@ extension View {
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: settle))
         host.layoutSubtreeIfNeeded()
         let bounds = host.bounds
         print(name, bounds.size, frames.count, "controls")
@@ -103,6 +103,52 @@ extension View {
                                                  PeerMessage(from:"ANTIGRAVITY",to:["CLAUDE"],text:"저도 42로 확인했습니다.")] : []
             let graph = AgentGraph(events:events,agents:name == "network-agents" ? sub : name == "network-crowd" ? more : [],talk:talk,phase:phase,live:live,finished:!live,succeeded:true)
             _ = render(name, AgentNetwork(graph:graph,events:events).padding(10).frame(width:340),width:340,height:560,keys:[])
+        }
+        // A moment inside the replay, from recorded times.
+        let past = [RunEvent(title:"세부 작업",detail:"CLAUDE · model",state:"ok",time:"2026-01-01T00:00:00Z",ended:"2026-01-01T00:00:30Z"),
+                    RunEvent(title:"세부 작업",detail:"CODEX · model",state:"ok",time:"2026-01-01T00:00:05Z",ended:"2026-01-01T00:00:40Z"),
+                    RunEvent(title:"세부 작업",detail:"ANTIGRAVITY · model",state:"ok",time:"2026-01-01T00:00:05Z",ended:"2026-01-01T00:00:20Z"),
+                    RunEvent(title:"결과 정리",detail:"CODEX · model",state:"ok",time:"2026-01-01T00:00:42Z",ended:"2026-01-01T00:01:00Z")]
+        let words = [PeerMessage(from:"CLAUDE",to:["CODEX","ANTIGRAVITY"],text:"제 계산은 42입니다.",time:"2026-01-01T00:00:12Z"),
+                     PeerMessage(from:"CODEX",to:["CLAUDE"],text:"저도 42입니다.",time:"2026-01-01T00:00:18Z")]
+        let whole = AgentGraph(events:past,talk:words,phase:"종료",live:false,finished:true,succeeded:true)
+        _ = render("network-ended", AgentNetwork(graph:whole,events:past).padding(10).frame(width:340),width:340,height:560,keys:[])
+        _ = render("network-replay", AgentNetwork(graph:whole,events:past,moment:19).padding(10).frame(width:340),width:340,height:560,keys:[])
+        _ = render("network-large", AgentNetwork(graph:whole,events:past,large:true,moment:19).padding(10).frame(width:820),width:820,height:760,keys:[])
+        // The same picture behind a conversation, while the AIs work and after they ended.
+        let sample = VStack(alignment: .leading, spacing: 14) {
+            Text("세 지역의 매출을 비교해 주세요.").padding(12).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            ForEach(0..<9, id: \.self) { i in
+                Text("\(i + 1). 서울 지역의 합계는 2,140이며 전체의 41%입니다. 취소된 주문은 계산에서 제외했고 같은 주문 번호는 한 번만 더했습니다.")
+            }
+            Spacer(minLength: 0)
+        }.font(.system(size: 14)).frame(maxWidth: 688).padding(28)
+        // Each picture has its own settings, because the checks of two languages run at the same time.
+        func placed<V: View>(_ place: NetworkPlace, _ view: V) -> some View {
+            let suite = "org.lidrelay.ui-check.\(getpid())"
+            let own = UserDefaults(suiteName: suite)!
+            own.set(place.rawValue, forKey: NetworkPlace.key)
+            return view.defaultAppStorage(own)
+        }
+        defer { UserDefaults.standard.removePersistentDomain(forName: "org.lidrelay.ui-check.\(getpid())") }
+        for (name, low, live, moment) in [("stage-live", false, true, 19.0 as Double?), ("stage-low", true, true, 19), ("stage-ended", false, false, nil)] {
+            _ = render(name, placed(.stage, VStack(spacing: 0) { NetworkStage(graph: whole, events: past, live: live, low: low, moment: moment); sample }
+                .frame(width: 748, height: 760).background(WindowCanvas())), width: 748, height: 760, keys: [])
+        }
+        let blank = Studio(), draft = blank.draft
+        let kept = (draft.text, draft.files, draft.reference, draft.forkID, draft.pending)
+        (draft.text, draft.files, draft.reference, draft.forkID, draft.pending) = ("", [], nil, nil, nil)
+        defer { (draft.text, draft.files, draft.reference, draft.forkID, draft.pending) = kept }
+        let home = VStack(spacing: 22) {
+            Text("어떤 작업을 맡길까요?").font(.system(size: 28, weight: .semibold)).foregroundStyle(
+                LinearGradient(colors: [.primary, Look.accent], startPoint: .leading, endPoint: .trailing))
+            RunProgress(phase: "세부 작업", provider: "CLAUDE", start: Date(), events: past, waiting: false, open: false)
+            StarterRequests(draft: draft)
+        }.padding(30).frame(width: 748, height: 330).background(WindowCanvas())
+        _ = render("home", home, width: 748, height: 330, keys: [], settle: 1.2)
+        for (name, graph) in [("backdrop-live", AgentReplay(events: past, talk: words)!.graph(at: 19)), ("backdrop-ended", whole)] {
+            _ = render(name, placed(.behind, sample.frame(width: 748, height: 620).background { NetworkBackdrop(graph: graph) }.background(WindowCanvas())), width: 748, height: 620, keys: [])
         }
         let general = render("settings", settingsFixture(store), width: 672, height: 480,
                              keys: ["appearance-label", "language-label", "appearance", "language", "update"])

@@ -313,12 +313,17 @@ fn events(s: &Value) -> Vec<Value> {
                     String::new()
                 },
             ]);
-            event(
+            let mut row = event(
                 stage,
                 detail,
                 string(&r["status"]),
                 string(&r["started_utc"]),
-            )
+            );
+            // The replay of a finished run needs both ends of every call.
+            if r["finished_utc"].is_string() {
+                row["ended"] = r["finished_utc"].clone();
+            }
+            row
         })
         .collect();
     let team = &s["collaboration"];

@@ -12,6 +12,8 @@ const INSPECT_MEDIA: &str =
 pub(super) struct Inspection {
     pub evidence: String,
     pub samples: Vec<Sample>,
+    /// Facts from the files that a picture shows wrongly.
+    pub measured: Vec<String>,
     stage: Option<fs::Stage>,
 }
 
@@ -679,6 +681,11 @@ pub(super) fn outputs(
                 "mp4" => mp4(bytes).ok_or("Invalid or unsupported MP4 container".into()),
                 "pptx" | "docx" | "xlsx" if s["kind"] == "agent" => {
                     let mut note = archive::validate(bytes, &format, false)?;
+                    inspected.measured.extend(
+                        note.lines()
+                            .filter(|line| line.starts_with(archive::TABLES))
+                            .map(|line| format!("{name}: {line}")),
+                    );
                     let base = job.parent().and_then(Path::parent).unwrap_or(job);
                     match crate::pipeline::office_images(base, job, s, &format, bytes) {
                         Ok(preview) => {
@@ -860,6 +867,9 @@ impl Inspection {
                 .samples
                 .iter()
                 .all(|s| word("pptx docx xlsx", &ext(&s.file)))
+    }
+    pub fn has_picture_of(&self, formats: &str) -> bool {
+        self.samples.iter().any(|s| word(formats, &ext(&s.file)))
     }
 }
 

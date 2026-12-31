@@ -32,7 +32,7 @@ if name=='agy' and sys.argv[1:3]==['mcp','add']:
     data['mcpServers'][sys.argv[3]]={'command':sys.argv[4],'args':sys.argv[5:]}
     settings.write_text(json.dumps(data))
     sys.exit(0)
-if (root/'scenario').read_text()=='exchange':
+if (root/'scenario').read_text() in ('exchange','exchange-review'):
     import os,subprocess
     def tools(server):
         p=subprocess.Popen([server['command'],*server['args']],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=os.environ)
@@ -88,7 +88,7 @@ if (root/'scenario').read_text()=='exchange':
         reply=talk(json.loads(settings.read_text())['mcpServers']['lidrelay_peers'],text)
     else:
         assert 'LIDRELAY_PEER' not in os.environ
-        judged=dict(handling=dict(hardest='합계 누락',self_check='서로 대조',impact='low',open=[],mode='single',reason='값 하나'))
+        judged=dict(handling=dict(hardest='합계 누락',self_check='서로 대조',impact='low',open=[],mode='review' if (root/'scenario').read_text()=='exchange-review' else 'single',reason='값 하나'))
         if '42' in text:
             assert text.count('합계 42')>=6,'every part heard both others'
             assert 'messages sent by each AI: CLAUDE 1, CODEX 1, ANTIGRAVITY 1.' in text and 'Do not claim that the AIs' not in text
@@ -364,13 +364,13 @@ def test(home,edition,scenario):
     models=json.loads(Path('models.example.json').read_text())
     models['deep']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
     models['economy']['providers']=['CLAUDE','CLAUDE','ANTIGRAVITY','CLAUDE']
-    if scenario in ('slides','slides-single','delegate','parallel','exchange'):
+    if scenario in ('slides','slides-single','delegate','parallel','exchange','exchange-review'):
         # The fake Antigravity cannot open the preview, so Claude reviews.
         models['economy']['providers']=['ANTIGRAVITY','ANTIGRAVITY','CLAUDE','ANTIGRAVITY']
     if scenario in ('solo-gpt','solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text'):
         (home/'.codex').mkdir()
         (home/'.codex/models_cache.json').write_text('{"models":[{"slug":"gpt-test","tool_mode":"code_mode_only","apply_patch_tool_type":"freeform"}]}')
-    if scenario=='exchange':
+    if scenario in ('exchange','exchange-review'):
         (home/'.codex').mkdir()
         (home/'.codex/config.toml').write_text('[mcp_servers.own]\ncommand = "/bin/echo"\n')
         mine=home/'.gemini/config/mcp_config.json'
@@ -386,7 +386,7 @@ def test(home,edition,scenario):
         return send([cli,'menu',route],json.dumps(fields).encode())
     solo={'solo-code':('CODEX','gpt-test','codex'),'solo-late':('CODEX','gpt-test','codex'),'solo-login':('CODEX','gpt-test','codex'),'solo-sheet':('CODEX','gpt-test','codex'),'solo-right':('CODEX','gpt-test','codex'),'solo-text':('CODEX','gpt-test','codex'),'solo-claude':('CLAUDE','sonnet','claude'), 'solo-gpt':('CODEX','gpt-test','codex'),
           'solo-gemini':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-file':('ANTIGRAVITY','gemini-test-high','agy'), 'solo-book':('ANTIGRAVITY','gemini-test-high','agy')}.get(scenario)
-    task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck') else 'slides' if scenario=='slides-single' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
+    task='shell' if scenario in ('solo-file','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck') else 'slides' if scenario=='slides-single' else 'exchange' if scenario=='exchange-review' else 'direct' if solo or scenario in ('automatic','repeat','repair','format','inline','unwrapped','controls') else scenario
     req=dict(text={'direct':'안녕','permission':'GitHub 사용자 정보 확인','shell':'totals.csv 파일로 합계를 저장해줘',
         'slides':'합계를 PPT 1장으로 만들어줘','delegate':'두 값을 확인해서 합계를 알려줘','parallel':'세 구역의 합계를 확인해서 알려줘','exchange':'Claude, GPT, Gemini가 서로 대화해서 합계를 알려줘'}[task],
         requestID='b'*32,format='auto',profile='economy',permission='manual',files=[])
@@ -538,6 +538,10 @@ def test(home,edition,scenario):
         assert sorted((m['from'],m['to'],m['text']) for m in turn['talk'])==[
             ('ANTIGRAVITY',['CLAUDE','CODEX'],'ANTIGRAVITY 합계 42'),('CLAUDE',['CODEX','ANTIGRAVITY'],'CLAUDE 합계 42'),
             ('CODEX',['CLAUDE','ANTIGRAVITY'],'CODEX 합계 42')],turn['talk']
+        # With every AI in the exchange nobody can review. The record says so and claims no review.
+        peers=scenario=='exchange-review'
+        assert info['review_mode']==('peers' if peers else 'single') and info.get('independent_review') is None,info
+        assert '독립 검토' not in info['agent_summary'],info['agent_summary']
         servers=json.loads((home/'.gemini/config/mcp_config.json').read_text())['mcpServers']
         assert servers['mine']=={'command':'/bin/echo'} and servers['lidrelay_peers']=={'command':str(cli),'args':['peer']},servers
         assert json.loads((base/'agy-mcp-before.json').read_text())['mcpServers']=={'mine':{'command':'/bin/echo'}}
@@ -605,5 +609,5 @@ def test(home,edition,scenario):
 
 with tempfile.TemporaryDirectory() as tmp:
     for variant in sys.argv[2:] or ['lidrelay','lidrelay-local']:
-        for mode in ['solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text','solo-book','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck','slides','slides-single','delegate','parallel','exchange','solo-gemini','solo-claude','solo-gpt','solo-file']:
+        for mode in ['solo-code','solo-late','solo-login','solo-sheet','solo-right','solo-text','solo-book','unwrapped','controls','repeat','repair','format','inline','automatic','direct','permission','shell','shell-single','shell-asked','shell-refused','shell-claimed','shell-stuck','slides','slides-single','delegate','parallel','exchange','exchange-review','solo-gemini','solo-claude','solo-gpt','solo-file']:
             test(Path(tmp).resolve()/variant/mode,variant,mode)

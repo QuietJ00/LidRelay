@@ -443,7 +443,7 @@ private struct RemoteScreen:View {
         VStack(spacing:0) {
             HStack(spacing:12) {
                 if viewer.state == "starting" { ProgressView().controlSize(.small) }
-                else { Circle().fill(viewer.hasVideo ? Color.green : .orange).frame(width:8,height:8) }
+                else { Circle().fill(viewer.hasVideo ? Look.done : .orange).frame(width:8,height:8) }
                 Text(viewer.message.isEmpty ? tr(viewer.interactive ? "제어 중" : "보기 전용") : viewer.message)
                     .font(.callout).fixedSize(horizontal:false,vertical:true)
                 Spacer(minLength:4)

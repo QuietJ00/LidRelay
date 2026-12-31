@@ -401,6 +401,12 @@ pub fn prepare(base: &Path, s: &mut Value, images: &[String]) -> Result<(), Stri
             s["info"]["dispatch"] = decision;
             return save(base, s);
         }
+        // The user wants the AIs to work with each other. The author hands out those parts, so an
+        // analysis by one of them beforehand would do its part twice and tell its answer early.
+        Ok("auto") if !explicit && scope != Scope::Direct && super::course::ignored(s) => {
+            s["info"]["dispatch"] = json!({"run":run,"route":"exchange","kind":kind});
+            return save(base, s);
+        }
         Ok("auto") if !explicit && matches!(scope, Scope::Direct | Scope::Review) => {
             let route = if scope == Scope::Direct {
                 "direct"

@@ -241,8 +241,7 @@ struct WorkPanel: View {
                 }.buttonStyle(.plain).disabled(events.isEmpty)
                 if running { LiveBrowserPanel(run:run).id(run) }
                 if !AgentTrace.lanes(events).isEmpty {
-                    AgentNetwork(graph:AgentGraph(events:events,agents:turn?.agents ?? [],talk:turn?.talk ?? [],phase:job?.phase,live:running,finished:job?.finished == true,
-                                                  succeeded:JobAlerts.notice(job?.status ?? "") == "작업 완료"),events:events).id(run)
+                    AgentNetwork(graph:AgentGraph(run:job,turn:turn),events:events).id(run)
                     if history { AgentTrace(events:events,live:running) }
                 }
                 if !history, let last {
@@ -260,7 +259,7 @@ struct WorkPanel: View {
                     ForEach(t.files.indices,id:\.self) { i in
                         Button { board.openVersion(run,i,turns:model.turns) } label: {
                             Label(t.files[i].name,systemImage:"doc").lineLimit(1).truncationMode(.middle)
-                        }.foregroundStyle(Color.accentColor)
+                        }.foregroundStyle(Look.accent)
                     }
                 }
                 if history && showingDraft, let f = feed.latest {

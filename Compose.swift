@@ -509,28 +509,31 @@ struct ComposeView: View {
                 } else if model.current?.stopped != true {
                 Button(action: submit) {
                     ZStack {
-                        Circle().fill(Color.primary.opacity(canSend ? 1 : 0.11))
+                        Circle().fill(Color.primary.opacity(0.1))
+                        Circle().fill(Look.button).opacity(canSend ? 1 : 0).scaleEffect(canSend ? 1 : 0.6)
                         if sending {
                             ProgressView().controlSize(.mini).accessibilityLabel("전송 중")
                         } else {
                             Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(
-                                canSend ? Color(nsColor: .windowBackgroundColor) : Color.secondary)
+                                canSend ? Color.white : Color.secondary)
                         }
-                    }.frame(width: 30, height: 30)
-                }.buttonStyle(.plain).disabled(!canSend).keyboardShortcut(.return, modifiers: .command).help(
+                    }.frame(width: 30, height: 30).contentShape(Circle()).animation(.snappy(duration: 0.25), value: canSend)
+                }.buttonStyle(SoftPress()).disabled(!canSend).keyboardShortcut(.return, modifiers: .command).help(
                     "보내기 (⌘↩)"
                 ).accessibilityLabel("보내기")
                 }
             }.font(.system(size: 12, weight: .medium))
                 .padding(.leading, 17).padding(.trailing, 12).frame(height: 48)
         }
-        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18).stroke(
-                targeted ? Color.accentColor : Color.primary.opacity(typing ? 0.21 : 0.14),
-                lineWidth: targeted ? 2 : 1)
-        )
-        .shadow(color: .black.opacity(0.045), radius: 6, y: 2)
+        .background(Look.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            let edge = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            edge.strokeBorder(Look.line)
+            edge.strokeBorder(Look.light, lineWidth: targeted ? 2 : 1.25).opacity(targeted ? 1 : typing ? 0.75 : 0)
+        }
+        .shadow(color: Look.accent.opacity(typing || targeted ? 0.2 : 0), radius: 16, y: 3)
+        .shadow(color: .black.opacity(0.07), radius: 9, y: 3)
+        .animation(.easeOut(duration: 0.25), value: typing).animation(.easeOut(duration: 0.2), value: targeted)
         .dropDestination(for: URL.self) { urls, _ in
             attach(urls)
             return !urls.isEmpty

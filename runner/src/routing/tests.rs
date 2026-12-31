@@ -631,6 +631,23 @@ fn automatic_split_and_manual_controls() {
 }
 
 #[test]
+fn a_wished_exchange_starts_without_an_analysis_beforehand() {
+    let dir = Fixture::new();
+    let mut s = state();
+    s["automatic"] = json!(true);
+    s["capabilities"]["team"] = json!("auto");
+    s["info"]["run_id"] = json!("dev-20000101-000000-abcdef");
+    s["task"] = json!("Design it in two parallel parts. Claude, GPT가 서로 대화해서 맞춰줘");
+    course::begin(&mut s);
+    assert!(course::ignored(&s));
+    assert_eq!(scope::assess(&s, false).0, scope::Scope::Plan);
+    prepare(&dir.0, &mut s, &[]).unwrap();
+    assert!(s["collaboration"].is_null(), "{}", s["collaboration"]);
+    // "review" would tell the author not to ask a second AI.
+    assert_eq!(s["info"]["dispatch"]["route"], "exchange");
+}
+
+#[test]
 fn bounded_auto_lead_uses_recent_latency_without_overriding_pins() {
     let mut s = state();
     s["task"] = json!("Write a function in Python that returns an integer");

@@ -194,7 +194,7 @@ struct ScheduleEditor: View {
                                 let on = rule.days.contains(day)
                                 Button { if on { rule.days.remove(day) } else { rule.days.insert(day) } } label: {
                                     Text(verbatim: Schedule.dayName(day)).frame(width: 38, height: 26)
-                                        .background(on ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.05),
+                                        .background(on ? Look.accent.opacity(0.2) : Color.primary.opacity(0.05),
                                                     in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
                                 }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                             }

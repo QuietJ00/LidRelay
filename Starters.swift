@@ -3,6 +3,7 @@ import SwiftUI
 /// Example requests for an empty new task. They fill the draft and send nothing.
 struct StarterRequests: View {
     @ObservedObject var draft: Studio.Draft
+    @PanelState private var hovered: Int?
     static let items = [
         ("발표 자료", "rectangle.on.rectangle", "첨부한 자료로 발표 자료를 5장 만들어 주세요. 표지와 핵심 요약을 포함해 주세요."),
         ("표와 그래프", "chart.bar", "첨부한 데이터를 표와 그래프로 정리하고 눈에 띄는 변화를 설명해 주세요."),
@@ -12,15 +13,20 @@ struct StarterRequests: View {
     var body: some View {
         if !draft.hasContent && draft.pending == nil {
             HStack(spacing: 8) {
-                ForEach(Self.items, id: \.0) { item in
+                ForEach(Self.items.indices, id: \.self) { i in
+                    let item = Self.items[i], lit = hovered == i
                     Button { draft.text = tr(item.2) } label: {
                         Label(tr(item.0), systemImage: item.1).lineLimit(1)
-                            .padding(.horizontal, 11).frame(height: 28)
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14)))
+                            .foregroundStyle(lit ? Look.accent : .secondary)
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(lit ? Look.accent.opacity(0.1) : Look.raised.opacity(0.7), in: Capsule())
+                            .overlay(Capsule().strokeBorder(lit ? Look.accent.opacity(0.5) : Look.line))
                             .contentShape(Capsule())
-                    }.buttonStyle(.plain).help(tr(item.2))
+                    }.buttonStyle(SoftPress()).help(tr(item.2))
+                        .onHover { inside in if inside { hovered = i } else if hovered == i { hovered = nil } }
+                        .modifier(Entrance(delay: 0.08 + Double(i) * 0.05))
                 }
-            }.font(.system(size: 12)).foregroundStyle(.secondary)
+            }.font(.system(size: 12)).animation(.easeOut(duration: 0.16), value: hovered)
         }
     }
 }
@@ -69,6 +75,7 @@ struct RunProgress: View {
                 }.font(.caption)
             }
         }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
+            .background(Look.raised.opacity(0.8), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RunningEdge(on: !waiting, radius: 12)).contentShape(Rectangle())
     }
 }

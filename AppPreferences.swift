@@ -85,6 +85,7 @@ private struct EnvironmentEditor: View {
     @PanelState private var login = SMAppService.mainApp.status == .enabled
     @PanelState private var loginError = false
     @AppStorage("installedIcons") private var installedIcons = true
+    @AppStorage(NetworkPlace.key) private var network = NetworkPlace.stage
 
     private func switchRow(_ title:String, _ value:Binding<Bool>) -> some View {
         HStack {
@@ -193,7 +194,7 @@ private struct EnvironmentEditor: View {
     private func row(_ tool: DevTool, source: String = "") -> some View {
         HStack(spacing:8) {
             Image(systemName:tool.found ? "checkmark.circle.fill" : "shippingbox")
-                .foregroundStyle(tool.found ? Color.green : Color.secondary).frame(width:16)
+                .foregroundStyle(tool.found ? Look.done : Color.secondary).frame(width:16)
             Text(verbatim:tool.name).lineLimit(1).truncationMode(.middle)
                 .frame(width:208,alignment:.leading).help(Text(verbatim:tool.name))
             Text(verbatim:tool.version ?? tool.channel).foregroundStyle(.secondary).monospacedDigit()
@@ -391,6 +392,15 @@ private struct EnvironmentEditor: View {
             Divider()
             switchRow("서비스 로고 표시", $installedIcons)
                 .onChange(of:installedIcons) { _, _ in s.update() }
+            HStack {
+                Text("작업 연결망 위치")
+                Spacer()
+                Picker("작업 연결망 위치", selection: $network) {
+                    Text("대화 위").tag(NetworkPlace.stage)
+                    Text("대화 뒤 배경").tag(NetworkPlace.behind)
+                    Text("표시 안 함").tag(NetworkPlace.hidden)
+                }.labelsHidden().fixedSize()
+            }.frame(height: 24)
             switchRow("메뉴 막대 간략히 표시", $s.compact)
             Divider()
             ModelHistoryView()

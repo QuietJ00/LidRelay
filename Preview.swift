@@ -633,7 +633,7 @@ struct PreviewPane: View {
                 ).id(board.current.id).disabled(sending)
             }.id(board.current.id)
             }
-        }.buttonStyle(.plain).background(Color(nsColor: .windowBackgroundColor))
+        }.buttonStyle(.plain).background(Look.canvas)
             .dropDestination(for: URL.self) { urls, _ in
                 let files = urls.filter { $0.isFileURL }
                 for file in files { board.file(file) }

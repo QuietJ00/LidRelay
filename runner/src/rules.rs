@@ -62,6 +62,8 @@ pub(crate) fn deliverable(path: &str) -> bool {
 }
 
 /// How an image reviewer sorts its findings. Shared by both review prompts.
+/// The macOS preview of a Word file draws every table only as wide as its text.
+pub const WORD_PREVIEW: &str = "The picture of a docx file ignores the stored width of tables and columns and draws every table only as wide as its text. Never report a narrow table, tight columns or cell texts that touch because of that picture, not even as a suggestion. The measured table widths are the truth. Report a table width only when the measured value itself is wrong for the content.";
 pub const VISUAL_IMPACT: &str = "impact says why a fix is needed: clipped, unreadable, incorrect (contradicts the request or supplied material), missing (requested content is absent), wording (the facts are right and the phrasing could be clearer) or style. Put wording and style ideas in suggestion, not in fix. Suggestions are shown to the user and never cause rework.";
 
 /// A page's required correction and its optional ideas. A finding counts as optional only

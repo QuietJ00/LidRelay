@@ -5,6 +5,8 @@
 
 ## English
 
+**17.3 · Watch a run again** — The network view gives every AI its own light and shows a finished run again with its recorded times and messages. Drag the timeline to any moment, or enlarge the picture. The main window has a place for the network above the conversation. The display settings can move it faintly behind the text or hide it. When Claude, GPT and Gemini all took part in one exchange, the task says that they checked each other and that no independent review took place.
+
 **17.2 · Slides are checked on screen** — The runner draws a finished PowerPoint file and the reviewer checks its layout and content in one call. Word and Excel get their first screen when macOS can draw it. Charts and fonts in the slide preview are approximate. Steps that use Codex now continue one conversation instead of sending the whole context again.
 
 The AI that does the work now decides whether it needs a reviewer. After reading the material it names the mistake most likely to survive, how it can check for it alone, the impact of an error and any open conflicts in the material. The file format and topic words do not decide. A clear deck or workbook can finish with one AI and a single look at its layout. A review is added when the author gives no usable judgment or no record of its check, when errors repeat, or when an external service is changed. Task details show the decision and its reason. Write "cross-check" to get a review. If you ask to go without one, the AI follows that when it can check the result itself. A review is still added for the reasons above. Project code tasks always keep their review.
@@ -98,6 +100,8 @@ The interface is available in Korean and English. The [English guide](docs/engli
 Build from source on Apple Silicon with macOS 14 or later. Sign in to the CLIs on the execution Mac. Requests and attachments may reach multiple AI services. Provider charges may apply. This independent project uses the [MIT license](LICENSE) with separate [third-party notices](THIRD_PARTY_NOTICES.md) and [branding terms](BRANDING.md).
 
 ## 한국어
+
+**17.3 · 작업 과정 다시 재생** — 연결망에서 AI마다 다른 빛이 흐르고, 끝난 작업을 기록된 시각과 메시지 그대로 다시 볼 수 있습니다. 시간표를 끌어 원하는 순간으로 이동하거나 그림을 크게 볼 수 있습니다. 메인 창에는 대화 위에 연결망 자리가 있습니다. 표시 설정에서 글 뒤의 옅은 배경으로 옮기거나 숨길 수 있습니다. Claude, GPT, Gemini가 모두 대화에 참여한 작업은 서로 확인했다는 점과 독립 검토는 없었다는 점을 표시합니다.
 
 **17.2 · 슬라이드를 화면으로 검토** — 완성된 PowerPoint 파일을 실행기가 그림으로 그리고, 검토 AI가 배치와 내용을 한 번에 확인합니다. Word와 Excel은 macOS가 그릴 수 있을 때 첫 화면을 확인합니다. 슬라이드 미리보기의 차트와 글꼴은 실제와 조금 다를 수 있습니다. Codex가 맡은 단계는 매번 전체 내용을 다시 보내지 않고 한 대화를 이어 갑니다.
 

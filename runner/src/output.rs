@@ -550,7 +550,7 @@ fn store(
     let solo = !partial
         && matches!(
             info["review_mode"].as_str(),
-            Some("solo" | "direct" | "single")
+            Some("solo" | "direct" | "single" | "peers")
         )
         && info["independent_review"].is_null();
     info["status"] = json!(if info["independent_review"] == true || solo {

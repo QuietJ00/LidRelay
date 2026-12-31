@@ -3,8 +3,10 @@ import UserNotifications
 
 struct RunEvent: Equatable, Decodable {
     let title: String, detail: String, state: String, time: String
+    var ended: String? = nil
     private static let clock = ISO8601DateFormatter()
     var timestamp: Date? { Self.clock.date(from: time) }
+    static func date(_ text: String?) -> Date? { text.flatMap { clock.date(from: $0) } }
     var displayDetail: String {
         guard title == "작업 분배" else { return detail }
         return detail.components(separatedBy: " · ").map { tr($0) }.joined(separator: " · ")
@@ -45,7 +47,7 @@ struct ActivityList: View {
                     let item = events[i]
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: item.symbol).frame(width: 14).foregroundStyle(
-                            item.state == "running" ? Color.accentColor : .secondary)
+                            item.state == "running" ? Look.accent : .secondary)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 Text(tr(item.title)).fontWeight(.medium).foregroundStyle(.primary)
@@ -245,9 +247,9 @@ struct AgentTrace: View {
     }
     func color(_ event: RunEvent) -> Color {
         switch event.state {
-        case "running": return live ? .accentColor : .secondary
+        case "running": return live ? Look.accent : .secondary
         case "failed","interrupted","quota","timeout","invalid": return .orange
-        case "ok","passed": return .green
+        case "ok","passed": return Look.done
         default: return .secondary
         }
     }

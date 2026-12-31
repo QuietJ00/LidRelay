@@ -71,7 +71,7 @@ struct DetailBody: View {
             if let course = d.course, let mode = course.mode, mode != "pending" {
                 Divider()
                 VStack(alignment: .leading, spacing: 7) {
-                    row(tr("처리 방식"), tr(mode == "single" ? "AI 하나로 처리" : course.escalated == true ? "작업 중 독립 검토 추가" : "독립 검토 포함"))
+                    row(tr("처리 방식"), tr(mode == "single" ? "AI 하나로 처리" : mode == "peers" ? "모든 AI가 함께 처리하고 서로 확인" : course.escalated == true ? "작업 중 독립 검토 추가" : "독립 검토 포함"))
                     if let text = course.reason, !text.isEmpty { row(tr("판정 이유"), tr(text)) }
                     if let split = course.split {
                         row(tr("작업 분배"), tr(split == "parallel" ? "나눠서 동시에 진행" : split == "in_order" ? "나눠서 순서대로 진행" : "나누지 않고 진행"))
@@ -79,6 +79,7 @@ struct DetailBody: View {
                     }
                     if let text = course.hardest, !text.isEmpty { row(tr("틀리기 쉬운 부분"), text) }
                     if let text = course.checked, !text.isEmpty { row(tr("작성 AI의 자체 확인"), text) }
+                    if mode == "peers" { caption("작업에 참여하지 않은 AI가 남지 않아 독립 검토는 하지 않았습니다.") }
                     if mode == "single" { caption("다른 AI의 내용 검토 없이 끝낸 작업입니다. 검토가 필요하면 요청에 \"교차 검토\"라고 적으세요.") }
                 }
             }
@@ -189,12 +190,12 @@ struct DetailBody: View {
     private func tint(_ s: String) -> Color {
         let l = s.lowercased()
         if l=="ai 검토 완료" {return .blue}
-        if l=="검증 완료" || l=="사용자 승인 완료" {return .green}
+        if l=="검증 완료" || l=="사용자 승인 완료" {return Look.done}
         if l.contains("필요") || l.contains("미완료") {return .orange}
         if l.contains("실패") || l.contains("오류") || l.contains("fail") || l.contains("error") { return .red }
         if l.contains("검토") || l.contains("대기") || l.contains("review") || l.contains("wait") { return .orange }
-        if l.contains("완료") || l.contains("성공") || l.contains("done") || l.contains("pass") { return .green }
-        if l.contains("진행") || l.contains("실행 중") || l.contains("run") { return .accentColor }
+        if l.contains("완료") || l.contains("성공") || l.contains("done") || l.contains("pass") { return Look.done }
+        if l.contains("진행") || l.contains("실행 중") || l.contains("run") { return Look.accent }
         return .secondary
     }
 }
